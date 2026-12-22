@@ -1,0 +1,156 @@
+//! Icebreach on the desktop: the table in 3D, played with the mouse.
+
+// A game should not open a console window beside itself.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![expect(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    reason = "a system's arguments are everything it reads and changes"
+)]
+
+mod cards;
+mod check;
+mod game;
+mod hud;
+mod layout;
+mod mesh;
+mod run;
+mod table;
+mod tracing;
+
+use bevy::camera::{CameraMainTextureUsages, Hdr};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::picking::mesh_picking::{MeshPickingCamera, MeshPickingSettings};
+use bevy::post_process::bloom::Bloom;
+use bevy::prelude::*;
+use bevy::render::render_resource::TextureUsages;
+use bevy::window::{MonitorSelection, WindowMode};
+
+use check::Check;
+use game::{Happened, Pick, Playback, Preview, Table};
+
+fn main() -> AppExit {
+    let check = Check::from_args(std::env::args().skip(1));
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Icebreach".to_owned(),
+                    resolution: check.size.into(),
+                    ..default()
+                }),
+                ..default()
+            })
+            .set(AssetPlugin {
+                file_path: asset_folder(),
+                ..default()
+            }),
+    )
+    .add_plugins((MeshPickingPlugin, tracing::plugin))
+    .insert_resource(MeshPickingSettings {
+        require_markers: true,
+        ..default()
+    })
+    .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
+    .insert_resource(Table::new(check.seed.unwrap_or_else(game::seed_from_clock)))
+    .insert_resource(check.clock())
+    .insert_resource(check)
+    .init_resource::<Playback>()
+    .init_resource::<Preview>()
+    .init_resource::<cards::CardArt>()
+    .init_resource::<run::RunArt>()
+    .init_resource::<hud::Letters>()
+    .add_message::<Happened>()
+    .add_message::<Pick>()
+    .add_systems(Startup, (look, table::build, run::set_up, hud::set_up))
+    .add_systems(
+        Update,
+        (
+            (cards::shrink_copies, keys, check::drive, hud::fit),
+            (game::pick, game::play).chain(),
+            (
+                table::draw_lanes,
+                table::light_lanes,
+                table::draw_piles,
+                table::move_key,
+                table::spin,
+                table::dim,
+            ),
+            (cards::deal, cards::glide, cards::outline).chain(),
+            (
+                run::power,
+                run::strike,
+                run::project,
+                run::unfold,
+                run::fly,
+                run::colour_bars,
+            )
+                .chain(),
+            (hud::draw, hud::forecast, hud::look_closer, hud::hurt).chain(),
+        )
+            .chain(),
+    )
+    .add_systems(
+        PostUpdate,
+        (hud::pin, hud::follow_bars)
+            .after(TransformSystems::Propagate)
+            .before(bevy::ui::UiSystems::Prepare),
+    );
+    app.run()
+}
+
+/// The assets lie beside the game once it is packed up, and in the project
+/// while it is being worked on.
+fn asset_folder() -> String {
+    let beside = std::env::current_exe().ok().and_then(|game| {
+        let folder = game.parent()?.join("assets");
+        folder
+            .is_dir()
+            .then(|| folder.to_string_lossy().into_owned())
+    });
+    beside.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/assets").to_owned())
+}
+
+/// The camera stays still, straight above and tipped very slightly.
+fn look(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    commands.spawn((
+        Camera3d::default(),
+        // Ray tracing writes to the picture directly.
+        CameraMainTextureUsages::default().with(TextureUsages::STORAGE_BINDING),
+        Hdr,
+        Projection::from(PerspectiveProjection {
+            fov: 0.571,
+            ..default()
+        }),
+        Transform::from_translation(table::at(0.0, -4.2, 13.2))
+            .looking_at(table::at(0.0, 0.33, 0.0), Vec3::Y),
+        Tonemapping::KhronosPbrNeutral,
+        Bloom {
+            intensity: 0.16,
+            ..Bloom::NATURAL
+        },
+        Msaa::Sample4,
+        MeshPickingCamera,
+        table::room(&mut images),
+    ));
+}
+
+fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut window: Single<&mut Window>,
+    mut picks: MessageWriter<Pick>,
+) {
+    if keys.just_pressed(KeyCode::F11) {
+        window.mode = match window.mode {
+            WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+            _ => WindowMode::Windowed,
+        };
+    }
+    if keys.just_pressed(KeyCode::KeyU) {
+        picks.write(Pick::Undo);
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        picks.write(Pick::CloseMenu);
+    }
+}

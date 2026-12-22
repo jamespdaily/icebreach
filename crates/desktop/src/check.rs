@@ -1,0 +1,120 @@
+//! Playing by itself and taking pictures, to check the game without a player.
+//!
+//! `--seed 3` deals the same game every time. `--size 1920x1080` sets the
+//! window, and `--trace` starts with ray tracing on. `--script` takes steps
+//! separated by `;` and quits after the last:
+//!
+//! - `Run HQ` picks the first option that begins like that
+//! - `?` lists the options
+//! - `~1.5` waits that many seconds
+//! - `@out.png` takes a picture
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
+use bevy::time::TimeUpdateStrategy;
+
+use crate::game::{Pick, Playback, Table};
+
+#[derive(Resource)]
+pub struct Check {
+    pub seed: Option<u64>,
+    pub size: (u32, u32),
+    pub trace: bool,
+    script: Option<VecDeque<String>>,
+    wait: f32,
+}
+
+impl Check {
+    pub fn from_args(mut args: impl Iterator<Item = String>) -> Self {
+        let mut check = Self {
+            seed: None,
+            size: (1600, 900),
+            trace: false,
+            script: None,
+            wait: 0.0,
+        };
+        while let Some(name) = args.next() {
+            if name == "--trace" {
+                check.trace = true;
+                continue;
+            }
+            let Some(value) = args.next() else { break };
+            match name.as_str() {
+                "--seed" => check.seed = value.parse().ok(),
+                "--script" => check.script = Some(value.split(';').map(str::to_owned).collect()),
+                "--size" => {
+                    let sides = value.split_once('x');
+                    let sides = sides.and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                    check.size = sides.unwrap_or(check.size);
+                }
+                _ => {}
+            }
+        }
+        check
+    }
+
+    /// How time passes. A script gets the same steps on any computer, however
+    /// slowly it draws.
+    pub fn clock(&self) -> TimeUpdateStrategy {
+        match self.script {
+            Some(_) => TimeUpdateStrategy::ManualDuration(Duration::from_millis(80)),
+            None => TimeUpdateStrategy::Automatic,
+        }
+    }
+}
+
+/// How long pictures and shaders may take to load.
+const LOADING: Duration = Duration::from_secs(14);
+
+pub fn drive(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut started: Local<Option<std::time::Instant>>,
+    mut check: ResMut<Check>,
+    table: Res<Table>,
+    playback: Res<Playback>,
+    mut picks: MessageWriter<Pick>,
+    taking: Query<(), With<Capturing>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if check.script.is_none() {
+        return;
+    }
+    let started = started.get_or_insert_with(std::time::Instant::now);
+    check.wait -= time.delta_secs();
+    if started.elapsed() < LOADING || check.wait > 0.0 || !taking.is_empty() {
+        return;
+    }
+    let Some(step) = check.script.as_mut().and_then(VecDeque::pop_front) else {
+        exit.write(AppExit::Success);
+        return;
+    };
+    if let Some(path) = step.strip_prefix('@') {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(PathBuf::from(path)));
+        // Until it starts being taken, nothing may change.
+        check.wait = 0.2;
+    } else if let Some(seconds) = step.strip_prefix('~') {
+        check.wait = seconds.parse().unwrap_or(1.0);
+    } else if playback.busy() {
+        if let Some(script) = &mut check.script {
+            script.push_front(step);
+        }
+    } else {
+        let options = table.options();
+        let begins = |option: &icebreach_play::show::Shown| option.label.starts_with(&step);
+        if let Some(number) = options.iter().position(begins) {
+            picks.write(Pick::Option(number));
+            check.wait = 0.1;
+        } else {
+            let labels = options.iter().map(|option| option.label.as_str());
+            let labels: Vec<&str> = labels.collect();
+            warn!("{step:?} is not in {}: {labels:?}", table.asking());
+        }
+    }
+}

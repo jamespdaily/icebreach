@@ -12,5 +12,20 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --exclude icebreach-desktop --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --exclude icebreach-desktop --locked
+  # On its own, because building the graphics engine takes much longer.
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev libwayland-dev libxkbcommon-dev libasound2-dev
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: desktop-${{ hashFiles('Cargo.lock') }}
+      - run: cargo clippy -p icebreach-desktop --all-targets --locked -- -D warnings
+      - run: cargo test -p icebreach-desktop --locked

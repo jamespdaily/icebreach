@@ -8,7 +8,8 @@ by Null Signal Games.
 From System Gateway by Null Signal Games. They belong to Null Signal Games and
 the artists below, and are used with permission from Null Signal Games on the
 condition that this project is never monetised. The art in `web/cards` is
-cropped from the print-and-play sheets and otherwise unchanged. Ice art is turned
+cropped from the print-and-play sheets and otherwise unchanged. The pictures of
+cards and ice in `crates/desktop/assets` are made from it. Ice art is turned
 upright, the way it is seen when ice lies on its side.
 
 | Card | Artist |
@@ -54,4 +55,11 @@ The game symbols and faction glyphs in `web/symbols` are by Null Signal Games,
 from their Visual Assets pack, under
 [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/). The page shows
 some of them in one flat colour. `hb.png` and `jinteki.png` are the pack's
-drawings saved as small pictures.
+drawings saved as small pictures. So are those in
+`crates/desktop/assets/symbols`, in white.
+
+## Fonts
+
+The desktop version uses Inter by the Inter Project Authors, under the
+[SIL Open Font License](crates/desktop/assets/fonts/Inter-LICENSE.txt). Its
+pictures of cards are set in Instrument Sans and Jost, under the same license.

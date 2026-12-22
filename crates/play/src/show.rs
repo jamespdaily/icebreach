@@ -1,7 +1,12 @@
-//! What the page draws, as plain data. It holds only what the Runner may see.
+//! What the screen draws, as plain data. It holds only what the Runner may see.
+
+#![expect(
+    missing_docs,
+    reason = "the names say it; what they don't say is written down"
+)]
 
 use icebreach_engine::{
-    Card, Cards, Event, InstalledView, ObjectId, SeenCard, ServerId, Side, View,
+    Card, CardType, Cards, Event, InstalledView, ObjectId, SeenCard, ServerId, Side, View,
 };
 use serde::Serialize;
 
@@ -51,6 +56,7 @@ pub struct Board {
 pub struct CardShown {
     pub id: String,
     pub name: Name,
+    pub kind: &'static str,
     pub cost: u32,
     pub credits: u32,
     pub strength: Option<u32>,
@@ -162,6 +168,24 @@ pub struct Beat {
     pub board: Option<Board>,
 }
 
+/// A card's title, as printed.
+pub fn title(name: &str) -> &'static str {
+    icebreach_engine::cards::find(name).map_or("", |def| def.title)
+}
+
+/// What an agenda is worth.
+pub fn agenda_points(name: &str) -> u32 {
+    match icebreach_engine::cards::find(name).map(|def| &def.card_type) {
+        Some(CardType::Agenda { points, .. }) => *points,
+        _ => 0,
+    }
+}
+
+/// Whether a card is ice, which lies sideways.
+pub fn is_ice(name: &str) -> bool {
+    icebreach_engine::cards::find(name).is_some_and(|def| def.is_ice())
+}
+
 /// Turns ids into something JavaScript can compare.
 pub fn id(id: ObjectId) -> String {
     serde_json::to_string(&id).unwrap_or_default()
@@ -171,6 +195,7 @@ pub fn card(card: Card) -> CardShown {
     CardShown {
         id: id(card.id),
         name: card.def.id,
+        kind: text::kind(card.def),
         cost: card.def.cost,
         credits: 0,
         strength: card.def.strength(),
@@ -274,6 +299,23 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::Discarded { .. }
             | Event::CreditsTaken { .. }
     )
+}
+
+/// The view behind these beats was taken after the last of them. This takes the
+/// credits the Corp gains and spends later back out of each earlier board, so
+/// that none are counted twice.
+pub fn count_credits_back(beats: &mut [Beat]) {
+    let (mut gained, mut spent) = (0, 0);
+    for beat in beats.iter_mut().rev() {
+        if let Some(board) = &mut beat.board {
+            board.credits = (board.credits + spent).saturating_sub(gained);
+        }
+        match beat.kind {
+            "credits_gained" if !beat.runner => gained += beat.amount,
+            "credits_spent" if !beat.runner => spent += beat.amount,
+            _ => {}
+        }
+    }
 }
 
 /// Turns an event the Runner may see into something to animate. `view` is how

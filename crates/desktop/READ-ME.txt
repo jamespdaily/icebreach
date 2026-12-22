@@ -1,0 +1,24 @@
+ICEBREACH, early desktop version
+
+Unzip the whole folder first, then open Icebreach.exe. It needs the assets
+folder beside it.
+
+Windows may say it protected your PC, because the game isn't signed.
+Choose "More info", then "Run anyway".
+
+PLAYING
+  Click an outlined card in your grip to play or install it.
+  Click a card in your rig to use it.
+  Point at a server to see what it would cost to get in. Click it to run.
+  Click End turn when you have no clicks left.
+  Point at any face-up card to read it.
+
+KEYS
+  F11  Full screen
+  R    Ray tracing on or off (needs a card that can do it)
+  U    Take back the last choice, if nothing was revealed since
+
+The window's title shows how many frames a second it is drawing.
+
+This is an unofficial, non-commercial fan project. It is not made or endorsed
+by Null Signal Games. CREDITS.md lists the artists whose work it uses.

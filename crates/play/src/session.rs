@@ -170,6 +170,7 @@ impl Step {
         };
         let view = game.view(Side::Runner);
         self.settled |= events.iter().any(Event::prevents_undo);
+        let first = self.beats.len();
         for event in &events {
             if let Some(mut beat) = show::beat(&event.seen_by(Side::Runner), &view) {
                 beat.style = self.style;
@@ -179,6 +180,7 @@ impl Step {
                 self.beats.push(beat);
             }
         }
+        show::count_credits_back(&mut self.beats[first..]);
     }
 }
 

@@ -15,6 +15,16 @@ missing_docs = "warn"
 all = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 
+# Bevy is far too slow to run unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.play]
+inherits = "release"
+lto = "thin"
+strip = true
+
 [profile.web]
 inherits = "release"
 opt-level = "s"

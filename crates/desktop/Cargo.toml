@@ -1,0 +1,33 @@
+[package]
+name = "icebreach-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "icebreach"
+path = "src/main.rs"
+
+[dependencies]
+icebreach-play = { path = "../play" }
+half = "2"
+bevy = { version = "0.20.1", default-features = false, features = [
+    "default_app",
+    "std",
+    "multi_threaded",
+    "bevy_winit",
+    "x11",
+    "3d_bevy_render",
+    "ui_api",
+    "ui_bevy_render",
+    "default_font",
+    "bevy_picking",
+    "mesh_picking",
+    "ui_picking",
+    "bevy_solari",
+    "area_light_luts",
+    "jpeg",
+] }
+
+[lints]
+workspace = true
