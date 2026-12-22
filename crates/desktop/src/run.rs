@@ -188,7 +188,8 @@ pub fn power(
     let tremble = (time.elapsed_secs() * 31.0).sin() * 0.008;
     **place =
         Transform::from_translation(at(lane.x + tremble, y, 0.10)).with_scale(Vec3::splat(0.09));
-    let from = -1.0;
+    // From the top edge of the rig, clear of the cards in it.
+    let from = -0.4;
     line.translation = at(lane.x, (from + y) / 2.0, 0.085);
     line.scale = Vec3::new(0.035 + tremble.abs(), 0.03, y - from);
 }

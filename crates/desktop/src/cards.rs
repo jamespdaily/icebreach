@@ -446,8 +446,10 @@ pub fn glide(
     for (card, hovered, mut glide, mut shown) in &mut cards {
         let mut to = glide.to;
         if hovered.0 && card.place.zone == Zone::Hand && table.scene.run.is_none() {
-            // Up out of the fan, straight, and large enough to read.
-            to.translation = at(card.place.at.x, -2.0, 2.6);
+            // Up out of the fan, straight, and large enough to read. It still
+            // reaches the bottom of the screen, so that it can't slip out from
+            // under the pointer and drop back.
+            to.translation = at(card.place.at.x, -2.52, 2.6);
             to.rotation = Quat::from_rotation_x(0.31);
             to.scale = Vec3::splat(1.75);
         } else if hovered.0 && !playback.busy() && !table.about_card(&card.place.key).is_empty() {

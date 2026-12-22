@@ -187,7 +187,7 @@ pub fn build(
         .add(surface(LinearRgba::rgb(0.10, 0.11, 0.14), 0.2, 1.0));
     let alu = b
         .materials
-        .add(surface(LinearRgba::rgb(0.32, 0.33, 0.37), 0.36, 1.0));
+        .add(surface(LinearRgba::rgb(0.30, 0.31, 0.36), 0.5, 1.0));
     let black = b
         .materials
         .add(surface(LinearRgba::rgb(0.012, 0.012, 0.018), 0.5, 0.0));

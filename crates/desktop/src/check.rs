@@ -8,16 +8,21 @@
 //! - `?` lists the options
 //! - `~1.5` waits that many seconds
 //! - `@out.png` takes a picture
+//! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bevy::input::ButtonState;
+use bevy::input::mouse::MouseButtonInput;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
+use bevy::window::{CursorMoved, WindowEvent};
 
 use crate::game::{Pick, Playback, Table};
+use crate::table::at;
 
 #[derive(Resource)]
 pub struct Check {
@@ -80,6 +85,9 @@ pub fn drive(
     mut picks: MessageWriter<Pick>,
     taking: Query<(), With<Capturing>>,
     mut exit: MessageWriter<AppExit>,
+    window: Single<Entity, With<Window>>,
+    camera: Single<(&Camera, &GlobalTransform)>,
+    mut mouse: MessageWriter<WindowEvent>,
 ) {
     if check.script.is_none() {
         return;
@@ -101,6 +109,34 @@ pub fn drive(
         check.wait = 0.2;
     } else if let Some(seconds) = step.strip_prefix('~') {
         check.wait = seconds.parse().unwrap_or(1.0);
+    } else if let Some(spot) = step.strip_prefix('>') {
+        let spot: Vec<f32> = spot.split(',').filter_map(|n| n.parse().ok()).collect();
+        let [x, y, height] = spot[..] else { return };
+        if let Ok(position) = camera.0.world_to_viewport(camera.1, at(x, y, height)) {
+            mouse.write(WindowEvent::CursorMoved(CursorMoved {
+                window: *window,
+                position,
+                delta: None,
+            }));
+        }
+        check.wait = 0.2;
+    } else if step == "!" || step == "release" {
+        let state = if step == "!" {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        };
+        mouse.write(WindowEvent::MouseButtonInput(MouseButtonInput {
+            button: MouseButton::Left,
+            state,
+            window: *window,
+        }));
+        check.wait = 0.2;
+        if let Some(script) = &mut check.script
+            && step == "!"
+        {
+            script.push_front("release".to_owned());
+        }
     } else if playback.busy() {
         if let Some(script) = &mut check.script {
             script.push_front(step);
