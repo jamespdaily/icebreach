@@ -8,6 +8,9 @@ export const PLACES = {
   gate: { low: [.36, .29, .25], high: [.15, .135, .145], glow: [.95, .75, .55], exposure: .78, door: [2.0, 1.7, 1.3], bars: [], size: [0, 0], shade: "40, 30, 26" },
   lotus: { low: [.20, .30, .22], high: [.07, .13, .12], glow: [.95, .72, .62], exposure: .92, door: [2.3, 1.7, 1.4], bars: [43, 33], size: [8.5, -15.2], shade: "10, 30, 22" },
   gatekeeper: { low: [.33, .40, .44], high: [.17, .23, .29], glow: [.72, .86, .95], exposure: .76, door: [1.9, 2.1, 2.2], bars: [47, 38, 29], size: [10, -12], shade: "18, 28, 37" },
+  wall: { low: [.24, .35, .31], high: [.10, .17, .17], glow: [.78, .92, .80], exposure: .84, door: [2.1, 2.0, 1.6], bars: [38], size: [11, -8.6], shade: "12, 28, 24" },
+  arch: { low: [.46, .40, .42], high: [.24, .21, .25], glow: [1.0, .88, .88], exposure: .66, door: [2.3, 1.9, 1.8], bars: [43, 34], size: [10, -7], shade: "38, 30, 36" },
+  eye: { low: [.33, .17, .16], high: [.11, .07, .09], glow: [1.0, .60, .48], exposure: .86, door: [2.4, 1.6, 1.3], bars: [38.5], size: [11, -9.5], shade: "38, 14, 14" },
   vault: { low: [.42, .23, .15], high: [.14, .085, .10], glow: [1.0, .62, .34], exposure: .86, door: [2.4, 1.6, .9], bars: [], size: [0, 0], shade: "42, 18, 10" },
 };
 const PALE = [2.5, 3.0, 3.1], ANGRY = [4.2, 1.0, .5];
@@ -85,7 +88,7 @@ export class Stage {
     this.cam = { x: 0, y: 0, z: 0 }; this.lean = { x: 0, y: 0 }; this.aim = { x: 0, y: 0 };
     this.fog = .15; this.flash = 0; this.hurt = 0; this.shake = 0; this.door = 1; this.walking = 0;
     this.flashColour = [1.6, 1.35, 1.1]; this.place = "vault"; this.lit = [0, 0, 0]; this.tint = [PALE, PALE, PALE];
-    this.preview = null; this.pieces = []; this.tweens = new Set(); this.hurry = 1; this.places = {};
+    this.hidden = true; this.preview = null; this.pieces = []; this.tweens = new Set(); this.hurry = 1; this.places = {};
     this.motes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), z: .3 + Math.random(), p: Math.random() * 9 }));
     const gl = this.gl = picture.getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
     if (gl) this.prepare(gl);
@@ -186,12 +189,11 @@ export class Stage {
     this.to(1500, { door: 1 }); await this.to(1000, { flash: 0 });
   }
 
-  // Thrown or walking back out to the avenue.
-  async leave() {
-    this.flashColour = [.10, .07, .06]; this.to(900, { z: calm.matches ? 0 : -16 }, this.cam);
-    await this.to(850, { flash: 1.6, fog: 1.4 });
-    this.show("vault"); this.cam.z = 0; this.fog = 1.2; this.to(1500, { fog: .15 }); await this.to(900, { flash: 0 });
-  }
+  // Set down in front of a place, with its lights already on if it has any.
+  arrive(place, lit = 0) { this.show(place, lit); Object.assign(this, { fog: 1.1, flash: 0, door: 1 }); this.cam.z = calm.matches ? 0 : -14; this.to(1700, { z: 0 }, this.cam); return this.to(1300, { fog: place === "gate" ? .42 : .1 }); }
+
+  // Thrown or walking back out. The city takes over behind the dark.
+  async leave() { this.flashColour = [.10, .07, .06]; this.to(700, { z: calm.matches ? 0 : -16 }, this.cam); await this.to(650, { flash: 1, fog: 1.4 }); }
 
   // Fog rolls in, and something else is standing there when it clears.
   async reveal(place, count, each) {
@@ -243,7 +245,7 @@ export class Stage {
       x: (Math.sin(time * .21) * .35 + this.lean.x * 2.2) * still + (Math.random() - .5) * j,
       y: (Math.sin(time * .33) * .12 - this.lean.y * .7) * still + (Math.random() - .5) * j + Math.abs(Math.sin(time * 6.2)) * .22 * bob, z: this.cam.z,
     };
-    this.draw(time); this.drawEffects(dt, time); this.onframe?.();
+    if (!this.hidden) { this.draw(time); this.drawEffects(dt, time); } this.onframe?.(dt, time);
   }
 
   // Lights as they would be if the highlighted option were picked.

@@ -1,10 +1,10 @@
-//! The engine, wrapped for a web page: one turn to play, a scripted Corp to
-//! play it against, and everything the page draws as JSON.
-//!
-//! This is the run prototype. It exists to find out how a run should feel.
+//! The engine, wrapped for a web page: a whole game as the Runner against a
+//! scripted Corp, with everything the page draws as JSON.
 
 mod corp;
+mod decks;
 mod plan;
+#[cfg(test)]
 mod scenario;
 mod session;
 mod show;
@@ -21,12 +21,30 @@ pub struct WebSession(Session);
 
 #[wasm_bindgen]
 impl WebSession {
-    /// Sets the turn up.
+    /// Deals a new game. The same seed always deals the same cards.
     #[wasm_bindgen(constructor)]
     #[must_use]
-    #[allow(clippy::new_without_default, reason = "JavaScript has no Default")]
-    pub fn new() -> Self {
-        Self(Session::new())
+    pub fn new(seed: u32) -> Self {
+        Self(Session::new(seed.into()))
+    }
+
+    /// Picks a saved game up where it stopped, if this version still can.
+    #[must_use]
+    pub fn resume(saved: &str) -> Option<Self> {
+        let replay = serde_json::from_str(saved).ok()?;
+        Session::resume(replay).map(Self)
+    }
+
+    /// The game so far, for [`WebSession::resume`].
+    #[must_use]
+    pub fn save(&self) -> String {
+        json(&self.0.replay())
+    }
+
+    /// What breaking every piece of ice on a server would cost now, as JSON.
+    #[must_use]
+    pub fn forecast(&self, server: &str) -> String {
+        json(&self.0.forecast(server))
     }
 
     /// What to draw now, as JSON.

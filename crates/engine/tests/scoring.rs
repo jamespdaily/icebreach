@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    choose, corp_deck, install, installed, kind, next_action, offers, pass_to, play, remote,
+    choose, corp_deck, go_on, install, installed, kind, next_action, offers, pass_to, play, remote,
     runner_deck, started_with,
 };
 use icebreach_engine::{
@@ -220,6 +220,39 @@ fn seamless_launch_needs_a_card_from_an_earlier_turn() {
     assert!(!offers(&game, Choice::Target(new)));
     choose(&mut game, Choice::Target(old));
     assert_eq!(installed(&game, old).map(|c| c.advancement), Some(2));
+}
+
+/// The windows either side of the turn change: after the Runner discards
+/// [5.7.2b], and before the Corp's turn formally begins [5.6.1b]. An asset
+/// rezzed in either is active when the turn begins.
+#[test]
+fn an_asset_can_be_rezzed_just_before_the_corps_turn_begins() {
+    for passes in [0, 1] {
+        let mut game = corp_game(corp_deck("nico_campaign", 40), &[]);
+        let asset = install(&mut game, "nico_campaign", NEW);
+        pass_to(&mut game, Side::Runner);
+        while !offers(&game, Choice::EndTurn) {
+            let choice = game.decision().expect("the game goes on").options[0];
+            choose(&mut game, choice);
+        }
+        choose(&mut game, Choice::EndTurn);
+        while kind(&game) == Some(DecisionKind::Discard) {
+            let choice = game.decision().expect("it asks for a card").options[0];
+            choose(&mut game, choice);
+        }
+        for _ in 0..passes {
+            choose(&mut game, Choice::Pass);
+        }
+        let whose = [Side::Runner, Side::Corp][passes];
+        assert_eq!(game.view(Side::Corp).active, whose);
+        let events = choose(&mut game, Choice::Rez(asset));
+        let events: Vec<Event> = events
+            .into_iter()
+            .chain(go_on(&mut game, &[Choice::Pass]))
+            .collect();
+        let taken = |e: &Event| matches!(e, Event::CreditsTaken { amount: 3, .. });
+        assert!(events.iter().any(taken), "it pays that same turn");
+    }
 }
 
 #[test]

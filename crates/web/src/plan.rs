@@ -1,6 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
-use icebreach_engine::{Choice, DecisionKind, Effect, Game, ObjectId, Side};
+use icebreach_engine::{
+    Ability, CardType, Choice, DecisionKind, Effect, Game, ObjectId, ServerId, Side, View,
+};
 
 /// One way to deal with the ice being encountered: every choice up to letting
 /// the rest of its subroutines fire.
@@ -57,7 +59,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
         if seen.len() > MOST_POSITIONS {
             break;
         }
-        for choice in worth_trying(&decision.options) {
+        for choice in worth_trying(&game, &decision.options) {
             let mut next = game.clone();
             if next.choose(choice).is_err() || !deciding(&next) {
                 continue;
@@ -82,6 +84,49 @@ pub fn plans(game: &Game) -> Vec<Plan> {
     best.sort_by_key(|plan| (unbroken(plan), plan.clicks, plan.credits));
     best.push(nothing);
     best
+}
+
+/// Plays a run on `server` in which the Corp rezzes nothing more, and returns
+/// the cheapest way to break all of each piece of ice, outermost first. It
+/// stops at the first one that cannot be broken completely, because what
+/// happens after that is up to chance or the player.
+pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
+    let mut game = game.clone();
+    let mut tolls = Vec::new();
+    if game.choose(Choice::Run(server)).is_err() {
+        return tolls;
+    }
+    while let Some(decision) = game.decision() {
+        let run = game.view(Side::Runner).run;
+        let Some(ice) = run
+            .as_ref()
+            .and_then(|run| run.ice)
+            .filter(|_| deciding(&game))
+        else {
+            let calm = [Choice::Pass, Choice::Continue];
+            let choice = calm.into_iter().find(|c| decision.options.contains(c));
+            let on_the_way = matches!(decision.kind, DecisionKind::Window | DecisionKind::JackOut);
+            match choice.filter(|_| on_the_way && run.is_some()) {
+                Some(choice) if game.choose(choice).is_ok() => continue,
+                _ => break,
+            }
+        };
+        let plan = plans(&game)
+            .into_iter()
+            .filter(|plan| plan.broken.iter().all(|broken| *broken))
+            .min_by_key(|plan| (plan.clicks, plan.credits));
+        let choices = plan.as_ref().map(|plan| plan.choices.clone());
+        tolls.push((ice, plan));
+        for choice in choices.unwrap_or_default() {
+            if game.choose(choice).is_err() {
+                return tolls;
+            }
+        }
+        if tolls.last().is_some_and(|(_, plan)| plan.is_none()) {
+            break;
+        }
+    }
+    tolls
 }
 
 /// Whether the ice will certainly end the run if only these are broken.
@@ -122,8 +167,9 @@ fn deciding(game: &Game) -> bool {
         })
 }
 
-/// Paying differently or passing early is never better, so neither is tried.
-fn worth_trying(options: &[Choice]) -> Vec<Choice> {
+/// Paying differently, passing early or strengthening a breaker for nothing is
+/// never better, so none of them is tried.
+fn worth_trying(game: &Game, options: &[Choice]) -> Vec<Choice> {
     let from_card = |choice: &Choice| match choice {
         Choice::PayFromCard(amount) => Some(*amount),
         _ => None,
@@ -131,11 +177,57 @@ fn worth_trying(options: &[Choice]) -> Vec<Choice> {
     if let Some(most) = options.iter().filter_map(from_card).max() {
         return vec![Choice::PayFromCard(most)];
     }
-    options
-        .iter()
-        .copied()
-        .filter(|c| *c != Choice::Pass)
-        .collect()
+    let view = game.view(Side::Runner);
+    let useful = |choice: &Choice| match choice {
+        Choice::Pass => false,
+        Choice::UsePaid { card, ability } => !strengthens_for_nothing(&view, *card, *ability),
+        _ => true,
+    };
+    options.iter().copied().filter(useful).collect()
+}
+
+/// Whether an ability only makes an icebreaker stronger, when it is already as
+/// strong as the ice or cannot break that kind of ice at all.
+fn strengthens_for_nothing(view: &View, card: ObjectId, ability: usize) -> bool {
+    let Some(breaker) = view.rig.iter().find(|i| i.card.id == card) else {
+        return false;
+    };
+    let ice_id = view.run.as_ref().and_then(|run| run.ice);
+    let mut ices = view.servers.iter().flat_map(|server| &server.ice);
+    let Some(ice) = ices.find(|ice| Some(ice.card.id) == ice_id) else {
+        return false;
+    };
+    let (Some(def), Some(ice_def)) = (breaker.card.known, ice.card.known) else {
+        return false;
+    };
+    let (def, ice_def) = (def.def, ice_def.def);
+    let Some(Ability::Paid { effects, .. }) = def.abilities.get(ability) else {
+        return false;
+    };
+    let strengthens = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::AddStrength(_) | Effect::AddStrengthPerIcebreaker
+        )
+    };
+    let breaks_it = def.abilities.iter().any(|ability| match ability {
+        Ability::Paid { effects, .. } => {
+            effects
+                .iter()
+                .any(|effect| match (effect, ice_def.card_type) {
+                    (
+                        Effect::Break {
+                            kind: Some(kind), ..
+                        },
+                        CardType::Ice { kind: ice, .. },
+                    ) => *kind == ice,
+                    (Effect::Break { kind: None, .. }, _) => true,
+                    _ => false,
+                })
+        }
+        _ => false,
+    });
+    effects.iter().all(strengthens) && (!breaks_it || breaker.strength >= ice.strength)
 }
 
 fn beats(a: &Plan, b: &Plan) -> bool {

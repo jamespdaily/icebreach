@@ -1,6 +1,6 @@
 // Every sound is made here, from oscillators and noise. Nothing is a recording.
 let audio, out, hiss, drone, muted = false;
-const NOTES = { gate: 49, lotus: 55, gatekeeper: 41.2, vault: 46.2 };
+const NOTES = { gate: 49, lotus: 55, gatekeeper: 41.2, vault: 46.2, wall: 43.65, arch: 58.27, eye: 51.91, city: 36.7 };
 
 export function setMuted(value) { muted = value; if (out) out.gain.linearRampToValueAtTime(muted ? 0 : .5, audio.currentTime + .1); }
 
@@ -13,7 +13,7 @@ export function wake() {
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   hiss = buffer;
   const filter = audio.createBiquadFilter(), level = audio.createGain(); filter.type = "lowpass"; filter.frequency.value = 170; level.gain.value = 0; level.gain.linearRampToValueAtTime(.20, audio.currentTime + 4);
-  drone = [1, 1.004, 1.5, 2.003].map((ratio) => { const o = audio.createOscillator(); o.type = "sawtooth"; o.frequency.value = NOTES.vault * ratio; o.connect(filter); o.start(); return { o, ratio }; });
+  drone = [1, 1.004, 1.5, 2.003].map((ratio) => { const o = audio.createOscillator(); o.type = "sawtooth"; o.frequency.value = NOTES.city * ratio; o.connect(filter); o.start(); return { o, ratio }; });
   filter.connect(level).connect(out);
   const sway = audio.createOscillator(), depth = audio.createGain(); sway.frequency.value = .07; depth.gain.value = 70; sway.connect(depth).connect(filter.frequency); sway.start();
 }
@@ -36,6 +36,7 @@ const chord = (notes, length, level) => notes.forEach((n, i) => tone(n, n, lengt
 
 const SOUNDS = {
   tick: () => tone(900, 700, .05, { level: .06 }),
+  card: () => burst(2600, 900, .12, { level: .10 }),
   coin: () => { tone(1300, 1250, .07, { type: "triangle", level: .07 }); tone(1950, 1900, .1, { type: "triangle", level: .05, delay: .05 }); },
   walk: () => { burst(300, 1500, 1.5, { level: .16, rise: 1.1, q: .6 }); tone(70, 150, 1.5, { level: .16 }); },
   rez: () => { tone(120, 28, 1.7, { level: .8 }); burst(900, 60, 1.6, { type: "lowpass", level: .5 }); tone(62, 58, 2.4, { type: "sawtooth", level: .10 }); },

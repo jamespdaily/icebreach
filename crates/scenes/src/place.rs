@@ -19,6 +19,12 @@ pub enum Landmark {
     Lotus,
     /// Brân 1.0, a robed colossus.
     Gatekeeper,
+    /// Palisade, a wall of slabs.
+    Wall,
+    /// Whitespace, a ring with nothing in it.
+    Arch,
+    /// Diviner, a ring around a lens.
+    Eye,
     /// The server itself.
     Vault,
 }
@@ -50,7 +56,7 @@ pub struct Place {
     pub bar_size: (f32, f32),
 }
 
-pub const PLACES: [Place; 4] = [
+pub const PLACES: [Place; 7] = [
     Place {
         name: "gate",
         landmark: Landmark::Gate,
@@ -113,6 +119,69 @@ pub const PLACES: [Place; 4] = [
         shafts: 0.24,
         bars: &[47.0, 38.0, 29.0],
         bar_size: (10.0, -12.0),
+    },
+    Place {
+        name: "wall",
+        landmark: Landmark::Wall,
+        sun: vec3(-40.0, 210.0, 430.0),
+        haze_low: vec3(0.24, 0.35, 0.31),
+        haze_high: vec3(0.10, 0.17, 0.17),
+        glow: vec3(0.78, 0.92, 0.80),
+        glow_wide: 0.32,
+        glow_tight: 0.42,
+        sunlight: vec3(2.2, 2.4, 2.0),
+        skylight: vec3(0.38, 0.52, 0.46),
+        towers: vec3(0.18, 0.23, 0.21),
+        stone: vec3(0.13, 0.15, 0.14),
+        ground: vec3(0.15, 0.18, 0.17),
+        windows: vec3(0.75, 0.9, 0.7),
+        windows_dark: 0.993,
+        density: 0.0047,
+        shafts: 0.26,
+        bars: &[38.0],
+        bar_size: (11.0, -8.6),
+    },
+    Place {
+        name: "arch",
+        landmark: Landmark::Arch,
+        sun: vec3(0.0, 190.0, 430.0),
+        haze_low: vec3(0.46, 0.40, 0.42),
+        haze_high: vec3(0.24, 0.21, 0.25),
+        glow: vec3(1.0, 0.88, 0.88),
+        glow_wide: 0.32,
+        glow_tight: 0.42,
+        sunlight: vec3(2.6, 2.3, 2.3),
+        skylight: vec3(0.62, 0.56, 0.60),
+        towers: vec3(0.33, 0.30, 0.31),
+        stone: vec3(0.20, 0.18, 0.19),
+        ground: vec3(0.27, 0.25, 0.26),
+        windows: vec3(1.0, 0.85, 0.8),
+        windows_dark: 0.996,
+        density: 0.0049,
+        shafts: 0.26,
+        bars: &[43.0, 34.0],
+        bar_size: (10.0, -7.0),
+    },
+    Place {
+        name: "eye",
+        landmark: Landmark::Eye,
+        sun: vec3(30.0, 160.0, 420.0),
+        haze_low: vec3(0.33, 0.17, 0.16),
+        haze_high: vec3(0.11, 0.07, 0.09),
+        glow: vec3(1.0, 0.60, 0.48),
+        glow_wide: 0.32,
+        glow_tight: 0.42,
+        sunlight: vec3(2.7, 1.7, 1.3),
+        skylight: vec3(0.44, 0.33, 0.34),
+        towers: vec3(0.17, 0.12, 0.12),
+        stone: vec3(0.10, 0.12, 0.10),
+        ground: vec3(0.13, 0.10, 0.10),
+        windows: vec3(1.0, 0.5, 0.4),
+        windows_dark: 0.99,
+        density: 0.0046,
+        shafts: 0.26,
+        bars: &[38.5],
+        bar_size: (11.0, -9.5),
     },
     Place {
         name: "vault",
@@ -249,6 +318,9 @@ impl Place {
             Landmark::Gate => gate(p),
             Landmark::Lotus => lotus(p),
             Landmark::Gatekeeper => gatekeeper(p, q),
+            Landmark::Wall => wall(p, q),
+            Landmark::Arch => ringed(p, q, false),
+            Landmark::Eye => ringed(p, q, true),
             Landmark::Vault => vault(p, q),
         };
         let doorway = cuboid(p - vec3(0.0, 6.0, -6.0), vec3(5.5, 13.0, 24.0), 0.4);
@@ -282,6 +354,49 @@ fn gate(p: Vec3) -> f32 {
     let fin = cuboid(p - vec3(32.0, 28.0, 3.0), vec3(3.0, 42.0, 7.0), 0.5);
     let wing = cuboid(p - vec3(41.0, 14.0, 5.0), vec3(5.0, 26.0, 6.0), 0.5);
     slab.min(face).min(fin).min(wing)
+}
+
+/// Slabs driven into the water side by side, none quite level.
+fn wall(p: Vec3, q: Vec3) -> f32 {
+    let mut d = cuboid(p - vec3(0.0, 24.0, 3.0), vec3(46.0, 34.0, 5.0), 0.5);
+    for slab in -4..=4i8 {
+        let f = f32::from(slab);
+        let top = 72.0 - f.abs() * 6.0 + random(f, 2.0) * 13.0;
+        let forward = random(f, 8.0) * 3.4;
+        let r = q - vec3(f * 10.4, top * 0.5 - 8.0, -forward);
+        d = d.min(cuboid(
+            r,
+            vec3(4.8, top * 0.5 + 8.0, 5.0 + random(f, 5.0) * 2.0),
+            0.5,
+        ));
+    }
+    let lintel = cuboid(p - vec3(0.0, 38.0, -5.5), vec3(16.0, 6.0, 3.0), 0.5);
+    d.min(lintel)
+}
+
+/// A great ring over the causeway, with or without a lens in the middle.
+fn ringed(p: Vec3, q: Vec3, lens: bool) -> f32 {
+    let centre = q - vec3(0.0, 40.0, 0.0);
+    let around = centre.truncate().length();
+    let band = |inner: f32, outer: f32, depth: f32| {
+        (around - outer)
+            .max(inner - around)
+            .max(centre.z.abs() - depth)
+    };
+    let mut d = band(29.0, 37.0, 6.0).min(band(38.5, 41.0, 3.0));
+    let foot = cuboid(p - vec3(30.0, 4.0, 1.0), vec3(8.0, 18.0, 8.0), 0.5);
+    let sill = cuboid(p - vec3(0.0, 8.0, 1.0), vec3(27.0, 13.0, 5.0), 0.5);
+    d = d.min(foot).min(sill);
+    if lens {
+        d = d.min(ellipsoid(centre, vec3(21.0, 13.0, 8.5)) * 0.8);
+        let part = TAU / 24.0;
+        let nearest = (centre.y.atan2(centre.x) / part).round() * part;
+        let out = vec3(nearest.cos(), nearest.sin(), 0.0);
+        d.min(capsule(centre, out * 20.0, out * 30.0, 0.5))
+    } else {
+        let bar = cuboid(p - vec3(0.0, 38.5, -2.0), vec3(29.0, 9.5, 3.4), 0.5);
+        d.min(bar)
+    }
 }
 
 /// Petals around a mouth.
