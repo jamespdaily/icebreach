@@ -15,6 +15,14 @@ pub enum ServerId {
     Remote(u32),
 }
 
+impl ServerId {
+    /// Whether this is a remote server.
+    #[must_use]
+    pub const fn is_remote(self) -> bool {
+        matches!(self, Self::Remote(_))
+    }
+}
+
 /// Where a card can be installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Destination {
@@ -46,7 +54,7 @@ impl Server {
     }
 
     pub const fn is_remote(&self) -> bool {
-        matches!(self.id, ServerId::Remote(_))
+        self.id.is_remote()
     }
 
     pub const fn is_empty(&self) -> bool {
@@ -70,6 +78,8 @@ pub(crate) struct Installed {
     pub credits: u32,
     /// The last turn its action was used, or 0.
     pub action_used_on: u32,
+    /// Extra strength until the current encounter ends.
+    pub boost: u32,
 }
 
 impl Installed {

@@ -1,6 +1,7 @@
+use crate::run::Accessed;
 use crate::server::Installed;
 use crate::state::State;
-use crate::{Card, CardDef, Destination, SeenCard, ServerId, Side};
+use crate::{Card, CardDef, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -14,7 +15,7 @@ pub struct View {
     /// What the viewer can see of the other side.
     pub opponent: OpponentView,
     /// Cards being played.
-    pub play_area: Vec<Card>,
+    pub play_area: Vec<PlayedCard>,
     /// The card being installed, if any.
     pub installing: Option<InstallingView>,
     /// HQ, R&D and Archives, then remotes from oldest to newest.
@@ -25,6 +26,36 @@ pub struct View {
     pub memory_used: u32,
     /// Memory the Runner has.
     pub memory_limit: u32,
+    /// The run in progress, if any.
+    pub run: Option<RunView>,
+}
+
+/// A run as a player sees it.
+#[derive(Clone, Debug)]
+pub struct RunView {
+    /// The server being run.
+    pub server: ServerId,
+    /// The ice at the Runner's position.
+    pub ice: Option<ObjectId>,
+    /// How many more pieces of ice are ahead.
+    pub ice_ahead: usize,
+    /// How the encounter with that ice stands, if it has begun.
+    pub encounter: Option<EncounterView>,
+    /// How much more it costs to rez ice during this run.
+    pub rez_cost_increase: u32,
+    /// Whether the run has been successful.
+    pub successful: bool,
+    /// Cards accessed so far, including the current one.
+    pub accessed: Vec<SeenCard>,
+    /// The card being accessed.
+    pub accessing: Option<SeenCard>,
+}
+
+/// An encounter with a piece of ice.
+#[derive(Clone, Debug)]
+pub struct EncounterView {
+    /// Whether each subroutine has been broken.
+    pub broken: Vec<bool>,
 }
 
 /// A server as a player sees it.
@@ -49,6 +80,8 @@ pub struct InstalledView {
     pub advancement: u32,
     /// Credits on it.
     pub credits: u32,
+    /// Its strength now, if it is known ice or an icebreaker.
+    pub strength: Option<u32>,
 }
 
 /// A card partway through being installed.
@@ -147,13 +180,31 @@ impl View {
                 .iter()
                 .map(|server| ServerView {
                     id: server.id,
-                    ice: installed(&server.ice, viewer),
-                    root: installed(&server.root, viewer),
+                    ice: installed(state, &server.ice, viewer),
+                    root: installed(state, &server.root, viewer),
                 })
                 .collect(),
-            rig: installed(&state.rig, viewer),
+            rig: installed(state, &state.rig, viewer),
             memory_used: state.memory_used(),
             memory_limit: state.memory_limit(),
+            run: state.run.as_ref().map(|run| {
+                let breach = run.breach.as_ref();
+                RunView {
+                    server: run.server,
+                    ice: run.ice,
+                    ice_ahead: run.inward,
+                    encounter: run.encounter.as_ref().map(|encounter| EncounterView {
+                        broken: encounter.broken.clone(),
+                    }),
+                    rez_cost_increase: run.rez_cost_increase,
+                    successful: run.successful,
+                    accessed: breach.map_or_else(Vec::new, |breach| {
+                        let seen = |accessed: &Accessed| accessed.seen_by(viewer);
+                        breach.accessed.iter().map(seen).collect()
+                    }),
+                    accessing: state.accessing().map(|accessed| accessed.seen_by(viewer)),
+                }
+            }),
         }
     }
 }
@@ -163,17 +214,21 @@ fn seen(card: Card, visible: bool) -> SeenCard {
     if visible { seen } else { seen.hidden() }
 }
 
-fn installed(cards: &[Installed], viewer: Side) -> Vec<InstalledView> {
+fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledView> {
+    let breach = state.run.as_ref().and_then(|run| run.breach.as_ref());
     cards
         .iter()
-        .map(|installed| InstalledView {
-            card: seen(
-                installed.card,
-                installed.is_faceup() || installed.card.def.side == viewer,
-            ),
-            faceup: installed.is_faceup(),
-            advancement: installed.advancement,
-            credits: installed.credits,
+        .map(|installed| {
+            let id = installed.card.id;
+            let accessed = breach.is_some_and(|breach| breach.has_accessed(id));
+            let visible = installed.is_faceup() || installed.card.def.side == viewer || accessed;
+            InstalledView {
+                card: seen(installed.card, visible),
+                faceup: installed.is_faceup(),
+                advancement: installed.advancement,
+                credits: installed.credits,
+                strength: if visible { state.strength(id) } else { None },
+            }
         })
         .collect()
 }

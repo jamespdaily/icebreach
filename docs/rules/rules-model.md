@@ -217,4 +217,4 @@ Each becomes an automated test. "Ruling" means an official ruling on NetrunnerDB
 1. **Tutorial threshold.** The learn-to-play guide uses 6 points for the starter decks. The draft makes this a game setting, with 7 as the default.
 2. **Rules updates.** The rules change every few months. Proposal: record the rules version in every saved game and replay.
 
-This draft has been checked against the rules text and card data. The engine has steps 1 and 2 of stage 1 so far. Of the 25 tests, numbers 8, 9, 10, 14, 23 and 25 now run as automated tests (10 uses Palisade in place of Whitespace). The rest need runs or damage.
+This draft has been checked against the rules text and card data. The engine has all of stage 1, so it plays complete games with the two starter decks. All 25 tests above now run as automated tests (10 uses Palisade in place of Whitespace).

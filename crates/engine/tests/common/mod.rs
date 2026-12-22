@@ -27,7 +27,7 @@ pub fn mixed_setup(seed: u64) -> Setup {
     }
 }
 
-/// The starter decks, without the four run cards the engine does not have yet.
+/// The two starter decks.
 pub fn starter_setup(seed: u64) -> Setup {
     let corp = [
         ("offworld_office", 3),
@@ -47,20 +47,23 @@ pub fn starter_setup(seed: u64) -> Setup {
         ("seamless_launch", 2),
         ("manegarm_skunkworks", 1),
     ];
-    // The missing cards are made up with extra copies.
     let runner = [
         ("creative_commission", 2),
+        ("jailbreak", 3),
+        ("overclock", 2),
         ("sure_gamble", 3),
+        ("tread_lightly", 2),
         ("vrcation", 2),
-        ("docklands_pass", 2),
-        ("pennyshaver", 3),
-        ("carmen", 3),
-        ("cleaver", 3),
-        ("mayfly", 3),
-        ("unity", 3),
+        ("docklands_pass", 1),
+        ("pennyshaver", 1),
+        ("carmen", 2),
+        ("cleaver", 2),
+        ("mayfly", 2),
+        ("unity", 2),
+        ("red_team", 1),
         ("smartware_distributor", 2),
         ("telework_contract", 2),
-        ("verbal_plasticity", 2),
+        ("verbal_plasticity", 1),
     ];
     let deck = |identity, cards: &[(&str, usize)]| {
         cards
@@ -122,7 +125,7 @@ pub fn play(game: &mut Game, card: &str) -> Vec<Event> {
 }
 
 /// Passes any window before the active player's next action.
-fn ready_to_act(game: &mut Game) -> Side {
+pub fn ready_to_act(game: &mut Game) -> Side {
     while kind(game) == Some(DecisionKind::Window) {
         choose(game, Choice::Pass);
     }
@@ -168,6 +171,33 @@ pub fn installed(game: &Game, id: ObjectId) -> Option<InstalledView> {
     let view = game.view(Side::Corp);
     let servers = view.servers.into_iter().flat_map(|s| [s.ice, s.root]);
     servers.flatten().chain(view.rig).find(|c| c.card.id == id)
+}
+
+/// Starts a run with a click.
+pub fn run(game: &mut Game, server: ServerId) -> Vec<Event> {
+    ready_to_act(game);
+    choose(game, Choice::Run(server))
+}
+
+/// Takes the first of these choices that is offered until none is, and
+/// returns everything that happened.
+pub fn go_on(game: &mut Game, choices: &[Choice]) -> Vec<Event> {
+    let mut events = Vec::new();
+    while let Some(choice) = choices.iter().find(|choice| offers(game, **choice)) {
+        events.extend(choose(game, *choice));
+    }
+    events
+}
+
+/// Carries on with the run, using nothing, until this kind of decision.
+pub fn until(game: &mut Game, wanted: DecisionKind) -> Vec<Event> {
+    let mut events = Vec::new();
+    while kind(game) != Some(wanted) {
+        let choices = [Choice::Continue, Choice::Pass];
+        let choice = choices.into_iter().find(|choice| offers(game, *choice));
+        events.extend(choose(game, choice.expect("the run goes on")));
+    }
+    events
 }
 
 /// Passes in windows until `side` can next take an action or the game ends.

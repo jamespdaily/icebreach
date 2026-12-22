@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::position::Position;
-use crate::{Destination, Event, ObjectId, Outcome, RULES_VERSION, Setup, SetupError, Side, View};
+use crate::{
+    Candidate, Cost, Destination, Event, ObjectId, Outcome, RULES_VERSION, ServerId, Setup,
+    SetupError, Side, View,
+};
 
 /// A game in progress or finished.
 #[derive(Clone, Debug)]
@@ -45,6 +48,21 @@ pub enum DecisionKind {
     /// Trash cards the new one would replace, or carry on. Asked until the
     /// player carries on.
     MakeRoom,
+    /// Pick the server a card will run.
+    Server,
+    /// Break a subroutine, or stop if one is already broken. Asked once per
+    /// subroutine.
+    Break,
+    /// Jack out or carry on with the run.
+    JackOut,
+    /// Pay one of the costs, or pass and let the run end.
+    Pay,
+    /// Pick how much of a cost to pay with the credits on a card.
+    SplitPayment,
+    /// Pick the next card to access.
+    Access,
+    /// Pay to trash the accessed card, or pass.
+    TrashAccessed,
 }
 
 /// An answer to a decision.
@@ -75,7 +93,7 @@ pub enum Choice {
     Use(ObjectId),
     /// Trash this installed card to make room.
     Trash(ObjectId),
-    /// Finish making room and install the card.
+    /// Finish making room or breaking subroutines.
     Done,
     /// Pay to turn this installed card face up.
     Rez(ObjectId),
@@ -85,6 +103,29 @@ pub enum Choice {
     Trigger(ObjectId),
     /// Apply the effect to this card.
     Target(ObjectId),
+    /// Run this server. As an action it costs a click.
+    Run(ServerId),
+    /// Use a paid ability of this card.
+    UsePaid {
+        /// The card.
+        card: ObjectId,
+        /// Which of the card's abilities.
+        ability: usize,
+    },
+    /// Break this subroutine. They count from 0.
+    Break(usize),
+    /// End the run.
+    JackOut,
+    /// Carry on with the run.
+    Continue,
+    /// Pay this cost.
+    Pay(Cost),
+    /// Pay this much with the credits on a card, and the rest from the pool.
+    PayFromCard(u32),
+    /// Access this next.
+    Access(Candidate),
+    /// Pay to trash the card being accessed.
+    TrashAccessed,
     /// Do nothing more now.
     Pass,
 }

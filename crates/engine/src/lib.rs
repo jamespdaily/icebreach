@@ -14,20 +14,27 @@ mod event;
 mod game;
 mod position;
 mod rng;
+mod run;
 mod server;
 mod setup;
 mod side;
 mod state;
 mod view;
 
-pub use card::{Ability, Card, CardDef, CardType, Constant, Effect, ObjectId, SeenCard, Trigger};
+pub use card::{
+    Ability, Card, CardDef, CardType, Condition, Constant, Cost, Effect, IceKind, ObjectId,
+    SeenCard, Trigger,
+};
 pub use event::{Cards, Event};
 pub use game::{Choice, Decision, DecisionKind, Game, IllegalChoice, Replay, ReplayError};
+pub use run::{Candidate, RunPlan, Servers};
 pub use server::{Destination, ServerId};
 pub use setup::{Deck, Setup, SetupError};
 pub use side::Side;
-pub use state::{Outcome, WinReason};
-pub use view::{InstalledView, InstallingView, OpponentView, OwnView, ServerView, View};
+pub use state::{Outcome, PlayedCard, WinReason};
+pub use view::{
+    EncounterView, InstalledView, InstallingView, OpponentView, OwnView, RunView, ServerView, View,
+};
 
 /// The Comprehensive Rules version this engine follows.
 pub const RULES_VERSION: &str = "26.03";

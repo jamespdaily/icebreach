@@ -3,6 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::Side;
+use crate::run::RunPlan;
 
 /// What a card is and does. Definitions are plain data: the engine carries
 /// them out, and an AI or interface can read them.
@@ -39,10 +40,12 @@ pub enum CardType {
         /// Whether it is a console, of which the Runner may have one.
         console: bool,
     },
-    /// The Runner's software, including icebreakers.
+    /// The Runner's software.
     Program {
         /// Memory it takes up while installed.
         memory: u32,
+        /// Printed strength. Only icebreakers have one [3.9.5a].
+        strength: Option<u32>,
     },
     /// The Runner's contacts and jobs.
     Resource,
@@ -56,11 +59,42 @@ pub enum CardType {
         points: u32,
     },
     /// Installed in a remote server.
-    Asset,
+    Asset {
+        /// What the Runner pays to trash it when accessing it.
+        trash_cost: u32,
+    },
     /// Installed in any server, alongside anything else.
-    Upgrade,
+    Upgrade {
+        /// What the Runner pays to trash it when accessing it.
+        trash_cost: u32,
+    },
     /// Protects a server.
-    Ice,
+    Ice {
+        /// Which icebreakers work on it.
+        kind: IceKind,
+        /// Printed strength.
+        strength: u32,
+    },
+}
+
+/// The kinds of ice that icebreakers care about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs, reason = "the names say what they are")]
+pub enum IceKind {
+    Barrier,
+    CodeGate,
+    Sentry,
+}
+
+/// What an ability costs to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Cost {
+    /// Pay this many credits.
+    Credits(u32),
+    /// Spend this many clicks.
+    Clicks(u32),
+    /// Lose this many clicks.
+    LoseClicks(u32),
 }
 
 /// One ability on a card [9.3.7].
@@ -75,6 +109,19 @@ pub enum Ability {
         /// What it does.
         effects: Vec<Effect>,
     },
+    /// Something the Runner may pay for while encountering ice: with an
+    /// icebreaker, or on the encountered ice itself.
+    Paid {
+        /// What it costs.
+        cost: Cost,
+        /// Whether it needs an icebreaker at least as strong as the ice
+        /// [3.9.5g].
+        interface: bool,
+        /// What it does.
+        effects: Vec<Effect>,
+    },
+    /// Resolves when the Runner encounters the ice and does not break it.
+    Subroutine(Vec<Effect>),
     /// Happens when something else does.
     When {
         /// What sets it off.
@@ -99,8 +146,17 @@ pub enum Trigger {
     Emptied,
     /// The Corp scored this agenda.
     Scored,
+    /// The Runner stole this agenda.
+    Stolen,
     /// Its controller's turn began.
     TurnBegan,
+    /// The Runner made a successful run.
+    SuccessfulRun,
+    /// The Runner approached the server this card is in the root of.
+    ServerApproached,
+    /// The Runner accessed the card while it was installed. This works even
+    /// face down [7.1.3].
+    AccessedWhileInstalled,
 }
 
 /// Something that is true while a card is active.
@@ -114,6 +170,14 @@ pub enum Constant {
     Memory(u32),
     /// Its controller's first basic draw each turn is this many cards.
     FirstBasicDraw(usize),
+    /// This ice has this much more strength while protecting a remote server.
+    StrengthOnRemote(u32),
+    /// The Runner accesses this many more cards the first time they breach HQ
+    /// each turn.
+    FirstHqBreach(usize),
+    /// This card costs this much less to install after a successful run this
+    /// turn. It works from the hand.
+    CheaperAfterSuccessfulRun(u32),
 }
 
 /// One instruction [9.3.4]. "You" is the player who controls the card.
@@ -136,6 +200,51 @@ pub enum Effect {
     PlaceAdvancement(u32),
     /// Choose an installed piece of ice and rez it, ignoring all costs.
     RezIceForFree,
+    /// Choose a server and run it.
+    Run(RunPlan),
+    /// Access this many more cards when this run breaches HQ or R&D.
+    AccessMore(usize),
+    /// The Runner loses this many credits, or as many as they have.
+    RunnerLosesCredits(u32),
+    /// Do this much net damage.
+    NetDamage(u32),
+    /// Do this much net damage, plus 1 for each advancement counter on this
+    /// card, all at once.
+    NetDamagePlusAdvancement(u32),
+    /// End the run.
+    EndRun,
+    /// End the run if this is true.
+    EndRunIf(Condition),
+    /// End the run unless the Runner pays one of these costs.
+    EndRunUnlessPaid(&'static [Cost]),
+    /// The Runner may jack out.
+    MayJackOut,
+    /// You may install ice from hand or discard just inward of the ice being
+    /// encountered, ignoring all costs.
+    MayInstallIceInward,
+    /// Break up to this many subroutines on ice of this kind, or on any ice.
+    Break {
+        /// The most it breaks.
+        up_to: usize,
+        /// The only kind it works on.
+        kind: Option<IceKind>,
+    },
+    /// This icebreaker has this much more strength for the encounter.
+    AddStrength(u32),
+    /// This icebreaker has 1 more strength for the encounter for each
+    /// installed icebreaker.
+    AddStrengthPerIcebreaker,
+    /// Trash this card when the run ends.
+    TrashSelfAfterRun,
+}
+
+/// Something an instruction checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    /// The Runner has at most this many credits in their pool.
+    RunnerCreditsAtMost(u32),
+    /// The last damage trashed a card with an odd printed cost.
+    DamageTrashedOddCost,
 }
 
 impl CardDef {
@@ -201,6 +310,26 @@ impl CardDef {
         })
     }
 
+    pub(crate) fn subroutine(self, effects: impl Into<Vec<Effect>>) -> Self {
+        self.with(Ability::Subroutine(effects.into()))
+    }
+
+    pub(crate) fn interface(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
+        self.with(Ability::Paid {
+            cost,
+            interface: true,
+            effects: effects.into(),
+        })
+    }
+
+    pub(crate) fn paid(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
+        self.with(Ability::Paid {
+            cost,
+            interface: false,
+            effects: effects.into(),
+        })
+    }
+
     pub(crate) fn always(self, constant: Constant) -> Self {
         self.with(Ability::Always(constant))
     }
@@ -221,19 +350,70 @@ impl CardDef {
     /// Whether the Corp may rez the card in a paid ability window. Ice waits
     /// until the Runner approaches it [3.4.3a].
     pub(crate) const fn rezzes_in_a_window(&self) -> bool {
-        matches!(self.card_type, CardType::Asset | CardType::Upgrade)
+        matches!(
+            self.card_type,
+            CardType::Asset { .. } | CardType::Upgrade { .. }
+        )
     }
 
     /// Whether the card shares a remote's one agenda or asset slot [3.3.1].
     pub(crate) const fn fills_a_remote(&self) -> bool {
-        matches!(self.card_type, CardType::Agenda { .. } | CardType::Asset)
+        matches!(
+            self.card_type,
+            CardType::Agenda { .. } | CardType::Asset { .. }
+        )
     }
 
     pub(crate) const fn memory(&self) -> u32 {
         match self.card_type {
-            CardType::Program { memory } => memory,
+            CardType::Program { memory, .. } => memory,
             _ => 0,
         }
+    }
+
+    /// Whether the card is ice.
+    #[must_use]
+    pub const fn is_ice(&self) -> bool {
+        matches!(self.card_type, CardType::Ice { .. })
+    }
+
+    /// Whether the card is an icebreaker.
+    #[must_use]
+    pub const fn is_icebreaker(&self) -> bool {
+        matches!(
+            self.card_type,
+            CardType::Program {
+                strength: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// Printed strength, for ice and icebreakers.
+    #[must_use]
+    pub const fn strength(&self) -> Option<u32> {
+        match self.card_type {
+            CardType::Ice { strength, .. } => Some(strength),
+            CardType::Program { strength, .. } => strength,
+            _ => None,
+        }
+    }
+
+    /// What the Runner pays to trash the card when accessing it, if they can.
+    #[must_use]
+    pub const fn trash_cost(&self) -> Option<u32> {
+        match self.card_type {
+            CardType::Asset { trash_cost } | CardType::Upgrade { trash_cost } => Some(trash_cost),
+            _ => None,
+        }
+    }
+
+    /// The card's subroutines, in order.
+    pub fn subroutines(&self) -> impl Iterator<Item = &[Effect]> {
+        self.abilities.iter().filter_map(|ability| match ability {
+            Ability::Subroutine(effects) => Some(effects.as_slice()),
+            _ => None,
+        })
     }
 
     pub(crate) fn constants(&self) -> impl Iterator<Item = Constant> {

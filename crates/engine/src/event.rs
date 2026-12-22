@@ -68,6 +68,46 @@ pub enum Event {
     },
     /// Cards were discarded for being over the maximum hand size.
     Discarded { side: Side, cards: Cards },
+    /// Credits were lost to an effect.
+    CreditsLost { side: Side, amount: u32 },
+    /// The Runner spent credits that were on a card.
+    HostedCreditsSpent { card: ObjectId, amount: u32 },
+    /// The Runner began a run.
+    RunBegan { server: ServerId },
+    /// The Runner approached a piece of ice.
+    IceApproached { card: ObjectId },
+    /// The Runner encountered a piece of ice.
+    IceEncountered { card: Card },
+    /// An icebreaker gained strength for the encounter.
+    StrengthGained { card: ObjectId, amount: u32 },
+    /// A subroutine was broken. They count from 0.
+    SubroutineBroken { card: ObjectId, index: usize },
+    /// A subroutine began to resolve.
+    SubroutineResolved { card: Card, index: usize },
+    /// The Runner passed a piece of ice, or where it was.
+    IcePassed { rezzed: bool },
+    /// The Runner chose to end the run.
+    JackedOut,
+    /// The Runner got past all the ice.
+    ServerApproached { server: ServerId },
+    /// The run was successful.
+    RunSucceeded { server: ServerId },
+    /// The Runner began to access cards in the server.
+    Breached { server: ServerId },
+    /// The facedown cards in Archives were turned up.
+    ArchivesTurnedUp { cards: Vec<Card> },
+    /// The Runner accessed a card.
+    Accessed {
+        card: SeenCard,
+        server: ServerId,
+        from_deck: bool,
+    },
+    /// The Runner stole an agenda.
+    Stolen { card: Card, points: u32 },
+    /// The Runner took net damage, which trashed these cards.
+    NetDamage { amount: u32, cards: Vec<Card> },
+    /// The run is over.
+    RunEnded { server: ServerId, successful: bool },
     /// The game is over.
     GameEnded(Outcome),
 }
@@ -128,6 +168,16 @@ impl Event {
                 card: card.hidden(),
                 faceup: false,
             },
+            // The Runner alone sees what they access from R&D [7.1.2].
+            Self::Accessed {
+                card,
+                server,
+                from_deck: true,
+            } if viewer == Side::Corp => Self::Accessed {
+                card: card.hidden(),
+                server: *server,
+                from_deck: true,
+            },
             _ => self.clone(),
         }
     }
@@ -138,7 +188,15 @@ impl Event {
     pub const fn prevents_undo(&self) -> bool {
         matches!(
             self,
-            Self::Shuffled { .. } | Self::Drew { .. } | Self::Rezzed { .. } | Self::Scored { .. }
+            Self::Shuffled { .. }
+                | Self::Drew { .. }
+                | Self::Rezzed { .. }
+                | Self::Scored { .. }
+                | Self::ArchivesTurnedUp { .. }
+                | Self::Accessed { .. }
+                | Self::NetDamage { .. }
+                // The Corp has shown it will not rez that ice.
+                | Self::IcePassed { rezzed: false }
         )
     }
 }
