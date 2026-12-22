@@ -1,5 +1,6 @@
+use crate::server::Installed;
 use crate::state::State;
-use crate::{Card, CardDef, Side};
+use crate::{Card, CardDef, Destination, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -14,6 +15,51 @@ pub struct View {
     pub opponent: OpponentView,
     /// Cards being played.
     pub play_area: Vec<Card>,
+    /// The card being installed, if any.
+    pub installing: Option<InstallingView>,
+    /// HQ, R&D and Archives, then remotes from oldest to newest.
+    pub servers: Vec<ServerView>,
+    /// The Runner's installed cards, oldest first.
+    pub rig: Vec<InstalledView>,
+    /// Memory the Runner's programs use.
+    pub memory_used: u32,
+    /// Memory the Runner has.
+    pub memory_limit: u32,
+}
+
+/// A server as a player sees it.
+#[derive(Clone, Debug)]
+pub struct ServerView {
+    /// Which server.
+    pub id: ServerId,
+    /// Ice protecting it, innermost first.
+    pub ice: Vec<InstalledView>,
+    /// Cards in its root, oldest first.
+    pub root: Vec<InstalledView>,
+}
+
+/// An installed card as a player sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct InstalledView {
+    /// The card.
+    pub card: SeenCard,
+    /// Whether both players can see it.
+    pub faceup: bool,
+    /// Advancement counters on it.
+    pub advancement: u32,
+    /// Credits on it.
+    pub credits: u32,
+}
+
+/// A card partway through being installed.
+#[derive(Clone, Copy, Debug)]
+pub struct InstallingView {
+    /// Who is installing it.
+    pub side: Side,
+    /// The card.
+    pub card: SeenCard,
+    /// Where it is going.
+    pub at: Destination,
 }
 
 /// A player's view of their own side.
@@ -26,6 +72,8 @@ pub struct OwnView {
     pub hand: Vec<Card>,
     pub deck_size: usize,
     pub discard: Vec<Card>,
+    pub score_area: Vec<Card>,
+    pub points: u32,
 }
 
 /// A player's view of the other side.
@@ -45,6 +93,10 @@ pub struct OpponentView {
     pub discard: Vec<Card>,
     /// How many more cards in their discard pile are face down.
     pub facedown_discards: usize,
+    /// Agendas they have scored or stolen.
+    pub score_area: Vec<Card>,
+    /// What those agendas are worth.
+    pub points: u32,
 }
 
 impl View {
@@ -67,6 +119,8 @@ impl View {
                 hand: own.hand.clone(),
                 deck_size: own.deck.len(),
                 discard: own.discard.iter().map(|d| d.card).collect(),
+                score_area: own.score_area.clone(),
+                points: own.points(),
             },
             opponent: OpponentView {
                 identity: opponent.identity,
@@ -76,8 +130,50 @@ impl View {
                 deck_size: opponent.deck.len(),
                 facedown_discards: opponent.discard.len() - visible.len(),
                 discard: visible,
+                score_area: opponent.score_area.clone(),
+                points: opponent.points(),
             },
             play_area: state.play_area.clone(),
+            installing: state.installing.map(|installing| InstallingView {
+                side: installing.side,
+                card: seen(
+                    installing.card,
+                    installing.side == viewer || installing.side == Side::Runner,
+                ),
+                at: installing.at,
+            }),
+            servers: state
+                .servers
+                .iter()
+                .map(|server| ServerView {
+                    id: server.id,
+                    ice: installed(&server.ice, viewer),
+                    root: installed(&server.root, viewer),
+                })
+                .collect(),
+            rig: installed(&state.rig, viewer),
+            memory_used: state.memory_used(),
+            memory_limit: state.memory_limit(),
         }
     }
+}
+
+fn seen(card: Card, visible: bool) -> SeenCard {
+    let seen = SeenCard::from(card);
+    if visible { seen } else { seen.hidden() }
+}
+
+fn installed(cards: &[Installed], viewer: Side) -> Vec<InstalledView> {
+    cards
+        .iter()
+        .map(|installed| InstalledView {
+            card: seen(
+                installed.card,
+                installed.is_faceup() || installed.card.def.side == viewer,
+            ),
+            faceup: installed.is_faceup(),
+            advancement: installed.advancement,
+            credits: installed.credits,
+        })
+        .collect()
 }

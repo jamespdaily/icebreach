@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::state::{MAXIMUM_HAND_SIZE, STARTING_HAND, State};
-use crate::{Effect, Event, ObjectId, Outcome, RULES_VERSION, Setup, SetupError, Side, View};
+use crate::position::Position;
+use crate::{Destination, Event, ObjectId, Outcome, RULES_VERSION, Setup, SetupError, Side, View};
 
 /// A game in progress or finished.
 #[derive(Clone, Debug)]
@@ -12,46 +12,6 @@ pub struct Game {
     position: Position,
     /// Earlier positions that may still be returned to.
     undo: Vec<Position>,
-}
-
-/// Everything that changes as the game goes on.
-#[derive(Clone, Debug)]
-struct Position {
-    state: State,
-    /// What is left to do, most urgent last. Work pushed while resolving
-    /// something finishes before the rest of it [9.1.2a].
-    frames: Vec<Frame>,
-    decision: Option<Decision>,
-}
-
-#[derive(Clone, Debug)]
-enum Frame {
-    OfferMulligan(Side),
-    Turn(Side, TurnStep),
-    DiscardDownTo {
-        side: Side,
-        limit: usize,
-        chosen: Vec<ObjectId>,
-    },
-    Resolve {
-        side: Side,
-        effects: &'static [Effect],
-    },
-    TrashPlayed {
-        side: Side,
-        card: ObjectId,
-    },
-}
-
-/// The steps of a turn [5.6, 5.7].
-#[derive(Clone, Copy, Debug)]
-enum TurnStep {
-    GainClicks,
-    Begin,
-    MandatoryDraw,
-    Actions,
-    Discard,
-    End,
 }
 
 /// A point where the game waits for a player.
@@ -74,6 +34,17 @@ pub enum DecisionKind {
     Action,
     /// Pick a card to discard. Asked once per card.
     Discard,
+    /// Rez or score something, or pass. A player who could only pass is not
+    /// asked.
+    Window,
+    /// Pick which of several abilities happens next, or whether an optional
+    /// one happens at all.
+    Trigger,
+    /// Pick the card an effect applies to.
+    Target,
+    /// Trash cards the new one would replace, or carry on. Asked until the
+    /// player carries on.
+    MakeRoom,
 }
 
 /// An answer to a decision.
@@ -91,6 +62,31 @@ pub enum Choice {
     Play(ObjectId),
     /// Discard this card from hand.
     Discard(ObjectId),
+    /// Action: install this card from hand.
+    Install {
+        /// The card.
+        card: ObjectId,
+        /// Where it goes.
+        at: Destination,
+    },
+    /// Action: advance this installed card for 1 credit.
+    Advance(ObjectId),
+    /// Action: use the action printed on this card.
+    Use(ObjectId),
+    /// Trash this installed card to make room.
+    Trash(ObjectId),
+    /// Finish making room and install the card.
+    Done,
+    /// Pay to turn this installed card face up.
+    Rez(ObjectId),
+    /// Score this agenda.
+    Score(ObjectId),
+    /// Let this card's ability happen next.
+    Trigger(ObjectId),
+    /// Apply the effect to this card.
+    Target(ObjectId),
+    /// Do nothing more now.
+    Pass,
 }
 
 /// The choice was not among the options, or the game is over.
@@ -128,21 +124,8 @@ impl Game {
     pub fn new(setup: Setup) -> Result<(Self, Vec<Event>), SetupError> {
         let corp = setup.corp.resolve(Side::Corp)?;
         let runner = setup.runner.resolve(Side::Runner)?;
-        let mut position = Position {
-            state: State::new(setup.seed, corp, runner),
-            frames: vec![
-                Frame::Turn(Side::Corp, TurnStep::GainClicks),
-                Frame::OfferMulligan(Side::Runner),
-                Frame::OfferMulligan(Side::Corp),
-            ],
-            decision: None,
-        };
         let mut events = Vec::new();
-        for side in [Side::Corp, Side::Runner] {
-            position.state.shuffle(side, &mut events);
-            position.state.draw(side, STARTING_HAND, &mut events);
-        }
-        position.run(&mut events);
+        let position = Position::start(setup.seed, setup.points_to_win, corp, runner, &mut events);
         let game = Self {
             setup,
             choices: Vec::new(),
@@ -238,163 +221,5 @@ impl Game {
                 .as_ref()
                 .is_some_and(|decision| decision.side == side)
         })
-    }
-}
-
-impl Position {
-    /// Plays until someone must choose or the game ends.
-    fn run(&mut self, events: &mut Vec<Event>) {
-        self.decision = None;
-        while self.decision.is_none() && self.state.outcome.is_none() {
-            let frame = self.frames.pop().expect("a turn is always in progress");
-            self.step(frame, events);
-        }
-    }
-
-    fn step(&mut self, frame: Frame, events: &mut Vec<Event>) {
-        match frame {
-            Frame::OfferMulligan(side) => self.ask(
-                side,
-                DecisionKind::Mulligan,
-                vec![Choice::Keep, Choice::Mulligan],
-            ),
-            Frame::Turn(side, step) => self.turn_step(side, step, events),
-            Frame::DiscardDownTo {
-                side,
-                limit,
-                chosen,
-            } => {
-                let hand = &self.state.players[side].hand;
-                if hand.len() - chosen.len() <= limit {
-                    self.state.discard(side, &chosen, events);
-                } else {
-                    let options = hand
-                        .iter()
-                        .filter(|card| !chosen.contains(&card.id))
-                        .map(|card| Choice::Discard(card.id))
-                        .collect();
-                    self.frames.push(Frame::DiscardDownTo {
-                        side,
-                        limit,
-                        chosen,
-                    });
-                    self.ask(side, DecisionKind::Discard, options);
-                }
-            }
-            Frame::Resolve { side, effects } => {
-                if let [first, rest @ ..] = effects {
-                    self.frames.push(Frame::Resolve {
-                        side,
-                        effects: rest,
-                    });
-                    self.state.apply(*first, side, events);
-                }
-            }
-            Frame::TrashPlayed { side, card } => self.state.trash_from_play(side, card, events),
-        }
-    }
-
-    fn turn_step(&mut self, side: Side, step: TurnStep, events: &mut Vec<Event>) {
-        let next = match step {
-            TurnStep::GainClicks => {
-                self.state.active = side;
-                self.state.turn += 1;
-                self.state.gain_clicks(side, side.clicks_per_turn(), events);
-                TurnStep::Begin
-            }
-            TurnStep::Begin => {
-                let turn = self.state.turn;
-                events.push(Event::TurnBegan { side, turn });
-                match side {
-                    Side::Corp => TurnStep::MandatoryDraw,
-                    Side::Runner => TurnStep::Actions,
-                }
-            }
-            TurnStep::MandatoryDraw => {
-                self.state.draw(side, 1, events);
-                TurnStep::Actions
-            }
-            TurnStep::Actions if self.state.players[side].clicks > 0 => {
-                self.ask(side, DecisionKind::Action, self.actions(side));
-                TurnStep::Actions
-            }
-            TurnStep::Actions => TurnStep::Discard,
-            TurnStep::Discard => {
-                self.frames.push(Frame::Turn(side, TurnStep::End));
-                if self.state.players[side].hand.len() > MAXIMUM_HAND_SIZE {
-                    self.frames.push(Frame::DiscardDownTo {
-                        side,
-                        limit: MAXIMUM_HAND_SIZE,
-                        chosen: Vec::new(),
-                    });
-                }
-                return;
-            }
-            TurnStep::End => {
-                let turn = self.state.turn;
-                events.push(Event::TurnEnded { side, turn });
-                self.frames
-                    .push(Frame::Turn(side.opponent(), TurnStep::GainClicks));
-                return;
-            }
-        };
-        self.frames.push(Frame::Turn(side, next));
-    }
-
-    /// Every action the player can take now [5.2.6, 5.2.7].
-    fn actions(&self, side: Side) -> Vec<Choice> {
-        let player = &self.state.players[side];
-        let playable = player
-            .hand
-            .iter()
-            .filter(|card| card.def.is_playable() && card.def.cost <= player.credits)
-            .map(|card| Choice::Play(card.id));
-        [Choice::GainCredit, Choice::Draw]
-            .into_iter()
-            .chain(playable)
-            .collect()
-    }
-
-    fn ask(&mut self, side: Side, kind: DecisionKind, options: Vec<Choice>) {
-        self.decision = Some(Decision {
-            side,
-            kind,
-            options,
-        });
-    }
-
-    fn answer(&mut self, side: Side, choice: Choice, events: &mut Vec<Event>) {
-        match choice {
-            Choice::Keep => {}
-            Choice::Mulligan => {
-                self.state.return_hand_to_deck(side, events);
-                self.state.draw(side, STARTING_HAND, events);
-            }
-            Choice::GainCredit => {
-                self.state.spend_click(side, events);
-                self.state.gain_credits(side, 1, events);
-            }
-            Choice::Draw => {
-                self.state.spend_click(side, events);
-                self.state.draw(side, 1, events);
-            }
-            Choice::Play(id) => {
-                self.state.spend_click(side, events);
-                let card = self.state.put_into_play(side, id, events);
-                self.state.spend_credits(side, card.def.cost, events);
-                self.frames.push(Frame::TrashPlayed {
-                    side,
-                    card: card.id,
-                });
-                self.frames.push(Frame::Resolve {
-                    side,
-                    effects: &card.def.on_play,
-                });
-            }
-            Choice::Discard(id) => match self.frames.last_mut() {
-                Some(Frame::DiscardDownTo { chosen, .. }) => chosen.push(id),
-                other => unreachable!("discards are chosen for a discard step, not {other:?}"),
-            },
-        }
     }
 }
