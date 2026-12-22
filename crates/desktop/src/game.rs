@@ -68,6 +68,27 @@ impl Table {
         }
     }
 
+    /// Plays on for some choices without showing them: it builds up a rig and
+    /// otherwise takes credits.
+    pub fn skip(&mut self, choices: usize) {
+        for _ in 0..choices {
+            let wanted = [
+                "Install",
+                "Play Sure",
+                "Use",
+                "Keep",
+                "End turn",
+                "Gain",
+                "Don't",
+            ];
+            let options = self.options();
+            let find = |start: &&str| options.iter().position(|o| o.label.starts_with(start));
+            let pick = wanted.iter().find_map(find).unwrap_or(0);
+            self.session.choose(pick);
+            self.catch_up();
+        }
+    }
+
     pub fn options(&self) -> &[Shown] {
         self.scene
             .prompt

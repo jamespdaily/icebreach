@@ -31,6 +31,8 @@ use game::{Happened, Pick, Playback, Preview, Table};
 
 fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
+    let mut table = Table::new(check.seed.unwrap_or_else(game::seed_from_clock));
+    table.skip(check.played);
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -53,7 +55,7 @@ fn main() -> AppExit {
         ..default()
     })
     .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
-    .insert_resource(Table::new(check.seed.unwrap_or_else(game::seed_from_clock)))
+    .insert_resource(table)
     .insert_resource(check.clock())
     .insert_resource(check)
     .init_resource::<Playback>()

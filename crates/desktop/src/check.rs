@@ -1,7 +1,8 @@
 //! Playing by itself and taking pictures, to check the game without a player.
 //!
 //! `--seed 3` deals the same game every time. `--size 1920x1080` sets the
-//! window, and `--trace` starts with ray tracing on. `--script` takes steps
+//! window, and `--trace` starts with ray tracing on. `--played 40` starts that
+//! many choices into the game, made without much thought. `--script` takes steps
 //! separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
@@ -29,6 +30,7 @@ pub struct Check {
     pub seed: Option<u64>,
     pub size: (u32, u32),
     pub trace: bool,
+    pub played: usize,
     script: Option<VecDeque<String>>,
     wait: f32,
 }
@@ -39,6 +41,7 @@ impl Check {
             seed: None,
             size: (1600, 900),
             trace: false,
+            played: 0,
             script: None,
             wait: 0.0,
         };
@@ -50,6 +53,7 @@ impl Check {
             let Some(value) = args.next() else { break };
             match name.as_str() {
                 "--seed" => check.seed = value.parse().ok(),
+                "--played" => check.played = value.parse().unwrap_or(0),
                 "--script" => check.script = Some(value.split(';').map(str::to_owned).collect()),
                 "--size" => {
                     let sides = value.split_once('x');
