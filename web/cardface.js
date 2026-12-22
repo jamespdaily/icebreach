@@ -2,7 +2,7 @@
 // everything where it sits on the printed card.
 import { CARDS } from "./cards.js";
 
-export const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== "" && c !== false)); return node; };
+export const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== "" && c !== false)); return node; };
 export const symbol = (name) => el("i", { className: `s ${name}` });
 export const artOf = (name) => `cards/${name}.jpg`;
 export const thumbOf = (name) => `cards/small/${name}.jpg`;

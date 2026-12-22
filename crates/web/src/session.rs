@@ -245,16 +245,16 @@ fn offers(game: &Game) -> Vec<Offer> {
 fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
     let left = plan.broken.iter().filter(|broken| !**broken).count();
     let label = if plan.using.is_empty() {
-        "Let it fire".to_owned()
+        "Let the subroutines fire".to_owned()
     } else if left == 0 {
         match plan.broken.len() {
-            1 => "Break it".to_owned(),
-            2 => "Break both".to_owned(),
-            3 => "Break all three".to_owned(),
-            _ => "Break everything".to_owned(),
+            1 => "Break the subroutine".to_owned(),
+            2 => "Break both subroutines".to_owned(),
+            3 => "Break all three subroutines".to_owned(),
+            _ => "Break every subroutine".to_owned(),
         }
     } else if breaks_every_end(game, &plan.broken) {
-        "Break only what ends the run".to_owned()
+        "Break only \"End the run\"".to_owned()
     } else {
         let broken = plan
             .broken
@@ -262,14 +262,19 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
             .enumerate()
             .filter(|(_, broken)| **broken);
         let numbers: Vec<_> = broken.map(|(i, _)| ORDINALS[i.min(3)]).collect();
-        format!("Break the {}", show::list(&numbers))
+        let word = if numbers.len() == 1 {
+            "subroutine"
+        } else {
+            "subroutines"
+        };
+        format!("Break the {} {word}", show::list(&numbers))
     };
     let tools: Vec<String> = plan
         .using
         .iter()
         .map(|(card, strength)| match (find(view, *card), strength) {
             (Some(def), Some(strength)) => format!("{} at strength {strength}.", def.title),
-            _ => "Force it by hand.".to_owned(),
+            _ => "Lose clicks to break.".to_owned(),
         })
         .collect();
     let costs = plan_costs(&plan);
@@ -330,18 +335,18 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
         .sum();
     let mut lines = Vec::new();
     if damage as usize > view.own.hand.len() {
-        lines.push(format!("{damage} damage would kill you."));
+        lines.push(format!("{damage} net damage would flatline you."));
     } else if damage > 0 {
-        lines.push(format!("You lose {}.", count(damage as usize, "card")));
+        lines.push(format!("You take {damage} net damage."));
     }
     if effects.contains(&Effect::MayInstallIceInward) {
-        lines.push("The Corp may add ice in front of you.".to_owned());
+        lines.push("The Corp may install ice in your path.".to_owned());
     }
     if effects.contains(&Effect::EndRun) {
-        lines.push("The run ends here.".to_owned());
+        lines.push("The run ends.".to_owned());
     }
     if !plan::plans(game).iter().any(|plan| !plan.using.is_empty()) {
-        lines.push("Nothing you have ready can break it.".to_owned());
+        lines.push("You can't break it now.".to_owned());
     }
     lines.join(" ")
 }
@@ -398,14 +403,14 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
         ..Shown::default()
     };
     match choice {
-        Choice::Keep => shown("step", "Keep these cards", ""),
+        Choice::Keep => shown("step", "Keep hand", ""),
         Choice::Mulligan => shown(
             "step",
-            "Draw a new hand",
-            "You get one mulligan, and must keep what you draw.",
+            "Mulligan",
+            "Shuffle your grip into your stack and draw 5 new cards. You must keep them.",
         ),
         Choice::EndTurn => shown("turn", "End turn", ""),
-        Choice::GainCredit => shown("basic", "Take a credit", ""),
+        Choice::GainCredit => shown("basic", "Gain 1 credit", ""),
         Choice::Draw => shown("basic", "Draw a card", ""),
         Choice::Play(card) => about("hand", card, format!("Play {}", title(card))),
         Choice::Install { card, .. } => about("hand", card, format!("Install {}", title(card))),
@@ -416,31 +421,38 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
             ..shown("run", &format!("Run {}", text::server(server)), "")
         },
         Choice::Continue => match view.run.as_ref() {
-            Some(run) if run.encounter.is_some() => shown("step", "Stay and face the rest", ""),
+            Some(run) if run.encounter.is_some() => shown("step", "Stay in the encounter", ""),
             Some(run) if run.ice_ahead > 0 => shown(
                 "step",
-                "Go deeper",
-                &format!("{} left before the server.", text::pieces(run.ice_ahead)),
+                "Continue the run",
+                &format!(
+                    "Approach the next ice. {} left.",
+                    text::pieces(run.ice_ahead)
+                ),
             ),
             _ => shown(
                 "step",
-                "Go in",
-                "Nothing stands between you and the server.",
+                "Continue the run",
+                "Approach the server and breach it.",
             ),
         },
         Choice::JackOut => shown(
             "step",
             "Jack out",
-            "End the run here and lose nothing more.",
+            "End the run now, before the next danger.",
         ),
-        Choice::Pay(Cost::Credits(_)) => shown("step", "Pay credits", ""),
-        Choice::Pay(_) => shown("step", "Pay with time", ""),
+        Choice::Pay(Cost::Credits(n)) => {
+            shown("step", &format!("Pay {}", count(n as usize, "credit")), "")
+        }
+        Choice::Pay(Cost::Clicks(n) | Cost::LoseClicks(n)) => {
+            shown("step", &format!("Spend {}", count(n as usize, "click")), "")
+        }
         Choice::Access(candidate) => match candidate {
             icebreach_engine::Candidate::Card(card) => {
                 about("step", card, format!("Access {}", title(card)))
             }
             icebreach_engine::Candidate::FromHand => {
-                shown("step", "Access a card from HQ", "Picked at random.")
+                shown("step", "Access a card in HQ", "Chosen at random.")
             }
             icebreach_engine::Candidate::FromDeck => {
                 shown("step", "Access the next card of R&D", "")
@@ -452,11 +464,9 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
             about("step", card, title(card))
         }
         Choice::Pass if kind == DecisionKind::TrashAccessed => {
-            shown("step", "Leave it", "It stays where it is.")
+            shown("step", "Don't trash it", "It stays where it is.")
         }
-        Choice::Pass if kind == DecisionKind::Pay => {
-            shown("step", "Don't pay", "The run ends here.")
-        }
+        Choice::Pass if kind == DecisionKind::Pay => shown("step", "Don't pay", "The run ends."),
         _ => shown("step", "Carry on", ""),
     }
 }
@@ -501,13 +511,19 @@ fn question(game: &Game, view: &View) -> (String, String) {
             },
             String::new(),
         ),
-        DecisionKind::Mulligan => ask("Your starting hand", String::new()),
+        DecisionKind::Mulligan => ask(
+            "Your opening grip",
+            "Keep it, or take your one mulligan.".to_owned(),
+        ),
         DecisionKind::EndTurn => ask(
             "No clicks left",
             "Once you end your turn, nothing can be taken back.".to_owned(),
         ),
-        DecisionKind::MakeRoom => ask("Make room: trash one", String::new()),
-        DecisionKind::Trigger => ask("Which happens first?", String::new()),
+        DecisionKind::MakeRoom => ask(
+            "Not enough memory",
+            "Trash a program to make room.".to_owned(),
+        ),
+        DecisionKind::Trigger => ask("Which ability resolves first?", String::new()),
         DecisionKind::Window => {
             let damage = plan::encountered(game)
                 .iter()
@@ -515,35 +531,38 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 .any(|effect| matches!(effect, Effect::NetDamage(_)));
             if damage {
                 ask(
-                    "How much will it hurt?",
-                    format!("You hold {cards}. Each point of damage takes one at random."),
+                    "Break subroutines?",
+                    format!("Your grip holds {cards}. Each net damage trashes 1 at random."),
                 )
             } else {
-                ask("How do you get past?", String::new())
+                ask("Break subroutines?", String::new())
             }
         }
         DecisionKind::JackOut => match view.run.as_ref() {
             Some(run) if run.encounter.is_some() => {
-                ask("Get out while you can?", format!("You hold {cards}."))
+                ask("Jack out?", format!("Your grip holds {cards}."))
             }
             Some(run) if no_ice(view, run.server) => {
-                ask("The way is open", format!("You hold {cards}."))
+                ask("No ice on this server", format!("Your grip holds {cards}."))
             }
-            _ => ask("You're past it", format!("You hold {cards}.")),
+            _ => ask("Ice passed", format!("Your grip holds {cards}.")),
         },
-        DecisionKind::Server => ask("Run where?", String::new()),
-        DecisionKind::Access => ask("What do you look at?", String::new()),
+        DecisionKind::Server => ask("Run which server?", String::new()),
+        DecisionKind::Access => ask("Choose a card to access", String::new()),
         DecisionKind::TrashAccessed => {
             let accessing = view.run.as_ref().and_then(|run| run.accessing);
             let title = accessing
                 .and_then(|card| card.known)
                 .map(|card| card.def.title);
-            ask(title.unwrap_or("A card"), "Not an agenda.".to_owned())
+            ask(
+                title.unwrap_or("A card"),
+                "Accessed. Pay its trash cost?".to_owned(),
+            )
         }
         DecisionKind::Discard => ask(
-            "Too many cards",
+            "Discard down to 5",
             format!(
-                "Choose {} more to discard.",
+                "Choose {} more from your grip.",
                 decision.options.len().saturating_sub(HAND_SIZE)
             ),
         ),
@@ -562,8 +581,8 @@ fn ending(game: &Game) -> Option<Ending> {
     };
     let (title, detail) = match (won, outcome.reason) {
         (true, WinReason::CorpDeckedOut) => (
-            "The Corp ran dry",
-            "It had to draw from an empty R&D.".to_owned(),
+            "R&D is empty",
+            "The Corp had to draw a card and had none left. You win.".to_owned(),
         ),
         (true, _) => (
             "You win",
@@ -571,7 +590,7 @@ fn ending(game: &Game) -> Option<Ending> {
         ),
         (false, WinReason::Flatlined) => (
             "Flatlined",
-            "The damage took more cards than you had.".to_owned(),
+            "You took more damage than you had cards in your grip.".to_owned(),
         ),
         (false, _) => (
             "The Corp wins",
@@ -652,7 +671,7 @@ mod tests {
             let mut session = Session::new(*seed);
             while !session.options.is_empty() {
                 let mut options = session.options.iter();
-                let calm = ["Take a credit", "End turn"];
+                let calm = ["Gain 1 credit", "End turn"];
                 let calm = options.position(|o| calm.contains(&&*o.shown.label));
                 session.choose(calm.unwrap_or(0));
             }
@@ -673,7 +692,7 @@ mod tests {
             while !session.options.is_empty() {
                 random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
                 let calm = session.options.iter().position(|o| {
-                    ["Take a credit", "Jack out", "End turn"].contains(&&*o.shown.label)
+                    ["Gain 1 credit", "Jack out", "End turn"].contains(&&*o.shown.label)
                 });
                 let len = session.options.len() as u64;
                 let any = usize::try_from((random >> 33) % len).expect("small");
@@ -714,7 +733,7 @@ mod tests {
     fn the_turn_waits_for_the_player_to_end_it() {
         let mut session = midgame();
         for _ in 0..4 {
-            pick(&mut session, "Take a credit");
+            pick(&mut session, "Gain 1 credit");
         }
         assert_eq!(session.options.len(), 1);
         assert!(session.scene().yours && session.scene().can_undo);
@@ -728,9 +747,9 @@ mod tests {
     fn the_corp_rezzes_assets_in_time_to_be_paid_that_turn() {
         let rezzed_first = (1..200).find_map(|seed| {
             let mut session = Session::new(seed);
-            pick(&mut session, "Keep these cards");
+            pick(&mut session, "Keep hand");
             for _ in 0..30 {
-                let calm = ["Take a credit", "End turn"];
+                let calm = ["Gain 1 credit", "End turn"];
                 let option = session
                     .options
                     .iter()
@@ -756,7 +775,7 @@ mod tests {
     fn the_forecast_prices_only_ice_the_runner_can_see() {
         let mut session = midgame();
         assert!(session.forecast("Server 1").is_empty());
-        for label in ["Run Server 1", "Let it fire", "Jack out"] {
+        for label in ["Run Server 1", "Let the subroutines fire", "Jack out"] {
             pick(&mut session, label);
         }
         // Karunā is face up now, and nothing in the rig breaks a sentry.
@@ -771,10 +790,10 @@ mod tests {
         let mut styles = Vec::new();
         for label in [
             "Run Server 1",
-            "Let it fire",
-            "Stay and face the rest",
-            "Go deeper",
-            "Break only what ends the run",
+            "Let the subroutines fire",
+            "Stay in the encounter",
+            "Continue the run",
+            "Break only \"End the run\"",
         ] {
             let beats = pick(&mut session, label);
             let broken = beats.iter().filter(|b| b.kind == "subroutine_broken");
@@ -788,7 +807,7 @@ mod tests {
     fn undo_goes_back_to_the_same_choices() {
         let mut session = midgame();
         let before = serde_json::to_string(&session.scene().prompt).expect("plain data");
-        pick(&mut session, "Take a credit");
+        pick(&mut session, "Gain 1 credit");
         assert!(session.undo() && !session.undo());
         let after = serde_json::to_string(&session.scene().prompt).expect("plain data");
         assert_eq!(before, after);

@@ -82,19 +82,17 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
                 Condition::RunnerCreditsAtMost(credits) => {
                     format!("if you have {credits} credits or fewer")
                 }
-                Condition::DamageTrashedOddCost => {
-                    "if the card you lose has an odd cost".to_owned()
-                }
+                Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
             },
         ),
         Effect::NetDamage(amount) => (
             format!("{amount} net damage"),
-            format!("lose {} at random", count(*amount as usize, "card")),
+            format!("trash {} at random", count(*amount as usize, "card")),
         ),
         Effect::MayJackOut => (String::new(), "then you may jack out".to_owned()),
         Effect::MayInstallIceInward => (
-            "Install more ice".to_owned(),
-            "right behind this, for free".to_owned(),
+            "Corp may install ice".to_owned(),
+            "directly inward, for free".to_owned(),
         ),
         Effect::GainCredits(amount) => (
             format!("Corp gains {}", count(*amount as usize, "credit")),

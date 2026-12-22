@@ -29,7 +29,7 @@ function drawBoard(next, still) {
 
 function drawCorp() {
   const stat = (value, label) => el("span", { className: "stat" }, el("b", { textContent: value }), label);
-  $("#corp").replaceChildren(art("the_syndicate_profit_over_principle"), el("strong", { textContent: "The Syndicate" }), stat(board.credits, symbol("credit")), stat(board.hand, "in hand"), stat(board.deck, "in deck"));
+  $("#corp").replaceChildren(art("the_syndicate_profit_over_principle"), el("strong", { textContent: "The Syndicate" }), stat(board.credits, symbol("credit")), stat(board.hand, "in HQ"), stat(board.deck, "in R&D"));
   const track = (who, points, cards, tone) => { const node = el("span", { className: `track ${tone}` }, el("span", { textContent: `${who} ${points}` }), el("span", { className: "pips" }, Array.from({ length: scene.points_to_win }, (_, i) => el("i", { className: i < points ? "on" : "" })))); node.title = cards.map((name) => CARDS[name].title).join(", ") || "Nothing yet"; return node; };
   $("#score").replaceChildren(track("You", scene.points, scene.stolen, "you"), track("Corp", board.points, board.scored, "them"));
 }
@@ -47,8 +47,8 @@ function drawMe(next = {}) {
   $("#me").replaceChildren(
     el("div", { className: "line" }, el("span", { id: "money", className: next.credits ? "maybe" : "" }, `${next.credits ? credits - next.credits : credits}`, symbol("credit"), scene.run_credits ? el("small", { textContent: `+${scene.run_credits} this run` }) : null),
       el("span", { id: "time" }, el("span", { className: "clicks" }, Array.from({ length: Math.max(4, clicks) }, (_, i) => { const s = symbol("click"); s.classList.add(i < clicks - spent ? "left" : i < clicks ? "maybe" : "spent"); return s; })), el("small", { textContent: `${clicks} ${plural(clicks, "click")} left` }))),
-    el("p", {}, `${scene.deck} in deck, `, heap()),
-    end >= 0 ? el("div", { className: "acts" }, Object.assign(act(end, "End turn"), { className: "main" })) : el("div", { className: "acts" }, act(basic("credit"), "Take 1", symbol("credit")), act(basic("Draw"), "Draw a card")));
+    el("p", {}, `${scene.deck} in stack, `, heap()),
+    end >= 0 ? el("div", { className: "acts" }, Object.assign(act(end, "End turn"), { className: "main" })) : el("div", { className: "acts" }, act(basic("credit"), "Gain 1", symbol("credit")), act(basic("Draw"), "Draw 1 card")));
 }
 function heap() { const node = el("button", { type: "button", className: "plain", textContent: `${scene.heap.length} in heap`, disabled: !scene.heap.length }); node.onclick = () => pile("Your heap", scene.heap); return node; }
 
@@ -56,7 +56,7 @@ function drawHand() {
   $("#hand").replaceChildren(...scene.hand.map((card) => {
     const index = optionFor(card, "hand"), option = options[index], discard = scene.prompt?.kind === "Discard";
     const node = cardFace(card.name, { tag: "button", now: { cost: option && !discard ? amount(option, "credit") : undefined } }), slot = el("div", { className: "slot" }, node);
-    if (option) { node.onclick = () => pick(index); hint(node, option); } else node.setAttribute("aria-disabled", "true");
+    if (option) { node.onclick = () => pick(index); hint(node, option); } else if (scene.prompt?.kind !== "Mulligan") node.setAttribute("aria-disabled", "true");
     if (discard) node.classList.add(option ? "toss" : "tossed"); inspectable(node, card.name, "hand", option); return slot;
   }));
 }
@@ -82,8 +82,8 @@ function drawLabels() {
   };
   tags = board.servers.map((server) => {
     const target = scene.prompt?.kind === "Server" ? optionNamed("run", (o) => o.server === server.name) : -1, text = inside(server);
-    const root = server.root.map((card) => el("span", { className: "root" }, card.name && art(card.name), el("small", {}, card.name ? CARDS[card.name].title : "Hidden card", card.credits > 0 && [` ${card.credits}`, symbol("credit")], card.advancement > 0 && [` ${card.advancement}`, symbol("advancement")])));
-    const node = el("button", { type: "button", className: `tag ${target >= 0 ? "target" : ""}` }, root.filter(() => server.root.length), el("strong", {}, ICONS[server.name] && symbol(ICONS[server.name]), server.name), text && el("small", { textContent: text }), target >= 0 && el("em", { textContent: "Run here" }));
+    const root = server.root.map((card) => el("span", { className: "root" }, card.name && art(card.name), el("small", {}, card.name ? CARDS[card.name].title : "Facedown card", card.credits > 0 && [` ${card.credits}`, symbol("credit")], card.advancement > 0 && [` ${card.advancement}`, symbol("advancement")])));
+    const node = el("button", { type: "button", className: `tag ${target >= 0 ? "target" : ""}` }, root.filter(() => server.root.length), el("strong", {}, ICONS[server.name] && symbol(ICONS[server.name]), server.name), text && el("small", { textContent: text }), target >= 0 && el("em", { textContent: "Run" }));
     node.onclick = () => { if (target >= 0) return pick(target); openServer(server.name); $("#server button")?.focus({ preventScroll: true }); }; node.onpointerenter = () => openServer(server.name);
     node.dataset.server = server.name; return node;
   });
@@ -98,14 +98,14 @@ function openServer(name, again) {
   if (!again) sound.play("tick"); open = name; skyline.hot = name;
   const run = optionNamed("run", (o) => o.server === name), tolls = run >= 0 ? JSON.parse(session.forecast(name)) : [], total = { credit: 0, click: 0 }; let certain = true;
   const rows = server.ice.toReversed().map((piece) => {
-    if (!piece.ice) { certain = false; return el("li", {}, el("strong", { textContent: "Hidden ice" }), el("span", { textContent: "Nobody has shown you" }), el("b", { textContent: "?" })); }
+    if (!piece.ice) { certain = false; return el("li", {}, el("strong", { textContent: "Unrezzed ice" }), el("span", { textContent: "Could be anything" }), el("b", { textContent: "?" })); }
     const toll = tolls.find((t) => t.id === piece.id), row = (text, cost) => { const node = el("li", {}, el("strong", { textContent: piece.ice.title }), el("span", { textContent: text }), cost); inspectable(node, piece.ice.name, "near"); return node; };
-    if (toll?.costs) { for (const [n, unit] of toll.costs) total[unit] += n; return row(toll.with.map((n) => CARDS[n].title).join(", ") || "By hand", costOf(toll.costs)); }
-    certain = false; return row(run < 0 ? piece.ice.kind : toll ? "You can't break all of it" : "Past ice you can't break", el("b", { textContent: run < 0 ? piece.ice.strength : "!" }));
+    if (toll?.costs) { for (const [n, unit] of toll.costs) total[unit] += n; return row(toll.with.map((n) => CARDS[n].title).join(", ") || "Losing clicks", costOf(toll.costs)); }
+    certain = false; return row(run < 0 ? piece.ice.kind : toll ? "Can't break every subroutine" : "Behind ice you can't break", el("b", { textContent: run < 0 ? piece.ice.strength : "!" }));
   });
-  const root = server.root.map((card) => { const node = el("li", {}, el("strong", { textContent: card.name ? CARDS[card.name].title : "Hidden card" }), el("span", { textContent: card.name ? CARDS[card.name].type : card.advancement ? "The Corp is spending on this" : "In the server" }), el("span", { className: "price" }, card.credits > 0 && el("span", {}, `${card.credits}`, symbol("credit")), card.advancement > 0 && el("span", {}, `${card.advancement}`, symbol("advancement")))); if (card.name) inspectable(node, card.name, "near"); return node; });
-  const about = { HQ: "Access 1 card from the Corp's hand", "R&D": "Access the top card of the Corp's deck", Archives: "Access everything the Corp has discarded" }[name] ?? (root.length ? "Access what is inside" : "Nothing inside yet");
-  const costs = total.credit ? [`${certain ? "" : "at least "}${total.credit} of your ${counts.credits + scene.run_credits}`, symbol("credit")] : server.ice.length ? [] : ["No ice in the way"];
+  const root = server.root.map((card) => { const node = el("li", {}, el("strong", { textContent: card.name ? CARDS[card.name].title : "Facedown card" }), el("span", { textContent: card.name ? CARDS[card.name].type : card.advancement ? "Advanced" : "In the root" }), el("span", { className: "price" }, card.credits > 0 && el("span", {}, `${card.credits}`, symbol("credit")), card.advancement > 0 && el("span", {}, `${card.advancement}`, symbol("advancement")))); if (card.name) inspectable(node, card.name, "near"); return node; });
+  const about = { HQ: "The Corp's hand. Access 1 card at random.", "R&D": "The Corp's deck. Access the top card.", Archives: "The Corp's discard pile. Access all of it." }[name] ?? (root.length ? "Remote server. Access every card in its root." : "Remote server. Its root is empty.");
+  const costs = total.credit ? [`${certain ? "" : "at least "}${total.credit} of your ${counts.credits + scene.run_credits}`, symbol("credit")] : server.ice.length ? [] : ["No ice"];
   const go = el("button", { type: "button", disabled: run < 0 }, el("span", {}, scene.prompt?.kind === "Action" && symbol("click"), `Run ${name}`), el("small", {}, ...(run < 0 ? ["Not now"] : costs))); go.onclick = () => pick(run);
   const seen = board.archives[0]; const look = name === "Archives" && seen.length ? el("button", { type: "button", className: "plain", textContent: `Look at ${seen.length} face up` }) : null; if (look) look.onclick = () => pile("Archives, face up", seen);
   $("#server").replaceChildren(el("h2", { textContent: name }), el("p", {}, about, look && " ", look), rows.length + root.length ? el("ol", {}, rows, root) : "", go); $("#server").hidden = false; placeServer();
@@ -145,7 +145,7 @@ let read = null;
 function inspect(name, where, node, option) {
   if ((busy && where === "hand") || node.classList.contains("gone")) return; const box = $("#inspect"), at = node.getBoundingClientRect();
   const face = cardFace(name, { big: true, now: { cost: option && where === "hand" && scene.prompt.kind === "Action" ? amount(option, "credit") : undefined } });
-  if (where === "hand") face.append(el("span", { className: "verb", textContent: option ? { Play: `${press()} to play`, Install: `${press()} to install`, Discard: `${press()} to discard` }[option.label.split(" ")[0]] ?? "" : { Action: "You can't play this now", Discard: "Going to your heap" }[scene.prompt?.kind] ?? "Not now" }));
+  if (where === "hand" && scene.prompt?.kind !== "Mulligan") face.append(el("span", { className: "verb", textContent: option ? { Play: `${press()} to play`, Install: `${press()} to install`, Discard: `${press()} to discard` }[option.label.split(" ")[0]] ?? "" : { Action: "You can't play this now", Discard: "Going to your heap" }[scene.prompt?.kind] ?? "Not now" }));
   if (where === "rig" && option) face.append(el("span", { className: "verb", textContent: `${press()} to use` }));
   box.replaceChildren(face); box.hidden = false; const w = box.offsetWidth, h = box.offsetHeight;
   let x = at.left + at.width / 2 - w / 2, y = where === "hand" ? innerHeight - h - 14 : at.top - h - 12;
@@ -165,7 +165,7 @@ function setView(name) { document.body.dataset.view = name; stage.hidden = name 
 function heading(title, detail) { $("#where h1").textContent = title; $("#where p").textContent = detail; }
 function drawRun() {
   const run = scene.run, at = run?.ice; if (!run) return;
-  if (at) heading(at.title, `${at.kind}. Strength ${at.strength}`); else heading(run.server, run.at_ice ? "Something is standing in the fog" : "You're at the server");
+  if (at) heading(at.title, `${at.kind}. Strength ${at.strength}`); else heading(run.server, run.at_ice ? "Unrezzed ice ahead" : ["Access", "TrashAccessed"].includes(scene.prompt?.kind) ? "Breaching the server" : "Approaching the server");
   drawSubroutines(at, run.broken);
 }
 function drawSubroutines(ice, broken = []) {
@@ -220,7 +220,7 @@ const PLAY = {
   async credits_spent(b) { if (b.runner) change("credits", -b.amount); else { board.credits -= b.amount; drawCorp(); } sound.play("tick"); await stage.pause(b.runner ? 140 : 60); },
   async clicks_gained(b) { if (b.runner) { counts.clicks = b.amount; drawCounts(); } },
   async clicks_spent(b) { if (b.runner) { change("clicks", -b.amount); await stage.pause(100); } },
-  async mulliganed(b) { say(b.say); await stage.pause(700); },
+  async mulliganed(b) { if (b.runner) $("#hand").replaceChildren(); say(b.say); await stage.pause(700); },
   async played(b) { if (b.runner) leaveHand(b.cards[0]); sound.play("card"); await show(b.cards[0], b.runner ? "" : b.say, b.runner ? 620 : 1500); },
   async installed(b) { sound.play("boost"); if (b.runner) { leaveHand(b.cards[0]); await show(b.cards[0], "", 520); } else { say(b.say); await stage.pause(1050); } },
   async advanced(b) { say(b.say); sound.play("ignite"); await stage.pause(950); },
@@ -229,9 +229,9 @@ const PLAY = {
     for (const name of b.cards) { const slot = el("div", { className: "slot new" }, cardFace(name)); $("#hand").append(slot); sound.play("card"); await stage.pause(180); } await stage.pause(320);
   },
   async discarded(b) { if (b.runner) { for (const name of b.cards) leaveHand(name, "lost"); await stage.pause(500); } else { say(b.say); await stage.pause(700); } },
-  async run_began(b) { closeServer(); $("#prompt").hidden = true; heading(b.server, "Going in"); say(`Running ${b.server}`, 1300); sound.play("walk"); arriving = true; await skyline.fly(b.server); },
+  async run_began(b) { closeServer(); $("#prompt").hidden = true; heading(b.server, "Jacking in"); say(`Jacking in. Running ${b.server}`, 1300); sound.play("walk"); arriving = true; await skyline.fly(b.server); },
   async ice_approached(b) {
-    const place = dark(b.ice), lit = b.ice?.subroutines.length ?? 0; if (b.ice) heading(b.ice.title, `${b.ice.kind}. Strength ${b.ice.strength}`); else heading("Hidden ice", "Something is standing in the fog"); $("#subroutines").replaceChildren(); sound.mood(place);
+    const place = dark(b.ice), lit = b.ice?.subroutines.length ?? 0; if (b.ice) heading(b.ice.title, `${b.ice.kind}. Strength ${b.ice.strength}`); else heading("Unrezzed ice", "The Corp may rez it as you approach"); $("#subroutines").replaceChildren(); sound.mood(place);
     if (arriving) await arrive(place, lit); else { sound.play("walk"); await stage.enter(place, { fog: b.ice ? .08 : .42 }); }
     if (b.ice) { stage.lit = [0, 1, 2].map((i) => (i < lit ? 1 : 0)); drawSubroutines(b.ice); } await stage.pause(300);
   },
@@ -242,17 +242,17 @@ const PLAY = {
     setTimeout(() => { heading(b.ice.title, `${b.ice.kind}. Strength ${b.ice.strength}`); drawSubroutines(b.ice); }, 820 / stage.hurry);
     await stage.reveal(b.ice.place, b.ice.subroutines.length, lit);
   },
-  async strength_gained(b) { say(`${CARDS[b.cards[0]]?.title ?? "Your breaker"} gets stronger`, 700); sound.play("boost"); await stage.pause(170); },
+  async strength_gained(b) { say(`${CARDS[b.cards[0]]?.title ?? "Your breaker"} gains strength`, 700); sound.play("boost"); await stage.pause(170); },
   async subroutine_broken(b) { sound.play(STYLES[b.style] ? b.style : "plain"); $("#subroutines").children[b.index]?.classList.add("gone"); await stage.crack(b.index, b.style); },
   async subroutine_fired(b) { say(b.say, 1100); sound.play("fire"); await stage.fire(b.index); },
   async damage(b) { sound.play("damage"); for (const name of b.cards) leaveHand(name, "lost"); say(b.say, 2200); await stage.strike(b.amount); await stage.pause(900); },
   async ice_passed(b) { if (!b.amount) { say(b.say, 1500); await stage.pause(1100); } $("#subroutines").replaceChildren(); },
-  async server_approached(b) { heading(b.server, "You're at the server"); $("#subroutines").replaceChildren(); sound.mood("vault"); if (arriving) return arrive("vault"); sound.play("walk"); await stage.enter("vault", { fog: .05 }); },
-  async run_succeeded(b) { say(b.say, 1200); sound.play("door"); await stage.to(900, { door: 3.2 }); },
+  async server_approached(b) { heading(b.server, "Approaching the server"); $("#subroutines").replaceChildren(); sound.mood("vault"); if (arriving) return arrive("vault"); sound.play("walk"); await stage.enter("vault", { fog: .05 }); },
+  async run_succeeded(b) { heading(b.server, "Breaching the server"); say(b.say, 1200); sound.play("door"); await stage.to(900, { door: 3.2 }); },
   async archives(b) { say(b.say, 2200); await stage.pause(1400); },
-  async accessed(b) { if (!b.cards.length) return; sound.play("ignite", 1); await show(b.cards[0], "You found this", 0); await stage.pause(1300); },
+  async accessed(b) { if (!b.cards.length) return; sound.play("ignite", 1); await show(b.cards[0], "Accessed", 0); await stage.pause(1300); },
   async stolen(b) { scene.points += CARDS[b.cards[0]].points; scene.stolen.push(b.cards[0]); drawCorp(); await show(b.cards[0], "Stolen", 0); $("#show").classList.add("glow"); sound.play("steal"); stage.flashColour = [1.8, 1.2, .6]; await stage.to(260, { flash: .9 }); stage.to(1500, { flash: 0, door: 4 }); await stage.pause(1900); $("#show").hidden = true; },
-  async jacked_out() { say("You pull the plug", 1300); sound.play("out"); },
+  async jacked_out() { say("You jack out", 1300); sound.play("out"); },
   async run_ended(b) { $("#show").hidden = true; if (!b.amount) { say(b.say, 1500); sound.play("out"); } $("#subroutines").replaceChildren(); sound.mood("city"); arriving = arrived = false; if (view() === "run") { await stage.leave(); setView("city"); } await skyline.rise(); },
   async trashed(b) { if (!b.cards.length) return; const title = CARDS[b.cards[0]].title; if (b.amount || !b.runner) { say(`${title} is trashed`); await stage.pause(700); } },
   async turn(b) { $("#turn").textContent = b.runner ? "Your turn" : "The Corp's turn"; say(b.say, 1500); note(b.say); await stage.pause(900); },
@@ -299,6 +299,17 @@ function restage() {
 
 $("#undo").onclick = () => { if (busy || over || !session.undo()) return; remember.set("icebreach", session.save()); sound.play("tick"); render(); restage(); };
 $("#history").onclick = () => { const box = $("#log"); box.hidden = !box.hidden; $("#history").setAttribute("aria-expanded", !box.hidden); box.scrollTop = 1e6; };
+const PRIMER = [
+  ["The Runner", "Corporations own the worlds, their governments and the Net itself. A runner is a hacker who breaks into their servers. Anarchs run to tear the system down, Criminals for profit, and Shapers because they can. You are the Catalyst, about to start something big."],
+  ["The Corp", "The Syndicate is a megacorporation. Its agendas are the secret projects that would tighten its grip on everyone. It installs them face down, pays to advance them, and scores them. Ice, assets and upgrades keep you away until then."],
+  ["The Net", "The towers are the Corp's servers, as your console draws them. HQ is the Corp's hand, R&D its deck and Archives its discard pile. Remote servers hold whatever it is working on now."],
+  ["A run", "You approach each piece of ice in turn. If the Corp rezzes it, you encounter it: break its subroutines with icebreakers, or they fire. Once you pass the last ice you breach the server and access cards. Agendas you access are stolen. Between pieces of ice you may jack out."],
+];
+const TERMS = { Stack: "your deck", Grip: "your hand. Damage trashes cards from it", Heap: "your discard pile", Rig: "your installed programs, hardware and resources", Click: "one action's worth of time. You have 4 each turn", Rez: "to pay for a facedown Corp card and turn it face up", Barrier: "ice broken by a fracter, such as Cleaver", "Code gate": "ice broken by a decoder, such as Unity", Sentry: "ice broken by a killer, such as Carmen", Flatline: "to die from damage, and lose the game" };
+$("#primer").onclick = () => {
+  const box = $("#about"), close = el("button", { type: "button", textContent: "Close" }); close.onclick = () => box.close();
+  box.replaceChildren(el("h2", { textContent: "Briefing" }), el("div", { className: "primer" }, PRIMER.map(([title, text]) => el("section", {}, el("h3", { textContent: title }), el("p", { textContent: text })))), el("dl", {}, Object.entries(TERMS).map(([word, meaning]) => [el("dt", { textContent: word }), el("dd", { textContent: meaning })])), close); box.showModal(); box.scrollTop = 0;
+};
 $("#credits").onclick = () => {
   const artists = Object.groupBy(Object.values(CARDS), (card) => card.artist), box = $("#about"), close = el("button", { type: "button", textContent: "Close" }); close.onclick = () => box.close();
   box.replaceChildren(el("h2", { textContent: "Credits" }), el("p", { textContent: "Card art, names and text are from System Gateway. They belong to Null Signal Games and the artists below, and are used with permission in this non-commercial project." }),
@@ -333,6 +344,6 @@ async function boot(data) {
   catch (error) { button.textContent = "Could not load. Reload to try again."; console.error(error); return; }
   const carried = data?.saved && WebSession.resume(data.saved); if (carried) return begin(carried);
   const saved = remember.get("icebreach"), kept = saved && WebSession.resume(saved);
-  cover("Icebreach", ["You are the Runner. The Syndicate keeps its agendas in towers across a flooded city, behind ice.", "Steal 6 points of them before it scores 6 of its own. Run out of cards to lose, and you're dead."], kept ? [["Carry on", () => begin(kept)], ["New game", () => begin()]] : [["Start", () => begin()]]);
+  cover("Icebreach", ["You're a runner: an illegal hacker with a console, a rig and a cable to your neck. The Syndicate is a megacorporation, and its agendas sit in servers guarded by ice.", "Jack in, break the ice and steal 6 agenda points before the Corp scores 6. Take more damage than you have cards in your grip, and you're flatlined."], kept ? [["Jack back in", () => begin(kept)], ["New game", () => begin()]] : [["Jack in", () => begin()]]);
 }
 hot?.ready ? hot.ready(boot) : boot(hot?.data);

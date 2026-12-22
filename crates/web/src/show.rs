@@ -311,7 +311,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 cards: paid_by.iter().map(|card| card.def.id).collect(),
                 say: match paid_by {
                     Some(card) if *side == Side::Corp => {
-                        format!("{} pays the Corp {amount}", card.def.title)
+                        format!("The Corp took {amount} credits from {}", card.def.title)
                     }
                     _ => String::new(),
                 },
@@ -320,12 +320,12 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         }
         Event::ClicksGained { side, amount } => plain("clicks_gained", *side, *amount),
         Event::Mulliganed { side, .. } => Beat {
-            say: format!("{} drew a new hand", who(*side)),
+            say: format!("{} took a mulligan", who(*side)),
             ..plain("mulliganed", *side, 0)
         },
         Event::ArchivesTurnedUp { cards } if !cards.is_empty() => Beat {
             cards: names(cards),
-            say: format!("Archives held {}", list(&titles(cards))),
+            say: format!("You accessed {} in Archives", list(&titles(cards))),
             ..plain("archives", Side::Runner, 0)
         },
         Event::CreditsSpent { side, amount } => plain("credits_spent", *side, *amount),
@@ -361,7 +361,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 cards: name(card).into_iter().collect(),
                 say: match (card.known, ice) {
                     (Some(card), _) => format!("{} installed {}", who(*side), card.def.title),
-                    (None, true) => format!("The Corp put ice on {place}"),
+                    (None, true) => format!("The Corp installed ice protecting {place}"),
                     (None, false) => format!("The Corp installed a card in {place}"),
                 },
                 server: place,
@@ -432,7 +432,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             say: if *rezzed {
                 String::new()
             } else {
-                "The Corp let you walk past".to_owned()
+                "The Corp didn't rez it".to_owned()
             },
             ..plain("ice_passed", Side::Runner, u32::from(*rezzed))
         },
@@ -443,7 +443,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::RunSucceeded { server } => Beat {
             server: named(*server),
-            say: "You're in".to_owned(),
+            say: "Run successful".to_owned(),
             ..plain("run_succeeded", Side::Runner, 0)
         },
         Event::Accessed { card, .. } => Beat {
@@ -460,19 +460,19 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::NetDamage { amount, cards } => Beat {
             cards: names(cards),
-            say: format!("You lost {}", list(&titles(cards))),
+            say: format!("Damage trashed {}", list(&titles(cards))),
             ..plain("damage", Side::Runner, *amount)
         },
         Event::Discarded { side, cards } => Beat {
             cards: names_of(cards),
-            say: format!("{} discarded down", who(*side)),
+            say: format!("{} discarded down to hand size", who(*side)),
             ..plain("discarded", *side, u32::try_from(amount_of(cards)).ok()?)
         },
         Event::RunEnded { successful, .. } => Beat {
             say: if *successful {
                 String::new()
             } else {
-                "The run is over".to_owned()
+                "Run unsuccessful".to_owned()
             },
             ..plain("run_ended", Side::Runner, u32::from(*successful))
         },
