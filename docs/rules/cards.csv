@@ -1,0 +1,78 @@
+number,card,side,type,stage,starter_copies,booster_copies,primitives
+1,René “Loup” Arcemont: Party Animal,runner,runner_identity,3,0,0,T.trash_accessed C.first_each_turn E.gain_credits E.draw
+2,Wildcat Strike,runner,event,2,0,2,C.modal E.gain_credits E.draw
+3,Carnivore,runner,hardware,3,0,0,S.mu A.mid_access A.cost_trash_hand C.once_per_turn E.trash_card
+4,Botulus,runner,program,3,0,0,S.install_on_ice T.install T.turn_begin E.place_counter A.paid A.cost_counter E.break_sub
+5,Buzzsaw,runner,program,3,0,0,A.interface E.break_sub E.strength
+6,Cleaver,runner,program,1,2,0,A.interface E.break_sub E.strength
+7,Fermenter,runner,program,3,0,0,T.install T.turn_begin E.place_counter A.click_action A.cost_trash_self E.gain_credits C.count_value
+8,Leech,runner,program,2,0,2,T.run_success E.place_counter A.paid A.cost_counter E.strength
+9,Cookbook,runner,resource,3,0,0,T.install C.may E.place_counter
+10,Zahya Sadeghi: Versatile Smuggler,runner,runner_identity,3,0,0,T.run_end C.may C.once_per_turn C.history C.count_value E.gain_credits
+11,Mutual Favor,runner,event,2,0,2,E.search E.reveal C.history C.may E.install E.add_to_hand
+12,Tread Lightly,runner,event,1,2,0,E.run C.lingering S.cost_mod
+13,Docklands Pass,runner,hardware,1,1,0,T.breach C.first_each_turn E.extra_access
+14,Pennyshaver,runner,hardware,1,1,0,S.mu T.run_success E.place_credits A.click_action E.take_credits
+15,Carmen,runner,program,1,2,0,S.cost_mod C.history A.interface E.break_sub E.strength
+16,Marjanah,runner,program,3,0,0,S.cost_mod C.history A.interface E.break_sub E.strength
+17,Tranquilizer,runner,program,3,0,0,S.install_on_ice T.install T.turn_begin E.place_counter C.condition E.derez
+18,Red Team,runner,resource,1,1,0,T.install A.click_action E.run C.history T.run_success E.place_credits T.empty E.trash_card E.take_credits
+19,Tāo Salonga: Telepresence Magician,runner,runner_identity,3,0,0,T.score T.steal C.may E.swap_ice
+20,Creative Commission,runner,event,1,2,0,E.gain_credits E.lose_clicks
+21,VRcation,runner,event,1,2,0,E.draw E.lose_clicks
+22,DZMZ Optimizer,runner,hardware,2,0,2,S.mu S.cost_mod C.first_each_turn
+23,Pantograph,runner,hardware,3,0,0,S.mu T.score T.steal E.gain_credits C.may E.install
+24,Conduit,runner,program,2,0,2,T.run_end C.may E.place_counter A.click_action E.run T.run_success C.delayed T.breach E.extra_access C.count_value
+25,Echelon,runner,program,3,0,0,S.strength C.count_value A.interface E.break_sub E.strength
+26,Unity,runner,program,1,2,0,C.count_value A.interface E.break_sub E.strength
+27,Telework Contract,runner,resource,1,2,0,T.install A.click_action C.once_per_turn E.place_credits T.empty E.trash_card E.take_credits
+28,Jailbreak,runner,event,1,3,0,E.run T.run_success E.draw C.delayed T.breach E.extra_access
+29,Overclock,runner,event,1,2,0,E.place_credits E.run S.spend_hosted C.lingering
+30,Sure Gamble,runner,event,1,3,0,E.gain_credits
+31,T400 Memory Diamond,runner,hardware,3,0,0,S.mu S.hand_size
+32,Mayfly,runner,program,1,2,0,C.delayed T.run_end E.trash_card A.interface E.break_sub E.strength
+33,Smartware Distributor,runner,resource,1,2,0,A.click_action E.place_credits T.turn_begin E.take_credits
+34,Verbal Plasticity,runner,resource,1,1,0,T.basic_draw C.first_each_turn E.replace E.draw
+35,Haas-Bioroid: Precision Design,corp,corp_identity,3,0,0,S.hand_size T.score C.may E.add_to_hand
+36,Luminal Transubstantiation,corp,agenda,3,0,0,T.score E.gain_clicks E.prohibit C.lingering
+37,Nico Campaign,corp,asset,1,2,0,T.rez T.turn_begin E.draw E.place_credits T.empty E.trash_card E.take_credits
+38,Ansel 1.0,corp,ice,3,0,0,A.paid A.cost_lose_click E.break_sub A.subroutine E.trash_card C.may E.install E.prohibit C.lingering
+39,Brân 1.0,corp,ice,1,2,0,A.paid A.cost_lose_click E.break_sub A.subroutine C.may E.install C.ignore_costs E.end_run
+40,Seamless Launch,corp,operation,1,2,0,E.place_advancement C.history
+41,Sprint,corp,operation,3,0,0,E.draw E.shuffle_into_deck
+42,Manegarm Skunkworks,corp,upgrade,1,1,0,T.approach_server C.nested_cost E.end_run
+43,Jinteki: Restoring Humanity,corp,corp_identity,3,0,0,T.turn_end C.condition E.gain_credits
+44,Longevity Serum,corp,agenda,3,0,0,T.score E.trash_card E.shuffle_into_deck
+45,Urtica Cipher,corp,asset,1,2,0,S.advanceable T.access C.condition E.damage C.count_value
+46,Diviner,corp,ice,1,2,0,A.subroutine E.damage C.condition E.end_run
+47,Karunā,corp,ice,1,2,0,A.subroutine E.damage E.jack_out
+48,Hansei Review,corp,operation,3,0,0,E.gain_credits E.trash_card
+49,Neurospike,corp,operation,3,0,0,E.damage C.history C.count_value
+50,Anoetic Void,corp,upgrade,3,0,0,T.approach_server C.nested_cost A.cost_trash_hand E.end_run
+51,NBN: Reality Plus,corp,corp_identity,3,0,0,T.tag C.first_each_turn C.modal E.gain_credits E.draw
+52,Tomorrowʼs Headline,corp,agenda,3,0,0,T.score T.steal E.tag
+53,Spin Doctor,corp,asset,3,0,0,T.rez E.draw A.paid A.cost_rfg_self E.shuffle_into_deck
+54,Funhouse,corp,ice,2,0,2,T.encounter C.nested_cost E.end_run A.subroutine E.tag
+55,Ping,corp,ice,3,0,0,T.rez C.condition E.tag A.subroutine E.end_run
+56,Predictive Planogram,corp,operation,2,0,2,C.modal C.condition E.gain_credits E.draw
+57,Public Trail,corp,operation,2,0,2,S.play_restriction C.history C.nested_cost E.tag
+58,AMAZE Amusements,corp,upgrade,2,0,1,S.persistent T.run_end C.history E.tag
+59,Weyland Consortium: Built to Last,corp,corp_identity,3,0,0,T.advance C.condition E.gain_credits
+60,Above the Law,corp,agenda,3,0,0,T.score C.may E.trash_card
+61,Clearinghouse,corp,asset,3,0,0,S.advanceable T.turn_begin C.may C.nested_cost A.cost_trash_self E.damage C.count_value
+62,Ballista,corp,ice,3,0,0,A.subroutine C.modal E.trash_card E.end_run
+63,Pharos,corp,ice,3,0,0,S.advanceable S.strength C.condition A.subroutine E.tag E.end_run
+64,Government Subsidy,corp,operation,1,2,0,E.gain_credits
+65,Retribution,corp,operation,2,0,1,S.play_restriction E.trash_card
+66,Malapert Data Vault,corp,upgrade,3,0,0,T.score C.may E.search E.reveal E.add_to_hand
+67,Offworld Office,corp,agenda,1,3,0,T.score E.gain_credits
+68,Orbital Superiority,corp,agenda,2,0,2,T.score C.condition E.damage E.tag
+69,Send a Message,corp,agenda,1,2,0,T.score T.steal C.may E.rez C.ignore_costs
+70,Superconducting Hub,corp,agenda,1,2,0,T.score C.may E.draw S.hand_size
+71,Regolith Mining License,corp,asset,1,2,0,T.rez A.click_action E.place_credits T.empty E.trash_card E.take_credits
+72,Palisade,corp,ice,1,3,0,S.strength C.condition A.subroutine E.end_run
+73,Tithe,corp,ice,1,2,0,A.subroutine E.damage E.gain_credits
+74,Whitespace,corp,ice,1,2,0,A.subroutine E.lose_credits C.condition E.end_run
+75,Hedge Fund,corp,operation,1,3,0,E.gain_credits
+76,The Catalyst: Convention Breaker,runner,runner_identity,1,1,0,
+77,The Syndicate: Profit over Principle,corp,corp_identity,1,1,0,
