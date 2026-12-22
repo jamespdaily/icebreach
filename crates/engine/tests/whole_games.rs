@@ -3,7 +3,9 @@
 mod common;
 
 use common::{choose, starter_setup};
-use icebreach_engine::{Destination, Game, Replay, ReplayError, ServerId, Side, WinReason};
+use icebreach_engine::{
+    Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Side, WinReason,
+};
 
 /// A small generator, so the tests choose independently of the game's own.
 fn next(state: &mut u64) -> usize {
@@ -16,6 +18,7 @@ fn next(state: &mut u64) -> usize {
 fn cards_owned(game: &Game, side: Side) -> usize {
     let view = game.view(side);
     let own = view.own;
+    let scored = own.score_area.iter().chain(&view.opponent.score_area);
     let installed = match side {
         Side::Corp => view
             .servers
@@ -24,12 +27,15 @@ fn cards_owned(game: &Game, side: Side) -> usize {
             .sum(),
         Side::Runner => view.rig.len(),
     };
-    let in_play = view.play_area.iter().filter(|card| card.def.side == side);
+    let in_play = view
+        .play_area
+        .iter()
+        .filter(|played| played.card.def.side == side);
     let installing = view.installing.iter().filter(|card| card.side == side);
     own.deck_size
         + own.hand.len()
         + own.discard.len()
-        + own.score_area.len()
+        + scored.filter(|card| card.def.side == side).count()
         + installed
         + in_play.count()
         + installing.count()
@@ -42,6 +48,10 @@ fn check_view(game: &Game) {
         return;
     }
     let view = game.view(Side::Runner);
+    if let Some(run) = game.view(Side::Corp).run {
+        let from_deck = |card: &SeenCard| card.known.is_none();
+        assert!(run.server == ServerId::Rd || !run.accessed.iter().any(from_deck));
+    }
     assert!(view.memory_used <= view.memory_limit);
     for server in &view.servers {
         let remote = matches!(server.id, ServerId::Remote(_));
@@ -50,7 +60,11 @@ fn check_view(game: &Game) {
             .is_some_and(|card| card.at == Destination::Server(server.id));
         assert!(!remote || being_filled || !(server.ice.is_empty() && server.root.is_empty()));
         for card in server.ice.iter().chain(&server.root) {
-            assert_eq!(card.card.known.is_some(), card.faceup);
+            // The Runner knows a facedown card only while breaching its server.
+            let accessed = view.run.as_ref().is_some_and(|run| {
+                run.server == server.id && run.accessed.iter().any(|a| a.id == card.card.id)
+            });
+            assert_eq!(card.card.known.is_some(), card.faceup || accessed);
         }
     }
 }
@@ -73,14 +87,19 @@ fn play_randomly(seed: u64) -> Game {
 
 #[test]
 fn random_games_finish_and_never_lose_a_card() {
-    let mut reasons = Vec::new();
+    let mut outcomes = Vec::new();
     for seed in 0..500 {
-        let outcome = play_randomly(seed).outcome().expect("the game is over");
-        reasons.push(outcome.reason);
+        outcomes.push(play_randomly(seed).outcome().expect("the game is over"));
     }
-    // Both ways of ending are being exercised.
-    assert!(reasons.contains(&WinReason::AgendaPoints));
-    assert!(reasons.contains(&WinReason::CorpDeckedOut));
+    // A random Corp is robbed long before it scores enough to win, so that
+    // ending is tested in `scoring.rs`.
+    for (winner, reason) in [
+        (Side::Corp, WinReason::Flatlined),
+        (Side::Runner, WinReason::AgendaPoints),
+        (Side::Runner, WinReason::CorpDeckedOut),
+    ] {
+        assert!(outcomes.contains(&Outcome { winner, reason }), "{reason:?}");
+    }
 }
 
 #[test]

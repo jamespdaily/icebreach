@@ -14,7 +14,7 @@ impl Rng {
     }
 
     /// A uniform index below `len`, which must not be 0.
-    fn index(&mut self, len: usize) -> usize {
+    pub fn index(&mut self, len: usize) -> usize {
         let len = len as u64;
         // Reject the uneven tail so every index is equally likely.
         let limit = u64::MAX - u64::MAX % len;
