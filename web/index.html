@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Icebreach: one run</title>
+<meta name="claude:search" content="A playable prototype of a single-player cyberpunk card game. You have one turn as the Runner to break into a server and steal an agenda before the Corp scores it. Choose cards, break ice and decide what to risk, against animated giant guardians in a hazy city. Similar to a digital card battler or Netrunner.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="picture" aria-hidden="true"></canvas>
+<canvas id="effects" aria-hidden="true"></canvas>
+<div id="shades" aria-hidden="true"></div>
+<main id="game" hidden>
+  <header>
+    <div id="where"><h1></h1><p></p></div>
+    <div id="corp"></div>
+    <div id="tools"><button id="undo" type="button">Undo</button><button id="sound" type="button" aria-pressed="true">Sound on</button></div>
+  </header>
+  <ol id="subroutines"></ol>
+  <p id="caption" aria-live="polite"></p>
+  <section id="prompt"><h2 tabindex="-1"></h2><p></p><div id="options"></div></section>
+  <footer>
+    <dl id="you"></dl>
+    <div id="rig" aria-label="Installed"></div>
+    <div id="hand" aria-label="Your hand"></div>
+  </footer>
+  <div id="reveal" hidden></div>
+</main>
+<section id="cover">
+  <div>
+    <h1>One turn to get in</h1>
+    <p>The Corp scores its last agenda next turn. It is sitting in a remote server behind two pieces of ice, and nobody has shown you what they are.</p>
+    <p>You have 4 clicks, 8 credits and 5 cards. Steal it.</p>
+    <button id="begin" type="button" disabled>Loading</button>
+    <p class="small">Playable prototype. Best with sound. Click during an animation to speed it up.</p>
+  </div>
+</section>
+<script type="module" src="game.js"></script>
+</body>
+</html>

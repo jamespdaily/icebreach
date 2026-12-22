@@ -1,0 +1,101 @@
+@property --shade { syntax: "*"; inherits: true; initial-value: 42, 18, 10; }
+:root { color-scheme: dark; --ink: #fff6ec; --soft: #f6e3d0; --light: #fff1e0; --dark: #26140b; --line: rgba(255, 241, 224, .42); }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; overflow: hidden; background: rgb(var(--shade)); color: var(--ink); font: 500 16px/1.35 "Instrument Sans", "Helvetica Neue", sans-serif; }
+canvas, #shades { position: fixed; inset: 0; width: 100%; height: 100%; }
+#effects, #shades { pointer-events: none; }
+#shades { background: linear-gradient(90deg, rgba(var(--shade), .66), rgba(var(--shade), 0) 32%), linear-gradient(270deg, rgba(var(--shade), .86) 24%, rgba(var(--shade), 0) 46%), linear-gradient(0deg, rgba(var(--shade), .86), rgba(var(--shade), 0) 30%); }
+h1, h2, p, dl, dd, dt, ol { margin: 0; padding: 0; font-weight: 500; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+button:focus-visible { outline: 3px solid var(--light); outline-offset: 3px; }
+[hidden] { display: none !important; }
+
+#game { position: fixed; inset: 0; transition: opacity .6s; }
+#where { position: absolute; left: 56px; top: 40px; max-width: 34vw; transition: opacity .3s; }
+#where h1 { font-size: 40px; line-height: 1.1; }
+#where p { font-size: 17px; color: var(--soft); margin-top: 4px; }
+#corp { position: absolute; right: 56px; top: 44px; width: 420px; font-size: 16px; color: var(--soft); }
+#tools { position: absolute; right: 56px; top: 34px; display: flex; gap: 8px; }
+#tools button { min-height: 44px; padding: 0 14px; border-bottom: 1px solid var(--line); font-size: 15px; }
+#tools button:hover { background: rgba(255, 241, 224, .16); }
+#tools button:disabled { opacity: .45; cursor: default; background: none; }
+
+#subroutines { list-style: none; }
+#subroutines li { position: absolute; left: 56px; width: 220px; opacity: 0; transition: opacity .4s; }
+#subroutines li.on { opacity: 1; }
+#subroutines b { display: block; font-size: 20px; font-weight: 600; line-height: 26px; }
+#subroutines span { display: block; font-size: 15px; line-height: 19px; color: var(--soft); }
+#subroutines i { position: absolute; top: 13px; height: 1px; background: var(--light); transform-origin: left; }
+#subroutines li.breaks b { text-decoration: line-through; text-decoration-thickness: 2px; }
+#subroutines li.fires b { color: #ffb49a; }
+#subroutines li.gone { opacity: .5; }
+#subroutines li.gone b { text-decoration: line-through; }
+
+#caption { position: absolute; left: 40%; bottom: 25%; transform: translateX(-50%); width: min(520px, 40vw); text-align: center; font-size: 28px; line-height: 1.15; opacity: 0; transition: opacity .25s; pointer-events: none; text-shadow: 0 0 22px rgb(var(--shade)), 0 1px 5px rgba(0, 0, 0, .55); }
+#caption.on { opacity: 1; }
+
+#prompt { position: absolute; right: 56px; top: 118px; width: 420px; max-height: calc(100% - 330px); overflow-y: auto; scrollbar-width: thin; transition: opacity .3s, transform .3s; padding: 4px; }
+#prompt h2 { font-size: 30px; line-height: 36px; outline: none; }
+#prompt > p { font-size: 17px; line-height: 24px; color: var(--soft); margin: 6px 0 18px; }
+.busy #prompt, .busy #hand { opacity: 0; transform: translateX(14px); pointer-events: none; }
+.busy #tools #undo { visibility: hidden; }
+#options button { display: flex; width: 100%; gap: 20px; align-items: center; justify-content: space-between; padding: 14px 18px; min-height: 58px; border-top: 1px solid var(--line); transition: background .12s, color .12s; }
+#options button:last-child { border-bottom: 1px solid var(--line); }
+#options b { display: block; font-size: 20px; font-weight: 600; line-height: 25px; }
+#options span { font-size: 15px; line-height: 20px; color: var(--soft); }
+#options button:hover, #options button:focus-visible { background: var(--light); color: var(--dark); }
+#options button:is(:hover, :focus-visible) :is(span, small) { color: #573a28; }
+.cost { flex: none; display: flex; gap: 14px; text-align: right; }
+.cost em { font-style: normal; display: block; font-size: 32px; line-height: 32px; }
+.cost small { font-size: 14px; color: var(--soft); }
+#options .two { border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+#options .two button { border-width: 0 !important; padding-right: 10px; } #options .two b { font-size: 17px; } #options .two .cost em { font-size: 22px; line-height: 24px; }
+#options .two button + button { box-shadow: -1px 0 var(--line); }
+
+#you { position: absolute; left: 56px; bottom: 42px; display: flex; gap: 36px; }
+#you div { display: flex; flex-direction: column-reverse; }
+#you dd { font-size: 54px; line-height: 54px; font-variant-numeric: tabular-nums; transition: color .2s; }
+#you dt { font-size: 15px; color: var(--soft); }
+#you .changed dd { color: #ffb27a; } #you .maybe dd { color: #ffd9a8; }
+#rig { position: absolute; left: 56px; bottom: 136px; display: flex; gap: 8px; }
+#rig button, #rig div { min-height: 44px; padding: 7px 14px; background: rgba(var(--shade), .72); border-left: 3px solid var(--tone); font-size: 15px; line-height: 18px; }
+#rig small { display: block; font-size: 13px; color: var(--soft); }
+#hand { position: absolute; right: 56px; bottom: 40px; display: flex; gap: 8px; justify-content: flex-end; transition: opacity .3s, transform .3s; }
+#hand button { position: relative; width: 142px; height: 108px; padding: 12px 13px; background: rgba(var(--shade), .88); border-top: 2px solid var(--tone); display: flex; flex-direction: column; justify-content: space-between; transition: transform .16s, background .16s; }
+#hand b { font-size: 16px; line-height: 19px; font-weight: 600; } #hand span { display: flex; justify-content: space-between; font-size: 14px; color: var(--soft); }
+#hand button:not([aria-disabled]):is(:hover, :focus-visible) { transform: translateY(-10px); background: var(--light); color: var(--dark); }
+#hand button:not([aria-disabled]):is(:hover, :focus-visible) span { color: #573a28; }
+#hand [aria-disabled] { cursor: default; } #hand [aria-disabled] b, #hand [aria-disabled] span { opacity: .68; }
+#hand .lost { animation: lost .8s forwards; }
+@keyframes lost { 20% { background: #ff5a26; color: #1a0906; } to { transform: translateY(90px) rotate(9deg); opacity: 0; } }
+
+#reveal { position: absolute; left: 40%; top: 46%; width: 270px; height: 372px; margin: -186px 0 0 -135px; perspective: 1100px; }
+#reveal > div { width: 100%; height: 100%; padding: 24px 22px; display: flex; flex-direction: column; justify-content: space-between; background: #fff1e0; color: #26140b; box-shadow: 0 0 90px rgba(255, 190, 120, .75); animation: turn .75s cubic-bezier(.2, .8, .3, 1); }
+#reveal b { font-size: 30px; line-height: 33px; font-weight: 600; } #reveal span { font-size: 17px; }
+#reveal i { align-self: center; width: 176px; aspect-ratio: 1; border-radius: 50%; background: linear-gradient(#ffd9a0, #ffd9a0) 50% 50% / 5px 74% no-repeat, linear-gradient(90deg, #7a3a1f 50%, #69301a 50%) 50% 50% / 62px 78% no-repeat, radial-gradient(circle, #e59a5c 0 66%, #0000 67% 80%, #7a3a1f 81% 84%, #0000 85% 92%, #7a3a1f 93% 95%, #0000 96%); }
+@keyframes turn { from { transform: rotateY(-100deg) scale(.8); opacity: 0; } }
+
+#cover { position: fixed; inset: 0; display: grid; align-items: end; padding: 0 56px 64px; background: linear-gradient(0deg, rgba(var(--shade), .92), rgba(var(--shade), .1) 75%); transition: opacity .7s; }
+#cover > div { max-width: 620px; } #cover h1 { font-size: clamp(38px, 6vw, 64px); line-height: 1.02; margin-bottom: 18px; letter-spacing: -.01em; }
+#cover p { font-size: 19px; line-height: 27px; margin-bottom: 12px; max-width: 54ch; } #cover .small { font-size: 15px; color: var(--soft); margin: 14px 0 0; }
+#cover button { margin-top: 12px; padding: 16px 30px; font-size: 20px; font-weight: 600; background: var(--light); color: var(--dark); min-width: 180px; text-align: center; }
+#cover button:disabled { opacity: .7; cursor: default; } #cover button:not(:disabled):hover { background: #fff; }
+#cover.away { opacity: 0; pointer-events: none; }
+
+@media (max-width: 1240px) and (min-width: 900px) { #corp, #prompt { width: 360px; } #hand button { width: 122px; } #hand, #prompt, #corp, #tools { right: 32px; } #where, #you, #rig { left: 32px; } #subroutines li { left: 32px; width: 170px; } }
+@media (max-height: 760px) and (min-width: 900px) { #prompt { top: 92px; max-height: calc(100% - 232px); } #prompt h2 { font-size: 26px; line-height: 30px; } #prompt > p { margin-bottom: 10px; font-size: 16px; line-height: 21px; } #options button { padding: 9px 16px; min-height: 48px; } #options b { font-size: 18px; line-height: 22px; } #hand { bottom: 20px; } #you { bottom: 22px; } #rig { bottom: 108px; } }
+@media (max-width: 899px), (max-aspect-ratio: 1/1) {
+  #shades { background: linear-gradient(0deg, rgb(var(--shade)) 44%, rgba(var(--shade), 0) 62%), linear-gradient(180deg, rgba(var(--shade), .7), rgba(var(--shade), 0) 24%); }
+  #where { left: 18px; top: 14px; max-width: 60vw; } #where h1 { font-size: 28px; } #where p { font-size: 15px; margin: 0; }
+  #corp { left: 18px; right: auto; top: 76px; width: auto; font-size: 14px; } #tools { right: 12px; top: 8px; gap: 2px; } #tools button { padding: 0 10px; font-size: 14px; }
+  #subroutines li { left: 18px; width: 27vw; } #subroutines b { font-size: 15px; line-height: 19px; } #subroutines b { white-space: nowrap; } #subroutines span { display: none; } #subroutines i { top: 9px; }
+  #caption { left: 50%; top: 38%; bottom: auto; width: 90vw; font-size: 24px; }
+  #prompt { left: 14px; right: 14px; top: 52%; width: auto; max-height: calc(48% - 128px); } #prompt h2 { font-size: 23px; line-height: 27px; } #prompt > p { font-size: 15px; line-height: 20px; margin: 2px 0 8px; }
+  #options button { padding: 9px 12px; min-height: 48px; } #options b { font-size: 17px; line-height: 21px; } #options span { font-size: 14px; line-height: 18px; } .cost em { font-size: 24px; line-height: 25px; } .cost small { font-size: 13px; }
+  #you { left: 18px; bottom: auto; top: calc(52% - 50px); gap: 20px; } #you dd { font-size: 34px; line-height: 34px; } #you dt { font-size: 13px; }
+  #rig { left: auto; right: 14px; top: calc(52% - 52px); bottom: auto; } #rig button, #rig div { font-size: 13px; padding: 5px 9px; }
+  #hand { left: 0; right: 0; bottom: 0; padding: 10px 14px 14px; overflow-x: auto; justify-content: flex-start; } #hand button { flex: none; width: 116px; height: 92px; padding: 9px 10px; } #hand b { font-size: 15px; line-height: 17px; }
+  #reveal { left: 50%; top: 30%; transform: scale(.72); } #cover { padding: 0 20px 36px; } #cover p { font-size: 17px; line-height: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01s !important; transition-duration: .01s !important; } }

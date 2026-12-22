@@ -1,0 +1,184 @@
+use std::collections::{HashSet, VecDeque};
+
+use icebreach_engine::{Choice, DecisionKind, Effect, Game, ObjectId, Side};
+
+/// One way to deal with the ice being encountered: every choice up to letting
+/// the rest of its subroutines fire.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    /// The choices, in order.
+    pub choices: Vec<Choice>,
+    /// Which subroutines it breaks.
+    pub broken: Vec<bool>,
+    /// Credits it spends, wherever they come from.
+    pub credits: u32,
+    /// Clicks it spends.
+    pub clicks: u32,
+    /// Cards it breaks with, and how strong each ends up.
+    pub using: Vec<(ObjectId, Option<u32>)>,
+}
+
+/// More positions than any encounter with the starter decks reaches.
+const MOST_POSITIONS: usize = 4_000;
+
+/// Every way to deal with the ice that is not simply worse than another,
+/// best first. The last one breaks nothing.
+pub fn plans(game: &Game) -> Vec<Plan> {
+    if !deciding(game) {
+        return Vec::new();
+    }
+    let start = resources(game);
+    let nothing = Plan {
+        choices: vec![Choice::Pass],
+        broken: broken(game),
+        credits: 0,
+        clicks: 0,
+        using: Vec::new(),
+    };
+    let mut found: Vec<Plan> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::from([(game.clone(), Vec::new())]);
+    while let Some((game, choices)) = queue.pop_front() {
+        let Some(decision) = game.decision() else {
+            continue;
+        };
+        if decision.kind == DecisionKind::Window && !choices.is_empty() {
+            let (credits, clicks) = resources(&game);
+            let mut choices: Vec<Choice> = choices.clone();
+            choices.push(Choice::Pass);
+            found.push(Plan {
+                using: using(&game, &choices),
+                choices,
+                broken: broken(&game),
+                credits: start.0 - credits,
+                clicks: start.1 - clicks,
+            });
+        }
+        if seen.len() > MOST_POSITIONS {
+            break;
+        }
+        for choice in worth_trying(&decision.options) {
+            let mut next = game.clone();
+            if next.choose(choice).is_err() || !deciding(&next) {
+                continue;
+            }
+            if seen.insert(position_key(&next)) {
+                let mut choices = choices.clone();
+                choices.push(choice);
+                queue.push_back((next, choices));
+            }
+        }
+    }
+    let ends = |plan: &Plan| ends_the_run(game, &plan.broken);
+    found.retain(|plan| plan.broken != nothing.broken && !ends(plan));
+    let mut best: Vec<Plan> = Vec::new();
+    for plan in found {
+        if !best.iter().any(|other| beats(other, &plan)) {
+            best.retain(|other| !beats(&plan, other));
+            best.push(plan);
+        }
+    }
+    let unbroken = |plan: &Plan| plan.broken.iter().filter(|b| !**b).count();
+    best.sort_by_key(|plan| (unbroken(plan), plan.clicks, plan.credits));
+    best.push(nothing);
+    best
+}
+
+/// Whether the ice will certainly end the run if only these are broken.
+pub fn ends_the_run(game: &Game, broken: &[bool]) -> bool {
+    let subroutines = encountered(game);
+    let fires = subroutines
+        .iter()
+        .zip(broken)
+        .filter(|(_, broken)| !**broken);
+    fires
+        .into_iter()
+        .any(|(effects, _)| effects.contains(&Effect::EndRun))
+}
+
+/// The subroutines of the ice being encountered.
+pub fn encountered(game: &Game) -> Vec<&'static [Effect]> {
+    let view = game.view(Side::Runner);
+    let ice = view.run.and_then(|run| run.ice);
+    let mut ices = view.servers.into_iter().flat_map(|server| server.ice);
+    ices.find(|installed| Some(installed.card.id) == ice)
+        .and_then(|installed| installed.card.known)
+        .map(|card| card.def.subroutines().collect())
+        .unwrap_or_default()
+}
+
+/// Whether the Runner is partway through an encounter.
+fn deciding(game: &Game) -> bool {
+    game.view(Side::Runner)
+        .run
+        .is_some_and(|run| run.encounter.is_some())
+        && game.decision().is_some_and(|decision| {
+            let kinds = [
+                DecisionKind::Window,
+                DecisionKind::Break,
+                DecisionKind::SplitPayment,
+            ];
+            decision.side == Side::Runner && kinds.contains(&decision.kind)
+        })
+}
+
+/// Paying differently or passing early is never better, so neither is tried.
+fn worth_trying(options: &[Choice]) -> Vec<Choice> {
+    let from_card = |choice: &Choice| match choice {
+        Choice::PayFromCard(amount) => Some(*amount),
+        _ => None,
+    };
+    if let Some(most) = options.iter().filter_map(from_card).max() {
+        return vec![Choice::PayFromCard(most)];
+    }
+    options
+        .iter()
+        .copied()
+        .filter(|c| *c != Choice::Pass)
+        .collect()
+}
+
+fn beats(a: &Plan, b: &Plan) -> bool {
+    let covers = a.broken.iter().zip(&b.broken).all(|(a, b)| *a || !*b);
+    covers && a.credits <= b.credits && a.clicks <= b.clicks
+}
+
+fn broken(game: &Game) -> Vec<bool> {
+    let run = game.view(Side::Runner).run;
+    run.and_then(|run| run.encounter)
+        .map(|encounter| encounter.broken)
+        .unwrap_or_default()
+}
+
+fn resources(game: &Game) -> (u32, u32) {
+    let view = game.view(Side::Runner);
+    let hosted: u32 = view.play_area.iter().map(|played| played.credits).sum();
+    (view.own.credits + hosted, view.own.clicks)
+}
+
+fn using(game: &Game, choices: &[Choice]) -> Vec<(ObjectId, Option<u32>)> {
+    let rig = game.view(Side::Runner).rig;
+    let mut used: Vec<(ObjectId, Option<u32>)> = Vec::new();
+    for choice in choices {
+        if let Choice::UsePaid { card, .. } = choice
+            && !used.iter().any(|(id, _)| id == card)
+        {
+            let installed = rig.iter().find(|i| i.card.id == *card);
+            used.push((*card, installed.and_then(|i| i.strength)));
+        }
+    }
+    used
+}
+
+type PositionKey = ((u32, u32), Vec<bool>, Vec<Option<u32>>, Vec<Choice>);
+
+fn position_key(game: &Game) -> PositionKey {
+    let rig = game.view(Side::Runner).rig;
+    let options = game.decision().map(|d| d.options.clone());
+    (
+        resources(game),
+        broken(game),
+        rig.iter().map(|installed| installed.strength).collect(),
+        options.unwrap_or_default(),
+    )
+}
