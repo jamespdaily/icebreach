@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 
-use icebreach_engine::{Choice, DecisionKind, Effect, Game, ObjectId, Side};
+use icebreach_engine::{Choice, DecisionKind, Effect, Game, ObjectId, ServerId, Side};
 
 /// One way to deal with the ice being encountered: every choice up to letting
 /// the rest of its subroutines fire.
@@ -82,6 +82,49 @@ pub fn plans(game: &Game) -> Vec<Plan> {
     best.sort_by_key(|plan| (unbroken(plan), plan.clicks, plan.credits));
     best.push(nothing);
     best
+}
+
+/// Plays a run on `server` in which the Corp rezzes nothing more, and returns
+/// the cheapest way to break all of each piece of ice, outermost first. It
+/// stops at the first one that cannot be broken completely, because what
+/// happens after that is up to chance or the player.
+pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
+    let mut game = game.clone();
+    let mut tolls = Vec::new();
+    if game.choose(Choice::Run(server)).is_err() {
+        return tolls;
+    }
+    while let Some(decision) = game.decision() {
+        let run = game.view(Side::Runner).run;
+        let Some(ice) = run
+            .as_ref()
+            .and_then(|run| run.ice)
+            .filter(|_| deciding(&game))
+        else {
+            let calm = [Choice::Pass, Choice::Continue];
+            let choice = calm.into_iter().find(|c| decision.options.contains(c));
+            let on_the_way = matches!(decision.kind, DecisionKind::Window | DecisionKind::JackOut);
+            match choice.filter(|_| on_the_way && run.is_some()) {
+                Some(choice) if game.choose(choice).is_ok() => continue,
+                _ => break,
+            }
+        };
+        let plan = plans(&game)
+            .into_iter()
+            .filter(|plan| plan.broken.iter().all(|broken| *broken))
+            .min_by_key(|plan| (plan.clicks, plan.credits));
+        let choices = plan.as_ref().map(|plan| plan.choices.clone());
+        tolls.push((ice, plan));
+        for choice in choices.unwrap_or_default() {
+            if game.choose(choice).is_err() {
+                return tolls;
+            }
+        }
+        if tolls.last().is_some_and(|(_, plan)| plan.is_none()) {
+            break;
+        }
+    }
+    tolls
 }
 
 /// Whether the ice will certainly end the run if only these are broken.

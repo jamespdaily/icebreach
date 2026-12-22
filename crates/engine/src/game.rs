@@ -35,6 +35,9 @@ pub enum DecisionKind {
     Mulligan,
     /// Spend a click on an action.
     Action,
+    /// Agree that the turn is over. Only asked once every click is spent: a
+    /// player with clicks left must take an action [5.6.2b, 5.7.1f].
+    EndTurn,
     /// Pick a card to discard. Asked once per card.
     Discard,
     /// Rez or score something, or pass. A player who could only pass is not
@@ -78,6 +81,8 @@ pub enum Choice {
     Draw,
     /// Action: play this card from hand.
     Play(ObjectId),
+    /// End the turn, with no clicks left.
+    EndTurn,
     /// Discard this card from hand.
     Discard(ObjectId),
     /// Action: install this card from hand.
@@ -202,6 +207,12 @@ impl Game {
     #[must_use]
     pub const fn decision(&self) -> Option<&Decision> {
         self.position.decision.as_ref()
+    }
+
+    /// How many agenda points win.
+    #[must_use]
+    pub const fn points_to_win(&self) -> u32 {
+        self.setup.points_to_win
     }
 
     /// How the game ended, if it has.

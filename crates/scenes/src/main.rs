@@ -5,7 +5,8 @@
 //! shafts, and depth. Kept apart, a subroutine's light can go out and take
 //! its glow on the stone with it.
 //!
-//! Usage: `cargo run --release -p icebreach-scenes -- <folder> [width]`
+//! Usage: `cargo run --release -p icebreach-scenes -- <folder> [width] [place...]`
+//! With no places named, it bakes them all.
 
 mod light;
 mod place;
@@ -43,7 +44,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = env::args().skip(1);
     let folder = arguments.next().ok_or("say which folder to write to")?;
     let width = arguments.next().map_or(Ok(1_600), |width| width.parse())?;
-    for place in &PLACES {
+    let wanted: Vec<String> = arguments.collect();
+    let named = |place: &&Place| wanted.is_empty() || wanted.iter().any(|n| n == place.name);
+    for place in PLACES.iter().filter(named) {
         bake(place, Path::new(&folder), width)?;
         println!("{}", place.name);
     }

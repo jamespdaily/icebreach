@@ -1,28 +1,5 @@
 use icebreach_engine::{CardDef, CardType, Condition, Effect, IceKind, ServerId};
 
-/// What a card does, in our own words.
-pub fn card(def: &CardDef) -> &'static str {
-    match def.id {
-        "creative_commission" => "Gain 5 credits. Lose a click if you have one left.",
-        "jailbreak" => "Run HQ or R&D. If you get in, draw 1 card and access 1 more.",
-        "overclock" => "Run any server with 5 credits to spend on that run only.",
-        "sure_gamble" => "Gain 9 credits.",
-        "tread_lightly" => "Run any server. Ice costs the Corp 3 more to rez.",
-        "vrcation" => "Draw 4 cards. Lose a click if you have one left.",
-        "docklands_pass" => "The first time you breach HQ each turn, access 1 more card.",
-        "pennyshaver" => "1 more memory. Each successful run puts a credit here to collect.",
-        "carmen" => "Breaks sentries. Costs 2 less after a successful run this turn.",
-        "cleaver" => "Breaks barriers, two subroutines at a time.",
-        "mayfly" => "Breaks anything, but is trashed when the run ends.",
-        "unity" => "Breaks code gates. Grows with each icebreaker you have.",
-        "red_team" => "Run a central server you have not run this turn, for 3 credits.",
-        "smartware_distributor" => "Spend clicks to store credits. Pays 1 each turn.",
-        "telework_contract" => "Holds 9 credits. Once a turn, spend a click to take 3.",
-        "verbal_plasticity" => "Your first basic draw each turn is 2 cards.",
-        _ => "",
-    }
-}
-
 /// The kind of card, as printed on it.
 pub const fn kind(def: &CardDef) -> &'static str {
     match def.card_type {
@@ -56,12 +33,14 @@ pub fn style(def: &CardDef) -> &'static str {
     }
 }
 
-/// Which place stands for this ice. The Corp can only afford to rez Karunā and
-/// Brân 1.0 in this turn, so the rest share a plain gate.
+/// Which place stands for this ice.
 pub fn place(def: &CardDef) -> &'static str {
     match def.id {
         "bran_1_0" => "gatekeeper",
-        "karuna" => "lotus",
+        "karuna" | "tithe" => "lotus",
+        "palisade" => "wall",
+        "diviner" => "eye",
+        "whitespace" => "arch",
         _ => "gate",
     }
 }
@@ -71,7 +50,7 @@ pub fn server(server: ServerId) -> String {
         ServerId::Hq => "HQ".to_owned(),
         ServerId::Rd => "R&D".to_owned(),
         ServerId::Archives => "Archives".to_owned(),
-        ServerId::Remote(number) => format!("Remote {number}"),
+        ServerId::Remote(number) => format!("Server {number}"),
     }
 }
 
@@ -141,13 +120,13 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use icebreach_engine::{Side, cards};
+    use icebreach_engine::cards;
 
+    /// The page has no lights to draw for a plain gate's subroutines.
     #[test]
-    fn every_runner_card_says_what_it_does() {
-        let runner = cards::all().iter().filter(|c| c.side == Side::Runner);
-        for def in runner.filter(|c| !matches!(c.card_type, CardType::Identity { .. })) {
-            assert!(!card(def).is_empty(), "{} has no text", def.id);
+    fn all_ice_has_a_place_of_its_own() {
+        for def in cards::all().iter().filter(|def| def.is_ice()) {
+            assert_ne!(place(def), "gate", "{}", def.id);
         }
     }
 

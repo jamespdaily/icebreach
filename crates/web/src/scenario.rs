@@ -1,4 +1,8 @@
-use icebreach_engine::{Choice, DecisionKind, Deck, Destination, Game, ServerId, Setup, Side};
+//! A position a few turns in, for tests that need ice to run at.
+
+use icebreach_engine::{Choice, DecisionKind, Destination, Game, ServerId, Side};
+
+use crate::decks::starter_setup;
 
 /// The deal where the script below leads to a turn worth playing.
 const SEED: u64 = 81_423;
@@ -12,8 +16,8 @@ pub fn start() -> Game {
     play_to_the_turn(SEED).expect("the scenario's seed follows its script")
 }
 
-pub(crate) fn play_to_the_turn(seed: u64) -> Option<Game> {
-    let (mut game, _) = Game::new(starter_setup(seed)).ok()?;
+fn play_to_the_turn(seed: u64) -> Option<Game> {
+    let (mut game, _) = Game::new(starter_setup(seed, 1)).ok()?;
     loop {
         let decision = game.decision()?;
         let view = game.view(decision.side);
@@ -84,97 +88,4 @@ fn offered(
         .next()
         .map(|card| choice(card.id))
         .filter(|choice| decision.options.contains(choice))
-}
-
-fn starter_setup(seed: u64) -> Setup {
-    let corp = Deck::new("the_syndicate_profit_over_principle")
-        .with("offworld_office", 3)
-        .with("send_a_message", 2)
-        .with("superconducting_hub", 2)
-        .with("nico_campaign", 2)
-        .with("regolith_mining_license", 2)
-        .with("urtica_cipher", 2)
-        .with("bran_1_0", 2)
-        .with("diviner", 2)
-        .with("karuna", 2)
-        .with("palisade", 3)
-        .with("tithe", 2)
-        .with("whitespace", 2)
-        .with("government_subsidy", 2)
-        .with("hedge_fund", 3)
-        .with("seamless_launch", 2)
-        .with("manegarm_skunkworks", 1);
-    let runner = Deck::new("the_catalyst_convention_breaker")
-        .with("creative_commission", 2)
-        .with("jailbreak", 3)
-        .with("overclock", 2)
-        .with("sure_gamble", 3)
-        .with("tread_lightly", 2)
-        .with("vrcation", 2)
-        .with("docklands_pass", 1)
-        .with("pennyshaver", 1)
-        .with("carmen", 2)
-        .with("cleaver", 2)
-        .with("mayfly", 2)
-        .with("unity", 2)
-        .with("red_team", 1)
-        .with("smartware_distributor", 2)
-        .with("telework_contract", 2)
-        .with("verbal_plasticity", 1);
-    Setup {
-        seed,
-        // The next agenda wins, whoever gets it.
-        points_to_win: 1,
-        corp,
-        runner,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use icebreach_engine::{Card, CardType};
-
-    /// Lists the deals the script can follow, for choosing [`SEED`].
-    #[test]
-    #[ignore = "a tool, not a check"]
-    fn list_seeds() {
-        let mut found = 0;
-        for seed in 1..100_000 {
-            let Some(game) = play_to_the_turn(seed) else {
-                continue;
-            };
-            let view = game.view(Side::Runner);
-            let names = |cards: Vec<&'static str>| cards.join(" ");
-            let hand: Vec<_> = view.own.hand.iter().map(|c| c.def.id).collect();
-            let rig: Vec<_> = view
-                .rig
-                .iter()
-                .filter_map(|c| c.card.known)
-                .map(|c| c.def.id)
-                .collect();
-            let corp = game.view(Side::Corp).own.hand;
-            let agenda = |c: &Card| matches!(c.def.card_type, CardType::Agenda { .. });
-            let wanted = rig.contains(&"cleaver")
-                && hand.contains(&"carmen")
-                && hand.contains(&"overclock")
-                && !hand.contains(&"tread_lightly")
-                && hand.len() == 5
-                && !corp.iter().any(agenda);
-            if !wanted {
-                continue;
-            }
-            println!(
-                "{seed}: you {}, corp {} | {} | {}",
-                view.own.credits,
-                view.opponent.credits,
-                names(rig),
-                names(hand)
-            );
-            found += 1;
-            if found == 60 {
-                break;
-            }
-        }
-    }
 }

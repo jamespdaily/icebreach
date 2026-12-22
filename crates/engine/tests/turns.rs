@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{choose, corp_deck, mixed_setup, pass_to, runner_deck, started};
+use common::{choose, corp_deck, mixed_setup, offers, pass_to, runner_deck, started};
 use icebreach_engine::{Choice, DecisionKind, Event, Game, Outcome, Side, WinReason};
 
 fn economy_game() -> Game {
@@ -66,12 +66,30 @@ fn basic_actions_cost_a_click() {
     assert_eq!((own.clicks, own.credits, own.hand.len()), (1, 6, 7));
 }
 
+/// [5.7.1f]: with clicks left the Runner takes an action. There is no stopping
+/// early.
+#[test]
+fn a_turn_ends_only_when_every_click_is_spent() {
+    let mut game = economy_game();
+    pass_to(&mut game, Side::Runner);
+    for _ in 0..4 {
+        assert!(!offers(&game, Choice::EndTurn));
+        choose(&mut game, Choice::GainCredit);
+    }
+    let decision = game.decision().expect("the turn has not ended");
+    assert_eq!(decision.options, [Choice::EndTurn]);
+    // The last click can still be taken back.
+    assert!(game.undo(Side::Runner));
+    assert_eq!(game.view(Side::Runner).own.clicks, 1);
+}
+
 #[test]
 fn the_active_player_discards_down_to_5_cards_together() {
     let mut game = economy_game();
     choose(&mut game, Choice::Draw);
     choose(&mut game, Choice::Draw);
     choose(&mut game, Choice::GainCredit);
+    choose(&mut game, Choice::EndTurn);
     let mut discards = Vec::new();
     for remaining in (1..=3).rev() {
         let decision = game.decision().expect("the Corp must discard").clone();

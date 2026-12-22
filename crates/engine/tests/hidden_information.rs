@@ -31,6 +31,7 @@ fn corp_discards_are_face_down_and_played_cards_are_not() {
     play(&mut game, "hedge_fund");
     choose(&mut game, Choice::Draw);
     choose(&mut game, Choice::GainCredit);
+    choose(&mut game, Choice::EndTurn);
     let discard = game.decision().expect("the Corp must discard").options[0];
     let events = choose(&mut game, discard);
 

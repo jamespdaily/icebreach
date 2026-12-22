@@ -259,7 +259,12 @@ impl Position {
                 self.ask(side, DecisionKind::Action, self.actions(side));
                 (TurnStep::BeforeAction, None)
             }
-            TurnStep::Action => (TurnStep::Discard, None),
+            // Nothing is left to choose, but the turn does not slip away: once
+            // it ends the opponent may act, and nothing can be taken back.
+            TurnStep::Action => {
+                self.ask(side, DecisionKind::EndTurn, vec![Choice::EndTurn]);
+                (TurnStep::Discard, None)
+            }
             TurnStep::Discard => {
                 let limit = self.state.maximum_hand_size(side);
                 let over = self.state.players[side].hand.len() > limit;
@@ -710,7 +715,7 @@ impl Position {
     /// Carries out a legal choice.
     pub fn answer(&mut self, side: Side, choice: Choice, events: &mut Vec<Event>) {
         match choice {
-            Choice::Keep => {}
+            Choice::Keep | Choice::EndTurn => {}
             Choice::Mulligan => {
                 self.state.return_hand_to_deck(side, events);
                 self.state.draw(side, STARTING_HAND, events);
