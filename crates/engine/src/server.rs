@@ -1,0 +1,79 @@
+use serde::{Deserialize, Serialize};
+
+use crate::Card;
+
+/// Names a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ServerId {
+    /// The Corp's hand.
+    Hq,
+    /// The Corp's deck.
+    Rd,
+    /// The Corp's discard pile.
+    Archives,
+    /// A remote server. Numbers count up from 1 and are not used again.
+    Remote(u32),
+}
+
+/// Where a card can be installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Destination {
+    /// In the root of this server, or protecting it if the card is ice.
+    Server(ServerId),
+    /// As the first card of a new remote server.
+    NewRemote,
+    /// With the Runner's other cards.
+    Rig,
+}
+
+/// A server and the Corp's cards there.
+#[derive(Clone, Debug)]
+pub(crate) struct Server {
+    pub id: ServerId,
+    /// Innermost first.
+    pub ice: Vec<Installed>,
+    /// In the order they were installed.
+    pub root: Vec<Installed>,
+}
+
+impl Server {
+    pub const fn new(id: ServerId) -> Self {
+        Self {
+            id,
+            ice: Vec::new(),
+            root: Vec::new(),
+        }
+    }
+
+    pub const fn is_remote(&self) -> bool {
+        matches!(self.id, ServerId::Remote(_))
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.ice.is_empty() && self.root.is_empty()
+    }
+
+    pub fn cards(&self) -> impl Iterator<Item = &Installed> {
+        self.ice.iter().chain(&self.root)
+    }
+}
+
+/// A card in the play area and what is on it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Installed {
+    pub card: Card,
+    /// The turn it was installed.
+    pub installed_on: u32,
+    /// When it became active, counted across the game. `None` while face down.
+    pub active_since: Option<u32>,
+    pub advancement: u32,
+    pub credits: u32,
+    /// The last turn its action was used, or 0.
+    pub action_used_on: u32,
+}
+
+impl Installed {
+    pub const fn is_faceup(&self) -> bool {
+        self.active_since.is_some()
+    }
+}

@@ -1,4 +1,4 @@
-use crate::{Card, Outcome, Side};
+use crate::{Card, ObjectId, Outcome, SeenCard, ServerId, Side};
 
 /// Something that happened, in the order it happened. Animation, sound and the
 /// game log are built from these.
@@ -30,8 +30,42 @@ pub enum Event {
     Drew { side: Side, cards: Cards },
     /// A card was played from hand.
     Played { side: Side, card: Card },
-    /// A card went to its owner's discard pile face up.
-    Trashed { side: Side, card: Card },
+    /// The Corp set up a new remote server.
+    ServerCreated { server: ServerId },
+    /// A remote server was left empty, so it is gone.
+    ServerRemoved { server: ServerId },
+    /// A card was installed: in the root of a server, protecting it if the
+    /// card is ice, or in the Runner's rig if there is no server.
+    Installed {
+        side: Side,
+        card: SeenCard,
+        server: Option<ServerId>,
+        ice: bool,
+    },
+    /// The Corp turned an installed card face up.
+    Rezzed { card: Card },
+    /// The Corp advanced a card.
+    Advanced { card: ObjectId },
+    /// Advancement counters were placed on a card without advancing it.
+    AdvancementPlaced { card: ObjectId, amount: u32 },
+    /// Credits were placed on a card.
+    CreditsPlaced { card: ObjectId, amount: u32 },
+    /// Credits moved from a card to its controller's pool.
+    CreditsTaken {
+        side: Side,
+        card: ObjectId,
+        amount: u32,
+    },
+    /// An ability of a card began to resolve.
+    AbilityUsed { side: Side, card: Card },
+    /// The Corp scored an agenda.
+    Scored { card: Card, points: u32 },
+    /// A card went to its owner's discard pile.
+    Trashed {
+        side: Side,
+        card: SeenCard,
+        faceup: bool,
+    },
     /// Cards were discarded for being over the maximum hand size.
     Discarded { side: Side, cards: Cards },
     /// The game is over.
@@ -72,6 +106,28 @@ impl Event {
                     cards: cards.hidden(),
                 }
             }
+            // The Corp installs face down [8.5.2] and a card trashed face down
+            // stays that way [8.5.7]. Whether it is ice is plain to see.
+            Self::Installed {
+                side: Side::Corp,
+                card,
+                server,
+                ice,
+            } if viewer == Side::Runner => Self::Installed {
+                side: Side::Corp,
+                card: card.hidden(),
+                server: *server,
+                ice: *ice,
+            },
+            Self::Trashed {
+                side,
+                card,
+                faceup: false,
+            } if *side != viewer => Self::Trashed {
+                side: *side,
+                card: card.hidden(),
+                faceup: false,
+            },
             _ => self.clone(),
         }
     }
@@ -80,6 +136,9 @@ impl Event {
     /// means choices before this point can no longer be taken back.
     #[must_use]
     pub const fn prevents_undo(&self) -> bool {
-        matches!(self, Self::Shuffled { .. } | Self::Drew { .. })
+        matches!(
+            self,
+            Self::Shuffled { .. } | Self::Drew { .. } | Self::Rezzed { .. } | Self::Scored { .. }
+        )
     }
 }

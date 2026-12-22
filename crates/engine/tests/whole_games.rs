@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{choose, mixed_setup};
-use icebreach_engine::{Game, Replay, ReplayError, Side};
+use common::{choose, starter_setup};
+use icebreach_engine::{Destination, Game, Replay, ReplayError, ServerId, Side, WinReason};
 
 /// A small generator, so the tests choose independently of the game's own.
 fn next(state: &mut u64) -> usize {
@@ -14,14 +14,51 @@ fn next(state: &mut u64) -> usize {
 }
 
 fn cards_owned(game: &Game, side: Side) -> usize {
-    let own = game.view(side).own;
-    own.deck_size + own.hand.len() + own.discard.len()
+    let view = game.view(side);
+    let own = view.own;
+    let installed = match side {
+        Side::Corp => view
+            .servers
+            .iter()
+            .map(|server| server.ice.len() + server.root.len())
+            .sum(),
+        Side::Runner => view.rig.len(),
+    };
+    let in_play = view.play_area.iter().filter(|card| card.def.side == side);
+    let installing = view.installing.iter().filter(|card| card.side == side);
+    own.deck_size
+        + own.hand.len()
+        + own.discard.len()
+        + own.score_area.len()
+        + installed
+        + in_play.count()
+        + installing.count()
+}
+
+/// What must be true of the table at every decision.
+fn check_view(game: &Game) {
+    if game.decision().is_none() {
+        // Winning comes before tidying up in a checkpoint [10.3.1c].
+        return;
+    }
+    let view = game.view(Side::Runner);
+    assert!(view.memory_used <= view.memory_limit);
+    for server in &view.servers {
+        let remote = matches!(server.id, ServerId::Remote(_));
+        let being_filled = view
+            .installing
+            .is_some_and(|card| card.at == Destination::Server(server.id));
+        assert!(!remote || being_filled || !(server.ice.is_empty() && server.root.is_empty()));
+        for card in server.ice.iter().chain(&server.root) {
+            assert_eq!(card.card.known.is_some(), card.faceup);
+        }
+    }
 }
 
 fn play_randomly(seed: u64) -> Game {
-    let (mut game, _) = Game::new(mixed_setup(seed)).expect("the decks are legal");
+    let (mut game, _) = Game::new(starter_setup(seed)).expect("the decks are legal");
     let mut random = seed;
-    for _ in 0..2_000 {
+    for _ in 0..5_000 {
         let Some(decision) = game.decision() else {
             return game;
         };
@@ -29,15 +66,21 @@ fn play_randomly(seed: u64) -> Game {
         choose(&mut game, choice);
         assert_eq!(cards_owned(&game, Side::Corp), 34, "seed {seed}");
         assert_eq!(cards_owned(&game, Side::Runner), 30, "seed {seed}");
+        check_view(&game);
     }
     panic!("seed {seed} did not finish");
 }
 
 #[test]
 fn random_games_finish_and_never_lose_a_card() {
+    let mut reasons = Vec::new();
     for seed in 0..500 {
-        assert!(play_randomly(seed).outcome().is_some());
+        let outcome = play_randomly(seed).outcome().expect("the game is over");
+        reasons.push(outcome.reason);
     }
+    // Both ways of ending are being exercised.
+    assert!(reasons.contains(&WinReason::AgendaPoints));
+    assert!(reasons.contains(&WinReason::CorpDeckedOut));
 }
 
 #[test]

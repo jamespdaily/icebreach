@@ -8,6 +8,8 @@ use crate::{CardDef, CardType, Side, cards};
 pub struct Setup {
     /// Seeds every shuffle and random choice.
     pub seed: u64,
+    /// Agenda points needed to win: 7 [1.17.2], or 6 with the starter decks.
+    pub points_to_win: u32,
     /// The Corp's deck.
     pub corp: Deck,
     /// The Runner's deck.

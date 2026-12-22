@@ -3,7 +3,7 @@
 mod common;
 
 use common::{CORP, RUNNER, choose, corp_deck, pass_to, play, runner_deck, started};
-use icebreach_engine::{Card, Choice, Deck, Event, Game, Setup, SetupError, Side};
+use icebreach_engine::{Choice, Deck, Event, Game, ObjectId, Setup, SetupError, Side};
 
 fn runner_turn(card: &str) -> Game {
     let mut game = started(corp_deck("hedge_fund", 30), runner_deck(card, 30));
@@ -103,15 +103,16 @@ fn a_played_card_is_trashed_after_its_effects() {
 fn a_card_becomes_a_new_object_in_each_zone() {
     let mut game = runner_turn("sure_gamble");
     let events = play(&mut game, "sure_gamble");
-    let seen: Vec<Card> = events
+    let seen: Vec<ObjectId> = events
         .iter()
         .filter_map(|event| match event {
-            Event::Played { card, .. } | Event::Trashed { card, .. } => Some(*card),
+            Event::Played { card, .. } => Some(card.id),
+            Event::Trashed { card, .. } => Some(card.id),
             _ => None,
         })
         .collect();
     assert_eq!(seen.len(), 2);
-    assert_ne!(seen[0].id, seen[1].id);
+    assert_ne!(seen[0], seen[1]);
 }
 
 #[test]
@@ -120,6 +121,7 @@ fn illegal_decks_are_refused() {
     let refused = |corp: Deck, runner: Deck| {
         Game::new(Setup {
             seed: 1,
+            points_to_win: 7,
             corp,
             runner,
         })
@@ -159,6 +161,7 @@ fn illegal_decks_are_refused() {
     assert!(
         Game::new(Setup {
             seed: 1,
+            points_to_win: 7,
             corp: Deck::new(CORP),
             runner: Deck::new(RUNNER)
         })
