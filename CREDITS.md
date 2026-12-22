@@ -1,0 +1,57 @@
+# Credits
+
+This is an unofficial, non-commercial fan project. It is not made or endorsed
+by Null Signal Games.
+
+## Card art, names and text
+
+From System Gateway by Null Signal Games. They belong to Null Signal Games and
+the artists below, and are used with permission from Null Signal Games on the
+condition that this project is never monetised. The art in `web/cards` is
+cropped from the print-and-play sheets and otherwise unchanged. Ice art is turned
+upright, the way it is seen when ice lies on its side.
+
+| Card | Artist |
+|---|---|
+| Brân 1.0 | Galen Dara |
+| Carmen | Jack Reeves |
+| Cleaver | Cat Shen |
+| Creative Commission | Benjamin Giletti |
+| Diviner | BalanceSheet |
+| Docklands Pass | David Lei |
+| Government Subsidy | David Lei |
+| Hedge Fund | Kira L. Nguyen |
+| Jailbreak | David Lei |
+| Karunā | BalanceSheet |
+| Manegarm Skunkworks | David Lei |
+| Mayfly | Scott Uminga |
+| Nico Campaign | David Lei |
+| Offworld Office | Benjamin Giletti |
+| Overclock | Scott Uminga |
+| Palisade | Scott Uminga |
+| Pennyshaver | Martin de Diego Sádaba |
+| Red Team | David Lei |
+| Regolith Mining License | Benjamin Giletti |
+| Seamless Launch | David Lei |
+| Send a Message | David Lei |
+| Smartware Distributor | Benjamin Giletti |
+| Superconducting Hub | Scott Uminga |
+| Sure Gamble | Kira L. Nguyen |
+| Telework Contract | Benjamin Giletti |
+| The Catalyst: Convention Breaker | Benjamin Giletti |
+| The Syndicate: Profit over Principle | Emilio Rodríguez |
+| Tithe | Scott Uminga |
+| Tread Lightly | Jack Reeves |
+| Unity | Liiga Smilshkalne |
+| Urtica Cipher | David Lei |
+| Verbal Plasticity | David Lei |
+| VRcation | Benjamin Giletti |
+| Whitespace | Scott Uminga |
+
+## Symbols
+
+The game symbols and faction glyphs in `web/symbols` are by Null Signal Games,
+from their Visual Assets pack, under
+[CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/). The page shows
+some of them in one flat colour. `hb.png` and `jinteki.png` are the pack's
+drawings saved as small pictures.

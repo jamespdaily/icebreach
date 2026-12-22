@@ -1,215 +1,338 @@
 import init, { WebSession } from "./engine/icebreach_web.js";
 import bytes from "./engine/bytes.js";
-import { Stage, STYLES, wait } from "./stage.js";
+import { CARDS, art, artOf, thumbOf, cardFace, el, symbol } from "./cardface.js";
+import { Skyline } from "./skyline.js";
+import { PLACES, Stage, STYLES } from "./stage.js";
 import * as sound from "./sound.js";
 
 const $ = (selector) => document.querySelector(selector);
-const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children.filter((c) => c !== null && c !== undefined && c !== "")); return node; };
 const plural = (n, word) => (n === 1 ? word : word + "s");
+const press = () => (matchMedia("(hover: none)").matches ? "Tap again" : "Click");
 
-const stage = new Stage($("#picture"), $("#effects"));
-let session, scene, options = [], busy = true, counts = {}, picks = [], over = false;
+const stage = new Stage($("#picture"), $("#effects")), skyline = new Skyline($("#city"));
+let session, scene, board, options = [], busy = true, over = true, counts = {}, open = null, log = [];
+
+const remember = { get(key) { try { return localStorage.getItem(key); } catch { return null; } }, set(key, value) { try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch {} } };
 
 // ---- drawing what the engine says
 
 function render() {
-  scene = JSON.parse(session.scene());
-  counts = { credits: scene.credits, clicks: scene.clicks, corp: scene.corp_credits };
-  const at = scene.run?.ice;
-  if (at) heading(at.title, `${at.kind}. Strength ${at.strength}`);
-  else if (scene.run) heading(scene.run.server, scene.run.at_ice ? "Something is standing in the fog" : "You're at the server");
-  else heading("Remote 1", remoteStory());
-  drawSubroutines(at, scene.run?.broken);
-  drawCounts(); drawRig(); drawHand(); drawPrompt();
+  scene = JSON.parse(session.scene()); options = scene.prompt?.options ?? []; counts = { credits: scene.credits, clicks: scene.clicks };
+  $("#turn").textContent = scene.yours ? "Your turn" : "The Corp's turn";
+  drawBoard(scene.board); drawMe(); drawHand(); drawRig(); drawRun(); drawPrompt();
   $("#undo").disabled = !scene.can_undo || over;
 }
 
-function remoteStory() {
-  const remote = scene.servers.find((s) => s.remote); if (!remote) return "";
-  const known = remote.ice.toReversed().flatMap((ice) => ice?.title ?? []), hidden = remote.ice.length - known.length;
-  if (hidden) known.push(`${hidden} hidden ${plural(hidden, "piece")} of ice`);
-  return `Behind ${known.join(", ").replace(/, ([^,]*)$/, " and $1")}`;
-}
-function heading(title, detail) { $("#where h1").textContent = title; $("#where p").textContent = detail; }
-
-function drawCounts(next = {}) {
-  const value = (key, now) => (next[key] ? `${now}→${now - next[key]}` : `${now}`);
-  const rows = [["credits", counts.credits], ["clicks", counts.clicks]];
-  $("#you").replaceChildren(...rows.map(([key, now]) => el("div", { id: `count-${key}`, className: next[key] ? "maybe" : "" }, el("dt", { textContent: plural(now, key.slice(0, -1)) }), el("dd", { textContent: value(key, now) }))));
-  if (scene.run_credits) $("#you").append(el("div", {}, el("dt", { textContent: "for this run" }), el("dd", { textContent: `+${scene.run_credits}` })));
-  $("#corp").textContent = `Corp has ${counts.corp} ${plural(counts.corp, "credit")}`;
+function drawBoard(next, still) {
+  board = next; skyline.update(board.servers, { still }); drawCorp(); drawLabels(); if (open) openServer(open, true);
 }
 
-const tone = (card) => STYLES[card.style]?.ink ?? "#fff1e0";
-function optionFor(card, group) { return options.findIndex((o) => o.group === group && o.card === card.id); }
-
-function drawRig() {
-  options = scene.prompt?.options ?? [];
-  $("#rig").replaceChildren(...scene.rig.map((card) => {
-    const index = optionFor(card, "rig"), detail = card.strength !== null ? `Strength ${card.strength}` : `${card.credits} credits`;
-    const node = el(index >= 0 ? "button" : "div", { title: card.text }, card.title, el("small", { textContent: detail }));
-    node.style.setProperty("--tone", tone(card)); if (index >= 0) node.onclick = () => pick(index); return node;
-  }));
+function drawCorp() {
+  const stat = (value, label) => el("span", { className: "stat" }, el("b", { textContent: value }), label);
+  $("#corp").replaceChildren(art("the_syndicate_profit_over_principle"), el("strong", { textContent: "The Syndicate" }), stat(board.credits, symbol("credit")), stat(board.hand, "in hand"), stat(board.deck, "in deck"));
+  const track = (who, points, cards, tone) => { const node = el("span", { className: `track ${tone}` }, el("span", { textContent: `${who} ${points}` }), el("span", { className: "pips" }, Array.from({ length: scene.points_to_win }, (_, i) => el("i", { className: i < points ? "on" : "" })))); node.title = cards.map((name) => CARDS[name].title).join(", ") || "Nothing yet"; return node; };
+  $("#score").replaceChildren(track("You", scene.points, scene.stolen, "you"), track("Corp", board.points, board.scored, "them"));
 }
+
+const tone = (card) => STYLES[card.style]?.ink ?? "#d8c3ad";
+const optionFor = (card, group) => options.findIndex((o) => o.group === group && o.card === card.id);
+const optionNamed = (group, test = () => true) => options.findIndex((o) => o.group === group && test(o));
+const amount = (option, unit) => option?.costs.find(([, u]) => u === unit)?.[0] ?? 0;
+const costOf = (costs) => el("span", { className: "price" }, costs.map(([n, unit]) => el("span", {}, `${n}`, symbol(unit))));
+
+function drawMe(next = {}) {
+  const { credits, clicks } = counts, spent = next.clicks ?? 0;
+  const act = (index, ...inside) => { const node = el("button", { type: "button", disabled: index < 0 }, ...inside); node.onclick = () => pick(index); if (index >= 0) hint(node, options[index]); return node; };
+  const end = optionNamed("turn"), basic = (word) => optionNamed("basic", (o) => o.label.includes(word));
+  $("#me").replaceChildren(
+    el("div", { className: "line" }, el("span", { id: "money", className: next.credits ? "maybe" : "" }, `${next.credits ? credits - next.credits : credits}`, symbol("credit"), scene.run_credits ? el("small", { textContent: `+${scene.run_credits} this run` }) : null),
+      el("span", { id: "time" }, el("span", { className: "clicks" }, Array.from({ length: Math.max(4, clicks) }, (_, i) => { const s = symbol("click"); s.classList.add(i < clicks - spent ? "left" : i < clicks ? "maybe" : "spent"); return s; })), el("small", { textContent: `${clicks} ${plural(clicks, "click")} left` }))),
+    el("p", {}, `${scene.deck} in deck, `, heap()),
+    end >= 0 ? el("div", { className: "acts" }, Object.assign(act(end, "End turn"), { className: "main" })) : el("div", { className: "acts" }, act(basic("credit"), "Take 1", symbol("credit")), act(basic("Draw"), "Draw a card")));
+}
+function heap() { const node = el("button", { type: "button", className: "plain", textContent: `${scene.heap.length} in heap`, disabled: !scene.heap.length }); node.onclick = () => pile("Your heap", scene.heap); return node; }
 
 function drawHand() {
   $("#hand").replaceChildren(...scene.hand.map((card) => {
-    const index = optionFor(card, "hand"), option = options[index];
-    const credits = option?.costs.find(([, unit]) => unit === "credit")?.[0] ?? (option ? 0 : card.cost);
-    const node = el("button", { type: "button", title: card.text }, el("b", { textContent: card.title }), el("span", {}, el("i", { textContent: card.kind, style: "font-style:normal" }), el("i", { textContent: `${credits}`, style: "font-style:normal;font-weight:600" })));
-    node.style.setProperty("--tone", tone(card)); node.dataset.title = card.title;
-    if (option) { node.onclick = () => pick(index); hint(node, option, card); }
-    else { node.setAttribute("aria-disabled", "true"); node.onpointerenter = () => explain(`${card.title}. ${card.text}`); node.onpointerleave = () => explain(); }
-    return node;
+    const index = optionFor(card, "hand"), option = options[index], discard = scene.prompt?.kind === "Discard";
+    const node = cardFace(card.name, { tag: "button", now: { cost: option && !discard ? amount(option, "credit") : undefined } }), slot = el("div", { className: "slot" }, node);
+    if (option) { node.onclick = () => pick(index); hint(node, option); } else node.setAttribute("aria-disabled", "true");
+    if (discard) node.classList.add(option ? "toss" : "tossed"); inspectable(node, card.name, "hand", option); return slot;
   }));
 }
 
-let detail = "";
-function explain(text) { $("#prompt > p").textContent = text ?? detail; }
+function drawRig() {
+  const cells = scene.rig.map((card) => {
+    const index = optionFor(card, "rig"), node = el(index >= 0 ? "button" : "div", { className: `cell ${index >= 0 ? "ready" : ""}` }, art(card.name), el("span", { textContent: CARDS[card.name].title }), card.credits ? el("b", {}, `${card.credits}`, symbol("credit")) : card.strength !== null ? el("b", { textContent: card.strength }) : null);
+    node.style.setProperty("--tone", tone(card)); if (index >= 0) { node.type = "button"; node.onclick = () => pick(index); hint(node, options[index]); } inspectable(node, card.name, "rig", options[index]); return node;
+  });
+  $("#rig").replaceChildren(el("p", {}, el("span", { textContent: "Your rig" }), el("span", {}, `${scene.memory[0]} of ${scene.memory[1]}`, symbol("mu"))),
+    cells.length ? el("div", { className: "grid" }, cells) : el("div", { className: "empty", textContent: "Nothing installed yet. Programs, hardware and resources you play will sit here." }));
+}
+
+// ---- the skyline's labels
+
+const ICONS = { Archives: "archives", "R&D": "rd", HQ: "hq" };
+let tags = [], chips = [];
+function drawLabels() {
+  const inside = (server) => {
+    if (server.name === "HQ") return `${board.hand} ${plural(board.hand, "card")}`; if (server.name === "R&D") return `${board.deck} ${plural(board.deck, "card")}`;
+    if (server.name === "Archives") { const n = board.archives[0].length + board.archives[1]; return n ? `${n} ${plural(n, "card")}` : "Empty"; }
+    return "";
+  };
+  tags = board.servers.map((server) => {
+    const target = scene.prompt?.kind === "Server" ? optionNamed("run", (o) => o.server === server.name) : -1, text = inside(server);
+    const root = server.root.map((card) => el("span", { className: "root" }, card.name && art(card.name), el("small", {}, card.name ? CARDS[card.name].title : "Hidden card", card.credits > 0 && [` ${card.credits}`, symbol("credit")], card.advancement > 0 && [` ${card.advancement}`, symbol("advancement")])));
+    const node = el("button", { type: "button", className: `tag ${target >= 0 ? "target" : ""}` }, root.filter(() => server.root.length), el("strong", {}, ICONS[server.name] && symbol(ICONS[server.name]), server.name), text && el("small", { textContent: text }), target >= 0 && el("em", { textContent: "Run here" }));
+    node.onclick = () => { if (target >= 0) return pick(target); openServer(server.name); $("#server button")?.focus({ preventScroll: true }); }; node.onpointerenter = () => openServer(server.name);
+    node.dataset.server = server.name; return node;
+  });
+  chips = board.servers.flatMap((server) => server.ice.map((piece, index) => piece.ice && { server: server.name, index, node: iceChip(piece.ice) }).filter(Boolean));
+  $("#labels").replaceChildren(...tags, ...chips.map((chip) => chip.node));
+}
+function iceChip(ice) { const node = el("span", { className: "chip" }, el("span", { textContent: ice.title }), el("b", { textContent: ice.strength })); inspectable(node, ice.name, "near"); return node; }
+
+// What the Runner knows about a server, and the button to run it.
+function openServer(name, again) {
+  if (!again && (busy || over || scene.run || name === open)) return; const server = board.servers.find((s) => s.name === name); if (!server) return closeServer();
+  if (!again) sound.play("tick"); open = name; skyline.hot = name;
+  const run = optionNamed("run", (o) => o.server === name), tolls = run >= 0 ? JSON.parse(session.forecast(name)) : [], total = { credit: 0, click: 0 }; let certain = true;
+  const rows = server.ice.toReversed().map((piece) => {
+    if (!piece.ice) { certain = false; return el("li", {}, el("strong", { textContent: "Hidden ice" }), el("span", { textContent: "Nobody has shown you" }), el("b", { textContent: "?" })); }
+    const toll = tolls.find((t) => t.id === piece.id), row = (text, cost) => { const node = el("li", {}, el("strong", { textContent: piece.ice.title }), el("span", { textContent: text }), cost); inspectable(node, piece.ice.name, "near"); return node; };
+    if (toll?.costs) { for (const [n, unit] of toll.costs) total[unit] += n; return row(toll.with.map((n) => CARDS[n].title).join(", ") || "By hand", costOf(toll.costs)); }
+    certain = false; return row(run < 0 ? piece.ice.kind : toll ? "You can't break all of it" : "Past ice you can't break", el("b", { textContent: run < 0 ? piece.ice.strength : "!" }));
+  });
+  const root = server.root.map((card) => { const node = el("li", {}, el("strong", { textContent: card.name ? CARDS[card.name].title : "Hidden card" }), el("span", { textContent: card.name ? CARDS[card.name].type : card.advancement ? "The Corp is spending on this" : "In the server" }), el("span", { className: "price" }, card.credits > 0 && el("span", {}, `${card.credits}`, symbol("credit")), card.advancement > 0 && el("span", {}, `${card.advancement}`, symbol("advancement")))); if (card.name) inspectable(node, card.name, "near"); return node; });
+  const about = { HQ: "Access 1 card from the Corp's hand", "R&D": "Access the top card of the Corp's deck", Archives: "Access everything the Corp has discarded" }[name] ?? (root.length ? "Access what is inside" : "Nothing inside yet");
+  const costs = total.credit ? [`${certain ? "" : "at least "}${total.credit} of your ${counts.credits + scene.run_credits}`, symbol("credit")] : server.ice.length ? [] : ["No ice in the way"];
+  const go = el("button", { type: "button", disabled: run < 0 }, el("span", {}, scene.prompt?.kind === "Action" && symbol("click"), `Run ${name}`), el("small", {}, ...(run < 0 ? ["Not now"] : costs))); go.onclick = () => pick(run);
+  const seen = board.archives[0]; const look = name === "Archives" && seen.length ? el("button", { type: "button", className: "plain", textContent: `Look at ${seen.length} face up` }) : null; if (look) look.onclick = () => pile("Archives, face up", seen);
+  $("#server").replaceChildren(el("h2", { textContent: name }), el("p", {}, about, look && " ", look), rows.length + root.length ? el("ol", {}, rows, root) : "", go); $("#server").hidden = false; placeServer();
+}
+function closeServer() { open = null; skyline.hot = null; $("#server").hidden = true; }
+
+function placeServer() {
+  const box = $("#server"), tower = skyline.towers.find((t) => t.name === open), at = tower && skyline.top(tower); if (!at) return;
+  const { offsetWidth: w, offsetHeight: h } = box, x = Math.max(12, Math.min(innerWidth - w - 12, at.x - w / 2)), y = Math.max(72, Math.min(at.y - h + 6, innerHeight - 250 - h)); box.style.transform = `translate(${x}px, ${y}px)`;
+}
+function placeLabels() {
+  for (const node of tags) { const tower = skyline.towers.find((t) => t.name === node.dataset.server), at = tower && skyline.top(tower); if (!at) continue; const drop = (1 - tower.rise) * 90; node.style.transform = `translate(-50%, -100%) translate(${at.x}px, ${Math.max(66 + node.offsetHeight, at.y - 6) + drop}px)`; node.style.opacity = open === tower.name ? 0 : tower.rise; }
+  for (const { node, server, index } of chips) { const tower = skyline.towers.find((t) => t.name === server), at = tower?.ice[index] && skyline.project(tower.x, -1, skyline.depth(tower, index) - 6); if (at) { node.style.transform = `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`; node.style.opacity = tower.ice[index].lit; } }
+  if (open) placeServer();
+}
+
+let leaving;
+addEventListener("pointermove", (e) => {
+  if (busy || over || scene?.run || view() !== "city") return; const over_ = e.target.closest?.("#server, .tag, #inspect");
+  const name = over_ ? open ?? over_.dataset?.server : e.target.closest?.("footer, header, #prompt, dialog, #log") ? null : skyline.pick(e.clientX, e.clientY);
+  clearTimeout(leaving); if (name) openServer(name); else if (open) leaving = setTimeout(closeServer, 260);
+});
+$("#city").addEventListener("click", (e) => { if (busy || over) return; const name = skyline.pick(e.clientX, e.clientY); if (!name) return closeServer(); const target = scene.prompt?.kind === "Server" ? optionNamed("run", (o) => o.server === name) : -1; if (target >= 0) pick(target); else openServer(name); });
+
+// ---- looking at a card up close
+
+function inspectable(node, name, where, option) {
+  const on = () => inspect(name, where, node, option), off = () => { $("#inspect").hidden = true; };
+  node.addEventListener("pointerenter", on); node.addEventListener("pointerleave", off); node.addEventListener("focus", on); node.addEventListener("blur", off);
+  // With a finger there is no pointing without pressing, so the first tap on
+  // one of your cards only shows it. A second tap plays it.
+  if (!option) return; const act = node.onclick;
+  node.onpointerdown = (e) => { node.touched = e.pointerType === "touch"; };
+  node.onclick = (e) => { if (node.touched && read !== node) { read = node; on(); return; } read = null; act(e); };
+}
+let read = null;
+function inspect(name, where, node, option) {
+  if ((busy && where === "hand") || node.classList.contains("gone")) return; const box = $("#inspect"), at = node.getBoundingClientRect();
+  const face = cardFace(name, { big: true, now: { cost: option && where === "hand" && scene.prompt.kind === "Action" ? amount(option, "credit") : undefined } });
+  if (where === "hand") face.append(el("span", { className: "verb", textContent: option ? { Play: `${press()} to play`, Install: `${press()} to install`, Discard: `${press()} to discard` }[option.label.split(" ")[0]] ?? "" : { Action: "You can't play this now", Discard: "Going to your heap" }[scene.prompt?.kind] ?? "Not now" }));
+  if (where === "rig" && option) face.append(el("span", { className: "verb", textContent: `${press()} to use` }));
+  box.replaceChildren(face); box.hidden = false; const w = box.offsetWidth, h = box.offsetHeight;
+  let x = at.left + at.width / 2 - w / 2, y = where === "hand" ? innerHeight - h - 14 : at.top - h - 12;
+  if (where === "near") { x = at.right + 14; if (x + w > innerWidth - 12) x = at.left - w - 14; y = at.top - 40; }
+  box.style.transform = `translate(${Math.max(12, Math.min(innerWidth - w - 12, x))}px, ${Math.max(68, Math.min(innerHeight - h - 14, y))}px)`;
+}
+function pile(title, names) { const box = $("#about"); const close = el("button", { type: "button", textContent: "Close" }); close.onclick = () => box.close(); box.replaceChildren(el("h2", { textContent: title }), el("div", { className: "pile" }, names.map((name) => cardFace(name, { big: true }))), close); box.showModal(); }
+
+// A card held up in the middle for everyone to see.
+async function show(name, note, ms) { const box = $("#show"); box.replaceChildren(cardFace(name, { big: true }), note ? el("p", { textContent: note }) : ""); box.hidden = false; box.classList.remove("glow"); $("#caption").classList.remove("on"); if (ms) { await stage.pause(ms); box.hidden = true; } }
+
+// ---- a run
+
+const view = () => document.body.dataset.view;
+function setView(name) { document.body.dataset.view = name; stage.hidden = name !== "run"; skyline.shown = name !== "run"; if (name === "run") { closeServer(); } }
+
+function heading(title, detail) { $("#where h1").textContent = title; $("#where p").textContent = detail; }
+function drawRun() {
+  const run = scene.run, at = run?.ice; if (!run) return;
+  if (at) heading(at.title, `${at.kind}. Strength ${at.strength}`); else heading(run.server, run.at_ice ? "Something is standing in the fog" : "You're at the server");
+  drawSubroutines(at, run.broken);
+}
+function drawSubroutines(ice, broken = []) {
+  $("#subroutines").replaceChildren(...(ice?.subroutines ?? []).map(([main, more], i) => el("li", { className: `${stage.lit[i] > .3 ? "on" : ""} ${broken[i] ? "gone on" : ""}` }, el("b", { textContent: main }), el("span", { textContent: more }), el("i")))); placeSubroutines();
+}
+function markSubroutines(breaks) { [...$("#subroutines").children].forEach((li, i) => { li.classList.toggle("breaks", !!breaks?.[i]); li.classList.toggle("fires", !!breaks && !breaks[i] && !li.classList.contains("gone")); }); }
+function placeSubroutines() {
+  [...$("#subroutines").children].forEach((li, i) => {
+    const bar = stage.bar(i); if (!bar) return; li.style.top = `${bar.y + bar.h / 2 - (stage.tall ? 9 : 13)}px`;
+    const line = li.lastChild, range = document.createRange(); range.selectNodeContents(li.firstChild);
+    const start = range.getBoundingClientRect().width + 14; line.style.left = `${start}px`; line.style.width = `${Math.max(0, bar.x - li.offsetLeft - start - 12)}px`;
+  });
+}
+
+// ---- asking the player
 
 function drawPrompt() {
-  const prompt = scene.prompt; $("#prompt").hidden = !prompt; if (!prompt) return;
-  detail = prompt.detail; $("#prompt h2").textContent = prompt.title; explain();
+  const prompt = scene.prompt, box = $("#prompt"), kind = prompt?.kind; box.hidden = !prompt || kind === "Action" || kind === "EndTurn"; if (box.hidden) { if (view() === "city") $("#show").hidden = true; return; }
+  $("#prompt h2").textContent = prompt.title; $("#prompt > p").textContent = prompt.detail;
   const row = (option) => {
-    const index = options.indexOf(option);
-    const cost = el("span", { className: "cost" }, ...option.costs.map(([n, unit]) => el("span", {}, el("em", { textContent: n }), el("small", { textContent: plural(n, unit) }))));
-    const node = el("button", { type: "button" }, el("span", {}, el("b", { textContent: option.label }), option.detail), option.costs.length ? cost : "");
-    node.onclick = () => pick(index); hint(node, option); return node;
+    const card = [...scene.hand, ...scene.rig].find((c) => c.id === option.card)?.name, index = options.indexOf(option);
+    const node = el("button", { type: "button" }, el("span", {}, el("b", { textContent: option.label }), option.detail), option.costs.length ? costOf(option.costs) : ""); node.onclick = () => pick(index); hint(node, option); if (card) inspectable(node, card, "near"); return node;
   };
-  const inPanel = options.filter((o) => !["hand", "rig"].includes(o.group));
-  const order = (o) => (o.label.startsWith("Run Remote") ? 0 : 1);
-  const runs = inPanel.filter((o) => o.group === "run").sort((a, b) => order(a) - order(b)), basic = inPanel.filter((o) => o.group === "basic"), rest = inPanel.filter((o) => !["run", "basic"].includes(o.group));
-  const small = (list) => (list.length ? el("div", { className: "two" }, ...list.map(row)) : "");
-  const cards = options.filter((o) => o.group === "hand" || o.group === "rig");
-  $("#options").replaceChildren(...rest.map(row), ...runs.map(row), small(basic), ...(cards.length && !inPanel.length ? cards.map(row) : []));
-  if (basic.length) detail += " Or use a card from your hand."; explain();
-  $("#prompt").scrollTop = 0;
+  const inPlace = kind === "Discard" || kind === "Server"; $("#options").replaceChildren(...(inPlace ? [] : options.map(row))); $("#options").classList.toggle("many", options.length > 5); box.scrollTop = 0;
 }
 
 // While an option is highlighted, show what picking it would do.
-function hint(node, option, card) {
-  const on = () => {
-    if (busy) return; const cost = {}; for (const [n, unit] of option.costs) cost[unit + "s"] = n; drawCounts(cost);
-    if (card) explain(`${option.label}. ${card.text}`);
-    if (option.breaks) { stage.preview = { breaks: option.breaks, style: styleOf(option) }; markSubroutines(option.breaks); }
-  };
-  const off = () => { if (busy) return; stage.preview = null; drawCounts(); markSubroutines(); if (card) explain(); };
-  node.onpointerenter = on; node.onpointerleave = off; node.onfocus = on; node.onblur = off;
+function hint(node, option) {
+  const on = () => { if (busy) return; drawCounts({ credits: amount(option, "credit"), clicks: amount(option, "click") }); if (option.breaks) { stage.preview = { breaks: option.breaks, style: styleOf(option) }; markSubroutines(option.breaks); } };
+  const off = () => { if (busy) return; stage.preview = null; drawCounts(); markSubroutines(); };
+  node.addEventListener("pointerenter", on); node.addEventListener("pointerleave", off); node.addEventListener("focus", on); node.addEventListener("blur", off);
 }
-function styleOf(option) { return scene.rig.find((card) => option.detail.startsWith(card.title))?.style ?? "plain"; }
-
-function drawSubroutines(ice, broken = []) {
-  $("#subroutines").replaceChildren(...(ice?.subroutines ?? []).map(([main, more], i) => {
-    const node = el("li", { className: `${stage.lit[i] > .3 ? "on" : ""} ${broken[i] ? "gone on" : ""}` }, el("b", { textContent: main }), el("span", { textContent: more }), el("i")); return node;
-  })); place();
+// Only the numbers: redrawing the buttons would drop the one being pressed.
+function drawCounts(next = {}) {
+  const money = $("#money"), left = counts.credits - Math.max(0, (next.credits ?? 0) - scene.run_credits); if (!money) return; money.firstChild.textContent = left; money.classList.toggle("maybe", left !== counts.credits);
+  [...$("#time").querySelectorAll(".s")].forEach((s, i) => { s.className = `s click ${i < counts.clicks - (next.clicks ?? 0) ? "left" : i < counts.clicks ? "maybe" : "spent"}`; }); $("#time small").textContent = `${counts.clicks} ${plural(counts.clicks, "click")} left`;
 }
-function markSubroutines(breaks) { [...$("#subroutines").children].forEach((li, i) => { li.classList.toggle("breaks", !!breaks?.[i]); li.classList.toggle("fires", !!breaks && !breaks[i] && !li.classList.contains("gone")); }); }
-function place() {
-  [...$("#subroutines").children].forEach((li, i) => {
-    const bar = stage.bar(i); if (!bar) return; li.style.top = `${bar.y + bar.h / 2 - (stage.tall ? 9 : 13)}px`;
-    const line = li.lastChild, left = li.offsetLeft, text = li.firstChild; const range = document.createRange(); range.selectNodeContents(text);
-    const start = range.getBoundingClientRect().width + 14, width = bar.x - left - start - 12; line.style.left = `${start}px`; line.style.width = `${Math.max(0, width)}px`;
-  });
-}
-stage.onframe = place;
+function styleOf(option) { return scene.rig.find((card) => option.detail.startsWith(CARDS[card.name].title))?.style ?? "plain"; }
 
 // ---- playing out what happened
 
 let hush;
 function say(text, ms = 1700) { if (!text) return; const c = $("#caption"); c.textContent = text; c.classList.add("on"); clearTimeout(hush); hush = setTimeout(() => c.classList.remove("on"), ms); }
-function count(key, change) {
-  counts[key] += change; drawCounts(); if (key === "corp") return;
-  const node = $(`#count-${key}`); node?.classList.add("changed"); setTimeout(() => node?.classList.remove("changed"), 350);
-}
-let iceAhead = null, inRun = false;
+function note(text) { if (!text) return; log.push(text); if (log.length > 60) log.shift(); $("#log").replaceChildren(...log.map((line) => el("li", { textContent: line, className: / turn$/.test(line) ? "new" : "" }))); $("#log").scrollTop = 1e6; }
+function change(key, by) { counts[key] += by; drawCounts(); $("#money")?.classList.toggle("changed", key === "credits"); setTimeout(() => $("#money")?.classList.remove("changed"), 350); }
+const inHand = (name) => [...$("#hand").querySelectorAll(".card:not(.gone)")].find((node) => node.dataset.card === name);
+function leaveHand(name, how = "gone") { const node = inHand(name); node?.classList.add("gone", how); $("#inspect").hidden = true; }
+function dark(ice) { return ice?.place ?? "gate"; }
 
 const PLAY = {
-  async credits_gained(b) { count(b.runner ? "credits" : "corp", b.amount); sound.play("coin"); await stage.pause(160); },
-  async credits_spent(b) { count(b.runner ? "credits" : "corp", -b.amount); sound.play("tick"); await stage.pause(b.runner ? 140 : 60); },
-  async clicks_spent(b) { if (b.runner) { count("clicks", -b.amount); await stage.pause(120); } },
-  async played(b) { say(b.say); await stage.pause(650); },
-  async installed(b) { say(b.say); sound.play("boost"); await stage.pause(900); },
-  async advanced(b) { say(b.say); sound.play("tick"); await stage.pause(900); },
-  async drew(b) { if (b.runner) { say(`You drew ${b.titles.join(", ")}`); await stage.pause(900); } },
-  async run_began(b) { inRun = true; heading(b.server, "Going in"); say(`Running ${b.server}`, 1300); },
-  async ice_approached() { iceAhead = true; heading("Hidden ice", "Something is standing in the fog"); drawSubroutines(); sound.play("walk"); sound.mood("gate"); await stage.enter("gate", { fog: .42 }); await stage.pause(300); },
+  async credits_gained(b) { if (b.runner) change("credits", b.amount); else if (!b.board) { board.credits += b.amount; drawCorp(); } sound.play("coin"); if (!b.runner && b.say) say(b.say); await stage.pause(b.say ? 800 : 200); },
+  async credits_spent(b) { if (b.runner) change("credits", -b.amount); else { board.credits -= b.amount; drawCorp(); } sound.play("tick"); await stage.pause(b.runner ? 140 : 60); },
+  async clicks_gained(b) { if (b.runner) { counts.clicks = b.amount; drawCounts(); } },
+  async clicks_spent(b) { if (b.runner) { change("clicks", -b.amount); await stage.pause(100); } },
+  async mulliganed(b) { say(b.say); await stage.pause(700); },
+  async played(b) { if (b.runner) leaveHand(b.cards[0]); sound.play("card"); await show(b.cards[0], b.runner ? "" : b.say, b.runner ? 620 : 1500); },
+  async installed(b) { sound.play("boost"); if (b.runner) { leaveHand(b.cards[0]); await show(b.cards[0], "", 520); } else { say(b.say); await stage.pause(1050); } },
+  async advanced(b) { say(b.say); sound.play("ignite"); await stage.pause(950); },
+  async drew(b) {
+    if (!b.runner) return stage.pause(120);
+    for (const name of b.cards) { const slot = el("div", { className: "slot new" }, cardFace(name)); $("#hand").append(slot); sound.play("card"); await stage.pause(180); } await stage.pause(320);
+  },
+  async discarded(b) { if (b.runner) { for (const name of b.cards) leaveHand(name, "lost"); await stage.pause(500); } else { say(b.say); await stage.pause(700); } },
+  async run_began(b) { closeServer(); $("#prompt").hidden = true; heading(b.server, "Going in"); say(`Running ${b.server}`, 1300); sound.play("walk"); arriving = true; await skyline.fly(b.server); },
+  async ice_approached(b) {
+    const place = dark(b.ice), lit = b.ice?.subroutines.length ?? 0; if (b.ice) heading(b.ice.title, `${b.ice.kind}. Strength ${b.ice.strength}`); else heading("Hidden ice", "Something is standing in the fog"); $("#subroutines").replaceChildren(); sound.mood(place);
+    if (arriving) await arrive(place, lit); else { sound.play("walk"); await stage.enter(place, { fog: b.ice ? .08 : .42 }); }
+    if (b.ice) { stage.lit = [0, 1, 2].map((i) => (i < lit ? 1 : 0)); drawSubroutines(b.ice); } await stage.pause(300);
+  },
   async rezzed(b) {
-    if (!b.ice) { say(`${b.titles[0]} turns up`); return stage.pause(900); }
+    if (view() !== "run" || !b.ice || !scene.run && !arrived) { sound.play("ignite", 1); return show(b.cards[0], b.say, 1500); }
     say(`The Corp rezzes ${b.ice.title}`, 2600); sound.mood(b.ice.place); await stage.pause(500); setTimeout(() => sound.play("rez"), 500);
     const lit = (i) => { sound.play("ignite", i); $("#subroutines").children[i]?.classList.add("on"); };
     setTimeout(() => { heading(b.ice.title, `${b.ice.kind}. Strength ${b.ice.strength}`); drawSubroutines(b.ice); }, 820 / stage.hurry);
     await stage.reveal(b.ice.place, b.ice.subroutines.length, lit);
   },
-  // Ice met before in the same turn is already face up.
-  async ice_encountered(b) {
-    if (stage.place === b.ice.place) return; heading(b.ice.title, `${b.ice.kind}. Strength ${b.ice.strength}`); sound.mood(b.ice.place); sound.play("rez");
-    await stage.reveal(b.ice.place, b.ice.subroutines.length, (i) => sound.play("ignite", i)); drawSubroutines(b.ice); [...$("#subroutines").children].forEach((li) => li.classList.add("on"));
-  },
-  async strength_gained(b) { say(`${b.titles[0]} gets stronger`, 700); sound.play("boost"); await stage.pause(170); },
+  async strength_gained(b) { say(`${CARDS[b.cards[0]]?.title ?? "Your breaker"} gets stronger`, 700); sound.play("boost"); await stage.pause(170); },
   async subroutine_broken(b) { sound.play(STYLES[b.style] ? b.style : "plain"); $("#subroutines").children[b.index]?.classList.add("gone"); await stage.crack(b.index, b.style); },
   async subroutine_fired(b) { say(b.say, 1100); sound.play("fire"); await stage.fire(b.index); },
-  async damage(b) {
-    sound.play("damage"); $("#game").classList.add("showhand"); const cards = [...$("#hand").children]; const lost = b.titles.slice();
-    $("#hand").style.cssText = "opacity:1;transform:none"; for (const card of cards) { const i = lost.indexOf(card.dataset.title); if (i >= 0 && !card.classList.contains("lost")) { lost.splice(i, 1); card.classList.add("lost"); } }
-    say(b.say, 2200); await stage.strike(b.amount); await stage.pause(900); $("#hand").style.cssText = "";
-  },
-  async ice_passed(b) { if (!b.amount) { say(b.say, 1500); await stage.pause(1100); } drawSubroutines(); },
-  async server_approached(b) { heading(b.server, "You're at the server"); drawSubroutines(); sound.play("walk"); sound.mood("vault"); await stage.enter("vault", { fog: .05 }); },
-  async run_succeeded(b) { if (stage.place !== "vault") await PLAY.server_approached(b); say(b.say, 1500); sound.play("door"); await stage.to(1100, { door: 3.2 }); },
-  async accessed(b) { if (!b.titles.length) return; const box = $("#reveal"); box.hidden = false; box.replaceChildren(el("div", {}, el("b", { textContent: b.titles[0] }), el("i"), el("span", { textContent: "You found this" }))); sound.play("ignite", 1); await stage.pause(1500); if (!scene.stealing) box.hidden = true; },
-  async stolen(b) { const box = $("#reveal"); box.hidden = false; box.replaceChildren(el("div", {}, el("b", { textContent: b.titles[0] }), el("i"), el("span", { textContent: "Agenda. Yours now." }))); sound.play("steal"); stage.flashColour = [1.8, 1.2, .6]; await stage.to(260, { flash: .9 }); stage.to(1800, { flash: 0, door: 4 }); await stage.pause(2300); box.hidden = true; },
+  async damage(b) { sound.play("damage"); for (const name of b.cards) leaveHand(name, "lost"); say(b.say, 2200); await stage.strike(b.amount); await stage.pause(900); },
+  async ice_passed(b) { if (!b.amount) { say(b.say, 1500); await stage.pause(1100); } $("#subroutines").replaceChildren(); },
+  async server_approached(b) { heading(b.server, "You're at the server"); $("#subroutines").replaceChildren(); sound.mood("vault"); if (arriving) return arrive("vault"); sound.play("walk"); await stage.enter("vault", { fog: .05 }); },
+  async run_succeeded(b) { say(b.say, 1200); sound.play("door"); await stage.to(900, { door: 3.2 }); },
+  async archives(b) { say(b.say, 2200); await stage.pause(1400); },
+  async accessed(b) { if (!b.cards.length) return; sound.play("ignite", 1); await show(b.cards[0], "You found this", 0); await stage.pause(1300); },
+  async stolen(b) { scene.points += CARDS[b.cards[0]].points; scene.stolen.push(b.cards[0]); drawCorp(); await show(b.cards[0], "Stolen", 0); $("#show").classList.add("glow"); sound.play("steal"); stage.flashColour = [1.8, 1.2, .6]; await stage.to(260, { flash: .9 }); stage.to(1500, { flash: 0, door: 4 }); await stage.pause(1900); $("#show").hidden = true; },
   async jacked_out() { say("You pull the plug", 1300); sound.play("out"); },
-  async run_ended(b) { inRun = false; $("#reveal").hidden = true; if (b.amount) { await stage.to(600, { door: 1 }); return; } say(b.say, 1500); drawSubroutines(); sound.play("out"); sound.mood("vault"); await stage.leave(); },
-  async trashed(b) { if (b.titles.length && !b.runner) { say(`${b.titles[0]} is trashed`); await stage.pause(700); } },
-  async turn(b) { say(b.say, 1500); await stage.pause(1300); },
-  async scored(b) { say(b.say, 2200); sound.play("lose"); stage.shake = 1; await stage.pause(1900); },
+  async run_ended(b) { $("#show").hidden = true; if (!b.amount) { say(b.say, 1500); sound.play("out"); } $("#subroutines").replaceChildren(); sound.mood("city"); arriving = arrived = false; if (view() === "run") { await stage.leave(); setView("city"); } await skyline.rise(); },
+  async trashed(b) { if (!b.cards.length) return; const title = CARDS[b.cards[0]].title; if (b.amount || !b.runner) { say(`${title} is trashed`); await stage.pause(700); } },
+  async turn(b) { $("#turn").textContent = b.runner ? "Your turn" : "The Corp's turn"; say(b.say, 1500); note(b.say); await stage.pause(900); },
+  async scored(b) { sound.play("lose"); await show(b.cards[0], b.say, 2200); },
 };
+let arriving = false, arrived = false;
+async function arrive(place, lit) { arriving = false; arrived = true; setView("run"); await stage.arrive(place, lit); }
 
 async function pick(index) {
   if (busy || over || !options[index]) return;
-  setBusy(true); stage.preview = null; markSubroutines(); drawCounts(); picks.push(index);
-  const beats = JSON.parse(session.choose(index));
-  for (const beat of beats) await PLAY[beat.kind]?.(beat);
-  stage.hurry = 1; render();
-  if (scene.ending) return finish(scene.ending);
-  setBusy(false); $("#prompt h2").focus({ preventScroll: true });
+  setBusy(true); closeServer(); stage.preview = null; markSubroutines(); drawCounts(); $("#inspect").hidden = true; $("#prompt").hidden = true;
+  const beats = JSON.parse(session.choose(index)); remember.set("icebreach", session.save());
+  if (!beats.some((beat) => ["accessed", "stolen"].includes(beat.kind))) $("#show").hidden = true;
+  for (const beat of beats) { if (beat.board) { drawBoard(beat.board); } if (beat.kind !== "turn") note(beat.say); await PLAY[beat.kind]?.(beat); }
+  stage.hurry = 1; setBusy(false); render(); if (scene.ending) finish(scene.ending);
 }
 function setBusy(value) { busy = value; document.body.classList.toggle("busy", value); }
 
 function finish({ won, title, detail }) {
-  over = true; if (!won) { sound.play("lose"); stage.to(1500, { fog: 1.5, door: .1 }); }
-  const cover = $("#cover"); cover.firstElementChild.replaceChildren(el("h1", { textContent: title }), el("p", { textContent: detail }), el("p", { textContent: won ? "There is more than one way in. Can you do it and keep more?" : "Same cards, same server. Try something else." }));
-  const again = el("button", { type: "button", textContent: "Play it again" }); again.onclick = begin; cover.firstElementChild.append(again); cover.classList.remove("away"); $("#game").style.opacity = 0; again.focus({ preventScroll: true });
+  over = true; remember.set("icebreach", null); sound.play(won ? "steal" : "lose"); $("#show").hidden = true;
+  cover(title, [detail, `You ${scene.points}, Corp ${board.points}.`], [["Play again", () => begin()]]);
 }
 
-function begin() {
-  session = new WebSession(); picks = []; over = false; sound.wake(); sound.mood("vault");
-  stage.show("vault"); Object.assign(stage, { fog: .15, door: 1, flash: 0, hurry: 1 }); stage.cam.z = 0;
-  $("#cover").classList.add("away"); $("#game").hidden = false; $("#game").style.opacity = 1; setBusy(false); render();
+function cover(title, lines, buttons) {
+  $("#cover h1").textContent = title; $("#story").replaceChildren(...lines.map((line) => el("p", { textContent: line })));
+  $("#start").replaceChildren(...buttons.map(([text, act], i) => { const node = el("button", { type: "button", textContent: text, className: i ? "second" : "" }); node.onclick = act; return node; }));
+  $("#cover").classList.remove("away"); $("#cover").inert = false; $("#game").classList.add("away"); $("#start button").focus({ preventScroll: true });
 }
 
-$("#undo").onclick = () => { if (busy || !session.undo()) return; picks.push(-1); sound.play("tick"); render(); restage(); };
-// Undo never crosses a reveal, so the place can only change back to the avenue.
-function restage() { const at = scene.run?.ice?.place ?? (scene.run?.at_ice ? "gate" : "vault"); if (stage.place !== at) stage.show(at); stage.lit = [0, 1, 2].map((i) => (scene.run?.ice?.subroutines[i] && !scene.run.broken[i] ? 1 : 0)); stage.tint = stage.tint.map(() => [2.5, 3, 3.1]); drawSubroutines(scene.run?.ice, scene.run?.broken); }
+// Begins a new game, or carries on with one already in hand.
+function begin(ready) {
+  session = ready ?? new WebSession(new URLSearchParams(location.search).get("deal") >>> 0 || crypto.getRandomValues(new Uint32Array(1))[0]);
+  over = false; log = []; $("#log").replaceChildren(); sound.wake(); arriving = arrived = false; skyline.towers = [];
+  $("#cover").classList.add("away"); $("#cover").inert = true; $("#game").hidden = false; $("#game").classList.remove("away"); $("#show").hidden = true; setBusy(false);
+  scene = JSON.parse(session.scene()); drawBoard(scene.board, true); render(); restage(); if (scene.ending) finish(scene.ending);
+}
 
-let on = true; try { on = localStorage.getItem("sound") !== "off"; } catch {}
-const showSound = () => { sound.setMuted(!on); $("#sound").textContent = on ? "Sound on" : "Sound off"; $("#sound").setAttribute("aria-pressed", on); };
-$("#sound").onclick = () => { on = !on; showSound(); try { localStorage.setItem("sound", on ? "on" : "off"); } catch {} };
-addEventListener("pointerdown", () => { if (busy && !over) stage.hurry = 3.5; }, true);
+// Puts the picture where the game is, without playing how it got there.
+function restage() {
+  const run = scene.run; setView(run ? "run" : "city"); arrived = !!run; skyline.dive = run ? 1 : 0; skyline.target = run?.server ?? null; sound.mood(run ? dark(run.ice) : "city"); if (!run) return;
+  const place = run.at_ice ? dark(run.ice) : "vault"; stage.show(place); Object.assign(stage, { fog: place === "gate" ? .42 : .1, flash: 0, door: 1 }); stage.cam.z = 0;
+  stage.lit = [0, 1, 2].map((i) => (run.ice?.subroutines[i] && !run.broken[i] ? 1 : 0)); drawRun();
+}
+
+$("#undo").onclick = () => { if (busy || over || !session.undo()) return; remember.set("icebreach", session.save()); sound.play("tick"); render(); restage(); };
+$("#history").onclick = () => { const box = $("#log"); box.hidden = !box.hidden; $("#history").setAttribute("aria-expanded", !box.hidden); box.scrollTop = 1e6; };
+$("#credits").onclick = () => {
+  const artists = Object.groupBy(Object.values(CARDS), (card) => card.artist), box = $("#about"), close = el("button", { type: "button", textContent: "Close" }); close.onclick = () => box.close();
+  box.replaceChildren(el("h2", { textContent: "Credits" }), el("p", { textContent: "Card art, names and text are from System Gateway. They belong to Null Signal Games and the artists below, and are used with permission in this non-commercial project." }),
+    el("dl", {}, Object.keys(artists).sort().map((name) => [el("dt", { textContent: name }), el("dd", { textContent: artists[name].map((card) => card.title).join(", ") })])),
+    el("p", { textContent: "Game symbols and faction glyphs are by Null Signal Games, CC BY-ND 4.0, some shown in one flat colour. This is an unofficial fan project, not made or endorsed by Null Signal Games." }), close); box.showModal();
+};
+
+let on = remember.get("sound") !== "off";
+const showSound = () => { sound.setMuted(!on); $("#sound").textContent = on ? "Sound on" : "Sound off"; };
+$("#sound").onclick = () => { on = !on; showSound(); remember.set("sound", on ? "on" : "off"); };
+addEventListener("pointerdown", (e) => { if (busy && !over && !e.target.closest("header")) stage.hurry = 3.5; }, true);
 addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return; if (busy && e.key === " ") stage.hurry = 3.5;
-  if (e.key === "u") $("#undo").click(); if (e.key === "m") $("#sound").click();
-  if (e.key >= "1" && e.key <= "9") $("#options").querySelectorAll("button")[e.key - 1]?.click();
+  if (e.ctrlKey || e.metaKey || e.altKey || over || $("#about").open) return; if (busy) { if (e.key === " ") stage.hurry = 3.5; return; }
+  const take = (index) => index >= 0 && pick(index);
+  if (e.key === "Escape") closeServer(); if (e.key === "u") $("#undo").click(); if (e.key === "m") $("#sound").click(); if (e.key === "l") $("#history").click();
+  if (e.key === "c") take(optionNamed("basic", (o) => o.label.includes("credit"))); if (e.key === "d") take(optionNamed("basic", (o) => o.label.includes("Draw"))); if (e.key === "e") take(optionNamed("turn"));
+  if (e.key >= "1" && e.key <= "9" && !$("#prompt").hidden) $("#options").querySelectorAll("button")[e.key - 1]?.click();
 });
 showSound();
 
-// A new version reloads the page: play the same choices again to get back here.
-const hot = window.claude?.hot; hot?.snapshot?.(() => ({ picks, over }));
-async function boot(saved) {
-  stage.show("vault"); stage.start(); const button = $("#begin");
-  try { await Promise.all([init({ module_or_path: Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)) }), stage.load((part) => { button.textContent = `Loading ${Math.round(part * 100)}%`; })]); }
+stage.onframe = (dt, time) => { if (view() === "run") placeSubroutines(); else { skyline.tick(dt, time, stage.hurry); if (!over) placeLabels(); } };
+
+// The city stands behind the cover too.
+const CITY = ["HQ", "R&D", "Archives"].map((name) => ({ name, remote: false, root: [], ice: name === "Archives" ? [] : [{ id: name, ice: null }] })).concat({ name: "Server 1", remote: true, root: [{ advancement: 2 }], ice: [{ id: "x", ice: { place: "lotus", subroutines: ["", ""] } }] });
+
+// A new version of the page carries on with the same game.
+const hot = window.claude?.hot; hot?.snapshot?.(() => ({ saved: session && !over ? session.save() : null }));
+async function boot(data) {
+  skyline.update(CITY, { still: true }); stage.start(); const button = $("#start button"); let parts = 0;
+  const pictures = Object.keys(CARDS).flatMap((name) => (CARDS[name].type === "Ice" ? [artOf(name)] : [artOf(name), thumbOf(name)])).map((src) => new Promise((done) => { const image = new Image(); image.onload = image.onerror = done; image.src = src; }));
+  try { await Promise.all([init({ module_or_path: Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)) }), stage.load((part) => { parts = part; button.textContent = `Loading ${Math.round(parts * 100)}%`; }), ...pictures]); }
   catch (error) { button.textContent = "Could not load. Reload to try again."; console.error(error); return; }
-  button.textContent = "Start"; button.disabled = false; button.onclick = begin;
-  if (saved?.picks?.length && !saved.over) { begin(); for (const p of saved.picks) p < 0 ? session.undo() : session.choose(p); picks = saved.picks; render(); if (scene.ending) finish(scene.ending); else restage(); }
+  const carried = data?.saved && WebSession.resume(data.saved); if (carried) return begin(carried);
+  const saved = remember.get("icebreach"), kept = saved && WebSession.resume(saved);
+  cover("Icebreach", ["You are the Runner. The Syndicate keeps its agendas in towers across a flooded city, behind ice.", "Steal 6 points of them before it scores 6 of its own. Run out of cards to lose, and you're dead."], kept ? [["Carry on", () => begin(kept)], ["New game", () => begin()]] : [["Start", () => begin()]]);
 }
 hot?.ready ? hot.ready(boot) : boot(hot?.data);

@@ -98,7 +98,8 @@ impl Session {
             run_credits: view.play_area.iter().map(|played| played.credits).sum(),
             board: show::board(&view),
             run: show::run(&view),
-            prompt: (!self.options.is_empty()).then(|| Prompt {
+            prompt: self.game.decision().map(|decision| Prompt {
+                kind: format!("{:?}", decision.kind),
                 title,
                 detail,
                 options: self.options.iter().map(|o| o.shown.clone()).collect(),
@@ -197,8 +198,20 @@ fn obvious(game: &Game) -> Option<Choice> {
         [Choice::EndTurn] => None,
         [only] => Some(*only),
         _ if options.contains(&Choice::Done) => Some(Choice::Done),
+        [first, ..] if copies_of_one_card(game, options) => Some(*first),
         _ => None,
     }
+}
+
+/// Whether the only question is which copy of the same card acts first.
+fn copies_of_one_card(game: &Game, options: &[Choice]) -> bool {
+    let view = game.view(Side::Runner);
+    let name = |choice: &Choice| match choice {
+        Choice::Trigger(card) => find(&view, *card).map(|def| def.id),
+        _ => None,
+    };
+    let first = options.first().and_then(name);
+    first.is_some() && options.iter().all(|choice| name(choice) == first)
 }
 
 fn offers(game: &Game) -> Vec<Offer> {
@@ -213,9 +226,15 @@ fn offers(game: &Game) -> Vec<Offer> {
             .map(|plan| offer_plan(game, &view, plan))
             .collect();
     }
+    // The price of the card being installed is not the price of making room.
+    let priced = decision.kind != DecisionKind::MakeRoom;
     let offer = |choice: &Choice| Offer {
         shown: Shown {
-            costs: costs(game, *choice),
+            costs: if priced {
+                costs(game, *choice)
+            } else {
+                Vec::new()
+            },
             ..describe(&view, decision.kind, *choice)
         },
         choices: vec![*choice],
@@ -465,6 +484,9 @@ fn no_ice(view: &View, id: ServerId) -> bool {
     servers.any(|server| server.id == id && server.ice.is_empty())
 }
 
+/// Nothing in the starter decks changes how many cards the Runner may keep.
+const HAND_SIZE: usize = 5;
+
 fn question(game: &Game, view: &View) -> (String, String) {
     let Some(decision) = game.decision() else {
         return Default::default();
@@ -520,7 +542,10 @@ fn question(game: &Game, view: &View) -> (String, String) {
         }
         DecisionKind::Discard => ask(
             "Too many cards",
-            format!("You hold {cards}. Discard down to 5."),
+            format!(
+                "Choose {} more to discard.",
+                decision.options.len().saturating_sub(HAND_SIZE)
+            ),
         ),
         DecisionKind::Pay => ask("Pay, or the run ends", String::new()),
         _ => ask("Choose one", String::new()),

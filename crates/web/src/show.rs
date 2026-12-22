@@ -113,6 +113,8 @@ pub struct RunShown {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Prompt {
+    /// The kind of decision, by its name in the engine.
+    pub kind: String,
     pub title: String,
     pub detail: String,
     pub options: Vec<Shown>,
