@@ -54,6 +54,13 @@ impl Position {
             kind,
             passes: 0,
         };
+        // A run ends when its server is gone [4.6.8e]. Windows still open then
+        // are above this frame, so they have closed by now.
+        let step = if self.state.is_run_nowhere() {
+            RunStep::End
+        } else {
+            step
+        };
         let (next, first) = match step {
             RunStep::Begin => (RunStep::Enter, Some(window(WindowKind::Rez))),
             RunStep::Enter if self.state.move_inward() => (RunStep::Approach, None),

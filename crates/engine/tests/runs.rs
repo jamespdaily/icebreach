@@ -53,6 +53,27 @@ fn a_run_costs_a_click_and_steals_an_agenda_from_hq() {
     assert_eq!(game.view(Side::Corp).own.hand.len(), 4);
 }
 
+/// A second copy of a unique card takes the first one's place, and with it
+/// goes the server being run [4.6.8e].
+#[test]
+fn a_run_ends_when_its_server_is_gone() {
+    let corp = corp_deck("malapert_data_vault", 40);
+    let mut game = started(corp, runner_deck("sure_gamble", 40));
+    let first = install(&mut game, "malapert_data_vault", Destination::NewRemote);
+    let second = install(&mut game, "malapert_data_vault", Destination::NewRemote);
+    pass_to(&mut game, Side::Runner);
+    let mut events = run(&mut game, REMOTE);
+    for vault in [first, second] {
+        events.extend(choose(&mut game, Choice::Rez(vault)));
+    }
+    assert!(events.contains(&Event::ServerRemoved { server: REMOTE }));
+    events.extend(until(&mut game, DecisionKind::Action));
+    assert!(ended(&events, false));
+    let approached = |event: &Event| matches!(event, Event::ServerApproached { .. });
+    assert!(!events.iter().any(approached));
+    assert_eq!(accesses(&events), 0);
+}
+
 #[test]
 fn stealing_enough_wins() {
     let mut game = against("offworld_office", "sure_gamble");

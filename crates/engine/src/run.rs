@@ -149,6 +149,12 @@ impl State {
         events.push(Event::RunBegan { server });
     }
 
+    /// Whether the server being run no longer exists.
+    pub fn is_run_nowhere(&self) -> bool {
+        let gone = |run: &Run| self.servers.iter().all(|server| server.id != run.server);
+        self.run.as_ref().is_some_and(gone)
+    }
+
     /// Moves the Runner one position inward. Returns whether there was one.
     pub fn move_inward(&mut self) -> bool {
         let run = self.run.as_mut().expect("a run is in progress");
