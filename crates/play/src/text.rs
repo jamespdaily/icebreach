@@ -5,8 +5,8 @@ use icebreach_engine::ability::{
     Scope, Stat, Where, Which, Zone,
 };
 use icebreach_engine::{
-    CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Servers, Side,
-    Subtype,
+    CardDef, CardType, Condition, DamageKind, Deed, Effect, Faction, IceKind, ServerId, Servers,
+    Side, Span, Subtype,
 };
 
 use crate::reading;
@@ -129,13 +129,7 @@ pub fn each_of(count: Count) -> String {
         Count::RigAtCostPicked => "installed card that costs as much",
         Count::AboutToDraw => "card you would draw",
         Count::InGrip(kind) => {
-            let kind = match kind {
-                RigType::Event => "event",
-                RigType::Hardware => "piece of hardware",
-                RigType::Program => "program",
-                RigType::Resource => "resource",
-            };
-            return format!("{kind} in your grip");
+            return format!("{} in your grip", type_of_card(kind));
         }
         Count::JustPaid => "credit paid",
     };
@@ -563,10 +557,7 @@ fn in_one(effects: &[Effect]) -> String {
 fn kinds(cards: usize, like: &Filter) -> String {
     match like {
         Filter::Hardware => format!("{cards} pieces of hardware"),
-        like => {
-            let one = a(like);
-            count(cards, one.split_once(' ').map_or(&*one, |(_, name)| name))
-        }
+        like => count(cards, &bare(like)),
     }
 }
 
@@ -636,25 +627,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         ),
         Effect::If {
             condition, then, ..
-        } => (
-            in_one(then),
-            match condition {
-                Condition::RunnerCreditsAtMost(credits) => {
-                    format!("if you have {credits} credits or fewer")
-                }
-                Condition::Tagged => "if you are tagged".to_owned(),
-                Condition::Counters(kind, least) => {
-                    format!("with {least} or more {}s", counter(*kind))
-                }
-                Condition::CorpRicher => "if the Corp has more credits than you".to_owned(),
-                Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
-                Condition::Threat(level) => format!("if the threat level is {level} or greater"),
-                Condition::TagsAtLeast(tags) => format!("if you have {tags} or more tags"),
-                Condition::IsKind(kind) => format!("while this is a {}", kind_of_ice(*kind)),
-                Condition::MoreInHqThanGrip => "if HQ holds more cards than your grip".to_owned(),
-                other => format!("{other:?}"),
-            },
-        ),
+        } => (in_one(then), when(condition)),
         Effect::Damage(kind, Amount::Each(each, of)) => {
             let kind = kind_of_damage(*kind);
             let of = each_of(*of);
@@ -733,6 +706,21 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             "No stealing or trashing".to_owned(),
             "for the rest of this run".to_owned(),
         ),
+        Effect::Forbid(duration, forbidden) => (
+            match forbidden {
+                Forbidden::Scoring => "Corp can't score agendas".to_owned(),
+                Forbidden::Success => "Runs can't be successful".to_owned(),
+                Forbidden::StealingAndTrashing => "No stealing or trashing".to_owned(),
+                Forbidden::EndingTheRunHere => "This ice can't end the run".to_owned(),
+                Forbidden::BreakingPrinted => {
+                    "You can't break printed subroutines on this ice".to_owned()
+                }
+                Forbidden::PayingIce(kind) => {
+                    format!("You can't use paid abilities on {} ice", subtype(*kind))
+                }
+            },
+            during(*duration).to_owned(),
+        ),
         Effect::Pick(pick) => {
             let main = picking(pick, Side::Corp);
             let main = if pick.at_least == 0 {
@@ -759,17 +747,27 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         },
         Effect::SetAside {
             cards,
+            deck: Side::Corp,
+            ..
+        } => plain(&format!("Set aside the top {}", top_of(*cards, Side::Corp))),
+        Effect::SetAside {
+            cards,
             deck: Side::Runner,
             ..
         } => (
             format!("Reveal the top {}", top_of(*cards, Side::Runner)),
             "the Corp adds 1 of them to your grip and gains its cost".to_owned(),
         ),
-        Effect::Place(kind, amount, Which::This) => (
-            format!("Place {} on this ice", number(*amount, counter(*kind))),
-            String::new(),
-        ),
-        Effect::Trash(Which::This) => ("Trash this ice".to_owned(), String::new()),
+        Effect::Place(kind, amount, which) => {
+            let on = match which {
+                Which::This => "this ice",
+                which => that(*which),
+            };
+            let counters = number(*amount, counter(*kind));
+            plain(&format!("Place {counters} on {on}"))
+        }
+        Effect::Trash(Which::This) => plain("Trash this ice"),
+        Effect::Trash(which) => plain(&format!("Trash {}", that(*which))),
         Effect::LoseClicks(u32::MAX) => ("Lose all your clicks".to_owned(), String::new()),
         Effect::LoseClicks(clicks) => (
             format!("Lose {}", count(*clicks as usize, "click")),
@@ -779,6 +777,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             Effect::Draw(cards) => (format!("Draw {}", number(*cards, "card")), String::new()),
             effect => subroutine(std::slice::from_ref(effect)),
         },
+        Effect::As(_, effects) => plain(&in_one(effects)),
         Effect::Change(
             Duration::Run,
             Change {
@@ -792,6 +791,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             format!("All ice gets +{} strength", by.least()),
             "for the rest of this run".to_owned(),
         ),
+        Effect::Change(duration, change) => (changed(change), during(*duration).to_owned()),
         Effect::UnlessRunnerPays { costs, effects } => {
             let costs: Vec<String> = costs.iter().map(|cost| self::cost(*cost)).collect();
             let unless = format!("unless you {}", costs.join(" or "));
@@ -804,6 +804,9 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         ),
         Effect::LoseCredits(Side::Runner, amount) => {
             (format!("Lose {}", number(*amount, "credit")), String::new())
+        }
+        Effect::LoseCredits(Side::Corp, amount) => {
+            plain(&format!("Corp loses {}", number(*amount, "credit")))
         }
         Effect::Pay { costs, then } => {
             let costs: Vec<String> = costs.iter().map(|cost| self::cost(*cost)).collect();
@@ -824,7 +827,217 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             "You can't access this card".to_owned(),
             "for the rest of this run".to_owned(),
         ),
-        other => (format!("{other:?}"), String::new()),
+        Effect::ShuffleAllIn => plain("Shuffle your hand and discard pile into your deck"),
+        Effect::Shuffle => plain("Shuffle your deck"),
+        Effect::RemoveFromTop(cards) => plain(&format!(
+            "Remove the top {} of your deck from the game",
+            count(*cards, "card")
+        )),
+        Effect::GainClicks(clicks) => plain(&format!("Gain {}", count(*clicks as usize, "click"))),
+        Effect::ClicksNextTurn(side, clicks) => {
+            let who = match side {
+                Side::Corp => "Corp has",
+                Side::Runner => "You have",
+            };
+            let compared = if *clicks < 0 { "fewer" } else { "more" };
+            let clicks = count(clicks.unsigned_abs() as usize, "click");
+            plain(&format!("{who} {clicks} {compared} next turn"))
+        }
+        Effect::RemoveTags(tags) => {
+            plain(&format!("Remove up to {}", count(*tags as usize, "tag")))
+        }
+        Effect::RemoveAnyTags => plain("Remove any number of tags"),
+        Effect::TakeBadPublicity(amount) => plain(&format!("Corp takes {amount} bad publicity")),
+        Effect::RemoveBadPublicity(amount) => {
+            plain(&format!("Corp removes {amount} bad publicity"))
+        }
+        Effect::Reveal(which) => plain(&format!("Reveal {}", that(*which))),
+        Effect::RevealAtRandom(side, cards, _) => {
+            let hand = match side {
+                Side::Corp => "HQ",
+                Side::Runner => "your grip",
+            };
+            plain(&format!(
+                "Reveal {} from {hand} at random",
+                count(*cards, "card")
+            ))
+        }
+        Effect::RemoveCounters(kind, amount) => plain(&format!(
+            "Remove {} from it",
+            count(*amount as usize, counter(*kind))
+        )),
+        Effect::TakeCredits(credits) => plain(&format!(
+            "Take {} from it",
+            count(*credits as usize, "credit")
+        )),
+        Effect::TrashFromTop(cards) => plain(&format!(
+            "Trash the top {} of your deck",
+            count(*cards, "card")
+        )),
+        Effect::ShuffleThisIn => plain("Shuffle it into its owner's deck"),
+        Effect::RemoveThis => plain("Remove it from the game"),
+        Effect::Derez(which) => plain(&format!("Derez {}", that(*which))),
+        Effect::Rez(which) => (format!("Rez {}", that(*which)), "for free".to_owned()),
+        Effect::CannotScore(which) => (
+            format!("Corp can't score {}", that(*which)),
+            "for the rest of this turn".to_owned(),
+        ),
+        Effect::CannotRez(which) => (
+            format!("Corp can't rez {}", that(*which)),
+            "for the rest of this turn".to_owned(),
+        ),
+        Effect::MayScore(which) => plain(&format!("Corp may score {}", that(*which))),
+        Effect::SkipDiscard => plain("Skip your discard step this turn"),
+        Effect::Repeat(times, effects) => {
+            (in_one(effects), format!("done {}", number(*times, "time")))
+        }
+        Effect::TrashRoot => plain("Trash every card in the root of this server"),
+        Effect::BecomeKind(kind) => (
+            format!("This ice becomes a {}", kind_of_ice(*kind)),
+            "for as long as it is rezzed".to_owned(),
+        ),
+        Effect::Purge => plain("Purge virus counters"),
+        Effect::TurnArchivesDown => plain("Turn every card in Archives facedown"),
+        Effect::EncounteredBecomes(kind) => (
+            format!("The ice becomes a {}", kind_of_ice(*kind)),
+            "for the rest of this encounter".to_owned(),
+        ),
+        Effect::NameType(kind) => plain(&format!("Choose {}s", type_of_card(*kind))),
+        Effect::Whenever(watch) => (in_one(&watch.effects), during(watch.until).to_owned()),
+        Effect::RepeatWhile(condition, effects) => {
+            (in_one(effects), format!("and again {}", when(condition)))
+        }
+        Effect::PayAsMany(up_to, then) => (
+            format!("Pay up to 1 credit for each {}", each_of(*up_to)),
+            within(&in_one(then)),
+        ),
+        Effect::TrashUnlessPaid(like, credits) => (
+            format!("Trash every {}", bare(like)),
+            format!("unless you pay {} each", count(*credits as usize, "credit")),
+        ),
+        Effect::TakeDifferentAction => (
+            "Take an action you have not taken this turn".to_owned(),
+            "for 1 click less".to_owned(),
+        ),
+        Effect::NameCard(like) => plain(&format!("Name {}", a(like))),
+        Effect::StealAccessed => plain("Steal it, ignoring all costs"),
+        Effect::Search(like) => plain(&format!("Search your deck for {}", a(like))),
+        Effect::SearchToTop(like) => (
+            format!("Search your deck for {}", a(like)),
+            "to put on top".to_owned(),
+        ),
+        Effect::Dig { like, cards, then } => (
+            format!(
+                "Reveal cards from your deck until {} turn up",
+                kinds(*cards, like)
+            ),
+            within(&in_one(then)),
+        ),
+        Effect::LookAtRd => plain("Look at the top card of R&D"),
+        Effect::PutOnTop(which) => {
+            plain(&format!("Put {} on top of its owner's deck", that(*which)))
+        }
+        Effect::PutOnBottom(which) => plain(&format!(
+            "Put {} on the bottom of its owner's deck",
+            that(*which)
+        )),
+        Effect::AddToHand(which) => plain(&format!("Add {} to its owner's hand", that(*which))),
+        Effect::RevealLookedAt => plain("Reveal those cards"),
+        Effect::TakeLookedAt => plain("Add those cards to your hand"),
+        Effect::TakeFromTop(like) => (
+            "Look at the top card of your deck".to_owned(),
+            format!("and add it to your hand if it is {}", a(like)),
+        ),
+        Effect::MayPlay(_, like) => plain(&format!("You may play {}", a(like))),
+        Effect::RezIt => plain("Rez it"),
+        Effect::MoveToServerOf(which) => {
+            plain(&format!("Move it to the server of {}", that(*which)))
+        }
+        Effect::MoveToAnotherRoot => plain("Move it to the root of another server"),
+        Effect::MoveToOutermost => plain("Move this ice to the outermost position"),
+        Effect::HostFromHq => plain("Host a card from HQ on it at random"),
+        Effect::HostFromTop => plain("Host the top card of your deck on it"),
+        Effect::TrashHosted => plain("Trash every card hosted on it"),
+        Effect::ShuffleHostedIn => plain("Shuffle every card hosted on it into your deck"),
+        Effect::Flip => plain("Flip your identity"),
+        Effect::SetOtherSide(_) => plain("Secretly choose the other side of your identity"),
+        Effect::AddToScoreArea(points) => {
+            let points = match points.abs() {
+                1 => format!("{points} point"),
+                _ => format!("{points} points"),
+            };
+            plain(&format!("Add it to your score area, worth {points}"))
+        }
+        Effect::Win(_) => plain("Win the game"),
+        Effect::TrashFromHq(cards) => {
+            plain(&format!("Corp trashes {} from HQ", count(*cards, "card")))
+        }
+        Effect::TrashFromHqAtRandom(cards) => plain(&format!(
+            "Corp trashes {} from HQ at random",
+            count(*cards, "card")
+        )),
+        Effect::Sabotage(cards) => (
+            format!("Sabotage {cards}"),
+            "the Corp trashes that many cards from HQ or the top of R&D".to_owned(),
+        ),
+        Effect::IfIt(like, effects) => (in_one(effects), format!("if it is {}", a(like))),
+        Effect::Psi { differ, same } => (
+            "Both players bid 0 to 2 credits".to_owned(),
+            [("if the bids differ", differ), ("if they match", same)]
+                .into_iter()
+                .filter(|(_, effects)| !effects.is_empty())
+                .map(|(when, effects)| format!("{when}, {}", within(&in_one(effects))))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        Effect::Run(plan) => plain(&format!("Run {}", servers(plan.servers))),
+        Effect::AccessMore(cards) => plain(&format!("Access {} more", number(*cards, "card"))),
+        Effect::AccessHq => plain("Access a card in HQ at random"),
+        Effect::Breach(at) => plain(&format!("Breach {}", server(*at))),
+        Effect::InsteadOfBreach => plain("You do not breach this server"),
+        Effect::BreachInstead(at) => plain(&format!("Breach {} instead", server(*at))),
+        Effect::EncounterIce(which) => plain(&format!("Encounter {}", that(*which))),
+        Effect::EncounterAgain => plain("Encounter the ice again"),
+        Effect::TrashEncountered => plain("Trash the ice"),
+        Effect::GainSubroutine(which, times, effects) => (
+            format!("{} gains \"{}\"", sentence(that(*which)), in_one(effects)),
+            match times {
+                Amount::Fixed(1) => "for the rest of this run".to_owned(),
+                times => format!("{}, for the rest of this run", number(*times, "time")),
+            },
+        ),
+        Effect::MoveRunner(to) => plain(&format!(
+            "Move to the outermost position of {}",
+            server(*to)
+        )),
+        Effect::ResolveOn { which, optional } => plain(&format!(
+            "Corp {} a subroutine on {}",
+            if *optional { "may resolve" } else { "resolves" },
+            that(*which)
+        )),
+        Effect::TrashToResolve => plain("You may trash the ice to resolve one of its subroutines"),
+        Effect::LimitBreaks => (
+            "You can break only 1 printed subroutine on this ice each encounter".to_owned(),
+            "for the rest of this run".to_owned(),
+        ),
+        Effect::IdentifyMark => plain("Identify your mark"),
+        Effect::ChooseServer { .. } => plain("Choose a server"),
+        Effect::TurnHostedUp => plain("Turn the cards hosted on it faceup"),
+        Effect::IceGains(effects) => (
+            format!("The ice gains \"{}\"", in_one(effects)),
+            "for the rest of this encounter".to_owned(),
+        ),
+        Effect::Break { up_to, kind, .. } => {
+            let on = kind.map_or("piece of ice", kind_of_ice);
+            plain(&match up_to {
+                1 => format!("Break 1 subroutine on a {on}"),
+                &usize::MAX => format!("Break any number of subroutines on a {on}"),
+                up_to => format!("Break up to {up_to} subroutines on a {on}"),
+            })
+        }
+        Effect::BreakOnHost => plain("Break 1 subroutine on the ice it is on"),
+        Effect::AfterRun(effects) => (in_one(effects), "when the run ends".to_owned()),
+        Effect::WhenTurnEnds(effects) => (in_one(effects), "when the turn ends".to_owned()),
     });
     let (main, mut more) = parts.next().unwrap_or_default();
     for (next, detail) in parts {
@@ -835,6 +1048,270 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             .join(", ");
     }
     (main, more)
+}
+
+/// Something with nothing more to say.
+fn plain(main: &str) -> (String, String) {
+    (main.to_owned(), String::new())
+}
+
+/// How another card is meant.
+const fn that(which: Which) -> &'static str {
+    match which {
+        Which::This | Which::It | Which::Cause => "it",
+        Which::Host => "the card it is on",
+        Which::Encountered => "the ice",
+    }
+}
+
+/// How long something lasts.
+const fn during(duration: Duration) -> &'static str {
+    match duration {
+        Duration::Encounter => "for the rest of this encounter",
+        Duration::Run => "for the rest of this run",
+        Duration::Turn => "for the rest of this turn",
+    }
+}
+
+/// A number that is different, such as "Its strength is 2 higher".
+fn changed(change: &Change) -> String {
+    let whose = match &change.of {
+        Scope::This | Scope::Cause => "its".to_owned(),
+        Scope::Opponent => "your opponent's".to_owned(),
+        Scope::Host | Scope::EncounteredIce(_) => "the ice's".to_owned(),
+        Scope::Every(like) | Scope::Here(like) | Scope::AroundHost(like) => {
+            format!("each {}'s", bare(like))
+        }
+    };
+    let what = match change.stat {
+        Stat::MaximumHandSize => "maximum hand size",
+        Stat::Memory => "memory",
+        Stat::Strength => "strength",
+        Stat::PlayCost => "play cost",
+        Stat::InstallCost => "install cost",
+        Stat::RezCost => "rez cost",
+        Stat::TrashCost => "trash cost",
+        Stat::Requirement => "advancement requirement",
+        Stat::Clicks => "clicks each turn",
+        Stat::PointsToWin => "agenda points to win",
+        Stat::Link => "link",
+    };
+    let which_way = if change.less { "lower" } else { "higher" };
+    let by = match change.by {
+        Amount::Fixed(by) => by.to_string(),
+        Amount::Each(each, of) => format!("{each} for each {}", each_of(of)),
+        Amount::Plus(least, of) => format!("{least}, and 1 more for each {}", each_of(of)),
+        Amount::AtMost(most, of) => format!("1 for each {}, up to {most}", each_of(of)),
+    };
+    sentence(&format!("{whose} {what} is {which_way} by {by}"))
+}
+
+/// What a card of this type is called.
+const fn type_of_card(kind: RigType) -> &'static str {
+    match kind {
+        RigType::Event => "event",
+        RigType::Hardware => "piece of hardware",
+        RigType::Program => "program",
+        RigType::Resource => "resource",
+    }
+}
+
+/// What has to be true, such as "if you are tagged", in words for the Runner.
+fn when(condition: &Condition) -> String {
+    match condition {
+        Condition::RunnerCreditsAtMost(credits) => {
+            format!("if you have {credits} credits or fewer")
+        }
+        Condition::Tagged => "if you are tagged".to_owned(),
+        Condition::Counters(kind, least) => format!("with {least} or more {}s", counter(*kind)),
+        Condition::CorpRicher => "if the Corp has more credits than you".to_owned(),
+        Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
+        Condition::Threat(level) => format!("if the threat level is {level} or greater"),
+        Condition::TagsAtLeast(tags) => format!("if you have {tags} or more tags"),
+        Condition::IsKind(kind) => format!("while this is a {}", kind_of_ice(*kind)),
+        Condition::MoreInHqThanGrip => "if HQ holds more cards than your grip".to_owned(),
+        Condition::Untagged => "if you are not tagged".to_owned(),
+        Condition::Happened(span, deed) => format!("if {} {}", did(deed), then(*span)),
+        Condition::HappenedTimes(times, span, deed) => {
+            format!("if {} {times} or more times {}", did(deed), then(*span))
+        }
+        Condition::All(conditions) => {
+            let all = conditions.iter().map(when).collect::<Vec<_>>();
+            all.join(" and ")
+        }
+        Condition::Not(condition) => match when(condition).strip_prefix("if ") {
+            Some(rest) => format!("unless {rest}"),
+            None => format!("unless {}", when(condition)),
+        },
+        Condition::LinkAtLeast(link) => format!("if you have {link} or more link"),
+        Condition::IdentityIs(kind) => format!("if the identity is {}", subtype(*kind)),
+        Condition::EncounteringChosen => "if this is the chosen ice".to_owned(),
+        Condition::InstalledAtLeast(side, cards, like) => {
+            format!(
+                "if {} {} or more installed",
+                has(*side),
+                kinds(*cards, like)
+            )
+        }
+        Condition::TypeNamed(kind) => format!("if the Corp chose {}s", type_of_card(*kind)),
+        Condition::ActionPhaseOf(side) => {
+            format!("during {} action phase", whose(*side))
+        }
+        Condition::SameHandSizes => "if HQ and your grip hold as many cards".to_owned(),
+        Condition::SameCredits => "if you have as many credits as the Corp".to_owned(),
+        Condition::AdvancedIceHere => "if advanced ice protects this server".to_owned(),
+        Condition::AnotherCopyScored => "if another copy of it is in a score area".to_owned(),
+        Condition::NoneActive(kind) => format!("if there is no active {}", subtype(*kind)),
+        Condition::TurnOf(side) => format!("during {} turn", whose(*side)),
+        Condition::CardsInHqAtMost(cards) => {
+            format!("if HQ holds {} or fewer", count(*cards, "card"))
+        }
+        Condition::FirstPlayed(like) => format!("if it is the first {} this turn", bare(like)),
+        Condition::NoIceHere => "if no ice protects this server".to_owned(),
+        Condition::HostIsNot(kind) => format!("unless it is on a {}", kind_of_ice(*kind)),
+        Condition::Encountering(like) => format!("if the ice is {}", a(like)),
+        Condition::EncounteringKind(kind) => {
+            format!("if the ice is a {}", kind_of_ice(*kind))
+        }
+        Condition::EncounteredHosts(like) => format!("if the ice hosts {}", a(like)),
+        Condition::RunOnHostServer => "during a run on the server it is at".to_owned(),
+        Condition::RunOn(at) => format!("during a run on {}", server(*at)),
+        Condition::PrintedUnbrokenBy(kind) => {
+            format!("if no {} broke a printed subroutine", subtype(*kind))
+        }
+        Condition::PickedAny => "if any were chosen".to_owned(),
+        Condition::FaceupInArchives(like) => format!("if {} is faceup in Archives", a(like)),
+        Condition::IsStolen => "if you have stolen it".to_owned(),
+        Condition::GripAtLeast(cards) => {
+            format!("if your grip holds {} or more", count(*cards, "card"))
+        }
+        Condition::EncounteredWithin(kind) => {
+            format!(
+                "if the ice has no more strength than it has {}s",
+                counter(*kind)
+            )
+        }
+        Condition::DamageTrashedNamedCard => "if the named card was trashed".to_owned(),
+        Condition::PointsAtLeast(side, points) => {
+            let points = count(*points as usize, "agenda point");
+            format!("if {} {points} or more", has(*side))
+        }
+        Condition::DamageTrashedNamed => "if a card of the chosen type was trashed".to_owned(),
+        Condition::EncounteredStrengthAtMost(strength) => {
+            format!("if the ice has {strength} or less strength")
+        }
+        Condition::TrashedThisEncounter => "if one was trashed this encounter".to_owned(),
+        Condition::AccessesLeft(cards) => {
+            format!("if you may access {} or more", count(*cards, "more card"))
+        }
+        Condition::HoldsCard => "if it hosts a card".to_owned(),
+        Condition::CopiesInScoreArea(_, copies) => {
+            format!("if a score area holds {copies} or more copies of it")
+        }
+        Condition::RunOnMark => "during a run on your mark".to_owned(),
+        Condition::BrokeThisEncounter => "if you broke a subroutine this encounter".to_owned(),
+        Condition::IceWhereRun => "if ice protects the attacked server".to_owned(),
+        Condition::OnlyIceHere => "if no other ice protects this server".to_owned(),
+        Condition::Installed(side, like) => {
+            format!("if {} {} installed", has(*side), a(like))
+        }
+        Condition::OtherInstalled(side, like) => {
+            let other = format!("another {}", bare(like));
+            format!("if {} {other} installed", has(*side))
+        }
+        Condition::CorpCreditsAtLeast(credits) => {
+            format!(
+                "if the Corp has {} or more",
+                count(*credits as usize, "credit")
+            )
+        }
+        Condition::RunEventActive => "while a run event is resolving".to_owned(),
+        Condition::NoActionYet => "as the first action of the turn".to_owned(),
+        Condition::PlayedFromDiscard => "if it was played from the discard pile".to_owned(),
+        Condition::Protects(at) => format!("if it protects {}", servers(*at)),
+        Condition::ThisIs(like) => format!("if it is {}", a(like)),
+        Condition::ArchivesUntouched => "if no card went to Archives this turn".to_owned(),
+        Condition::FacedownInArchives => "if Archives holds a facedown card".to_owned(),
+        Condition::MemoryFull => "if you have no memory left".to_owned(),
+        Condition::MemoryUnused => "if you have memory left".to_owned(),
+        Condition::RezzedIceWhereRun => "if rezzed ice protects the server you ran".to_owned(),
+        Condition::Running => "during a run".to_owned(),
+        Condition::RunHere => "during a run on this server".to_owned(),
+        Condition::RunElsewhere => "during a run on another server".to_owned(),
+        Condition::RunnerOutOfClicks => "if you have no clicks left".to_owned(),
+        Condition::RunnerClicksAtLeast(clicks) => {
+            format!(
+                "if you have {} or more left",
+                count(*clicks as usize, "click")
+            )
+        }
+        Condition::Hosts(all) => {
+            let all = all.iter().map(a).collect::<Vec<_>>();
+            format!("if it hosts {}", all.join(" and "))
+        }
+    }
+}
+
+/// Something that happened, in words that follow "if".
+fn did(deed: &Deed) -> String {
+    match deed {
+        Deed::Played(like) => format!("{} was played", a(like)),
+        Deed::Installed(like) => format!("you installed {}", a(like)),
+        Deed::InstalledFromThis => "you installed a card from it".to_owned(),
+        Deed::InstalledFromHq => "the Corp installed a card from HQ".to_owned(),
+        Deed::Rezzed(like) => format!("the Corp rezzed {}", a(like)),
+        Deed::RezzedThis => "it was rezzed".to_owned(),
+        Deed::DerezzedIce => "ice was derezzed".to_owned(),
+        Deed::ScoredThis => "it was scored".to_owned(),
+        Deed::ScoredAfterWaiting => {
+            "the Corp scored an agenda installed on an earlier turn".to_owned()
+        }
+        Deed::Stole => "you stole an agenda".to_owned(),
+        Deed::TookAgenda => "an agenda was scored or stolen".to_owned(),
+        Deed::Robbed => "you stole or trashed a Corp card".to_owned(),
+        Deed::RigTrashed(like) => format!("{} you had installed was trashed", a(like)),
+        Deed::TrashedOwn => "you trashed one of your installed cards".to_owned(),
+        Deed::RanSuccessfully(at) => {
+            format!("you made a successful run on {}", servers(*at))
+        }
+        Deed::RanHere => "you made a successful run on this server".to_owned(),
+        Deed::PassedIce => "you passed ice".to_owned(),
+        Deed::BrokeSubroutine => "you broke a subroutine".to_owned(),
+        Deed::SubroutineResolved => "a subroutine resolved".to_owned(),
+        Deed::Breached(at) => format!("you breached {}", servers(*at)),
+        Deed::Accessed => "you accessed a card".to_owned(),
+        Deed::GainedClicksInRun => "you gained clicks during a run".to_owned(),
+    }
+}
+
+/// When something happened.
+const fn then(span: Span) -> &'static str {
+    match span {
+        Span::ThisTurn => "this turn",
+        Span::RunnersLastTurn => "during your last turn",
+        Span::ThisRun => "this run",
+    }
+}
+
+const fn has(side: Side) -> &'static str {
+    match side {
+        Side::Corp => "the Corp has",
+        Side::Runner => "you have",
+    }
+}
+
+const fn whose(side: Side) -> &'static str {
+    match side {
+        Side::Corp => "the Corp's",
+        Side::Runner => "your",
+    }
+}
+
+/// A kind of card without an article, such as "rezzed upgrade".
+fn bare(like: &Filter) -> String {
+    let one = a(like);
+    let name = one.strip_prefix("an ").or_else(|| one.strip_prefix("a "));
+    name.unwrap_or(&one).to_owned()
 }
 
 #[cfg(test)]
