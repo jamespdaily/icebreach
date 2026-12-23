@@ -120,12 +120,7 @@ impl Tactic {
                 next.or(Some(Choice::Done).filter(offered)).unwrap_or(first)
             }
             DecisionKind::SplitPayment => {
-                let amount = |choice: &Choice| match choice {
-                    Choice::PayFromCard(amount) => Some(*amount),
-                    _ => None,
-                };
-                let most = decision.options.iter().filter_map(amount).max();
-                most.map_or(first, Choice::PayFromCard)
+                reading::most_from_card(&decision.options).unwrap_or(first)
             }
             _ => {
                 let done =

@@ -5,12 +5,12 @@ by Null Signal Games.
 
 ## Card art, names and text
 
-From System Gateway by Null Signal Games. They belong to Null Signal Games and
-the artists below, and are used with permission from Null Signal Games on the
-condition that this project is never monetised. The art in `web/cards` is
-cropped from the print-and-play sheets and otherwise unchanged. The pictures of
-cards and ice in `crates/desktop/assets` are made from it. Ice art is turned
-upright, the way it is seen when ice lies on its side.
+From System Gateway and Elevation by Null Signal Games. They belong to Null
+Signal Games and the artists below, and are used with permission from Null
+Signal Games on the condition that this project is never monetised. The art in
+`web/cards` is cropped from the print-and-play sheets and otherwise unchanged.
+The pictures of cards and ice in `crates/desktop/assets` are made from it. Ice
+art is turned upright, the way it is seen when ice lies on its side.
 
 The card backs in `crates/desktop/assets` are Null Signal Games' own, also used
 with their permission. They are cut from pictures on their site and turned
@@ -22,71 +22,100 @@ upright.
 | AMAZE Amusements | Bruno Balixa |
 | Anoetic Void | BalanceSheet |
 | Ansel 1.0 | Galen Dara |
+| Anthill Excavation Contract | Olie Boldador |
 | Ballista | Owen Sinodov |
+| BANGUN: When Disaster Strikes | Vitalii Ostaschenko |
+| Barry “Baz” Wong: Tri-Maf Veteran | Zefanya Langkan Maega |
+| Biawak | Anthony Hutchings |
 | Botulus | Cat Shen |
 | Brân 1.0 | Galen Dara |
+| Bumi 1.0 | Ferenc Patkós |
 | Buzzsaw | Cat Shen |
 | Carmen | Jack Reeves |
 | Carnivore | Martin de Diego Sádaba |
+| Clean Getaway | Amirul Hhf |
 | Clearinghouse | David Lei |
 | Cleaver | Cat Shen |
 | Conduit | Liiga Smilshkalne |
 | Cookbook | Cat Shen |
 | Creative Commission | Benjamin Giletti |
+| Detente | Oliver Morit |
 | Diviner | BalanceSheet |
 | Docklands Pass | David Lei |
 | DZMZ Optimizer | David Lei |
 | Echelon | Liiga Smilshkalne |
 | Fermenter | Cat Shen |
+| Flyswatter | Ed Mattinian |
+| Fransofia Ward | Oliver Morit |
 | Funhouse | Bruno Balixa |
 | Government Subsidy | David Lei |
+| Greenmail | Mauricio Herrera |
 | Haas-Bioroid: Precision Design | Emilio Rodríguez |
 | Hansei Review | David Lei |
 | Hedge Fund | Kira L. Nguyen |
 | Jailbreak | David Lei |
 | Jinteki: Restoring Humanity | Emilio Rodríguez |
 | Karunā | BalanceSheet |
+| Kessleroid | Krembler |
+| Key Performance Indicators | Wyn Lacabra |
+| Lamplighter | Ferenc Patkós |
 | Leech | Cat Shen |
+| Lie Low | Dimik |
 | Longevity Serum | N. Hopkins |
 | Luminal Transubstantiation | Zoe Cohen |
+| Maglectric Rapid (748 Mod) | Matheus Calza |
+| Mahkota Langit Grid | Marlon Ruiz |
+| Maintenance Access | Mauricio Herrera |
 | Malapert Data Vault | Owen Sinodov |
 | Manegarm Skunkworks | David Lei |
 | Marjanah | Jack Reeves |
 | Mayfly | Scott Uminga |
+| Measured Response | Anna Butova |
+| MuslihaT: Multifarious Marketeer | Marlon Ruiz |
 | Mutual Favor | David Lei |
 | NBN: Reality Plus | Emilio Rodríguez |
 | Neurospike | BalanceSheet |
 | Nico Campaign | David Lei |
+| Off the Books | Olie Boldador |
 | Offworld Office | Benjamin Giletti |
+| Open Market | Kira L. Nguyen |
 | Orbital Superiority | Krembler |
 | Overclock | Scott Uminga |
 | Palisade | Scott Uminga |
 | Pantograph | Martin de Diego Sádaba |
 | Pennyshaver | Martin de Diego Sádaba |
+| Petty Cash | Matheus Calza |
 | Pharos | Owen Sinodov |
 | Ping | Bruno Balixa |
+| Plutus | Adam S. Doyle |
 | Predictive Planogram | Bruno Balixa |
 | Public Trail | Bruno Balixa |
 | Red Team | David Lei |
 | Regolith Mining License | Benjamin Giletti |
 | René “Loup” Arcemont: Party Animal | Benjamin Giletti |
 | Retribution | David Lei |
+| Sang Kancil | Anthony Hutchings |
 | Seamless Launch | David Lei |
 | Send a Message | David Lei |
+| Side Hustle | Elizaveta Sokolova |
 | Smartware Distributor | Benjamin Giletti |
 | Spin Doctor | David Lei |
 | Sprint | Galen Dara |
 | Superconducting Hub | Scott Uminga |
 | Sure Gamble | Kira L. Nguyen |
+| Syailendra | Scott Uminga |
 | T400 Memory Diamond | Elizaveta Sokolova |
-| Tāo Salonga: Telepresence Magician | Benjamin Giletti |
 | Telework Contract | Benjamin Giletti |
 | The Catalyst: Convention Breaker | Benjamin Giletti |
 | The Syndicate: Profit over Principle | Emilio Rodríguez |
+| The Zwicky Group: Invisible Hands | Marlon Ruiz |
 | Tithe | Scott Uminga |
 | Tomorrow’s Headline | NtscapeNavigator |
+| Touch-ups | Amirul Hhf |
 | Tranquilizer | Jack Reeves |
+| Transfer of Wealth | Oliver Morit |
 | Tread Lightly | Jack Reeves |
+| Tāo Salonga: Telepresence Magician | Benjamin Giletti |
 | Unity | Liiga Smilshkalne |
 | Urtica Cipher | David Lei |
 | Verbal Plasticity | David Lei |

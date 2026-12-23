@@ -1,8 +1,8 @@
-use icebreach_engine::ability::Do;
+use icebreach_engine::ability::{Do, Filter};
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Cost, Counter, DamageKind, Decision, DecisionKind,
-    Destination, Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side, View,
-    WinReason,
+    Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
+    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side,
+    View, WinReason,
 };
 
 use crate::corp;
@@ -270,12 +270,8 @@ impl<'a> Step<'a> {
 fn obvious(game: &Game) -> Option<Choice> {
     let options = &game.decision()?.options;
     // Credits on a card are gone after the run, so they are spent first.
-    let from_card = |choice: &Choice| match choice {
-        Choice::PayFromCard(amount) => Some(*amount),
-        _ => None,
-    };
-    if let Some(most) = options.iter().filter_map(from_card).max() {
-        return Some(Choice::PayFromCard(most));
+    if let Some(most) = reading::most_from_card(options) {
+        return Some(most);
     }
     match options.as_slice() {
         [Choice::EndTurn] => None,
@@ -472,11 +468,8 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     } else if damage > 0 {
         lines.push(format!("You take {}.", show::list(&kinds)));
     }
-    if effects
-        .iter()
-        .any(|e| reading::trashes_from_rig(e).is_some())
-        && has_program(view)
-    {
+    let trashed = effects.iter().filter_map(|e| reading::trashes_from_rig(e));
+    if trashed.clone().any(|like| reading::in_rig(view, like)) {
         lines.push("The Corp trashes one of your programs.".to_owned());
     }
     let tags = effects.iter().map(|effect| match effect {
@@ -487,16 +480,32 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     if tags > 0 {
         lines.push(format!("You take {}.", count(tags as usize, "tag")));
     }
-    let picks = effects.iter().any(|e| matches!(e, Effect::OneOf { .. }));
-    if picks && has_program(view) {
-        lines.push("The Corp trashes one of your programs or ends the run.".to_owned());
-    } else if picks {
-        lines.push("The run ends.".to_owned());
+    let picks = effects.iter().filter_map(|effect| match effect {
+        Effect::OneOf { options, .. } => Some(options),
+        _ => None,
+    });
+    let mut ends = effects.contains(&&Effect::EndRun);
+    for options in picks {
+        let picked = options.iter().flat_map(|option| &option.effects);
+        let trashed = picked.filter_map(reading::trashes_from_rig);
+        match trashed.clone().find(|like| reading::in_rig(view, like)) {
+            Some(Filter::Resource) => {
+                lines.push("The Corp trashes one of your resources or ends the run.".to_owned())
+            }
+            Some(_) => {
+                lines.push("The Corp trashes one of your programs or ends the run.".to_owned());
+            }
+            None => ends = true,
+        }
     }
     if effects.iter().any(|e| reading::installs_inward(e)) {
         lines.push("The Corp may install ice in your path.".to_owned());
     }
-    if effects.contains(&&Effect::EndRun) {
+    if view.tags > 0 {
+        let tagged = |e: &&Effect| reading::ends_run_if(e) == Some(&Condition::Tagged);
+        ends |= effects.iter().any(tagged);
+    }
+    if ends {
         lines.push("The run ends.".to_owned());
     }
     if !plan::plans(game).iter().any(|plan| !plan.using.is_empty()) {
@@ -505,21 +514,22 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     lines.join(" ")
 }
 
-fn has_program(view: &View) -> bool {
-    let mut cards = view.rig.iter().filter_map(|installed| installed.card.known);
-    cards.any(|card| matches!(card.def.card_type, CardType::Program { .. }))
-}
-
 /// What a choice costs the Runner now, with every discount counted.
 fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
     let mut game = game.clone();
     let mut events = game.choose(choice).unwrap_or_default();
-    // Installing asks about making room before it takes the money.
-    if game
-        .decision()
-        .is_some_and(|d| d.kind == DecisionKind::MakeRoom)
-    {
-        events.extend(game.choose(Choice::Done).unwrap_or_default());
+    // Installing asks about making room, and which credits to use, before it
+    // takes the money.
+    while let Some(decision) = game.decision() {
+        let next = match decision.kind {
+            DecisionKind::MakeRoom => Some(Choice::Done),
+            DecisionKind::SplitPayment => reading::most_from_card(&decision.options),
+            _ => None,
+        };
+        let Some(Ok(more)) = next.map(|next| game.choose(next)) else {
+            break;
+        };
+        events.extend(more);
     }
     let (mut clicks, mut credits) = (0, 0);
     for event in &events {
@@ -531,7 +541,8 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
             Event::CreditsSpent {
                 side: Side::Runner,
                 amount,
-            } => credits += amount,
+            }
+            | Event::HostedCreditsSpent { amount, .. } => credits += amount,
             _ => {}
         }
     }
@@ -642,6 +653,12 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             about("hand", card, format!("Trash {}", title(card)))
         }
         Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
+        Choice::Option(index) => match decision.asked_by.map(|asked| asked.effect) {
+            Some(Effect::OneOf { options, .. }) => {
+                shown("step", &text::option(&options[index].effects), "")
+            }
+            _ => shown("step", "Carry on", ""),
+        },
         Choice::Target(card) if is_ice(view, card) => {
             let place = ice_place(view, card);
             let place = place.strip_prefix("On ").unwrap_or(&place);
@@ -668,6 +685,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         }
         Choice::Pass if kind == DecisionKind::Trigger => shown("step", "Don't use it", ""),
         Choice::Pass if kind == DecisionKind::Install => shown("step", "Don't install", ""),
+        Choice::Pass if looks_at_top(decision) => shown("step", "Leave it there", ""),
         Choice::Pass if kind == DecisionKind::Search => shown("step", "Find nothing", ""),
         _ => shown("step", "Carry on", ""),
     }
@@ -688,13 +706,21 @@ fn otherwise(decision: &Decision) -> String {
         [Effect::GiveTags(tags)] => {
             format!("you take {}", count(tags.least() as usize, "tag"))
         }
+        [Effect::Damage(DamageKind::Meat, amount)] => {
+            format!("you take {} meat damage", amount.least())
+        }
         _ => "the run ends".to_owned(),
     }
 }
 
+/// Whether the Runner is only shown the top card of their stack.
+fn looks_at_top(decision: &Decision) -> bool {
+    let effect = decision.asked_by.map(|asked| asked.effect);
+    matches!(effect, Some(Effect::TakeFromTop(_)))
+}
+
 fn accessing_agenda(view: &View) -> bool {
-    let accessing = view.run.as_ref().and_then(|run| run.accessing);
-    let known = accessing.and_then(|card| card.known);
+    let known = view.accessing.and_then(|card| card.known);
     known.is_some_and(|card| matches!(card.def.card_type, CardType::Agenda { .. }))
 }
 
@@ -824,8 +850,8 @@ fn question(game: &Game, view: &View) -> (String, String) {
         DecisionKind::Server => ask("Run which server?", String::new()),
         DecisionKind::Access => ask("Choose a card to access", String::new()),
         DecisionKind::TrashAccessed => {
-            let accessing = view.run.as_ref().and_then(|run| run.accessing);
-            let title = accessing
+            let title = view
+                .accessing
                 .and_then(|card| card.known)
                 .map(|card| card.def.title);
             ask(
@@ -863,21 +889,33 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 format!("{card} lets you. You pay its cost.")
             }),
         ),
+        DecisionKind::Search if looks_at_top(decision) => ask(
+            "The top card of your stack",
+            "You may reveal it and add it to your grip.".to_owned(),
+        ),
         DecisionKind::Search => ask(
             "Search your stack",
             "Choose a card to take. Your stack is then shuffled.".to_owned(),
         ),
-        DecisionKind::Target if swaps(decision) => {
+        DecisionKind::Target if picks_to(decision, Do::Swap) => {
             ask("Swap two pieces of ice", "Choose both of them.".to_owned())
         }
+        DecisionKind::Target if decision.asked_by.is_none() => ask(
+            "Return which card to HQ?",
+            "The Corp takes back what it costs to use this.".to_owned(),
+        ),
+        DecisionKind::Target if picks_to(decision, Do::Derez) => ask(
+            "Derez a card",
+            "The Corp has to pay for it again.".to_owned(),
+        ),
         _ => ask("Choose one", String::new()),
     }
 }
 
-/// Whether the cards being picked are to trade places.
-fn swaps(decision: &Decision) -> bool {
+/// Whether this is what happens to the cards being picked.
+fn picks_to(decision: &Decision, then: Do) -> bool {
     let effect = decision.asked_by.map(|asked| asked.effect);
-    matches!(effect, Some(Effect::Pick(pick)) if pick.then == Do::Swap)
+    matches!(effect, Some(Effect::Pick(pick)) if pick.then == then)
 }
 
 fn ending(game: &Game) -> Option<Ending> {
@@ -922,6 +960,8 @@ fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
     known
         .chain(view.own.hand.iter().chain(&view.own.searching).copied())
         .chain(view.opponent.discard.iter().copied())
+        .chain(view.opponent.score_area.iter().copied())
+        .chain(view.hosted.iter().map(|hosted| hosted.card))
         .find(|card| card.id == id)
         .map(|card| card.def)
 }
@@ -952,7 +992,11 @@ mod tests {
         while !session.options.is_empty() {
             for offer in &session.options {
                 let Shown { label, detail, .. } = &offer.shown;
-                let raw = |text: &str| text.contains(['{', '(']) || text.contains("hidden card");
+                let raw = |text: &str| {
+                    // One card has brackets in its title.
+                    let text = text.replace("(748 Mod)", "");
+                    text.contains(['{', '(']) || text.contains("hidden card")
+                };
                 assert!(
                     label != "Carry on" && !raw(label) && !raw(detail),
                     "{:?} reads as {label:?}, {detail:?} at {:?}",
@@ -1030,7 +1074,7 @@ mod tests {
                     CardType::Asset { .. } | CardType::Upgrade { .. } | CardType::Ice { .. } => {
                         &["rezzed"]
                     }
-                    CardType::Event | CardType::Operation => &["played"],
+                    CardType::Event | CardType::Operation { .. } => &["played"],
                     _ => &["installed"],
                 };
                 let used = |(kind, _): &&(String, String)| {

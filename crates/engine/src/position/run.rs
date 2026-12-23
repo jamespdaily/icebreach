@@ -1,9 +1,10 @@
 //! How a run goes, step by step [6.9], and what cards do during one.
 
 use super::effects::Context;
-use super::{Frame, Pending, Position, WindowKind};
+use super::{Frame, Owed, Pending, Position, WindowKind};
 use crate::ability::Timing;
 use crate::happening::Happening;
+use crate::ongoing::Spending;
 use crate::run::{AccessedFrom, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, IceKind,
@@ -48,6 +49,22 @@ impl Position {
     ) {
         self.state.begin_run(server, plan, events);
         self.frames.push(Frame::Run(RunStep::Begin));
+        self.announce(Happening::RunBegan(server));
+    }
+
+    /// Passes the ice being encountered. Nothing else about the encounter
+    /// happens any more [6.5.8].
+    pub(super) fn bypass(&mut self, events: &mut Vec<Event>) {
+        let Some(ice) = self.state.encountered() else {
+            return;
+        };
+        while let Some(frame) = self.frames.pop() {
+            if matches!(frame, Frame::Run(_)) {
+                break;
+            }
+        }
+        events.push(Event::IceBypassed { card: ice.id });
+        self.frames.push(Frame::Run(RunStep::Pass));
     }
 
     pub(super) fn run_step(&mut self, step: RunStep, events: &mut Vec<Event>) {
@@ -112,7 +129,12 @@ impl Position {
             }
             RunStep::Moved(true) => (RunStep::Approach, None),
             RunStep::Moved(false) => {
-                let server = self.state.run_mut().server;
+                let run = self.state.run_mut();
+                if let Some(server) = run.instead.take() {
+                    run.server = server;
+                    events.push(Event::RunMoved { server });
+                }
+                let server = run.server;
                 events.push(Event::ServerApproached { server });
                 let pending = self.hear(Happening::ServerApproached(server));
                 (RunStep::Succeed, Some(Frame::Reaction(pending)))
@@ -205,8 +227,14 @@ impl Position {
         }
     }
 
+    /// Has the Runner access a random card in HQ, whatever else is going on.
+    pub(super) fn access_hq(&mut self, events: &mut Vec<Event>) {
+        self.state.access_hq(events);
+        self.frames.push(Frame::Access(AccessStep::OfferTrash));
+    }
+
     pub(super) fn access_step(&mut self, step: AccessStep, events: &mut Vec<Event>) {
-        let Some(accessed) = self.state.accessing() else {
+        let Some(accessed) = self.state.accessing else {
             return;
         };
         let def = accessed.card.def;
@@ -218,8 +246,9 @@ impl Position {
                     return;
                 }
                 let id = accessed.card.id;
-                let affordable = def
-                    .trash_cost()
+                let affordable = self
+                    .state
+                    .trash_cost(accessed.card)
                     .is_some_and(|cost| self.state.can_pay(Side::Runner, Cost::Credits(cost), id));
                 let mut options = self.cards_that_trash_accessed();
                 if affordable {
@@ -238,11 +267,11 @@ impl Position {
                 if matches!(def.card_type, CardType::Agenda { .. })
                     && self.state.may_take_corp_cards()
                 {
-                    let from = self.state.whereabouts(accessed.card.id);
+                    let from = accessed.server;
                     let card = self.state.steal(events);
                     self.announce(Happening::Stolen { card, from });
                 } else {
-                    self.state.end_access();
+                    self.state.accessing = None;
                 }
             }
         }
@@ -274,6 +303,7 @@ impl Position {
         self.frames.push(Frame::TrashFromHand {
             side: Side::Runner,
             cards,
+            revealed: false,
             chosen: Vec::new(),
         });
     }
@@ -283,11 +313,12 @@ impl Position {
         &mut self,
         side: Side,
         cards: usize,
+        revealed: bool,
         chosen: Vec<ObjectId>,
         events: &mut Vec<Event>,
     ) {
         if chosen.len() == cards {
-            self.state.trash_from_hand(side, &chosen, events);
+            self.state.trash_from_hand(side, &chosen, revealed, events);
             return;
         }
         let hand = self.state.players[side].hand.iter();
@@ -298,18 +329,18 @@ impl Position {
         self.frames.push(Frame::TrashFromHand {
             side,
             cards,
+            revealed,
             chosen,
         });
         self.ask(side, DecisionKind::TrashFromHand, options);
     }
 
     pub(super) fn pay_to_trash(&mut self) {
-        let accessed = self.state.accessing().expect("a card is being accessed");
-        let cost = accessed.card.def.trash_cost();
+        let accessed = self.state.accessing.expect("a card is being accessed");
+        let cost = self.state.trash_cost(accessed.card);
+        let cost = cost.expect("only cards with a trash cost are offered");
         self.frames.push(Frame::Access(AccessStep::Trash));
-        self.frames.push(Frame::Pay(
-            cost.expect("only cards with a trash cost are offered"),
-        ));
+        self.owe(Side::Runner, cost, Spending::Other);
     }
 
     /// Whether a paid ability of `card` can be used now, as far as when goes.
@@ -344,25 +375,52 @@ impl Position {
             && (*effect != Effect::BreakOnHost || host() == Some(ice.id))
     }
 
-    /// Lets the Runner split a cost between their pool and a card such as
-    /// Overclock, if there is more than one way to.
-    pub(super) fn pay_step(&mut self, amount: u32, events: &mut Vec<Event>) {
-        let pool = self.state.players[Side::Runner].credits;
-        let least = amount.saturating_sub(pool);
-        let most = amount.min(self.state.credits_for_this_run());
+    /// Lets a player split a cost between their pool and cards with credits for
+    /// it, such as Overclock, one card at a time. They are asked only if there
+    /// is more than one way to.
+    pub(super) fn pay_step(&mut self, owed: Owed, events: &mut Vec<Event>) {
+        let Owed {
+            side,
+            amount,
+            spending,
+            ref settled,
+        } = owed;
+        let mut purses = self.state.purses(side, spending);
+        purses.retain(|(card, _)| !settled.contains(card));
+        let Some(&(card, credits)) = purses.first() else {
+            self.state.spend_credits(side, amount, events);
+            return;
+        };
+        let elsewhere: u32 = purses.iter().skip(1).map(|(_, credits)| credits).sum();
+        let elsewhere = elsewhere + self.state.players[side].credits;
+        let least = amount.saturating_sub(elsewhere);
+        let most = amount.min(credits);
         if least == most {
-            self.pay_split(amount, most, events);
+            self.pay_from(owed, card, most, events);
         } else {
-            self.frames.push(Frame::Pay(amount));
-            let options = (least..=most).rev().map(Choice::PayFromCard).collect();
-            self.ask(Side::Runner, DecisionKind::SplitPayment, options);
+            self.frames.push(Frame::Pay(owed));
+            let options = (least..=most).rev();
+            let options = options.map(|credits| Choice::PayFromCard { card, credits });
+            self.ask(side, DecisionKind::SplitPayment, options.collect());
         }
     }
 
-    pub(super) fn pay_split(&mut self, amount: u32, from_card: u32, events: &mut Vec<Event>) {
-        self.state.spend_run_credits(from_card, events);
-        self.state
-            .spend_credits(Side::Runner, amount - from_card, events);
+    /// Pays this much of what is owed from one card, and goes on to the rest.
+    pub(super) fn pay_from(
+        &mut self,
+        mut owed: Owed,
+        card: ObjectId,
+        credits: u32,
+        events: &mut Vec<Event>,
+    ) {
+        owed.amount -= credits;
+        owed.settled.push(card);
+        self.frames.push(Frame::Pay(owed));
+        if credits > 0
+            && let Some(emptied) = self.state.spend_hosted(card, credits, events)
+        {
+            self.announce(Happening::Emptied(emptied));
+        }
     }
 
     /// Breaks subroutines one at a time. The Runner may stop after the first.

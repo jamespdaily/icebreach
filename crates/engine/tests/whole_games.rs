@@ -33,7 +33,9 @@ fn cards_owned(game: &Game, side: Side) -> usize {
         .iter()
         .filter(|played| played.card.def.side == side);
     let installing = view.installing.iter().filter(|card| card.side == side);
+    let hosted = view.hosted.iter().filter(|card| card.card.def.side == side);
     own.deck_size
+        + hosted.count()
         + own.hand.len()
         + own.discard.len()
         + own.removed.len()
@@ -80,7 +82,7 @@ fn other_factions(seed: u64) -> Setup {
         "zahya_sadeghi_versatile_smuggler",
         "tao_salonga_telepresence_magician",
     ];
-    let turn = seed as usize / 3;
+    let turn = seed as usize / 4;
     let corp_deck = Deck::new(corps[turn % 3])
         .with("hedge_fund", 6)
         .with("palisade", 6);
@@ -99,15 +101,73 @@ fn other_factions(seed: u64) -> Setup {
     }
 }
 
+/// The cards of Elevation, with each identity in turn.
+fn elevation(seed: u64) -> Setup {
+    let corp = [
+        "greenmail",
+        "off_the_books",
+        "anthill_excavation_contract",
+        "plutus",
+        "biawak",
+        "kessleroid",
+        "syailendra",
+        "bumi_1_0",
+        "key_performance_indicators",
+        "measured_response",
+        "flyswatter",
+        "lamplighter",
+        "petty_cash",
+        "mahkota_langit_grid",
+    ];
+    let runner = [
+        "clean_getaway",
+        "lie_low",
+        "maintenance_access",
+        "transfer_of_wealth",
+        "detente",
+        "maglectric_rapid_748_mod",
+        "sang_kancil",
+        "fransofia_ward",
+        "open_market",
+        "side_hustle",
+    ];
+    let corps = [
+        "bangun_when_disaster_strikes",
+        "the_zwicky_group_invisible_hands",
+    ];
+    let runners = [
+        "barry_baz_wong_tri_maf_veteran",
+        "muslihat_multifarious_marketeer",
+    ];
+    let turn = seed as usize / 4;
+    let corp_deck = Deck::new(corps[turn % 2]).with("hedge_fund", 6);
+    let runner_deck = Deck::new(runners[turn / 2 % 2])
+        .with("sure_gamble", 8)
+        .with("cleaver", 4)
+        .with("carmen", 4);
+    Setup {
+        seed,
+        points_to_win: 6,
+        corp: corp
+            .iter()
+            .fold(corp_deck, |deck, card| deck.with(*card, 3)),
+        runner: runner
+            .iter()
+            .fold(runner_deck, |deck, card| deck.with(*card, 3)),
+    }
+}
+
 /// The starter decks, then the same with some of their cards making way for
 /// the Anarch and Weyland ones and ice that tags and does core damage, then
-/// the other factions.
+/// the other factions, then Elevation.
 fn setup(seed: u64) -> Setup {
-    if seed % 3 == 2 {
-        return other_factions(seed);
+    match seed % 4 {
+        2 => return other_factions(seed),
+        3 => return elevation(seed),
+        _ => {}
     }
     let mut setup = starter_setup(seed);
-    if seed % 3 == 1 {
+    if seed % 4 == 1 {
         let swaps = [
             ("palisade", "ping"),
             ("tithe", "bumi_1_0"),

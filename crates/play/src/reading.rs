@@ -1,7 +1,9 @@
 //! Reading what a card does from its definition.
 
-use icebreach_engine::ability::{Amount, Condition, Count, Do, Filter, Pick, Trigger, Zone};
-use icebreach_engine::{Ability, CardDef, Effect, InstalledView, Side, View};
+use icebreach_engine::ability::{
+    Amount, Condition, Count, Counter, Do, Filter, Pick, Trigger, Zone,
+};
+use icebreach_engine::{Ability, CardDef, CardType, Choice, Effect, InstalledView, Side, View};
 
 /// What an amount on this card comes to now, as far as a player can tell. A
 /// card that is not installed has no counters.
@@ -15,7 +17,7 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
         }
         Count::PointsScoredThisTurn => view.scored_this_turn,
         // Only counted once the run is over, when nobody has to guess.
-        Count::AccessedThisRun => 0,
+        Count::AccessedThisRun | Count::ExcessAdvancements | Count::CreditsJustLost => 0,
     })
 }
 
@@ -30,6 +32,55 @@ pub fn trashes_from_rig(effect: &Effect) -> Option<&Filter> {
         }) if from[..] == [Zone::Installed(Side::Runner)] => Some(like),
         _ => None,
     }
+}
+
+/// Whether a filter lets a card through, as far as its printed side goes.
+pub fn fits(filter: &Filter, def: &CardDef) -> bool {
+    match filter {
+        Filter::Any | Filter::Unrezzed | Filter::NotInstalledThisTurn => true,
+        Filter::Agenda => matches!(def.card_type, CardType::Agenda { .. }),
+        Filter::Asset => matches!(def.card_type, CardType::Asset { .. }),
+        Filter::Operation => matches!(def.card_type, CardType::Operation { .. }),
+        Filter::Event => def.card_type == CardType::Event,
+        Filter::Advanceable => def.is_advanceable(),
+        Filter::Ice => def.is_ice(),
+        Filter::Program => matches!(def.card_type, CardType::Program { .. }),
+        Filter::Hardware => matches!(def.card_type, CardType::Hardware { .. }),
+        Filter::Resource => matches!(def.card_type, CardType::Resource),
+        Filter::Is(subtype) => def.is(*subtype),
+        Filter::Not(filter) => !fits(filter, def),
+        Filter::Either(filters) => filters.iter().any(|filter| fits(filter, def)),
+        Filter::Both(filters) => filters.iter().all(|filter| fits(filter, def)),
+    }
+}
+
+/// Whether the Runner has a card like this installed.
+pub fn in_rig(view: &View, like: &Filter) -> bool {
+    let mut rig = view.rig.iter().filter_map(|installed| installed.card.known);
+    rig.any(|card| fits(like, card.def))
+}
+
+/// The most that can be paid with the credits on a card, if that is what is
+/// being asked. Those credits are good for less than the ones in the pool, so
+/// they are spent first.
+pub fn most_from_card(options: &[Choice]) -> Option<Choice> {
+    let credits = |choice: &Choice| match choice {
+        Choice::PayFromCard { credits, .. } => Some(*credits),
+        _ => None,
+    };
+    let best = options.iter().max_by_key(|choice| credits(choice))?;
+    credits(best).map(|_| *best)
+}
+
+/// Whether this places counters on whichever of the Corp's cards it likes.
+pub fn advances(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Pick(Pick {
+            then: Do::Place(Counter::Advancement, _),
+            ..
+        })
+    )
 }
 
 /// Whether this puts more ice in the Runner's way.

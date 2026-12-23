@@ -350,10 +350,16 @@ fn overclock_credits_can_be_split_and_the_rest_are_lost() {
     choose(&mut game, Choice::Run(REMOTE));
     until(&mut game, DecisionKind::TrashAccessed);
     choose(&mut game, TrashAccessed);
-    for from_card in 0..=2 {
-        assert!(offers(&game, PayFromCard(from_card)));
-    }
-    let events = choose(&mut game, PayFromCard(1));
+    let options = game.decision().expect("there is a choice").options.clone();
+    let [
+        PayFromCard { credits: 2, .. },
+        split,
+        PayFromCard { credits: 0, .. },
+    ] = options[..]
+    else {
+        panic!("not {options:?}");
+    };
+    let events = choose(&mut game, split);
     assert!(ended(&events, true));
     // 5, less 1 for Overclock and 1 for half the trash cost.
     assert_eq!(game.view(Side::Runner).own.credits, 3);

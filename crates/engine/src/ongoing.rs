@@ -1,12 +1,13 @@
 //! Numbers and facts that depend on what is in play right now.
 
 use crate::ability::{
-    Amount, Change, Condition, Constant, Cost, Count, Counter, Duration, Filter, Forbidden, Scope,
-    Stat,
+    Amount, Change, Condition, Constant, Cost, Count, Counter, Duration, Filter, Forbidden,
+    Purpose, Scope, Stat,
 };
 use crate::happening::Happening;
+use crate::server::Counters;
 use crate::state::State;
-use crate::{Card, CardDef, CardType, Event, ObjectId, ServerId, Servers, Side};
+use crate::{Card, CardDef, CardType, Event, ObjectId, ServerId, Servers, Side, Subtype};
 
 const MAXIMUM_HAND_SIZE: u32 = 5;
 const MEMORY_LIMIT: u32 = 4;
@@ -18,6 +19,14 @@ pub(crate) struct Lasting {
     stat: Stat,
     by: i32,
     to: Changed,
+}
+
+/// What credits are being spent on, which decides the cards they can come from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Spending {
+    Installing(Card),
+    Rezzing(Card),
+    Other,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +49,21 @@ impl State {
             Condition::SuccessfulRunThisTurn => self.has_run_successfully(),
             Condition::SuccessfulRunLastTurn => self.successful_last_turn,
             Condition::RunnerCreditsAtMost(amount) => runner.credits <= *amount,
+            Condition::CorpCreditsAtLeast(amount) => self.players[Side::Corp].credits >= *amount,
+            Condition::Threat(level) => {
+                let points = |side: Side| self.players[side].points();
+                points(Side::Corp).max(points(Side::Runner)) >= *level
+            }
+            Condition::RunEventActive => {
+                let mut played = self.play_area.iter();
+                played
+                    .any(|p| p.card.def.card_type == CardType::Event && p.card.def.is(Subtype::Run))
+            }
+            Condition::NoActionYet => !self.finished_action,
+            Condition::PlayedFromDiscard => {
+                let mut played = self.play_area.iter();
+                played.any(|played| played.card.id == source && played.from_discard)
+            }
             Condition::DamageTrashedOddCost => {
                 self.damaged.iter().any(|card| card.def.cost % 2 == 1)
             }
@@ -71,8 +95,8 @@ impl State {
     /// How many there are of something, for an ability of `source`.
     pub fn count(&self, count: Count, source: ObjectId) -> u32 {
         match count {
-            Count::Counters(counter) => match self.find_installed(source) {
-                Some(installed) => installed.counters[counter],
+            Count::Counters(counter) => match self.counters(source) {
+                Some(counters) => counters[counter],
                 None => {
                     let mut departed = self.departed.iter();
                     let last = departed.find(|(id, _)| *id == source);
@@ -85,6 +109,14 @@ impl State {
             }
             Count::PointsScoredThisTurn => self.points_scored_this_turn(),
             Count::AccessedThisRun => self.last_run.accessed,
+            Count::ExcessAdvancements => {
+                let excess = |happening: &Happening| match happening {
+                    Happening::Scored { card, excess, .. } if card.id == source => Some(*excess),
+                    _ => None,
+                };
+                self.history.iter().find_map(excess).unwrap_or(0)
+            }
+            Count::CreditsJustLost => self.just_lost,
         }
     }
 
@@ -115,8 +147,14 @@ impl State {
 
     /// Every constant change in play to this number, with the card it is on.
     fn changes(&self, stat: Stat, side: Side) -> impl Iterator<Item = (Card, &'static Change)> {
+        let outlasting = self.outlasting.iter().map(|(card, _)| *card);
+        let outlasting = outlasting.filter(move |card| card.def.side == side);
+        let persistent = outlasting
+            .flat_map(|card| card.changes().map(move |change| (card, change)))
+            .filter(|(_, change)| change.persistent);
         self.active_cards(side)
             .flat_map(|card| card.changes().map(move |change| (card, change)))
+            .chain(persistent)
             .filter(move |(_, change)| change.stat == stat)
     }
 
@@ -132,8 +170,13 @@ impl State {
         let others: i32 = [Side::Corp, Side::Runner]
             .into_iter()
             .flat_map(|side| self.changes(stat, side))
-            .filter(|(_, change)| match &change.of {
+            .filter(|(source, change)| match &change.of {
                 Scope::Every(filter) => filter.fits(card, installed, self.turn),
+                Scope::Here(filter) => {
+                    installed.is_some()
+                        && self.whereabouts(source.id) == self.whereabouts(card.id)
+                        && filter.fits(card, installed, self.turn)
+                }
                 _ => false,
             })
             .map(|(source, change)| self.by(change, source.id))
@@ -168,6 +211,68 @@ impl State {
 
     pub fn rez_cost(&self, card: Card) -> u32 {
         self.changed(Stat::RezCost, card.def.cost, card, true)
+    }
+
+    /// What the Runner pays to trash a card they are accessing, if they can.
+    pub fn trash_cost(&self, card: Card) -> Option<u32> {
+        let printed = card.def.trash_cost()?;
+        Some(self.changed(Stat::TrashCost, printed, card, true))
+    }
+
+    /// Cards with credits on them that can be spent on this.
+    pub fn purses(&self, side: Side, spending: Spending) -> Vec<(ObjectId, u32)> {
+        let mut purses = Vec::new();
+        if side == Side::Runner && self.run.is_some() {
+            let played = self.play_area.iter();
+            purses.extend(played.map(|played| (played.card.id, played.credits)));
+        }
+        let paying = self.installed(side).filter(|installed| {
+            let pays = |constant: &Constant| match constant {
+                Constant::PaysFor(purpose) => self.pays(purpose, installed.card, spending),
+                _ => false,
+            };
+            installed.is_faceup() && installed.card.def.constants().any(pays)
+        });
+        purses.extend(paying.map(|card| (card.card.id, card.counters[Counter::Credit])));
+        purses.retain(|(_, credits)| *credits > 0);
+        purses
+    }
+
+    fn pays(&self, purpose: &Purpose, source: Card, spending: Spending) -> bool {
+        match (purpose, spending) {
+            (Purpose::Installing(filter), Spending::Installing(card)) => {
+                filter.fits(card, None, self.turn)
+            }
+            (Purpose::RezzingHere, Spending::Rezzing(card)) => {
+                (card.def.is_ice() || Filter::Asset.fits(card, None, self.turn))
+                    && self.whereabouts(card.id) == self.whereabouts(source.id)
+            }
+            _ => false,
+        }
+    }
+
+    /// Spends credits that are on a card. Returns the card if it is installed
+    /// and now has none left.
+    pub fn spend_hosted(
+        &mut self,
+        id: ObjectId,
+        amount: u32,
+        events: &mut Vec<Event>,
+    ) -> Option<Card> {
+        events.push(Event::HostedCreditsSpent { card: id, amount });
+        if let Some(played) = self.play_area.iter_mut().find(|p| p.card.id == id) {
+            played.credits -= amount;
+            return None;
+        }
+        let installed = self.find_installed_mut(id)?;
+        installed.counters[Counter::Credit] -= amount;
+        (installed.counters[Counter::Credit] == 0).then_some(installed.card)
+    }
+
+    /// Everything a player could spend on this.
+    pub fn funds(&self, side: Side, spending: Spending) -> u32 {
+        let purses = self.purses(side, spending).into_iter();
+        self.players[side].credits + purses.map(|(_, credits)| credits).sum::<u32>()
     }
 
     fn change_to_player(&self, stat: Stat, side: Side) -> i32 {
@@ -209,6 +314,7 @@ impl State {
             Scope::This => Changed::One(source),
             Scope::EncounteredIce => Changed::One(self.encountered()?.id),
             Scope::Every(filter) => Changed::Every(filter),
+            Scope::Here(_) => unreachable!("nothing changes a server for a while"),
         };
         let amount = self.amount(change.by, source);
         self.lasting.push(Lasting {
@@ -261,20 +367,16 @@ impl State {
     pub fn can_pay(&self, side: Side, cost: Cost, source: ObjectId) -> bool {
         let player = &self.players[side];
         match cost {
-            Cost::Credits(amount) => {
-                let on_cards = match side {
-                    Side::Corp => 0,
-                    Side::Runner => self.credits_for_this_run(),
-                };
-                amount <= player.credits + on_cards
-            }
+            Cost::Credits(amount) => amount <= self.funds(side, Spending::Other),
             Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount <= player.clicks,
             Cost::Counters(counter, amount) => self
-                .find_installed(source)
-                .is_some_and(|installed| amount <= installed.counters[counter]),
+                .counters(source)
+                .is_some_and(|counters| amount <= counters[counter]),
             Cost::TrashThis | Cost::RemoveThis => self.find_installed(source).is_some(),
-            Cost::TrashFromHand(cards) => cards <= player.hand.len(),
+            Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards) => cards <= player.hand.len(),
             Cost::TakeTags(_) => true,
+            Cost::Forfeit => !player.score_area.is_empty(),
+            Cost::ReturnHosted(cards) => cards <= self.hosted_on(source).count(),
         }
     }
 
@@ -283,8 +385,8 @@ impl State {
         if amount == 0 {
             return;
         }
-        if let Some(installed) = self.find_installed_mut(id) {
-            installed.counters[counter] += amount;
+        if let Some(counters) = self.counters_mut(id) {
+            counters[counter] += amount;
         } else if let Some(played) = self.play_area.iter_mut().find(|p| p.card.id == id)
             && counter == Counter::Credit
         {
@@ -317,6 +419,34 @@ impl State {
             .filter(|id| servers.include(*id))
             .filter(|id| servers != Servers::CentralNotRunThisTurn || !has_run(*id))
             .collect()
+    }
+}
+
+impl State {
+    /// The counters on a card that is installed or in a score area.
+    pub fn counters(&self, id: ObjectId) -> Option<&Counters> {
+        if let Some(installed) = self.find_installed(id) {
+            return Some(&installed.counters);
+        }
+        let mut agendas = self.on_agendas.iter();
+        agendas.find(|(card, _)| *card == id).map(|(_, on)| on)
+    }
+
+    pub fn counters_mut(&mut self, id: ObjectId) -> Option<&mut Counters> {
+        // Looked up twice, because a borrow cannot be given back once returned.
+        if self.find_installed(id).is_some() {
+            return Some(&mut self.find_installed_mut(id)?.counters);
+        }
+        let mut agendas = self.on_agendas.iter_mut();
+        agendas.find(|(card, _)| *card == id).map(|(_, on)| on)
+    }
+
+    /// The Corp's cards on a card of the Runner's.
+    pub fn hosted_on(&self, host: ObjectId) -> impl Iterator<Item = Card> {
+        let hosted = self.hosted.iter();
+        hosted
+            .filter(move |card| card.on == host)
+            .map(|card| card.card)
     }
 }
 

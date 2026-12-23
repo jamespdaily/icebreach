@@ -2,12 +2,12 @@
 
 use super::card;
 use super::words::{
-    both, break_up_to, draw, either, gain, less, may_install, meat_damage, more, net_damage, not,
-    one_of, pay, pick, pick_up_to, place, run, strengthen, tag, trash_from_rig, unless, weaken_ice,
-    when_true,
+    both, break_up_to, draw, either, gain, less, may_install, may_install_it, meat_damage, more,
+    net_damage, not, one_of, pay, pick, pick_up_to, place, run, strengthen, tag, trash_from_rig,
+    unless, weaken_ice, when_true,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
-use crate::Side::Corp;
+use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::{Each, Plus};
 use crate::ability::Condition::{
@@ -18,8 +18,8 @@ use crate::ability::Constant::{Advanceable, FirstBasicDraw, PlayOnlyIf};
 use crate::ability::Cost::{Clicks, Credits, LoseClicks as LosingClicks, TrashThis};
 use crate::ability::Counter::{Advancement, Credit, Virus};
 use crate::ability::Effect::{
-    AccessMore, AfterRun, BreakOnHost, Derez, EndRun, Forbid, GainClicks, LoseClicks, MayInstall,
-    MayJackOut, RunnerLosesCredits, Search, TakeCredits,
+    AccessMore, AfterRun, BreakOnHost, Derez, EndRun, Forbid, GainClicks, LoseClicks, LoseCredits,
+    MayJackOut, Search, TakeCredits,
 };
 use crate::ability::Filter::{Agenda, Hardware, Ice, NotInstalledThisTurn, Program, Unrezzed};
 use crate::ability::Stat::{InstallCost, MaximumHandSize, Memory, RezCost, Strength};
@@ -30,7 +30,7 @@ use crate::ability::Trigger::{
     YouInstalled,
 };
 use crate::ability::{
-    Alternative, Condition, Cost, Count, Do, Duration, Effect, Filter, Forbidden, Install, Which,
+    Alternative, Condition, Cost, Count, Do, Duration, Effect, Filter, Forbidden, Price, Which,
     Zone,
 };
 use crate::{CardDef, RunPlan, ServerId, Servers, Subtype};
@@ -81,18 +81,12 @@ fn runner() -> Vec<CardDef> {
             .once_per_turn(),
         card("mutual_favor").on_play([
             Search(Filter::Is(Subtype::Icebreaker)),
-            when_true(
-                SuccessfulRunThisTurn,
-                [MayInstall(Install {
-                    from: vec![Zone::Hand],
-                    like: Filter::Any,
-                    only_it: true,
-                })],
-            ),
+            when_true(SuccessfulRunThisTurn, [may_install_it(Price::Full)]),
         ]),
         card("tread_lightly").on_play([Effect::Run(RunPlan {
             servers: Servers::Any,
             during: vec![more(RezCost, 3).every(Ice)],
+            instead: None,
             if_successful: Vec::new(),
         })]),
         card("vrcation").on_play([draw(4), LoseClicks(1)]),
@@ -277,7 +271,7 @@ fn corp() -> Vec<CardDef> {
             .subroutine([net_damage(1)])
             .subroutine([gain(1)]),
         card("whitespace")
-            .subroutine([RunnerLosesCredits(3.into())])
+            .subroutine([LoseCredits(Runner, 3.into())])
             .subroutine([end_the_run_if(RunnerCreditsAtMost(6))]),
         card("government_subsidy").on_play([gain(15)]),
         card("hedge_fund").on_play([gain(9)]),
@@ -297,6 +291,7 @@ fn corp() -> Vec<CardDef> {
         card("neurospike").on_play([net_damage(Each(1, Count::PointsScoredThisTurn))]),
         card("predictive_planogram").on_play([Effect::OneOf {
             by: Corp,
+            times: 1,
             options: vec![
                 Alternative {
                     only_if: None,

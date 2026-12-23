@@ -1,6 +1,6 @@
 use crate::run::Accessed;
 use crate::server::Installed;
-use crate::state::State;
+use crate::state::{HostedCard, State};
 use crate::{Card, CardDef, Counters, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
@@ -32,8 +32,14 @@ pub struct View {
     pub core_damage: u32,
     /// Printed points on the agendas the Corp scored this turn.
     pub scored_this_turn: u32,
+    /// Cards on other cards that are not installed themselves.
+    pub hosted: Vec<HostedCard>,
+    /// Counters on agendas in score areas.
+    pub on_agendas: Vec<(ObjectId, Counters)>,
     /// The run in progress, if any.
     pub run: Option<RunView>,
+    /// The card being accessed.
+    pub accessing: Option<SeenCard>,
 }
 
 /// A run as a player sees it.
@@ -41,6 +47,8 @@ pub struct View {
 pub struct RunView {
     /// The server being run.
     pub server: ServerId,
+    /// The server the Runner will get to, which an event can make another.
+    pub bound_for: ServerId,
     /// The ice at the Runner's position.
     pub ice: Option<ObjectId>,
     /// How many more pieces of ice are ahead.
@@ -51,8 +59,6 @@ pub struct RunView {
     pub successful: bool,
     /// Cards accessed so far, including the current one.
     pub accessed: Vec<SeenCard>,
-    /// The card being accessed.
-    pub accessing: Option<SeenCard>,
 }
 
 /// An encounter with a piece of ice.
@@ -109,7 +115,8 @@ pub struct OwnView {
     pub hand: Vec<Card>,
     pub maximum_hand_size: i32,
     pub deck_size: usize,
-    /// The deck in no order that means anything, while it is being searched.
+    /// The cards they are looking at from the top of their deck, in no order
+    /// that means anything.
     pub searching: Vec<Card>,
     pub discard: Vec<Card>,
     pub removed: Vec<Card>,
@@ -162,12 +169,14 @@ impl View {
                 hand: own.hand.clone(),
                 maximum_hand_size: state.maximum_hand_size(viewer),
                 deck_size: own.deck.len(),
-                searching: if state.searching == Some(viewer) {
-                    let mut cards = own.deck.clone();
-                    cards.sort_by_key(|card| card.def.id);
-                    cards
-                } else {
-                    Vec::new()
+                searching: match state.looking {
+                    Some((side, cards)) if side == viewer => {
+                        let mut cards: Vec<Card> =
+                            own.deck.iter().rev().take(cards).copied().collect();
+                        cards.sort_by_key(|card| card.def.id);
+                        cards
+                    }
+                    _ => Vec::new(),
                 },
                 discard: own.discard.iter().map(|d| d.card).collect(),
                 removed: own.removed.clone(),
@@ -210,9 +219,13 @@ impl View {
             tags: state.tags,
             core_damage: state.core_damage,
             scored_this_turn: state.points_scored_this_turn(),
+            hosted: state.hosted.clone(),
+            on_agendas: state.on_agendas.clone(),
+            accessing: state.accessing.map(|accessed| accessed.seen_by(viewer)),
             run: state.run.as_ref().map(|run| {
                 let breach = run.breach.as_ref();
                 RunView {
+                    bound_for: run.instead.unwrap_or(run.server),
                     server: run.server,
                     ice: run.ice,
                     ice_ahead: run.inward,
@@ -224,7 +237,6 @@ impl View {
                         let seen = |accessed: &Accessed| accessed.seen_by(viewer);
                         breach.accessed.iter().map(seen).collect()
                     }),
-                    accessing: state.accessing().map(|accessed| accessed.seen_by(viewer)),
                 }
             }),
         }

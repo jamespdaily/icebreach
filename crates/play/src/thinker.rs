@@ -263,7 +263,12 @@ fn different(game: &Game, decision: &Decision) -> Vec<Choice> {
         Choice::Play(id) | Choice::Target(id) | Choice::Discard(id) => {
             name(id).is_none_or(|name| seen.insert((name, None)))
         }
-        Choice::Install { card, at } => name(card).is_none_or(|name| seen.insert((name, Some(at)))),
+        Choice::Install { card, at } => {
+            name(card).is_none_or(|name| seen.insert((name, Some((at, false)))))
+        }
+        Choice::InstallFaceup { card, at } => {
+            name(card).is_none_or(|name| seen.insert((name, Some((at, true)))))
+        }
         _ => true,
     };
     decision.options.iter().filter(is_new).copied().collect()

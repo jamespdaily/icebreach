@@ -103,9 +103,12 @@ fn plain(title: &str) -> String {
 /// Every deck that comes with the game, by the name of its file.
 static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
     let files = [
+        ("bangun", include_str!("../decks/bangun.txt")),
+        ("baz", include_str!("../decks/baz.txt")),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
         ("loup", include_str!("../decks/loup.txt")),
+        ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
         ("starter-corp", include_str!("../decks/starter-corp.txt")),
         (
@@ -115,6 +118,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("tao", include_str!("../decks/tao.txt")),
         ("weyland", include_str!("../decks/weyland.txt")),
         ("zahya", include_str!("../decks/zahya.txt")),
+        ("zwicky", include_str!("../decks/zwicky.txt")),
     ];
     let read = |(file, text)| {
         let deck = Decklist::read(text);
@@ -156,13 +160,25 @@ impl Matchup {
         corp: "jinteki",
         runner: "loup",
     };
+    /// Baz against BANGUN.
+    pub const BAZ_AGAINST_BANGUN: Self = Self {
+        corp: "bangun",
+        runner: "baz",
+    };
+    /// MuslihaT against the Zwicky Group.
+    pub const MUSLIHAT_AGAINST_ZWICKY: Self = Self {
+        corp: "zwicky",
+        runner: "muslihat",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
         Self::SHAPER_AGAINST_HAAS_BIOROID,
         Self::ANARCH_AGAINST_JINTEKI,
+        Self::BAZ_AGAINST_BANGUN,
+        Self::MUSLIHAT_AGAINST_ZWICKY,
     ];
 
     /// The Corp's deck.

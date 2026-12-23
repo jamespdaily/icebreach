@@ -63,6 +63,10 @@ pub enum DecisionKind {
     /// Pick a card an effect applies to. Asked once per card. The player may
     /// pass if it can apply to none, and stop once there are enough.
     Target,
+    /// Play a card because another card allows it, or pass.
+    Play,
+    /// Pick an agenda to forfeit.
+    Forfeit,
     /// Trash cards the new one would replace, or carry on. Asked until the
     /// player carries on. The Runner is also asked, and cannot carry on, when
     /// their programs no longer fit in their memory [3.9.3c].
@@ -103,7 +107,7 @@ pub enum Choice {
     GainCredit,
     /// Action: draw 1 card.
     Draw,
-    /// Action: play this card from hand.
+    /// Play this card. It is an action, unless a card allows it.
     Play(ObjectId),
     /// End the turn, with no clicks left.
     EndTurn,
@@ -113,6 +117,13 @@ pub enum Choice {
     /// Install this card. From hand it is an action, unless a card allows it.
     Install {
         /// The card.
+        card: ObjectId,
+        /// Where it goes.
+        at: Destination,
+    },
+    /// Install this agenda face up, in the same way.
+    InstallFaceup {
+        /// The agenda.
         card: ObjectId,
         /// Where it goes.
         at: Destination,
@@ -133,6 +144,16 @@ pub enum Choice {
     Done,
     /// Pay to turn this installed card face up.
     Rez(ObjectId),
+    /// Turn this installed card face up, and pay this as part of what it
+    /// costs.
+    RezWith {
+        /// The card.
+        card: ObjectId,
+        /// What else is paid, or paid in place of some credits.
+        cost: Cost,
+    },
+    /// Forfeit this agenda.
+    Forfeit(ObjectId),
     /// Score this agenda.
     Score(ObjectId),
     /// Let this card's ability happen next.
@@ -158,8 +179,14 @@ pub enum Choice {
     Continue,
     /// Pay this cost.
     Pay(Cost),
-    /// Pay this much with the credits on a card, and the rest from the pool.
-    PayFromCard(u32),
+    /// Pay this much with the credits on a card, and the rest from other cards
+    /// or the pool.
+    PayFromCard {
+        /// The card.
+        card: ObjectId,
+        /// How many of its credits.
+        credits: u32,
+    },
     /// Access this next.
     Access(Candidate),
     /// Pay to trash the card being accessed.

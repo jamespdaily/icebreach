@@ -378,34 +378,49 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     };
     let rig = scene.rig.iter().filter(in_reach);
     let rig = rig.map(|card| (&card.id, card.credits, 0, card.virus));
-    let counts: Vec<_> = roots
-        .chain(ice)
-        .chain(rig)
-        .filter(|(_, credits, advancement, virus)| credits + advancement + virus > 0)
+    let counts = roots.chain(ice).chain(rig);
+    let counts = counts.map(|(id, credits, advancement, virus)| {
+        let amber = Color::srgb(1.0, 0.72, 0.2);
+        let on = [
+            (credits, &l.credit, INK),
+            (advancement, &l.advancement, amber),
+            (virus, &l.virus, VIRUS),
+        ];
+        (id.clone(), on.to_vec())
+    });
+    let scored = scene.board.on_scored.iter().enumerate();
+    let scored = scored.map(|(i, &agenda)| {
+        let on = vec![(agenda, &l.agenda, INK)];
+        (format!("scored {i}"), on)
+    });
+    let counts: Vec<_> = counts
+        .chain(scored)
+        .filter(|(_, on)| on.iter().any(|(count, ..)| *count > 0))
         .collect();
     if counts.is_empty() {
         return;
     }
     let places = places(scene, None);
-    for (id, credits, advancement, virus) in counts {
-        let Some(place) = places.iter().find(|place| place.key == *id) else {
+    for (id, on) in counts {
+        let Some(place) = places.iter().find(|place| place.key == id) else {
             continue;
         };
+        // Of a scored agenda, the next one leaves only the left side to see.
+        let aside = if place.zone == Zone::Scored {
+            -0.28
+        } else {
+            0.12
+        };
         let art = at(
-            place.at.x + place.width * 0.12,
+            place.at.x + place.width * aside,
             place.at.y + place.width * 0.12,
             place.height + 0.05,
         );
-        let amber = Color::srgb(1.0, 0.72, 0.2);
         commands
             .spawn(pinned(art))
             .insert(chip())
             .with_children(|row| {
-                for (count, symbol, colour) in [
-                    (credits, &l.credit, INK),
-                    (advancement, &l.advancement, amber),
-                    (virus, &l.virus, VIRUS),
-                ] {
+                for (count, symbol, colour) in on {
                     if count > 0 {
                         row.spawn(l.symbol(symbol, 20.0, colour));
                         row.spawn(l.text(&count.to_string(), 22.0, colour));

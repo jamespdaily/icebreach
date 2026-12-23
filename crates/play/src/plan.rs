@@ -5,6 +5,8 @@ use icebreach_engine::{
     ServerId, Side, View,
 };
 
+use crate::reading;
+
 /// One way to deal with the ice being encountered: every choice up to letting
 /// the rest of its subroutines fire.
 #[derive(Clone, Debug)]
@@ -238,12 +240,8 @@ fn deciding(game: &Game, view: &View) -> bool {
 /// Paying differently, passing early or strengthening a breaker for nothing is
 /// never better, so none of them is tried.
 fn worth_trying(view: &View, options: &[Choice]) -> Vec<Choice> {
-    let from_card = |choice: &Choice| match choice {
-        Choice::PayFromCard(amount) => Some(*amount),
-        _ => None,
-    };
-    if let Some(most) = options.iter().filter_map(from_card).max() {
-        return vec![Choice::PayFromCard(most)];
+    if let Some(most) = reading::most_from_card(options) {
+        return vec![most];
     }
     let useful = |choice: &Choice| match choice {
         Choice::Pass => false,

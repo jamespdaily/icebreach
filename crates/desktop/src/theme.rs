@@ -202,16 +202,22 @@ mod tests {
 
     #[test]
     fn the_look_follows_who_is_playing_and_its_pictures_exist() {
-        let faction = Theme::new(&Table::new(Matchup::ANARCH_AGAINST_WEYLAND, 1));
-        assert!(faction.runner == &ANARCH && faction.corp == &WEYLAND);
+        let anarch = Theme::new(&Table::new(Matchup::ANARCH_AGAINST_WEYLAND, 1));
+        assert!(anarch.runner == &ANARCH && anarch.corp == &WEYLAND);
         let starter = Theme::new(&Table::new(Matchup::STARTER, 1));
         assert!(starter.runner == &LONER && starter.corp == &MEGACORP);
-        let all = Matchup::ALL.map(|matchup| Theme::new(&Table::new(matchup, 1)));
-        for (place, theme) in all.iter().enumerate() {
-            let same = |other: &Theme| other.corp.accent == theme.corp.accent;
-            assert!(!all[..place].iter().any(same), "every Corp looks different");
+        let tables = Matchup::ALL.map(|matchup| Table::new(matchup, 1));
+        let all = tables.each_ref().map(|table| {
+            let faction = faction(table.scene.board.identity);
+            (faction, Theme::new(table))
+        });
+        for (one, a) in &all {
+            for (other, b) in &all {
+                let alike = a.corp.accent == b.corp.accent;
+                assert_eq!(alike, one == other, "{one:?} and {other:?}");
+            }
         }
-        for Theme { runner, corp } in all {
+        for (_, Theme { runner, corp }) in all {
             let surfaces = [runner.board, runner.board_glow, runner.front];
             for picture in surfaces
                 .into_iter()

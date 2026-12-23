@@ -2,8 +2,9 @@
 """Cuts card art out of Null Signal's print-and-play sheets. The art is only
 cropped, and ice is turned upright, the way it lies on the table.
 
-    pdftoppm -r 300 -jpeg system_gateway_a4.pdf sheets/h
-    python3 tools/card_art.py sheets zahya_sadeghi_versatile_smuggler sprint
+    pdftoppm -r 300 -jpeg elevation_a4.pdf sheets/h
+    python3 tools/card_art.py sheets elevation
+    python3 tools/card_art.py sheets elevation biawak sang_kancil
 
 Needs Pillow. The pictures go to `web/cards`; `tools/card_faces.mjs` then makes
 the cards that the desktop version shows.
@@ -29,9 +30,15 @@ AGENDA = (60, 100, 624, 390)
 ASSET = (60, 112, 640, 400)
 OPERATION = (10, 112, 632, 395)
 ICE = (130, 545, 525, 485)
+RESOURCE = (30, 110, 660, 412)
+UPGRADE = (40, 110, 640, 400)
+# Elevation's costs are printed further down, and its Runners stand taller.
+LOW_EVENT = (10, 140, 724, 440)
+LOW_OPERATION = (10, 150, 640, 400)
+TALL_RUNNER = (100, 135, 560, 350)
 
 # Page, row, column and kind.
-SHEET = {
+SYSTEM_GATEWAY = {
     "zahya_sadeghi_versatile_smuggler": (3, 0, 0, RUNNER),
     "mutual_favor": (3, 0, 1, EVENT),
     "marjanah": (3, 2, 0, PROGRAM),
@@ -60,10 +67,43 @@ SHEET = {
     "amaze_amusements": (8, 1, 0, ASSET),
     "orbital_superiority": (9, 1, 1, AGENDA),
 }
+ELEVATION = {
+    "barry_baz_wong_tri_maf_veteran": (4, 0, 2, TALL_RUNNER),
+    "muslihat_multifarious_marketeer": (4, 1, 0, TALL_RUNNER),
+    "bangun_when_disaster_strikes": (5, 1, 2, CORP),
+    "the_zwicky_group_invisible_hands": (5, 2, 0, CORP),
+    "clean_getaway": (9, 0, 0, LOW_EVENT),
+    "lie_low": (9, 0, 1, LOW_EVENT),
+    "maintenance_access": (9, 0, 2, LOW_EVENT),
+    "transfer_of_wealth": (9, 1, 0, LOW_EVENT),
+    "detente": (9, 1, 1, HARDWARE),
+    "maglectric_rapid_748_mod": (9, 1, 2, HARDWARE),
+    "sang_kancil": (9, 2, 0, PROGRAM),
+    "fransofia_ward": (9, 2, 1, RESOURCE),
+    "open_market": (9, 2, 2, RESOURCE),
+    "side_hustle": (11, 0, 0, RESOURCE),
+    "bumi_1_0": (11, 1, 2, ICE),
+    "touch_ups": (14, 0, 0, LOW_OPERATION),
+    "greenmail": (14, 0, 1, AGENDA),
+    "off_the_books": (14, 0, 2, AGENDA),
+    "anthill_excavation_contract": (14, 1, 0, ASSET),
+    "plutus": (14, 1, 1, ASSET),
+    "biawak": (14, 1, 2, ICE),
+    "kessleroid": (14, 2, 0, ICE),
+    "syailendra": (14, 2, 1, ICE),
+    "key_performance_indicators": (14, 2, 2, LOW_OPERATION),
+    "measured_response": (15, 0, 0, LOW_OPERATION),
+    "flyswatter": (15, 0, 1, ICE),
+    "lamplighter": (15, 0, 2, ICE),
+    "petty_cash": (15, 1, 0, LOW_OPERATION),
+    "mahkota_langit_grid": (15, 1, 1, UPGRADE),
+}
+SETS = {"system_gateway": SYSTEM_GATEWAY, "elevation": ELEVATION}
 
 sheets = Path(sys.argv[1])
-for name in sys.argv[2:] or SHEET:
-    page, row, column, (x, y, width, height) = SHEET[name]
+cards = SETS[sys.argv[2]]
+for name in sys.argv[3:] or cards:
+    page, row, column, (x, y, width, height) = cards[name]
     left = CORNER[0] + column * CARD[0] + x
     top = CORNER[1] + row * CARD[1] + y
     sheet = Image.open(sheets / f"h-{page:02d}.jpg")

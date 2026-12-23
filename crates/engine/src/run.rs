@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ability::{Change, Duration};
-use crate::happening::Happening;
 use crate::state::{DiscardedCard, State, new_object, take};
 use crate::{Ability, Card, CardDef, Effect, Event, ObjectId, SeenCard, ServerId, Side};
 
@@ -12,6 +11,8 @@ pub struct RunPlan {
     pub servers: Servers,
     /// What is different during the run.
     pub during: Vec<Change>,
+    /// The server the Runner approaches instead, once past the ice.
+    pub instead: Option<ServerId>,
     /// What happens if the run is successful.
     pub if_successful: Vec<Effect>,
 }
@@ -32,6 +33,10 @@ pub enum Servers {
     Any,
     /// R&D only.
     Rd,
+    /// HQ only.
+    Hq,
+    /// Archives only.
+    Archives,
     /// HQ or R&D.
     HqOrRd,
     /// Any central server.
@@ -47,6 +52,8 @@ impl Servers {
         match self {
             Self::Any => true,
             Self::Rd => matches!(server, ServerId::Rd),
+            Self::Hq => matches!(server, ServerId::Hq),
+            Self::Archives => matches!(server, ServerId::Archives),
             Self::HqOrRd => matches!(server, ServerId::Hq | ServerId::Rd),
             Self::Central | Self::CentralNotRunThisTurn => !server.is_remote(),
         }
@@ -74,6 +81,8 @@ pub(crate) struct Run {
     /// The ice at the Runner's position, if they have one and it is there.
     pub ice: Option<ObjectId>,
     pub encounter: Option<Encounter>,
+    /// The server to approach instead of this one.
+    pub instead: Option<ServerId>,
     /// The card that started the run, and what it does if successful.
     pub if_successful: Option<(Card, &'static [Effect])>,
     pub successful: bool,
@@ -98,13 +107,14 @@ pub(crate) struct Breach {
     /// Everything accessed so far. The Runner can still see these cards
     /// [7.3.1a], and cannot choose them again [7.4.3].
     pub accessed: Vec<Accessed>,
-    pub accessing: Option<Accessed>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Accessed {
     pub card: Card,
     pub from: AccessedFrom,
+    /// The server it was in when the Runner accessed it.
+    pub server: ServerId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,13 +155,13 @@ impl State {
         plan: Option<(Card, &'static RunPlan)>,
         events: &mut Vec<Event>,
     ) {
-        self.history.push(Happening::RunBegan(server));
         self.last_run = LastRun::default();
         self.run = Some(Run {
             server,
             inward: self.server(server).ice.len(),
             ice: None,
             encounter: None,
+            instead: plan.and_then(|(_, plan)| plan.instead),
             if_successful: plan.map(|(card, plan)| (card, plan.if_successful.as_slice())),
             successful: false,
             extra_access: 0,
@@ -236,31 +246,6 @@ impl State {
         Some((ice, ice.def.subroutines().nth(index)?))
     }
 
-    /// Credits on a card being played that the Runner may spend in this run.
-    pub fn credits_for_this_run(&self) -> u32 {
-        if self.run.is_none() {
-            return 0;
-        }
-        self.play_area.iter().map(|played| played.credits).sum()
-    }
-
-    /// Spends credits from the card being played.
-    pub fn spend_run_credits(&mut self, amount: u32, events: &mut Vec<Event>) {
-        if amount == 0 {
-            return;
-        }
-        let played = self
-            .play_area
-            .iter_mut()
-            .find(|played| played.credits >= amount)
-            .expect("only affordable splits are offered");
-        played.credits -= amount;
-        events.push(Event::HostedCreditsSpent {
-            card: played.card.id,
-            amount,
-        });
-    }
-
     pub fn succeed(&mut self, events: &mut Vec<Event>) {
         let run = self.run_mut();
         run.successful = true;
@@ -275,7 +260,6 @@ impl State {
         self.run_mut().breach = Some(Breach {
             random_left: 1 + extra,
             accessed: Vec::new(),
-            accessing: None,
         });
         events.push(Event::Breached { server });
         if server == ServerId::Archives {
@@ -357,10 +341,12 @@ impl State {
                         .find(|card| card.id == id)
                         .expect("only candidates are offered"),
                     from: AccessedFrom::Discard,
+                    server,
                 },
                 |installed| Accessed {
                     card: installed.card,
                     from: AccessedFrom::Root,
+                    server,
                 },
             ),
             Candidate::FromHand => {
@@ -368,6 +354,7 @@ impl State {
                 Accessed {
                     card: *cards[self.rng.index(cards.len())],
                     from: AccessedFrom::Hand,
+                    server,
                 }
             }
             Candidate::FromDeck => Accessed {
@@ -378,6 +365,7 @@ impl State {
                     .find(new)
                     .expect("only candidates are offered"),
                 from: AccessedFrom::Deck,
+                server,
             },
         };
         self.last_run.accessed += 1;
@@ -386,7 +374,7 @@ impl State {
             breach.random_left -= 1;
         }
         breach.accessed.push(accessed);
-        breach.accessing = Some(accessed);
+        self.accessing = Some(accessed);
         events.push(Event::Accessed {
             card: accessed.card.into(),
             server,
@@ -395,24 +383,33 @@ impl State {
         accessed
     }
 
+    /// Accesses a random card in HQ outside of a run, if there is one.
+    pub fn access_hq(&mut self, events: &mut Vec<Event>) {
+        let hand = &self.players[Side::Corp].hand;
+        if hand.is_empty() {
+            return;
+        }
+        let accessed = Accessed {
+            card: hand[self.rng.index(hand.len())],
+            from: AccessedFrom::Hand,
+            server: ServerId::Hq,
+        };
+        self.accessing = Some(accessed);
+        events.push(Event::Accessed {
+            card: accessed.card.into(),
+            server: ServerId::Hq,
+            from_deck: false,
+        });
+    }
+
     fn breach_mut(&mut self) -> &mut Breach {
         let breach = self.run_mut().breach.as_mut();
         breach.expect("a server is being breached")
     }
 
-    /// The card being accessed, if any.
-    pub fn accessing(&self) -> Option<Accessed> {
-        self.run.as_ref()?.breach.as_ref()?.accessing
-    }
-
-    pub fn end_access(&mut self) {
-        self.breach_mut().accessing = None;
-    }
-
     /// Takes the accessed card from wherever it is.
     fn remove_accessed(&mut self) -> &'static CardDef {
-        let accessed = self.accessing().expect("a card is being accessed");
-        self.end_access();
+        let accessed = self.accessing.take().expect("a card is being accessed");
         let id = accessed.card.id;
         let corp = &mut self.players[Side::Corp];
         match accessed.from {
@@ -431,7 +428,7 @@ impl State {
 
     /// The Runner can see the card, so it goes to Archives face up [4.4.6b].
     pub fn trash_accessed(&mut self, events: &mut Vec<Event>) {
-        let accessed = self.accessing().expect("a card is being accessed").card;
+        let accessed = self.accessing.expect("a card is being accessed").card;
         let active = self.find_installed(accessed.id);
         let persists = active.is_some_and(|installed| installed.is_faceup())
             && accessed.def.abilities.iter().any(Ability::is_persistent);
@@ -466,6 +463,7 @@ impl State {
         let credits = &mut self.players[side].credits;
         let amount = amount.min(*credits);
         *credits -= amount;
+        self.just_lost = amount;
         if amount > 0 {
             events.push(Event::CreditsLost { side, amount });
         }
@@ -474,6 +472,7 @@ impl State {
     /// Finishes the run and returns it.
     pub fn end_run(&mut self, events: &mut Vec<Event>) -> Run {
         self.end_encounter();
+        self.accessing = None;
         self.expire(Duration::Run);
         let run = self.run.take().expect("a run is in progress");
         events.push(Event::RunEnded {

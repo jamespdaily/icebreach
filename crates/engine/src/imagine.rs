@@ -42,10 +42,12 @@ impl State {
             .unwrap_or_default();
         let hidden = |card: &&mut Card| !accessed.contains(&card.id);
 
-        if self.searching != Some(viewer) {
-            let deck = self.players[viewer].deck.iter_mut();
-            deal(&mut rng, Vec::new(), deck.filter(hidden).collect());
-        }
+        let seen = match self.looking {
+            Some((side, cards)) if side == viewer => cards,
+            _ => 0,
+        };
+        let deck = self.players[viewer].deck.iter_mut().rev().skip(seen);
+        deal(&mut rng, Vec::new(), deck.filter(hidden).collect());
         let opponent = &mut self.players[viewer.opponent()];
         let discard = opponent.discard.iter_mut().filter(|card| !card.faceup);
         let anywhere = opponent.deck.iter_mut().chain(&mut opponent.hand);

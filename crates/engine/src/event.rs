@@ -41,6 +41,7 @@ pub enum Event {
         card: SeenCard,
         server: Option<ServerId>,
         ice: bool,
+        faceup: bool,
     },
     /// The Corp turned an installed card face up.
     Rezzed { card: Card },
@@ -79,7 +80,16 @@ pub enum Event {
         faceup: bool,
     },
     /// A player trashed cards from their hand.
-    TrashedFromHand { side: Side, cards: Cards },
+    TrashedFromHand {
+        side: Side,
+        cards: Cards,
+        /// Whether both players saw them first.
+        revealed: bool,
+    },
+    /// A player forfeited an agenda.
+    Forfeited { side: Side, card: Card },
+    /// A card was put on another, face up, without being installed.
+    Hosted { card: Card, on: ObjectId },
     /// A card was removed from the game.
     Removed { side: Side, card: Card },
     /// A card went from a discard pile or hand to its owner's hand, or to
@@ -112,6 +122,12 @@ pub enum Event {
     /// A player searched their deck for a card, revealed it and added it to
     /// their hand.
     Found { side: Side, card: Card },
+    /// A player looked at the top cards of their deck, topmost first.
+    LookedAt { side: Side, cards: Cards },
+    /// The Runner bypassed the ice they were encountering.
+    IceBypassed { card: ObjectId },
+    /// The Runner is running this server now, in place of another.
+    RunMoved { server: ServerId },
     /// A subroutine was broken. They count from 0.
     SubroutineBroken { card: ObjectId, index: usize },
     /// A subroutine began to resolve.
@@ -191,14 +207,19 @@ impl Event {
                 cards: cards.hidden(),
             },
             // The Corp trashes cards from HQ face down too [4.4.6b].
-            Self::TrashedFromHand { side, cards }
-                if *side == Side::Corp && viewer == Side::Runner =>
-            {
-                Self::TrashedFromHand {
-                    side: *side,
-                    cards: cards.hidden(),
-                }
-            }
+            Self::TrashedFromHand {
+                side: Side::Corp,
+                cards,
+                revealed: false,
+            } if viewer == Side::Runner => Self::TrashedFromHand {
+                side: Side::Corp,
+                cards: cards.hidden(),
+                revealed: false,
+            },
+            Self::LookedAt { side, cards } if *side != viewer => Self::LookedAt {
+                side: *side,
+                cards: cards.hidden(),
+            },
             Self::Returned {
                 side,
                 card,
@@ -224,11 +245,13 @@ impl Event {
                 card,
                 server,
                 ice,
+                faceup: false,
             } if viewer == Side::Runner => Self::Installed {
                 side: Side::Corp,
                 card: card.hidden(),
                 server: *server,
                 ice: *ice,
+                faceup: false,
             },
             Self::Trashed {
                 side,
@@ -265,6 +288,8 @@ impl Event {
                 | Self::Scored { .. }
                 | Self::ArchivesTurnedUp { .. }
                 | Self::Accessed { .. }
+                | Self::LookedAt { .. }
+                | Self::Hosted { .. }
                 | Self::Damaged { .. }
                 // The Corp has shown it will not rez that ice.
                 | Self::IcePassed { rezzed: false }

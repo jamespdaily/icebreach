@@ -263,6 +263,10 @@ impl Table {
                 self.show = first;
                 0.75
             }
+            ("installed", false) if first.is_some() => {
+                self.show = first;
+                1.5
+            }
             ("installed", false) => 1.05,
             ("advanced", _) => 0.95,
             ("drew", true) => {
@@ -400,6 +404,18 @@ impl Table {
                 self.caption = "Agenda stolen".to_owned();
                 1.6
             }
+            ("run_moved", _) => {
+                if let Some(run) = &mut scene.run {
+                    run.server.clone_from(&beat.server);
+                    run.at_ice = false;
+                    run.ahead = 0;
+                }
+                1.2
+            }
+            ("forfeited" | "hosted", _) => {
+                self.show = first;
+                1.5
+            }
             ("jacked_out", _) => {
                 self.caption = "You jacked out".to_owned();
                 0.6
@@ -440,6 +456,7 @@ impl Table {
                 credits: 0,
                 virus: 0,
                 host: None,
+                hosted: Vec::new(),
                 strength: None,
                 style: "",
             });

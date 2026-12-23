@@ -39,7 +39,7 @@ pub use server::Counters;
 pub use server::{Destination, ServerId};
 pub use setup::{Deck, Setup, SetupError};
 pub use side::Side;
-pub use state::{Outcome, PlayedCard, WinReason};
+pub use state::{HostedCard, Outcome, PlayedCard, WinReason};
 pub use view::{
     EncounterView, InstalledView, InstallingView, OpponentView, OwnView, RunView, ServerView, View,
 };

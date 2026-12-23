@@ -32,7 +32,7 @@ for (const file of fs.readdirSync(`${ROOT}tools/text`)) {
       faction: FACTIONS[card.faction] ?? card.faction,
       subtypes: (card.subtypes ?? []).map((id) => SUBTYPES[id] ?? words(id)).join(' - '),
       trash: card.trash_cost,
-      text: texts[card.id].replace(/<ul>|<\/ul>|<\/li>/g, '').replaceAll('<li>', '\n• ').replaceAll('ʼ', '’').replaceAll('[trash]', '[trash_ability]'),
+      text: texts[card.id].replace(/<ul>|<\/ul>|<\/li>/g, '').replaceAll('<li>', '\n• ').replaceAll('ʼ', '’').replaceAll('[trash]', '[trash_ability]').replaceAll('[recurring-credit]', '[recurring]'),
     };
   }
 }
@@ -41,9 +41,9 @@ const data=(f,t)=>`data:${t};base64,`+fs.readFileSync(f).toString('base64');
 const font=(p,w,s='normal')=>`@font-face{font-family:${p.replace(/-/g,'')};font-weight:${w};font-style:${s};src:url(${data(`${F}/node_modules/@fontsource/${p}/files/${p}-latin-${w}-${s}.woff2`,'font/woff2')})}@font-face{font-family:${p.replace(/-/g,'')};font-weight:${w};font-style:${s};unicode-range:U+100-17F;src:url(${data(`${F}/node_modules/@fontsource/${p}/files/${p}-latin-ext-${w}-${s}.woff2`,'font/woff2')})}`;
 const accents={anarch:'#ff6a35',criminal:'#4a9dff',shaper:'#4fd07a',weyland:'#5fb98a',hb:'#b285ff',jinteki:'#ff4a57',nbn:'#ffc93c',neutral:'#b9c7d6'};
 const symUrl=n=>data(`${W}/symbols/${n}.svg`,'image/svg+xml');
-const S=['credit','click','mu','subroutine','trash','trash_ability','agenda','advancement'];
+const S=['credit','recurring','click','mu','subroutine','trash','trash_ability','agenda','advancement'];
 const s=n=>`<i class="s ${n}"></i>`;
-const text=t=>t.split('\n').map(l=>`<p${l.startsWith('[subroutine]')?' class=sub':''}>${l.replaceAll('&','&amp;').replace(/([\dX+]*)\[(credit|click|mu|subroutine|trash_ability)\]([.,:]?)/g,(_,before,n,after)=>`<span class=nb>${before}${s(n)}${after}</span>`)}</p>`).join('');
+const text=t=>t.split('\n').map(l=>`<p${l.startsWith('[subroutine]')?' class=sub':''}>${l.replaceAll('&','&amp;').replaceAll(' [','\u00a0[').replace(/((?:[a-z]+\u00a0)?[\dX+]*)\[(credit|recurring|click|mu|subroutine|trash_ability)\]([.,:]?)/g,(_,before,n,after)=>`<span class=nb>${before}${s(n)}${after}</span>`)}</p>`).join('');
 const glyph=f=>f==='neutral'||!f?'':`<img class="glyph ${['hb','jinteki'].includes(f)?'own':''}" src="${['hb','jinteki'].includes(f)?data(`${W}/symbols/${f}.png`,'image/png'):symUrl(f)}">`;
 function face(n,big){const c=CARDS[n],ice=c.type==='Ice',ag=c.type==='Agenda',id=c.type==='Identity';
  const [main,sub]=id?c.title.split(/:\s*/):[c.title];
@@ -71,7 +71,7 @@ body{margin:0;background:#141a26;display:flex;flex-wrap:wrap;gap:12px;width:1900
 .mem,.pts{position:absolute;left:0;top:0;background:#0b0f18ee;color:#f3f6fb;font:600 21px/28px sairacondensed;padding:0 9px 0 12px;border-radius:0 0 9px 0;display:flex;align-items:center;gap:5px}.pts{top:auto;bottom:0;border-radius:0 9px 0 0;font-size:30px;line-height:38px}
 .s{display:inline-block;width:1em;height:1em;background:currentColor;vertical-align:-.14em;-webkit-mask:var(--m) center/contain no-repeat}${S.map(n=>`.s.${n}{--m:url(${symUrl(n)})}`).join('')}
 .kind{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;flex:none;color:#cfd9e6;font:500 16px/30px sairacondensed;white-space:nowrap;overflow:hidden}.kind b{color:var(--a);font-weight:600;font-size:17px}.glyph{height:20px;margin-left:auto;filter:brightness(0) invert(1);opacity:.9}
-.nb{white-space:nowrap}.s.credit{width:.72em}.rules{padding:3px 13px 0;flex:1}.rules p{margin:0 0 5px}.rules strong{font-weight:600}.rules em{font-weight:400;color:#b8c4d3}.rules .sub{padding-left:17px;text-indent:-17px}
+.nb{white-space:nowrap}.s.credit{width:.72em}.rules{padding:3px 13px 0;flex:1}.rules p{margin:0 0 5px}.rules.tight p{margin:0 0 2px}.rules strong{font-weight:600}.rules em{font-weight:400;color:#b8c4d3}.rules .sub{padding-left:17px;text-indent:-17px}
 .foot{position:absolute;left:0;right:0;bottom:0;pointer-events:none}.str{position:absolute;left:0;bottom:0;background:var(--a);color:#0a0d14;font:600 30px/36px sairacondensed;padding:0 13px 2px 14px;border-radius:0 11px 0 0}.trashc{position:absolute;right:0;bottom:0;background:#e9eef5;color:#0a0d14;font:600 25px/34px sairacondensed;padding:0 13px 2px 11px;border-radius:11px 0 0 0;display:flex;align-items:center;gap:5px}
 .by{position:absolute;bottom:8px;left:0;right:0;text-align:center;font:500 11px/14px barlow;color:#b4c1d2}
 .small .head{height:60px}.small .cost{font-size:50px;line-height:60px;min-width:60px}.small .title{font-size:34px;line-height:36px}.small.id .head{height:72px}.small .subtitle{font-size:24px;line-height:26px}.small .kind{height:44px;font-size:25px;line-height:44px}.small .kind b{font-size:27px}.small .kind .glyph{display:none}.small .kind span{display:none}.small .str{font-size:58px;line-height:66px;padding:0 20px 4px}.small .trashc{font-size:46px;line-height:60px;padding:0 18px 4px}.small .mem{font-size:32px;line-height:40px}.small .pts{font-size:52px;line-height:60px}.small.c::after{border-width:5px}.small .names{padding-top:3px}
@@ -89,7 +89,7 @@ const drawn = names.length ? names : Object.keys(CARDS).filter((name) => fs.exis
 const b=await chromium.launch(),p=await b.newPage({viewport:{width:1900,height:1200},deviceScaleFactor:3});
 await p.setContent(`<style>${css}</style>`+drawn.map(n=>face(n,true)+face(n,false)).join(''));await p.evaluate(()=>document.fonts.ready);
 // Names never wrap: a long one shrinks, then narrows, to fit its line.
-const squeezed=await p.evaluate(()=>{const out=[];for(const e of document.querySelectorAll('.title,.subtitle')){const box=e.parentElement,st=getComputedStyle(box),room=box.clientWidth-parseFloat(st.paddingLeft)-parseFloat(st.paddingRight),w=e.offsetWidth;if(w>room){const k=room/w,size=parseFloat(getComputedStyle(e).fontSize);const f=Math.max(k,.62);e.style.fontSize=size*f+'px';if(e.offsetWidth>room){e.style.transform=`scaleX(${room/e.offsetWidth})`;e.style.transformOrigin='0 50%'}out.push([e.textContent,e.closest('.c').className,+(k).toFixed(2)])}}for(const r of document.querySelectorAll('.rules')){const c=r.closest('.c');let fs=13.5;const lim=()=>{const last=r.lastElementChild?.getBoundingClientRect().bottom??0;return last>c.getBoundingClientRect().bottom-(c.querySelector('.str,.trashc')?40:26)};while(lim()&&fs>10){fs-=.25;r.style.fontSize=fs+'px';r.style.lineHeight=fs*1.28+'px'}if(fs<13.5)out.push([c.dataset.n,'rules',fs])}return out});
+const squeezed=await p.evaluate(()=>{const out=[];for(const e of document.querySelectorAll('.title,.subtitle')){const box=e.parentElement,st=getComputedStyle(box),room=box.clientWidth-parseFloat(st.paddingLeft)-parseFloat(st.paddingRight),w=e.offsetWidth;if(w>room){const k=room/w,size=parseFloat(getComputedStyle(e).fontSize);const f=Math.max(k,.62);e.style.fontSize=size*f+'px';if(e.offsetWidth>room){e.style.transform=`scaleX(${room/e.offsetWidth})`;e.style.transformOrigin='0 50%'}out.push([e.textContent,e.closest('.c').className,+(k).toFixed(2)])}}for(const r of document.querySelectorAll('.rules')){const c=r.closest('.c');let fs=13.5;const lim=()=>{const last=r.lastElementChild?.getBoundingClientRect().bottom??0;return last>c.getBoundingClientRect().bottom-(c.querySelector('.str,.trashc')?40:26)};while(lim()&&fs>9.5){fs-=.25;if(fs<11.5)r.classList.add('tight');r.style.fontSize=fs+'px';r.style.lineHeight=fs*1.28+'px'}if(fs<13.5)out.push([c.dataset.n,'rules',fs])}return out});
 for (const line of squeezed) console.log('squeezed', ...line);
 for (const card of await p.$$('.c')) {
   const [name, size] = await card.evaluate((e) => [e.dataset.n, e.classList.contains('big') ? 'big' : 'small']);

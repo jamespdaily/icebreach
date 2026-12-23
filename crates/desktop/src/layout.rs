@@ -41,7 +41,7 @@ const SHOW: Vec2 = Vec2::new(0.0, -0.1);
 pub enum Zone {
     Hand,
     Rig,
-    /// A trojan, on the piece of ice it was installed on.
+    /// On another card: a trojan on its ice, or the Corp's cards on hardware.
     Hosted,
     Identity,
     Stolen,
@@ -121,7 +121,9 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     let mut places = corp(&scene.board);
     let on_ice = hosted(&scene.rig, &places);
     places.extend(on_ice);
-    places.extend(rig(&scene.rig));
+    let rig = rig(&scene.rig);
+    places.extend(taken(&scene.rig, &rig));
+    places.extend(rig);
     places.extend(hand(&scene.hand, hand_is_low(scene)));
     places.push(Place {
         key: "runner".to_owned(),
@@ -196,6 +198,32 @@ fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
                     zone: Zone::Hosted,
                     at: ice.at + Vec2::new((ice.width - width) / 2.0 - 0.26 * i as f32, 0.0),
                     height: ice.height + 0.05 + 0.02 * i as f32,
+                    width,
+                    turn: 0.0,
+                }
+            })
+        })
+        .collect()
+}
+
+/// The Corp's cards lie across the foot of the card that took them, clear of
+/// its name and art, and closer together the more there are.
+fn taken(cards: &[CardShown], rig: &[Place]) -> Vec<Place> {
+    let on = |place: &Place| cards.iter().find(|card| card.id == place.key);
+    rig.iter()
+        .filter_map(|host| Some((host, on(host)?)))
+        .flat_map(|(host, card)| {
+            let width = host.width * 0.42;
+            let count = card.hosted.len() as f32;
+            let step = (0.94 * host.width - width) / (count - 1.0).max(2.0);
+            card.hosted.iter().enumerate().map(move |(i, &name)| {
+                let off = (i as f32 - (count - 1.0) / 2.0) * step;
+                Place {
+                    key: format!("{} took {i}", host.key),
+                    name: Some(name),
+                    zone: Zone::Hosted,
+                    at: host.at + Vec2::new(off, -0.38 * host.width),
+                    height: host.height + 0.05 + 0.02 * i as f32,
                     width,
                     turn: 0.0,
                 }
@@ -381,6 +409,7 @@ mod tests {
             credits: 0,
             virus: 0,
             host: None,
+            hosted: Vec::new(),
             strength: None,
             style: "",
         }
@@ -446,6 +475,28 @@ mod tests {
             assert!(place.width * CARD <= ice.width * ICE);
         }
         assert_eq!(rig(&cards).len(), 1);
+    }
+
+    #[test]
+    fn cards_taken_from_the_corp_stay_on_what_took_them() {
+        for count in 1..8 {
+            let cards = [
+                card(0, "Program"),
+                CardShown {
+                    hosted: vec!["ice_wall"; count],
+                    ..card(1, "Hardware")
+                },
+            ];
+            let rig = rig(&cards);
+            let host = &rig[1];
+            let taken = taken(&cards, &rig);
+            assert_eq!(taken.len(), count);
+            for place in taken {
+                let off = (place.at - host.at).abs();
+                assert!(off.x + place.width / 2.0 <= host.width / 2.0);
+                assert!(off.y + place.width * CARD / 2.0 <= host.width * CARD / 2.0);
+            }
+        }
     }
 
     #[test]

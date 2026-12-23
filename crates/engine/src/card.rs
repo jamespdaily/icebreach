@@ -3,7 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::Side;
-use crate::ability::{Ability, Condition, Constant, Cost, Effect, Limit, Timing, Trigger};
+use crate::ability::{Ability, Change, Condition, Constant, Cost, Effect, Limit, Timing, Trigger};
 use crate::printed::Printed;
 
 /// What a card is and does. Definitions are plain data: the engine carries
@@ -65,7 +65,10 @@ pub enum CardType {
     /// The Runner's contacts and jobs.
     Resource,
     /// Played by the Corp, then trashed.
-    Operation,
+    Operation {
+        /// What the Runner pays to trash it when accessing it, if they can.
+        trash_cost: Option<u32>,
+    },
     /// What the Corp scores and the Runner steals.
     Agenda {
         /// Advancement counters needed to score it.
@@ -214,8 +217,18 @@ impl CardDef {
         self.with(Ability::Action {
             costs: costs.into(),
             once_per_turn: false,
+            anyone: false,
             effects: effects.into(),
         })
+    }
+
+    /// Lets either player use the action just added.
+    pub(crate) fn for_anyone(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::Action { anyone, .. }) => *anyone = true,
+            other => unreachable!("{other:?} is not an action"),
+        }
+        self
     }
 
     pub(crate) fn action(self, effects: impl Into<Vec<Effect>>) -> Self {
@@ -270,7 +283,10 @@ impl CardDef {
     /// Lets the ability just added outlast the card.
     pub(crate) fn persistent(mut self) -> Self {
         match self.abilities.last_mut() {
-            Some(Ability::When { persistent, .. }) => *persistent = true,
+            Some(
+                Ability::When { persistent, .. }
+                | Ability::Always(Constant::Change(Change { persistent, .. })),
+            ) => *persistent = true,
             other => unreachable!("{other:?} cannot be persistent"),
         }
         self
@@ -328,7 +344,7 @@ impl CardDef {
     /// Whether the card is played, not installed.
     #[must_use]
     pub const fn is_playable(&self) -> bool {
-        matches!(self.card_type, CardType::Event | CardType::Operation)
+        matches!(self.card_type, CardType::Event | CardType::Operation { .. })
     }
 
     /// Whether the Corp can pay to advance the card.
@@ -395,6 +411,7 @@ impl CardDef {
     pub const fn trash_cost(&self) -> Option<u32> {
         match self.card_type {
             CardType::Asset { trash_cost } | CardType::Upgrade { trash_cost } => Some(trash_cost),
+            CardType::Operation { trash_cost } => trash_cost,
             _ => None,
         }
     }

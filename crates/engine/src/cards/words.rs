@@ -3,7 +3,7 @@
 
 use crate::ability::{
     Alternative, Amount, Change, Condition, Constant, Cost, Counter, Do, Duration, Effect, Filter,
-    Install, Pick, Scope, Stat, Which, Zone,
+    Install, Pick, Price, Scope, Stat, Which, Zone,
 };
 use crate::{DamageKind, IceKind, RunPlan, Servers, Side};
 
@@ -72,6 +72,7 @@ pub(super) fn one_of<const N: usize>(by: Side, options: [Vec<Effect>; N]) -> Eff
     };
     Effect::OneOf {
         by,
+        times: 1,
         options: options.into_iter().map(option).collect(),
     }
 }
@@ -94,6 +95,7 @@ pub(super) fn run(servers: Servers, if_successful: impl Into<Vec<Effect>>) -> Ef
     Effect::Run(RunPlan {
         servers,
         during: Vec::new(),
+        instead: None,
         if_successful: if_successful.into(),
     })
 }
@@ -131,10 +133,23 @@ pub(super) fn trash_from_rig(like: Filter) -> Effect {
 }
 
 pub(super) fn may_install(from: impl Into<Vec<Zone>>, like: Filter) -> Effect {
-    Effect::MayInstall(Install {
+    Effect::Install(Install {
         from: from.into(),
         like,
         only_it: false,
+        price: Price::Full,
+        optional: true,
+    })
+}
+
+/// You may install the card just found.
+pub(super) fn may_install_it(price: Price) -> Effect {
+    Effect::Install(Install {
+        from: vec![Zone::Hand],
+        like: Filter::Any,
+        only_it: true,
+        price,
+        optional: true,
     })
 }
 
@@ -158,6 +173,7 @@ pub(super) fn more(stat: Stat, by: impl Into<Amount>) -> Change {
         by: by.into(),
         less: false,
         only_if: None,
+        persistent: false,
     }
 }
 
@@ -182,6 +198,14 @@ impl Change {
     pub(super) fn every(self, like: Filter) -> Self {
         Self {
             of: Scope::Every(like),
+            ..self
+        }
+    }
+
+    /// For every card like this in or protecting this card's server.
+    pub(super) fn here(self, like: Filter) -> Self {
+        Self {
+            of: Scope::Here(like),
             ..self
         }
     }

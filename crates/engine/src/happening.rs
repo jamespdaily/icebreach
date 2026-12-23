@@ -27,11 +27,16 @@ pub(crate) enum Happening {
     Scored {
         card: Card,
         from: ServerId,
+        /// Advancement counters on it beyond what it needed.
+        excess: u32,
     },
     Stolen {
         card: Card,
-        from: Option<ServerId>,
+        from: ServerId,
     },
+    Forfeited(Card),
+    /// An ability of this card gained its controller credits.
+    GainedCredits(Card),
     TagsTaken,
     RunBegan(ServerId),
     Encountered(Card),
@@ -55,6 +60,7 @@ impl Happening {
             | Self::Emptied(card)
             | Self::Scored { card, .. }
             | Self::Stolen { card, .. }
+            | Self::Forfeited(card)
             | Self::Encountered(card) => Some(card.id),
             Self::AccessedInstalled(id) => Some(id),
             _ => None,
@@ -67,9 +73,9 @@ impl State {
     pub fn sets_off(&self, trigger: &Trigger, happening: Happening, source: Card) -> bool {
         let this = |id: ObjectId| id == source.id;
         let here = |server: ServerId| self.whereabouts(source.id) == Some(server);
-        let from = |agendas: Agendas, card: Card, from: Option<ServerId>| match agendas {
+        let from = |agendas: Agendas, card: Card, from: ServerId| match agendas {
             Agendas::This => this(card.id),
-            Agendas::FromHere => from.is_some_and(here),
+            Agendas::FromHere => here(from),
             Agendas::Any => true,
         };
         match (trigger, happening) {
@@ -83,12 +89,26 @@ impl State {
                 },
             )
             | (Trigger::Emptied, Happening::Emptied(card))
+            | (Trigger::Forfeited, Happening::Forfeited(card))
             | (Trigger::Encountered, Happening::Encountered(card)) => this(card.id),
-            (Trigger::AccessedWhileInstalled, Happening::AccessedInstalled(id)) => this(id),
-            (Trigger::Scored(agendas), Happening::Scored { card, from: server }) => {
-                from(*agendas, card, Some(server))
+            (Trigger::AnyIceRezzed, Happening::Rezzed { card, .. }) => card.def.is_ice(),
+            (Trigger::GainedCreditsFrom(filter), Happening::GainedCredits(card)) => {
+                card.def.side == source.def.side && filter.fits(card, None, self.turn)
             }
-            (Trigger::Stolen(agendas), Happening::Stolen { card, from: server }) => {
+            (Trigger::FaceupAgendaAccessed, Happening::AccessedInstalled(id)) => {
+                let installed = self.find_installed(id);
+                installed.is_some_and(|installed| {
+                    installed.is_faceup() && Filter::Agenda.fits(installed.card, None, self.turn)
+                })
+            }
+            (Trigger::AccessedWhileInstalled, Happening::AccessedInstalled(id)) => this(id),
+            (
+                Trigger::Scored(agendas),
+                Happening::Scored {
+                    card, from: server, ..
+                },
+            )
+            | (Trigger::Stolen(agendas), Happening::Stolen { card, from: server }) => {
                 from(*agendas, card, server)
             }
             (Trigger::TurnBegan, Happening::TurnBegan(side))
@@ -112,6 +132,8 @@ impl State {
             (Trigger::Breached(wanted), Happening::Breached(server)) => *wanted == server,
             (Trigger::AdvancedUntouched, Happening::AdvancedUntouched)
             | (Trigger::TagsTaken, Happening::TagsTaken)
+            | (Trigger::RunBegan, Happening::RunBegan(_))
+            | (Trigger::AnyIceEncountered, Happening::Encountered(_))
             | (Trigger::TrashedWhileAccessing, Happening::TrashedWhileAccessing) => true,
             _ => false,
         }
@@ -122,7 +144,7 @@ impl State {
     /// [7.1.3].
     pub fn listeners(&self, happening: Happening) -> Vec<Card> {
         let subject = match happening {
-            Happening::Stolen { card, .. } => Some(card),
+            Happening::Stolen { card, .. } | Happening::Forfeited(card) => Some(card),
             Happening::AccessedInstalled(id) => self.find_installed(id).map(|found| found.card),
             _ => None,
         };
@@ -160,6 +182,10 @@ impl Filter {
         match self {
             Self::Any => true,
             Self::Agenda => matches!(card.def.card_type, CardType::Agenda { .. }),
+            Self::Asset => matches!(card.def.card_type, CardType::Asset { .. }),
+            Self::Operation => matches!(card.def.card_type, CardType::Operation { .. }),
+            Self::Event => card.def.card_type == CardType::Event,
+            Self::Advanceable => card.def.is_advanceable(),
             Self::Ice => card.def.is_ice(),
             Self::Program => matches!(card.def.card_type, CardType::Program { .. }),
             Self::Hardware => matches!(card.def.card_type, CardType::Hardware { .. }),

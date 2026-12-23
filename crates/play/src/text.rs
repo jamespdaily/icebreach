@@ -2,7 +2,7 @@
 
 use icebreach_engine::ability::{Amount, Cost, Duration, Filter, Forbidden};
 use icebreach_engine::{
-    CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Subtype,
+    CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Side, Subtype,
 };
 
 use crate::reading;
@@ -18,7 +18,7 @@ pub const fn kind(def: &CardDef) -> &'static str {
         } => "Icebreaker",
         CardType::Program { .. } => "Program",
         CardType::Resource => "Resource",
-        CardType::Operation => "Operation",
+        CardType::Operation { .. } => "Operation",
         CardType::Agenda { .. } => "Agenda",
         CardType::Asset { .. } => "Asset",
         CardType::Upgrade { .. } => "Upgrade",
@@ -93,6 +93,11 @@ pub fn cost(cost: Cost) -> String {
         Cost::RemoveThis => "remove it from the game".to_owned(),
         Cost::TrashFromHand(cards) => format!("trash {} from hand", count(cards, "card")),
         Cost::TakeTags(tags) => format!("take {}", count(tags as usize, "tag")),
+        Cost::Forfeit => "forfeit an agenda".to_owned(),
+        Cost::RevealAndTrash(cards) => {
+            format!("reveal and trash {} from HQ", count(cards, "card"))
+        }
+        Cost::ReturnHosted(cards) => format!("return {} to HQ", count(cards, "card")),
     }
 }
 
@@ -109,6 +114,22 @@ pub fn pieces(ice: usize) -> String {
         0 => "No ice".to_owned(),
         1 => "1 piece of ice".to_owned(),
         more => format!("{more} pieces of ice"),
+    }
+}
+
+/// What picking one of the Runner's options does.
+pub fn option(effects: &[Effect]) -> String {
+    let all = effects.iter().map(|effect| match effect {
+        Effect::Draw(cards) => format!("draw {}", number(*cards, "card")),
+        Effect::RemoveTags(tags) => format!("remove up to {tags} tags"),
+        Effect::AccessHq => "access a card in HQ at random".to_owned(),
+        other => subroutine(std::slice::from_ref(other)).0,
+    });
+    let all: Vec<String> = all.collect();
+    if all.is_empty() {
+        "Decline".to_owned()
+    } else {
+        sentence(&all.join(", then "))
     }
 }
 
@@ -135,6 +156,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
                 Condition::RunnerCreditsAtMost(credits) => {
                     format!("if you have {credits} credits or fewer")
                 }
+                Condition::Tagged => "if you are tagged".to_owned(),
                 Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
                 other => format!("{other:?}"),
             },
@@ -163,6 +185,10 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             "Trash a program".to_owned(),
             "the Corp chooses which".to_owned(),
         ),
+        effect if reading::trashes_from_rig(effect) == Some(&Filter::Resource) => (
+            "Trash a resource".to_owned(),
+            "the Corp chooses which".to_owned(),
+        ),
         effect if reading::trashes_from_rig(effect) == Some(&Filter::Any) => (
             "Trash one of your cards".to_owned(),
             "the Corp chooses which".to_owned(),
@@ -171,7 +197,11 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             "Corp may install ice".to_owned(),
             "directly inward, for free".to_owned(),
         ),
-        Effect::MayInstall(_) => ("Corp may install a card".to_owned(), String::new()),
+        effect if reading::advances(effect) => (
+            "Corp may place 1 advancement counter".to_owned(),
+            "on any card it can advance".to_owned(),
+        ),
+        Effect::Install(_) => ("Corp may install a card".to_owned(), String::new()),
         Effect::Forbid(Duration::Run, Forbidden::StealingAndTrashing) => (
             "No stealing or trashing".to_owned(),
             "for the rest of this run".to_owned(),
@@ -186,7 +216,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             format!("Corp gains {}", number(*amount, "credit")),
             String::new(),
         ),
-        Effect::RunnerLosesCredits(amount) => {
+        Effect::LoseCredits(Side::Runner, amount) => {
             (format!("Lose {}", number(*amount, "credit")), String::new())
         }
         other => (format!("{other:?}"), String::new()),

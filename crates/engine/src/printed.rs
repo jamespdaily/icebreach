@@ -98,7 +98,9 @@ impl Printed {
                 strength: self.strength,
             },
             Kind::Resource => CardType::Resource,
-            Kind::Operation => CardType::Operation,
+            Kind::Operation => CardType::Operation {
+                trash_cost: self.trash_cost,
+            },
             Kind::Agenda => CardType::Agenda {
                 requirement: must(self.requirement),
                 points: must(self.points),

@@ -2,11 +2,12 @@
 
 use super::{Frame, Pending, Position};
 use crate::ability::{
-    Ability, Alternative, Amount, Condition, Counter, Do, Filter, Install, Limit, Pick, Stat,
-    Which, Zone,
+    Ability, Alternative, Amount, Condition, Counter, Do, Filter, Install, Limit, Pick, Price,
+    Stat, Which, Zone,
 };
 use crate::happening::Happening;
-use crate::{Card, Choice, Cost, DecisionKind, Destination, Effect, Event, ObjectId, Side};
+use crate::ongoing::Spending;
+use crate::{Card, Cards, Choice, Cost, DecisionKind, Destination, Effect, Event, ObjectId, Side};
 
 /// Whose ability is being carried out, and about what.
 #[derive(Clone, Copy, Debug)]
@@ -124,10 +125,13 @@ impl Position {
             Effect::GainCredits(amount) => {
                 let amount = self.amount(*amount, context);
                 self.state.gain_credits(side, amount, events);
+                if amount > 0 {
+                    self.announce(Happening::GainedCredits(source));
+                }
             }
-            Effect::RunnerLosesCredits(amount) => {
+            Effect::LoseCredits(who, amount) => {
                 let amount = self.amount(*amount, context);
-                self.state.lose_credits(Side::Runner, amount, events);
+                self.state.lose_credits(*who, amount, events);
             }
             Effect::Draw(amount) => {
                 let cards = self.cards(*amount, context);
@@ -139,6 +143,7 @@ impl Position {
                 let amount = self.amount(*amount, context);
                 self.give_tags(amount, events);
             }
+            Effect::RemoveTags(amount) => self.state.remove_tags(*amount, events),
             Effect::Damage(kind, amount) => {
                 let amount = self.amount(*amount, context);
                 if amount > 0 {
@@ -162,6 +167,7 @@ impl Position {
                     self.state.derez(card, events);
                 }
             }
+            Effect::Purge => self.state.purge(events),
             Effect::Pick(pick) => self.frames.push(Frame::Pick {
                 context,
                 effect,
@@ -170,7 +176,8 @@ impl Position {
             }),
             // The player may find nothing even if there is something [8.7.2e].
             Effect::Search(like) => {
-                self.state.searching = Some(side);
+                let cards = self.state.players[side].deck.len();
+                self.state.looking = Some((side, cards));
                 let turn = self.state.turn;
                 let deck = self.state.players[side].deck.iter();
                 let found = deck.filter(|card| like.fits(**card, None, turn));
@@ -179,14 +186,42 @@ impl Position {
                 self.frames.push(Frame::Search);
                 self.ask_for(source, effect, side, DecisionKind::Search, options);
             }
-            Effect::MayInstall(install) => {
+            Effect::TakeFromTop(like) => {
+                let Some(top) = self.state.players[side].deck.last().copied() else {
+                    return;
+                };
+                events.push(Event::LookedAt {
+                    side,
+                    cards: Cards::Known(vec![top]),
+                });
+                if like.fits(top, None, self.state.turn) {
+                    self.state.looking = Some((side, 1));
+                    self.frames.push(Frame::TakeFromTop);
+                    let options = vec![Choice::Target(top.id), Choice::Pass];
+                    self.ask_for(source, effect, side, DecisionKind::Search, options);
+                }
+            }
+            Effect::Install(install) => {
                 let mut options = self.installs(install, context);
                 if !options.is_empty() {
-                    options.push(Choice::Pass);
-                    self.frames.push(Frame::MayInstall);
+                    if install.optional {
+                        options.push(Choice::Pass);
+                    }
+                    self.frames.push(Frame::InstallOne(install.price));
                     self.ask_for(source, effect, side, DecisionKind::Install, options);
                 }
             }
+            Effect::MayPlayFromDiscard(like) => {
+                let cards = self.candidates(&[Zone::Discard], like, side).into_iter();
+                let playable = cards.filter(|card| self.can_play(*card, 0));
+                let mut options: Vec<Choice> = playable.map(|card| Choice::Play(card.id)).collect();
+                if !options.is_empty() {
+                    options.push(Choice::Pass);
+                    self.frames.push(Frame::MayPlay);
+                    self.ask_for(source, effect, side, DecisionKind::Play, options);
+                }
+            }
+            Effect::HostFromHq => self.state.host_from_hq(source.id, events),
             Effect::If {
                 condition,
                 then,
@@ -195,18 +230,11 @@ impl Position {
                 let holds = self.state.holds(condition, source.id);
                 self.resolve(context, if holds { then } else { otherwise });
             }
-            // Either player's options may be ones that do nothing: picking is
-            // not using an ability, so it need not change anything.
-            Effect::OneOf { by, options } => {
-                let open = |option: &Alternative| {
-                    let holds = |condition: &Condition| self.state.holds(condition, source.id);
-                    option.only_if.as_ref().is_none_or(holds)
-                };
-                let open = (0..options.len()).filter(|index| open(&options[*index]));
-                let choices = open.map(Choice::Option).collect();
-                self.frames.push(Frame::Options { context, options });
-                self.ask_for(source, effect, *by, DecisionKind::Option, choices);
-            }
+            Effect::OneOf { .. } => self.frames.push(Frame::OneOf {
+                context,
+                effect,
+                taken: Vec::new(),
+            }),
             Effect::Pay { costs, then } => {
                 if self.can_pay_all(costs, context) {
                     self.resolve(context, then);
@@ -254,6 +282,8 @@ impl Position {
                 let cards = self.cards(*amount, context);
                 self.state.access_more(cards);
             }
+            Effect::AccessHq => self.access_hq(events),
+            Effect::Bypass => self.bypass(events),
             Effect::EndRun => self.end_the_run(),
             Effect::MayJackOut => self.ask_to_jack_out(),
             Effect::Break { up_to, .. } => self.frames.push(Frame::Break {
@@ -272,6 +302,90 @@ impl Position {
                     after.push((source, effects));
                 }
             }
+        }
+    }
+
+    /// Asks someone to pick one more option. Theirs may be ones that do
+    /// nothing: picking is not using an ability, so it need not change anything.
+    pub(super) fn one_of_step(
+        &mut self,
+        context: Context,
+        effect: &'static Effect,
+        taken: Vec<usize>,
+    ) {
+        let Effect::OneOf { by, options, .. } = effect else {
+            unreachable!("only this offers options, not {effect:?}");
+        };
+        let source = context.source;
+        let open = |option: &Alternative| {
+            let holds = |condition: &Condition| self.state.holds(condition, source.id);
+            option.only_if.as_ref().is_none_or(holds)
+        };
+        let open =
+            (0..options.len()).filter(|index| !taken.contains(index) && open(&options[*index]));
+        let choices = open.map(Choice::Option).collect();
+        self.frames.push(Frame::OneOf {
+            context,
+            effect,
+            taken,
+        });
+        self.ask_for(source, effect, *by, DecisionKind::Option, choices);
+    }
+
+    pub(super) fn take_option(
+        &mut self,
+        context: Context,
+        effect: &'static Effect,
+        mut taken: Vec<usize>,
+        index: usize,
+    ) {
+        let Effect::OneOf { times, options, .. } = effect else {
+            unreachable!("only this offers options, not {effect:?}");
+        };
+        taken.push(index);
+        if taken.len() < *times {
+            self.frames.push(Frame::OneOf {
+                context,
+                effect,
+                taken,
+            });
+        }
+        self.resolve(context, &options[index].effects);
+    }
+
+    pub(super) fn forfeit_step(&mut self, side: Side, events: &mut Vec<Event>) {
+        let agendas = &self.state.players[side].score_area;
+        if let [only] = agendas[..] {
+            self.forfeit(side, only.id, events);
+        } else if !agendas.is_empty() {
+            let options = agendas.iter().map(|card| Choice::Forfeit(card.id));
+            let options = options.collect();
+            self.frames.push(Frame::Forfeit(side));
+            self.ask(side, DecisionKind::Forfeit, options);
+        }
+    }
+
+    pub(super) fn forfeit(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
+        let card = self.state.forfeit(side, id, events);
+        self.announce(Happening::Forfeited(card));
+    }
+
+    pub(super) fn return_hosted_step(
+        &mut self,
+        side: Side,
+        host: ObjectId,
+        left: usize,
+        events: &mut Vec<Event>,
+    ) {
+        let hosted: Vec<ObjectId> = self.state.hosted_on(host).map(|card| card.id).collect();
+        if hosted.len() <= left {
+            for id in hosted {
+                self.state.return_hosted(id, events);
+            }
+        } else if left > 0 {
+            let options = hosted.into_iter().map(Choice::Target).collect();
+            self.frames.push(Frame::ReturnHosted { side, host, left });
+            self.ask(side, DecisionKind::Target, options);
         }
     }
 
@@ -388,12 +502,17 @@ impl Position {
                     self.state.trash_installed(id, events);
                 }
                 if !in_hand.is_empty() {
-                    self.state.trash_from_hand(side, &in_hand, events);
+                    self.state.trash_from_hand(side, &in_hand, false, events);
                 }
             }
             Do::Rez => {
                 for id in cards {
                     self.rez(*id, events);
+                }
+            }
+            Do::Derez => {
+                for id in cards {
+                    self.state.derez(*id, events);
                 }
             }
             Do::Place(counter, amount) => {
@@ -415,7 +534,8 @@ impl Position {
             Do::InstallInward => {
                 let server = self.state.run_mut().server;
                 let at = Destination::Server(server);
-                self.state.begin_install(side, cards[0], at, true);
+                let installing = self.state.begin_install(side, cards[0], at, Price::Free);
+                installing.inward = true;
                 self.frames.push(Frame::Install);
             }
             Do::Swap => {
@@ -432,10 +552,7 @@ impl Position {
         cards
             .into_iter()
             .filter(|card| !install.only_it || context.it == Some(card.id))
-            .flat_map(|card| {
-                let at = self.destinations(card).into_iter();
-                at.map(move |at| Choice::Install { card: card.id, at })
-            })
+            .flat_map(|card| self.ways_to_install(card, install.price))
             .collect()
     }
 
@@ -464,10 +581,7 @@ impl Position {
     pub(super) fn pay(&mut self, cost: Cost, context: Context, events: &mut Vec<Event>) {
         let Context { side, source, .. } = context;
         match (cost, side) {
-            (Cost::Credits(amount), Side::Runner) => self.frames.push(Frame::Pay(amount)),
-            (Cost::Credits(amount), Side::Corp) => {
-                self.state.spend_credits(side, amount, events);
-            }
+            (Cost::Credits(amount), _) => self.owe(side, amount, Spending::Other),
             (Cost::Clicks(amount), _) => {
                 for _ in 0..amount {
                     self.state.spend_click(side, events);
@@ -480,10 +594,19 @@ impl Position {
             }
             (Cost::TrashThis, _) => self.state.trash_installed(source.id, events),
             (Cost::RemoveThis, _) => self.state.remove_from_game(source.id, events),
-            (Cost::TrashFromHand(cards), _) => self.frames.push(Frame::TrashFromHand {
+            (Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards), _) => {
+                self.frames.push(Frame::TrashFromHand {
+                    side,
+                    cards,
+                    revealed: matches!(cost, Cost::RevealAndTrash(_)),
+                    chosen: Vec::new(),
+                });
+            }
+            (Cost::Forfeit, _) => self.frames.push(Frame::Forfeit(side)),
+            (Cost::ReturnHosted(cards), _) => self.frames.push(Frame::ReturnHosted {
                 side,
-                cards,
-                chosen: Vec::new(),
+                host: source.id,
+                left: cards,
             }),
             (Cost::TakeTags(amount), _) => self.give_tags(amount, events),
         }
@@ -492,12 +615,27 @@ impl Position {
     /// Whether an ability that may be declined would do nothing at all, so
     /// that nobody need be asked about it.
     pub(super) fn is_pointless(&self, pending: &Pending) -> bool {
-        pending.optional
-            && match pending.effects {
-                [Effect::Pay { costs, .. }] => !self.can_pay_all(costs, pending.context),
-                [Effect::GainCredits(amount)] => self.amount(*amount, pending.context) == 0,
-                _ => false,
+        pending.optional && self.comes_to_nothing(pending.effects, pending.context)
+    }
+
+    fn comes_to_nothing(&self, effects: &[Effect], context: Context) -> bool {
+        match effects {
+            [] => true,
+            [Effect::Pay { costs, .. }] => !self.can_pay_all(costs, context),
+            [Effect::GainCredits(amount)] => self.amount(*amount, context) == 0,
+            [
+                Effect::If {
+                    condition,
+                    then,
+                    otherwise,
+                },
+            ] => {
+                let holds = self.state.holds(condition, context.source.id);
+                self.comes_to_nothing(if holds { then } else { otherwise }, context)
             }
+            [Effect::HostFromHq] => self.state.players[Side::Corp].hand.is_empty(),
+            _ => false,
+        }
     }
 
     /// Paid abilities a player can use now. Those that need an encounter are

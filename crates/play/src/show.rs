@@ -62,6 +62,8 @@ pub struct Board {
     pub archives: (Vec<Name>, usize),
     pub points: u32,
     pub scored: Vec<Name>,
+    /// Agenda counters on each of those.
+    pub on_scored: Vec<u32>,
     pub servers: Vec<ServerShown>,
 }
 
@@ -76,6 +78,8 @@ pub struct CardShown {
     pub virus: u32,
     /// The piece of ice it is installed on.
     pub host: Option<String>,
+    /// The Corp's cards on it.
+    pub hosted: Vec<Name>,
     pub strength: Option<u32>,
     pub style: &'static str,
 }
@@ -235,6 +239,7 @@ pub fn card(card: Card) -> CardShown {
         credits: 0,
         virus: 0,
         host: None,
+        hosted: Vec::new(),
         strength: card.def.strength(),
         style: text::style(card.def),
     }
@@ -253,7 +258,17 @@ pub fn installed(installed: &InstalledView) -> Option<CardShown> {
 
 /// The Runner's installed cards.
 pub fn rig(view: &View) -> Vec<CardShown> {
-    view.rig.iter().filter_map(installed).collect()
+    let on = |host: ObjectId| {
+        let hosted = view.hosted.iter().filter(move |hosted| hosted.on == host);
+        hosted.map(|hosted| hosted.card.def.id).collect()
+    };
+    let cards = view.rig.iter().filter_map(|card| {
+        Some(CardShown {
+            hosted: on(card.card.id),
+            ..installed(card)?
+        })
+    });
+    cards.collect()
 }
 
 /// Ice, if it is face up.
@@ -308,6 +323,15 @@ pub fn board(view: &View) -> Board {
         archives: (names(&corp.discard), corp.facedown_discards),
         points: corp.points,
         scored: names(&corp.score_area),
+        on_scored: corp
+            .score_area
+            .iter()
+            .map(|agenda| {
+                let mut counters = view.on_agendas.iter();
+                let on = counters.find(|(id, _)| *id == agenda.id);
+                on.map_or(0, |(_, counters)| counters[Counter::Agenda])
+            })
+            .collect(),
         servers: in_order(&view.servers).into_iter().map(server).collect(),
     }
 }
@@ -354,6 +378,16 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::Discarded { .. }
             | Event::CreditsTaken { .. }
             | Event::Found { .. }
+            | Event::Forfeited { .. }
+            | Event::Hosted { .. }
+            | Event::CountersPlaced {
+                counter: Counter::Agenda,
+                ..
+            }
+            | Event::CountersSpent {
+                counter: Counter::Agenda,
+                ..
+            }
     )
 }
 
@@ -382,6 +416,7 @@ pub const fn changes_rig(event: &Event) -> bool {
             counter: Counter::Virus,
             ..
         } | Event::Purged { .. }
+            | Event::Hosted { .. }
             | Event::Trashed {
                 side: Side::Runner,
                 ..
@@ -489,11 +524,15 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             card,
             server,
             ice,
+            faceup,
         } => {
             let place = server.map(named).unwrap_or_default();
             Beat {
                 cards: name(card).into_iter().collect(),
                 say: match (card.known, ice) {
+                    (Some(card), _) if *faceup && *side == Side::Corp => {
+                        format!("The Corp installed {} faceup in {place}", card.def.title)
+                    }
                     (Some(card), _) => format!("{} installed {}", who(*side), card.def.title),
                     (None, true) => format!("The Corp installed ice protecting {place}"),
                     (None, false) => format!("The Corp installed a card in {place}"),
@@ -646,7 +685,29 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             },
             ..plain("trashed", *side, 0)
         },
-        Event::TrashedFromHand { side, cards } => Beat {
+        Event::Forfeited { side, card } => Beat {
+            cards: vec![card.def.id],
+            say: format!("{} forfeited {}", who(*side), card.def.title),
+            ..plain("forfeited", *side, 0)
+        },
+        Event::Hosted { card, on } => Beat {
+            cards: vec![card.def.id],
+            say: match in_rig(view, *on)[..] {
+                [host] => format!("{} went from HQ onto {}", card.def.title, title(host)),
+                _ => String::new(),
+            },
+            ..plain("hosted", Side::Runner, 0)
+        },
+        Event::IceBypassed { .. } => Beat {
+            say: "You bypassed the ice".to_owned(),
+            ..plain("ice_passed", Side::Runner, 1)
+        },
+        Event::RunMoved { server } => Beat {
+            server: named(*server),
+            say: format!("Now you are running {}", named(*server)),
+            ..plain("run_moved", Side::Runner, 0)
+        },
+        Event::TrashedFromHand { side, cards, .. } => Beat {
             cards: names_of(cards),
             say: match cards {
                 Cards::Known(cards) => format!("{} trashed {}", who(*side), list(&titles(cards))),

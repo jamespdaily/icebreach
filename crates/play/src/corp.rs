@@ -2,7 +2,7 @@
 //! matters, then score behind it. It decides from what the Corp can see and
 //! never looks at the Runner's hand. A proper opponent comes later.
 
-use icebreach_engine::ability::{Do, Trigger, Zone};
+use icebreach_engine::ability::{Constant, Do, Trigger, Zone};
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Choice, Counter, DecisionKind, Destination, Effect, Game,
     InstalledView, Instruction, ObjectId, ServerId, ServerView, Side, View,
@@ -41,6 +41,8 @@ pub fn answer(game: &Game) -> Option<Choice> {
         DecisionKind::Trigger => corp.trigger(),
         DecisionKind::Option => corp.option(),
         DecisionKind::Search => corp.search(),
+        DecisionKind::Play => corp.play(|corp, def| Some(corp.scales().playing(def))),
+        DecisionKind::Forfeit => corp.forfeit(),
         _ => corp.first(|choice| choice != Choice::Pass),
     };
     choice.or_else(|| decision.options.first().copied())
@@ -193,10 +195,32 @@ impl Corp<'_> {
         Scales::new(&self.view, Side::Corp)
     }
 
+    /// Gives up the agenda that is worth least, counting what it pays for that.
+    fn forfeit(&self) -> Option<Choice> {
+        let loss = |choice: &Choice| {
+            let Choice::Forfeit(id) = choice else {
+                return f32::MAX;
+            };
+            let agendas = self.view.own.score_area.iter();
+            let agenda = agendas.clone().find(|card| card.id == *id);
+            agenda.map_or(f32::MAX, |card| {
+                let pays = reading::set_off_by(card.def, &Trigger::Forfeited);
+                let pays = pays.map(|effect| {
+                    let effects = std::slice::from_ref(effect);
+                    self.scales().effects(effects, card.def, None)
+                });
+                card.def.points() as f32 * 8.0 - pays.sum::<f32>()
+            })
+        };
+        let options = self.options.iter().copied();
+        options.min_by(|a, b| loss(a).total_cmp(&loss(b)))
+    }
+
     /// Plays whichever operation is worth most, if any is worth anything.
     fn play(&self, worth: impl Fn(&Self, &CardDef) -> Option<f32>) -> Option<Choice> {
-        let hand = self.view.own.hand.iter();
-        let offered = hand.filter(|card| self.offered(Choice::Play(card.id)).is_some());
+        let own = &self.view.own;
+        let cards = own.hand.iter().chain(&own.discard);
+        let offered = cards.filter(|card| self.offered(Choice::Play(card.id)).is_some());
         let worth = offered.filter_map(|card| Some((card.id, worth(self, card.def)?)));
         worth
             .filter(|(_, worth)| *worth > 0.0)
@@ -221,7 +245,15 @@ impl Corp<'_> {
     /// Installs the card in hand that is most worth having there, of those
     /// with one of these uses.
     fn install(&self, wanted: impl Fn(Use) -> bool, at: Destination) -> Option<Choice> {
-        let hand = self.view.own.hand.iter();
+        // One of each is enough in the root of a server.
+        let there = |def: &CardDef| match at {
+            Destination::Server(id) => self.server(id).is_some_and(|server| {
+                let mut root = server.root.iter().filter_map(|card| card.card.known);
+                root.any(|card| card.def.id == def.id)
+            }),
+            _ => false,
+        };
+        let hand = self.view.own.hand.iter().filter(|card| !there(card.def));
         let wanted = hand.filter(|card| Use::of(card.def).is_some_and(&wanted));
         let worth = |card: &Card| match card.def.card_type {
             // The most points for the least trouble.
@@ -318,7 +350,17 @@ impl Corp<'_> {
         let Some(server) = self.scoring_remote() else {
             // No ice to spare, but money enough to rush it out in the open.
             let rich = self.credits() >= 15 && self.agendas().next().is_none();
-            return rich.then(|| self.install(agenda, Destination::NewRemote))?;
+            let in_the_open = || {
+                let choice = self.install(agenda, Destination::NewRemote)?;
+                let Choice::Install { card, at } = choice else {
+                    return Some(choice);
+                };
+                // With no ice in the way, being seen to be dangerous is all the
+                // protection there is.
+                let faceup = self.offered(Choice::InstallFaceup { card, at });
+                faceup.or(Some(choice))
+            };
+            return rich.then(in_the_open)?;
         };
         let at = Destination::Server(server.id);
         let ready = self.credits() >= 4 && self.has_space(server, Some(Use::Bluff(1)));
@@ -376,14 +418,28 @@ impl Corp<'_> {
     }
 
     fn window(&self) -> Option<Choice> {
+        let is_wise = |choice| match choice {
+            Choice::Rez(id) => self.should_rez(id),
+            Choice::RezWith { card, cost } => {
+                self.should_rez(card) && price(cost) < self.worth_of_rezzing(card)
+            }
+            _ => false,
+        };
         // What gains from an agenda has to be face up before it is scored.
         self.first(|choice| matches!(choice, Choice::Rez(id) if self.is_about_to_gain(id)))
             .or_else(|| self.first(|choice| matches!(choice, Choice::Score(_))))
-            .or_else(|| {
-                self.first(|choice| matches!(choice, Choice::Rez(id) if self.should_rez(id)))
-            })
+            .or_else(|| self.first(is_wise))
             .or_else(|| self.first(|choice| matches!(choice, Choice::UsePaid { card, .. } if self.saves_agendas(card))))
             .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// What it is worth to have a card face up now, before anything it costs.
+    fn worth_of_rezzing(&self, id: ObjectId) -> f32 {
+        match self.def(id) {
+            Some(def) if def.is_ice() => self.worth_of_ending_the_run(),
+            Some(def) => self.scales().having(def, None),
+            None => 0.0,
+        }
     }
 
     /// Whether this can put agendas in Archives back into R&D, and there are
@@ -476,6 +532,8 @@ impl Corp<'_> {
                 }
                 _ => true,
             },
+            // What refills every turn cannot start too soon.
+            (CardType::Upgrade { .. }, None) if refills(def) => self.view.active == Side::Corp,
             // Its last chance is after the Runner decides not to jack out.
             (CardType::Upgrade { .. }, Some(run)) if Use::of(def) == Some(Use::Guard) => {
                 let here = server(id).is_some_and(|server| server.id == run.server);
@@ -597,7 +655,7 @@ impl Corp<'_> {
             match self.def(*id).map(|def| def.card_type) {
                 Some(CardType::Agenda { .. }) => 4,
                 Some(CardType::Ice { .. }) => 3,
-                Some(CardType::Operation) => 2,
+                Some(CardType::Operation { .. }) => 2,
                 _ => 1,
             }
         };
@@ -610,7 +668,8 @@ impl Corp<'_> {
     fn target(&self) -> Option<Choice> {
         let asked = self.asked_by.map(|asked| asked.effect);
         let trashes = matches!(asked, Some(Effect::Pick(pick))
-            if pick.from[..] == [Zone::Hand] && pick.then == Do::Trash);
+            if pick.from[..] == [Zone::Hand]
+                && matches!(pick.then, Do::Trash | Do::ShuffleIntoDeck));
         if trashes {
             return self.offered(Choice::Done).or_else(|| self.discard());
         }
@@ -634,6 +693,11 @@ fn places_advancement(def: &CardDef) -> Option<u32> {
         },
         _ => None,
     })
+}
+
+fn refills(def: &CardDef) -> bool {
+    let recurring = |a: &Ability| matches!(a, Ability::Always(Constant::Recurring(_)));
+    def.abilities.iter().any(recurring)
 }
 
 const fn is_agenda(def: &CardDef) -> bool {
