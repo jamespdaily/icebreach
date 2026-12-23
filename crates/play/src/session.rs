@@ -49,7 +49,7 @@ impl Session {
     #[must_use]
     pub fn thinking(matchup: Matchup, seed: u64, effort: Effort) -> Self {
         let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
-        Self::from_game(game, Some(Thinker::new(effort)))
+        Self::from_game(game, Some(Thinker::corp(effort)))
     }
 
     /// As [`Session::between`], but the Corp has ice that tags the Runner and does

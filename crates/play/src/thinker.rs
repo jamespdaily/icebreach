@@ -1,15 +1,17 @@
-//! Plays the Corp by trying things out. For each choice it imagines many games
-//! that fit what it can see, plays each a few turns on with the scripted Corp
-//! against the practice Runner, and takes the choice that comes out best.
+//! Plays either side by trying things out. For each choice it imagines many
+//! games that fit what it can see, plays each a few turns on with the scripted
+//! Corp against the practice Runner, and takes the choice that comes out best.
 //!
-//! It never looks at the Runner's hand: [`Game::imagine`] deals a new one every
+//! It never looks at the other player's cards: [`Game::imagine`] deals a new one every
 //! time.
 
 use std::collections::HashSet;
 use std::num::NonZero;
 use std::thread;
 
-use icebreach_engine::{CardDef, CardType, Choice, DecisionKind, Event, Game, ObjectId, Side};
+use icebreach_engine::{
+    CardDef, CardType, Choice, Decision, DecisionKind, Event, Game, ObjectId, Side,
+};
 
 use crate::corp;
 use crate::runner::Runner;
@@ -57,12 +59,12 @@ impl Default for Effort {
     }
 }
 
-/// The Corp that thinks ahead.
-#[derive(Clone, Debug, Default)]
+/// A player that thinks ahead.
+#[derive(Clone, Debug)]
 pub struct Thinker {
+    side: Side,
     effort: Effort,
-    /// What the Runner knows from the accesses the Corp saw. What kind of Runner
-    /// they are is not known, so it expects every kind in turn.
+    /// What the Runner knows from accesses, as far as this side can tell.
     runner: Runner,
 }
 
@@ -91,12 +93,15 @@ impl Tried {
 
 impl Player for Thinker {
     fn answer(&mut self, game: &Game) -> Option<Choice> {
-        let usual = corp::answer(game)?;
-        let decision = game.decision()?;
-        if decision.kind == DecisionKind::MakeRoom {
+        let decision = game.decision().filter(|d| d.side == self.side)?;
+        let usual = match self.side {
+            Side::Corp => corp::answer(game),
+            Side::Runner => self.runner.answer(game),
+        }?;
+        if !is_worth_thinking_about(game, decision) {
             return Some(usual);
         }
-        let choices = different(game, &decision.options);
+        let choices = different(game, decision);
         if choices.len() < 2 {
             return Some(usual);
         }
@@ -108,18 +113,51 @@ impl Player for Thinker {
     }
 }
 
+/// Whether to try things out, or do what the simple player would.
+fn is_worth_thinking_about(game: &Game, decision: &Decision) -> bool {
+    match decision.kind {
+        DecisionKind::MakeRoom => false,
+        // The practice Runner already finds the cheapest way past ice.
+        DecisionKind::Break | DecisionKind::SplitPayment | DecisionKind::Pay => false,
+        DecisionKind::Window if decision.side == Side::Runner => {
+            let run = game.view(Side::Runner).run;
+            run.is_none_or(|run| run.encounter.is_none())
+        }
+        _ => true,
+    }
+}
+
 impl Thinker {
     /// The Corp that thinks this hard.
     #[must_use]
-    pub fn new(effort: Effort) -> Self {
+    pub fn corp(effort: Effort) -> Self {
         Self {
+            side: Side::Corp,
             effort,
             runner: Runner::default(),
         }
     }
 
+    /// The Runner that thinks this hard.
+    #[must_use]
+    pub fn runner(effort: Effort) -> Self {
+        Self {
+            side: Side::Runner,
+            ..Self::corp(effort)
+        }
+    }
+
+    /// The Runner in the game imagined for this seed. The Corp cannot know what
+    /// kind of Runner it faces, so it expects every kind in turn.
+    fn runner_for(&self, seed: u64) -> Runner {
+        match self.side {
+            Side::Corp => self.runner.as_kind(seed as usize),
+            Side::Runner => self.runner.clone(),
+        }
+    }
+
     /// Tries everything out in the same imagined games, giving more of them to
-    /// what looks best. What the scripted Corp would do stays in to the end
+    /// what looks best. What the simple player would do stays in to the end
     /// and is only passed over for something clearly better.
     fn think(&self, game: &Game, usual: Choice, choices: Vec<Choice>) -> Choice {
         let last_turn = last_turn(game.turn() + self.effort.turns);
@@ -164,8 +202,11 @@ impl Thinker {
         let play = |seed: &u64| -> Vec<f32> {
             let imagined = game.imagine(*seed);
             let play = |choice: &Choice| {
-                let runner = self.runner.as_kind(*seed as usize);
-                play_on(imagined.fork(), *choice, runner, last_turn)
+                let looks = play_on(imagined.fork(), *choice, self.runner_for(*seed), last_turn);
+                match self.side {
+                    Side::Corp => looks,
+                    Side::Runner => -looks,
+                }
             };
             choices.iter().map(play).collect()
         };
@@ -212,8 +253,8 @@ const fn last_turn(turn: u32) -> u32 {
 
 /// Leaves out choices that come to the same: another copy of the same card in
 /// the same place.
-fn different(game: &Game, options: &[Choice]) -> Vec<Choice> {
-    let view = game.view(Side::Corp);
+fn different(game: &Game, decision: &Decision) -> Vec<Choice> {
+    let view = game.view(decision.side);
     let own = &view.own;
     let hand = || own.hand.iter().chain(&own.searching).chain(&own.discard);
     let name = |id: ObjectId| hand().find(|card| card.id == id).map(|card| card.def.id);
@@ -225,7 +266,7 @@ fn different(game: &Game, options: &[Choice]) -> Vec<Choice> {
         Choice::Install { card, at } => name(card).is_none_or(|name| seen.insert((name, Some(at)))),
         _ => true,
     };
-    options.iter().filter(is_new).copied().collect()
+    decision.options.iter().filter(is_new).copied().collect()
 }
 
 /// How well the Corp is doing, in credits. Either side winning is worth more
@@ -310,53 +351,62 @@ mod tests {
     use super::*;
     use crate::decks::Matchup;
 
-    /// Plays a game and asks the thinking Corp about each of its choices.
-    fn ask_about(seed: u64, mut check: impl FnMut(&mut Thinker, &Game, Choice)) {
-        let effort = Effort {
-            games: 2,
-            rounds: 2,
-            turns: 2,
-            threads: 1,
-        };
+    const EFFORT: Effort = Effort {
+        games: 2,
+        rounds: 2,
+        turns: 2,
+        threads: 1,
+    };
+
+    /// Plays a game and asks this player about each of its choices.
+    fn ask_about(
+        seed: u64,
+        mut thinker: Thinker,
+        mut check: impl FnMut(&mut Thinker, &Game, Choice),
+    ) {
         let matchup = Matchup::AnarchAgainstWeyland;
         let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
-        let mut corp = Thinker::new(effort);
         let mut runner = Runner::default();
         while let Some(decision) = game.decision() {
-            let choice = match decision.side {
-                Side::Corp => corp.answer(&game),
-                Side::Runner => runner.answer(&game),
+            let choice = if decision.side == thinker.side {
+                // The Runner remembers how far it has got with a piece of ice,
+                // so the checks get to ask one that has not answered yet.
+                let mut before = thinker.clone();
+                let choice = thinker.answer(&game).expect("it answers its own decisions");
+                check(&mut before, &game, choice);
+                choice
+            } else {
+                let choice = corp::answer(&game).or_else(|| runner.answer(&game));
+                choice.expect("a player answers its own decisions")
             };
-            let choice = choice.expect("a player answers its own decisions");
-            if game.decision().is_some_and(|d| d.side == Side::Corp) {
-                check(&mut corp, &game, choice);
-            }
             for event in game.choose(choice).expect("players make legal choices") {
-                corp.saw(&event.seen_by(Side::Corp));
+                thinker.saw(&event.seen_by(thinker.side));
                 runner.saw(&event.seen_by(Side::Runner));
             }
         }
     }
 
-    /// If the Runner held other cards, and both decks lay in another order, it
-    /// would do exactly the same.
+    /// If the other player held other cards, and both decks lay in another
+    /// order, it would do exactly the same.
     #[test]
     fn it_does_not_cheat() {
-        let mut asked = 0;
-        ask_about(1, |corp, game, choice| {
-            let other = game.imagine(asked);
-            assert_eq!(corp.answer(&other), Some(choice));
-            asked += 1;
-        });
-        assert!(asked > 30, "it was asked {asked} times");
+        for thinker in [Thinker::corp(EFFORT), Thinker::runner(EFFORT)] {
+            let side = thinker.side;
+            let mut asked = 0;
+            ask_about(1, thinker, |thinker, game, choice| {
+                let other = game.imagine(asked);
+                assert_eq!(thinker.answer(&other), Some(choice), "{side:?}");
+                asked += 1;
+            });
+            assert!(asked > 30, "{side:?} was asked {asked} times");
+        }
     }
 
     #[test]
     fn it_decides_the_same_on_any_number_of_threads() {
-        ask_about(2, |corp, game, choice| {
-            let mut several = corp.clone();
-            several.effort.threads = 3;
-            assert_eq!(several.answer(game), Some(choice));
+        ask_about(2, Thinker::corp(EFFORT), |corp, game, choice| {
+            corp.effort.threads = 3;
+            assert_eq!(corp.answer(game), Some(choice));
         });
     }
 }

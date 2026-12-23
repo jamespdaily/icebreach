@@ -1,14 +1,14 @@
-//! Plays both Corps against each practice Runner and prints who won.
+//! Plays both Corps against every Runner and prints who won.
 //!
 //! `cargo run --release -p icebreach-play --example scoreboard -- 100`
 //!
-//! Three more numbers set how hard the second Corp thinks: games, rounds and
+//! Three more numbers set how hard the players that think do so: games, rounds and
 //! turns, as in [`Effort`].
 
 use std::env;
 use std::time::Instant;
 
-use icebreach_play::scoreboard::series;
+use icebreach_play::scoreboard::{Player, series};
 use icebreach_play::{Effort, Matchup, Runner, Scripted, Thinker};
 
 fn main() {
@@ -23,17 +23,32 @@ fn main() {
         },
         _ => Effort::default(),
     };
-    let names = ["balanced", "bold", "careful"];
+    let [balanced, bold, careful] = Runner::kinds();
     for matchup in [Matchup::Starter, Matchup::AnarchAgainstWeyland] {
-        for (name, runner) in names.into_iter().zip(Runner::kinds()) {
-            let runner = || runner.clone();
-            let scripted = series(matchup, games, || Scripted, runner);
-            println!("{matchup:?}, {name} Runner, scripted Corp: {scripted}");
-            let start = Instant::now();
-            let thinker = series(matchup, games, || Thinker::new(effort), runner);
-            println!("{matchup:?}, {name} Runner, thinking Corp: {thinker}");
-            println!("  {:.1} s", start.elapsed().as_secs_f32());
-            println!("  better by {}", thinker.better_than(&scripted));
-        }
+        println!("== {matchup:?}");
+        compare("balanced Runner", matchup, games, effort, || {
+            balanced.clone()
+        });
+        compare("bold Runner", matchup, games, effort, || bold.clone());
+        compare("careful Runner", matchup, games, effort, || careful.clone());
+        compare("thinking Runner", matchup, games, effort, || {
+            Thinker::runner(effort)
+        });
     }
+}
+
+fn compare<R: Player>(
+    name: &str,
+    matchup: Matchup,
+    games: u64,
+    effort: Effort,
+    runner: impl Fn() -> R + Sync,
+) {
+    let scripted = series(matchup, games, || Scripted, &runner);
+    println!("{name}, scripted Corp: {scripted}");
+    let start = Instant::now();
+    let thinker = series(matchup, games, || Thinker::corp(effort), &runner);
+    println!("{name}, thinking Corp: {thinker}");
+    println!("  {:.1} s", start.elapsed().as_secs_f32());
+    println!("  better by {}", thinker.better_than(&scripted));
 }
