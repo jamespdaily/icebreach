@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetches the printed facts of every card in a set from NetrunnerDB's public
-data, and writes them where the engine reads them.
+data, and writes them where the engine reads them. The rules text goes next to the
+tools, for making pictures of cards.
 
     python3 -I tools/card_data.py system_gateway elevation
 
@@ -15,6 +16,7 @@ from pathlib import Path
 
 SOURCE = "https://raw.githubusercontent.com/NetrunnerDB/netrunner-cards-json/main/v2"
 DATA = Path(__file__).parent.parent / "crates/engine/data"
+TEXT = Path(__file__).parent / "text"
 
 # What the engine calls each fact, and what NetrunnerDB does.
 FACTS = {
@@ -47,6 +49,7 @@ def printed(printing):
     card = fetch(f"cards/{printing['card_id']}")
     facts = {ours: card.get(theirs) for ours, theirs in FACTS.items()}
     facts["artist"] = printing["illustrator"]
+    facts["text"] = card.get("text")
     return {name: fact for name, fact in facts.items() if fact not in (None, []) and fact is not False}
 
 
@@ -55,6 +58,10 @@ for name in sys.argv[1:]:
     printings = {p["card_id"]: p for p in reversed(fetch(f"printings/{name}"))}
     with ThreadPoolExecutor(8) as pool:
         cards = sorted(pool.map(printed, printings.values()), key=lambda card: card["id"])
+    text = {card["id"]: card.pop("text", "") for card in cards}
+    TEXT.mkdir(exist_ok=True)
+    written = json.dumps(text, ensure_ascii=False, indent=1)
+    (TEXT / f"{name}.json").write_text(f"{written}\n", encoding="utf-8")
     lines = ",\n".join(json.dumps(card, ensure_ascii=False) for card in cards)
     (DATA / f"{name}.json").write_text(f"[\n{lines}\n]\n", encoding="utf-8")
     print(f"{name}: {len(cards)} cards")

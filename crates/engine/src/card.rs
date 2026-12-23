@@ -268,7 +268,6 @@ impl CardDef {
     }
 
     /// Lets the ability just added outlast the card.
-    #[expect(dead_code, reason = "for the next cards")]
     pub(crate) fn persistent(mut self) -> Self {
         match self.abilities.last_mut() {
             Some(Ability::When { persistent, .. }) => *persistent = true,
@@ -278,7 +277,6 @@ impl CardDef {
     }
 
     /// Makes the paid ability just added cost less while something is true.
-    #[expect(dead_code, reason = "for the next cards")]
     pub(crate) fn cheaper_if(mut self, by: u32, condition: Condition) -> Self {
         match self.abilities.last_mut() {
             Some(Ability::Paid { cheaper, .. }) => *cheaper = Some((by, condition)),
@@ -309,7 +307,6 @@ impl CardDef {
         self.paid_when(Timing::Encounter, cost, effects)
     }
 
-    #[expect(dead_code, reason = "for the next cards")]
     pub(crate) fn anytime(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
         self.paid_when(Timing::Anytime, cost, effects)
     }

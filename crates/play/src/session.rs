@@ -1,6 +1,8 @@
+use icebreach_engine::ability::Do;
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Cost, Counter, DamageKind, DecisionKind, Destination,
-    Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side, View, WinReason,
+    Ability, CardDef, CardType, Choice, Cost, Counter, DamageKind, Decision, DecisionKind,
+    Destination, Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side, View,
+    WinReason,
 };
 
 use crate::corp;
@@ -247,6 +249,7 @@ impl<'a> Step<'a> {
         for event in &events {
             if let Some(mut beat) = show::beat(&event.seen_by(Side::Runner), &view) {
                 beat.style = self.style;
+                beat.maximum_hand_size = view.own.maximum_hand_size;
                 if show::changes_board(event) {
                     beat.board = Some(show::board(&view));
                 }
@@ -280,6 +283,9 @@ fn obvious(game: &Game) -> Option<Choice> {
         _ if options.contains(&Choice::Done) => Some(Choice::Done),
         [first, ..] if copies_of_one_card(game, options) => Some(*first),
         [first @ Choice::Trigger(_), ..] if in_any_order(game, options) => Some(*first),
+        [Choice::Trigger(card), Choice::Pass] if comes_to_nothing(game, *card) => {
+            Some(Choice::Pass)
+        }
         _ => None,
     }
 }
@@ -293,6 +299,15 @@ fn copies_of_one_card(game: &Game, options: &[Choice]) -> bool {
     };
     let first = options.first().and_then(name);
     first.is_some() && options.iter().all(|choice| name(choice) == first)
+}
+
+/// Whether using this card's ability now would do nothing at all.
+fn comes_to_nothing(game: &Game, card: ObjectId) -> bool {
+    let mut game = game.clone();
+    let events = game.choose(Choice::Trigger(card)).unwrap_or_default();
+    let asked = game.decision().and_then(|decision| decision.asked_by);
+    let nothing = |event: &Event| matches!(event, Event::AbilityUsed { .. });
+    events.iter().all(nothing) && asked.is_none_or(|asked| asked.card.id != card)
 }
 
 /// Whether every ability waiting only puts something on a card or takes it
@@ -334,7 +349,7 @@ fn offers(game: &Game) -> Vec<Offer> {
             } else {
                 Vec::new()
             },
-            ..describe(&view, decision.kind, *choice)
+            ..describe(&view, decision, *choice)
         },
         choices: vec![*choice],
     };
@@ -527,12 +542,19 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
         .collect()
 }
 
-fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
+fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
+    let kind = decision.kind;
     let def = |card| find(view, card);
     let title = |card| {
         def(card)
             .map_or("a hidden card", |def| def.title)
             .to_owned()
+    };
+    // An identity is the one card of a player's own that a view lists without
+    // its number. Its first name is enough.
+    let own = |card| {
+        let title = def(card).unwrap_or(view.own.identity).title;
+        title.split(':').next().unwrap_or(title)
     };
     let shown = |group, label: &str, detail: &str| Shown {
         group,
@@ -594,13 +616,12 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
             "Jack out",
             "End the run now, before the next danger.",
         ),
-        Choice::Pay(Cost::Credits(n)) => {
-            shown("step", &format!("Pay {}", count(n as usize, "credit")), "")
-        }
-        Choice::Pay(Cost::Clicks(n) | Cost::LoseClicks(n)) => {
-            shown("step", &format!("Spend {}", count(n as usize, "click")), "")
-        }
+        Choice::Pay(cost) => shown("step", &text::sentence(&text::cost(cost)), ""),
         Choice::Access(candidate) => match candidate {
+            icebreach_engine::Candidate::Card(card) if def(card).is_none() => Shown {
+                detail: advanced(view, card),
+                ..about("step", card, "Access an unrezzed card".to_owned())
+            },
             icebreach_engine::Candidate::Card(card) => {
                 about("step", card, format!("Access {}", title(card)))
             }
@@ -621,17 +642,53 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
             about("hand", card, format!("Trash {}", title(card)))
         }
         Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
-        Choice::Target(card) | Choice::Trash(card) | Choice::Trigger(card) => {
-            about("step", card, title(card))
+        Choice::Target(card) if is_ice(view, card) => {
+            let place = ice_place(view, card);
+            let place = place.strip_prefix("On ").unwrap_or(&place);
+            about("step", card, text::sentence(place))
         }
+        Choice::Trigger(card) if decision.options.contains(&Choice::Pass) => {
+            about("step", card, format!("Use {}", own(card)))
+        }
+        Choice::Trigger(card) => about("step", card, own(card).to_owned()),
+        Choice::Target(card) | Choice::Trash(card) => about("step", card, title(card)),
         Choice::Pass if kind == DecisionKind::TrashAccessed && accessing_agenda(view) => {
             shown("step", "Steal it", "")
         }
         Choice::Pass if kind == DecisionKind::TrashAccessed => {
             shown("step", "Don't trash it", "It stays where it is.")
         }
-        Choice::Pass if kind == DecisionKind::Pay => shown("step", "Don't pay", "The run ends."),
+        Choice::Pass if kind == DecisionKind::Pay => {
+            let otherwise = otherwise(decision);
+            shown(
+                "step",
+                "Don't pay",
+                &format!("{}.", text::sentence(&otherwise)),
+            )
+        }
+        Choice::Pass if kind == DecisionKind::Trigger => shown("step", "Don't use it", ""),
+        Choice::Pass if kind == DecisionKind::Install => shown("step", "Don't install", ""),
+        Choice::Pass if kind == DecisionKind::Search => shown("step", "Find nothing", ""),
         _ => shown("step", "Carry on", ""),
+    }
+}
+
+fn is_ice(view: &View, id: ObjectId) -> bool {
+    let mut ice = view.servers.iter().flat_map(|server| &server.ice);
+    ice.any(|ice| ice.card.id == id)
+}
+
+/// What happens to a Runner who does not pay, such as "the run ends".
+fn otherwise(decision: &Decision) -> String {
+    let effects = match decision.asked_by.map(|asked| asked.effect) {
+        Some(Effect::UnlessRunnerPays { effects, .. }) => &effects[..],
+        _ => &[],
+    };
+    match effects {
+        [Effect::GiveTags(tags)] => {
+            format!("you take {}", count(tags.least() as usize, "tag"))
+        }
+        _ => "the run ends".to_owned(),
     }
 }
 
@@ -683,6 +740,21 @@ fn defences(view: &View, id: ServerId) -> String {
     format!("{ice}{inside}")
 }
 
+/// How far a card in a server has been advanced, if it has.
+fn advanced(view: &View, id: ObjectId) -> String {
+    let mut root = view.servers.iter().flat_map(|server| &server.root);
+    let counters = root
+        .find(|card| card.card.id == id)
+        .map_or(0, |card| card.counters[Counter::Advancement]);
+    match counters {
+        0 => String::new(),
+        counters => format!(
+            "It has {}.",
+            count(counters as usize, "advancement counter")
+        ),
+    }
+}
+
 fn no_ice(view: &View, id: ServerId) -> bool {
     let mut servers = view.servers.iter();
     servers.any(|server| server.id == id && server.ice.is_empty())
@@ -694,6 +766,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
     };
     let ask = |title: &str, detail: String| (title.to_owned(), detail);
     let cards = count(view.own.hand.len(), "card");
+    let asker = decision.asked_by.map(|asked| asked.card.def.title);
     match decision.kind {
         DecisionKind::Action => (
             match view.own.clicks {
@@ -721,6 +794,9 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "Not enough memory",
             "Trash a program to make room.".to_owned(),
         ),
+        DecisionKind::Trigger if decision.options.contains(&Choice::Pass) => {
+            ask("Use an ability?", String::new())
+        }
         DecisionKind::Trigger => ask("Which ability resolves first?", String::new()),
         DecisionKind::Window => {
             let damage = plan::encountered(game)
@@ -772,9 +848,36 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 ),
             )
         }
-        DecisionKind::Pay => ask("Pay, or the run ends", String::new()),
+        DecisionKind::Pay => {
+            let takes = |choice: &Choice| matches!(choice, Choice::Pay(Cost::TakeTags(_)));
+            let pay = if decision.options.iter().any(takes) {
+                "Take a tag"
+            } else {
+                "Pay"
+            };
+            ask(&format!("{pay}, or {}", otherwise(decision)), String::new())
+        }
+        DecisionKind::Install => ask(
+            "Install a card?",
+            asker.map_or_else(String::new, |card| {
+                format!("{card} lets you. You pay its cost.")
+            }),
+        ),
+        DecisionKind::Search => ask(
+            "Search your stack",
+            "Choose a card to take. Your stack is then shuffled.".to_owned(),
+        ),
+        DecisionKind::Target if swaps(decision) => {
+            ask("Swap two pieces of ice", "Choose both of them.".to_owned())
+        }
         _ => ask("Choose one", String::new()),
     }
+}
+
+/// Whether the cards being picked are to trade places.
+fn swaps(decision: &Decision) -> bool {
+    let effect = decision.asked_by.map(|asked| asked.effect);
+    matches!(effect, Some(Effect::Pick(pick)) if pick.then == Do::Swap)
 }
 
 fn ending(game: &Game) -> Option<Ending> {
@@ -817,7 +920,7 @@ fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
         .flat_map(|s| s.ice.iter().chain(&s.root));
     let known = installed.chain(&view.rig).filter_map(|i| i.card.known);
     known
-        .chain(view.own.hand.iter().copied())
+        .chain(view.own.hand.iter().chain(&view.own.searching).copied())
         .chain(view.opponent.discard.iter().copied())
         .find(|card| card.id == id)
         .map(|card| card.def)
@@ -849,7 +952,7 @@ mod tests {
         while !session.options.is_empty() {
             for offer in &session.options {
                 let Shown { label, detail, .. } = &offer.shown;
-                let raw = |text: &str| text.contains(['{', '(']);
+                let raw = |text: &str| text.contains(['{', '(']) || text.contains("hidden card");
                 assert!(
                     label != "Carry on" && !raw(label) && !raw(detail),
                     "{:?} reads as {label:?}, {detail:?} at {:?}",
@@ -893,10 +996,10 @@ mod tests {
         assert!(scored.count() >= 9);
     }
 
-    /// Plays a game between the factions with random picks and returns what
-    /// each beat was about: its kind and first card, and what it said.
-    fn faction_game(seed: u64) -> Vec<(String, String)> {
-        let mut session = Session::between(Matchup::ANARCH_AGAINST_WEYLAND, seed);
+    /// Plays a game with random picks and returns what each beat was about:
+    /// its kind and first card, and what it said.
+    fn random_game(matchup: Matchup, seed: u64) -> Vec<(String, String)> {
+        let mut session = Session::between(matchup, seed);
         let mut random = seed * 7_919;
         let mut log = Vec::new();
         while !session.options.is_empty() {
@@ -912,26 +1015,58 @@ mod tests {
 
     /// A card the Corp never gets to use is one it does not know how to play.
     #[test]
-    fn both_sides_get_to_use_all_their_faction_cards() {
-        let log: Vec<_> = (1..=150).flat_map(faction_game).collect();
+    fn both_sides_get_to_use_all_their_cards() {
+        let mut unused = Vec::new();
+        for matchup in Matchup::ALL {
+            let log: Vec<_> = (1..=60)
+                .flat_map(|seed| random_game(matchup, seed))
+                .collect();
+            for def in matchup.cards() {
+                let kinds: &[&str] = match def.card_type {
+                    CardType::Identity { .. } => continue,
+                    // It does its work face down.
+                    _ if reading::is_trap(def) => continue,
+                    CardType::Agenda { .. } => &["scored"],
+                    CardType::Asset { .. } | CardType::Upgrade { .. } | CardType::Ice { .. } => {
+                        &["rezzed"]
+                    }
+                    CardType::Event | CardType::Operation => &["played"],
+                    _ => &["installed"],
+                };
+                let used = |(kind, _): &&(String, String)| {
+                    kinds
+                        .iter()
+                        .any(|wanted| *kind == format!("{wanted} {}", def.id))
+                };
+                let times = log.iter().filter(used).count();
+                println!("{matchup} {} {times}", def.id);
+                if times == 0 {
+                    unused.push((matchup.to_string(), def.id));
+                }
+            }
+        }
+        assert!(unused.is_empty(), "never used: {unused:?}");
+    }
+
+    /// Counters, purges and searches reach the player too.
+    #[test]
+    fn what_cards_do_is_told() {
+        let games = |matchup| (1..=60).flat_map(move |seed| random_game(matchup, seed));
+        let log: Vec<_> = games(Matchup::ANARCH_AGAINST_WEYLAND)
+            .chain(games(Matchup::CRIMINAL_AGAINST_NBN))
+            .chain(games(Matchup::SHAPER_AGAINST_HAAS_BIOROID))
+            .collect();
         for wanted in [
-            "scored above_the_law",
-            "rezzed ballista",
-            "rezzed clearinghouse",
-            "rezzed pharos",
-            "played retribution",
             "found hedge_fund",
             "purged ",
-            "played wildcat_strike",
             "virus_placed botulus",
             "virus_spent botulus",
             "virus_placed fermenter",
             "virus_placed leech",
             "virus_spent leech",
+            "virus_placed conduit",
+            "virus_placed tranquilizer",
             "strength_lost ",
-            "installed carnivore",
-            "installed buzzsaw",
-            "installed cookbook",
         ] {
             let times = log.iter().filter(|(kind, _)| kind == wanted).count();
             assert!(times > 0, "{wanted:?} never happened");

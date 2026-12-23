@@ -130,7 +130,6 @@ pub(super) fn trash_from_rig(like: Filter) -> Effect {
     pick(1, like, [Zone::Installed(Side::Runner)], Do::Trash)
 }
 
-#[expect(dead_code, reason = "for the next cards")]
 pub(super) fn may_install(from: impl Into<Vec<Zone>>, like: Filter) -> Effect {
     Effect::MayInstall(Install {
         from: from.into(),

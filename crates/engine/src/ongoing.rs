@@ -83,15 +83,18 @@ impl State {
                 let icebreakers = self.rig.iter().filter(|card| card.card.def.is_icebreaker());
                 u32::try_from(icebreakers.count()).expect("a rig never has that many cards")
             }
-            Count::PointsScoredThisTurn => {
-                let points = |happening: &Happening| match happening {
-                    Happening::Scored { card, .. } => card.def.points(),
-                    _ => 0,
-                };
-                self.history.iter().map(points).sum()
-            }
+            Count::PointsScoredThisTurn => self.points_scored_this_turn(),
             Count::AccessedThisRun => self.last_run.accessed,
         }
+    }
+
+    /// Printed points on the agendas the Corp scored this turn.
+    pub fn points_scored_this_turn(&self) -> u32 {
+        let points = |happening: &Happening| match happening {
+            Happening::Scored { card, .. } => card.def.points(),
+            _ => 0,
+        };
+        self.history.iter().map(points).sum()
     }
 
     pub fn amount(&self, amount: Amount, source: ObjectId) -> u32 {

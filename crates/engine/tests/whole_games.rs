@@ -4,8 +4,8 @@ mod common;
 
 use common::{choose, starter_setup};
 use icebreach_engine::{
-    DecisionKind, Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Setup, Side,
-    WinReason,
+    DecisionKind, Deck, Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Setup,
+    Side, WinReason,
 };
 
 /// A small generator, so the tests choose independently of the game's own.
@@ -36,17 +36,78 @@ fn cards_owned(game: &Game, side: Side) -> usize {
     own.deck_size
         + own.hand.len()
         + own.discard.len()
+        + own.removed.len()
         + scored.filter(|card| card.def.side == side).count()
         + installed
         + in_play.count()
         + installing.count()
 }
 
-/// The starter decks. In half of the games some of their cards make way for
-/// the Anarch and Weyland ones, and ice that tags and does core damage.
+/// Every other card in System Gateway, with each identity in turn.
+fn other_factions(seed: u64) -> Setup {
+    let corp = [
+        "luminal_transubstantiation",
+        "longevity_serum",
+        "tomorrows_headline",
+        "orbital_superiority",
+        "ansel_1_0",
+        "sprint",
+        "hansei_review",
+        "neurospike",
+        "anoetic_void",
+        "spin_doctor",
+        "funhouse",
+        "predictive_planogram",
+        "public_trail",
+        "amaze_amusements",
+    ];
+    let runner = [
+        "mutual_favor",
+        "marjanah",
+        "tranquilizer",
+        "dzmz_optimizer",
+        "pantograph",
+        "conduit",
+        "echelon",
+        "t400_memory_diamond",
+    ];
+    let corps = [
+        "haas_bioroid_precision_design",
+        "jinteki_restoring_humanity",
+        "nbn_reality_plus",
+    ];
+    let runners = [
+        "zahya_sadeghi_versatile_smuggler",
+        "tao_salonga_telepresence_magician",
+    ];
+    let turn = seed as usize / 3;
+    let corp_deck = Deck::new(corps[turn % 3])
+        .with("hedge_fund", 6)
+        .with("palisade", 6);
+    let runner_deck = Deck::new(runners[turn % 2])
+        .with("sure_gamble", 8)
+        .with("cleaver", 8);
+    Setup {
+        seed,
+        points_to_win: 6,
+        corp: corp
+            .iter()
+            .fold(corp_deck, |deck, card| deck.with(*card, 2)),
+        runner: runner
+            .iter()
+            .fold(runner_deck, |deck, card| deck.with(*card, 3)),
+    }
+}
+
+/// The starter decks, then the same with some of their cards making way for
+/// the Anarch and Weyland ones and ice that tags and does core damage, then
+/// the other factions.
 fn setup(seed: u64) -> Setup {
+    if seed % 3 == 2 {
+        return other_factions(seed);
+    }
     let mut setup = starter_setup(seed);
-    if seed % 2 == 1 {
+    if seed % 3 == 1 {
         let swaps = [
             ("palisade", "ping"),
             ("tithe", "bumi_1_0"),
@@ -108,7 +169,10 @@ fn check_view(game: &Game) {
 }
 
 fn play_randomly(seed: u64) -> Game {
-    let (mut game, _) = Game::new(setup(seed)).expect("the decks are legal");
+    let setup = setup(seed);
+    let sizes: [usize; 2] =
+        [&setup.corp, &setup.runner].map(|deck| deck.cards.iter().map(|(_, copies)| copies).sum());
+    let (mut game, _) = Game::new(setup).expect("the decks are legal");
     let mut random = seed;
     for _ in 0..5_000 {
         let Some(decision) = game.decision() else {
@@ -116,8 +180,8 @@ fn play_randomly(seed: u64) -> Game {
         };
         let choice = decision.options[next(&mut random) % decision.options.len()];
         choose(&mut game, choice);
-        assert_eq!(cards_owned(&game, Side::Corp), 34, "seed {seed}");
-        assert_eq!(cards_owned(&game, Side::Runner), 30, "seed {seed}");
+        let owned = [Side::Corp, Side::Runner].map(|side| cards_owned(&game, side));
+        assert_eq!(owned, sizes, "seed {seed}");
         check_view(&game);
     }
     panic!("seed {seed} did not finish");

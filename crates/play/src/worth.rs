@@ -23,6 +23,8 @@ pub const CLICK: f32 = 1.5;
 pub const TAG: f32 = 3.5;
 /// What an installed program is worth.
 pub const PROGRAM: f32 = 5.0;
+/// What it is worth to end the game by damage.
+const DEATH: f32 = 50.0;
 /// What seeing one more Corp card is worth.
 const ACCESS: f32 = 2.5;
 /// What a virus or power counter is worth on a card that uses it.
@@ -106,10 +108,7 @@ impl<'a> Scales<'a> {
     }
 
     fn amount(self, amount: Amount, on: On<'_>) -> u32 {
-        on.installed.map_or_else(
-            || amount.least(),
-            |installed| reading::amount(self.view, amount, installed),
-        )
+        reading::amount(self.view, amount, on.installed)
     }
 
     /// What a card in hand gives when it is played, less what it costs. Any
@@ -271,6 +270,28 @@ impl<'a> Scales<'a> {
         }
     }
 
+    /// How many cards the Runner holds.
+    fn grip(self) -> usize {
+        match self.side {
+            Side::Corp => self.view.opponent.hand_size,
+            Side::Runner => self.view.own.hand.len(),
+        }
+    }
+
+    /// What else the Corp could do to a Runner who had a tag: play a card
+    /// that needs one, or trash the best resource for 2 credits.
+    fn chance(self) -> f32 {
+        if self.side == Side::Runner || self.view.tags > 0 {
+            return 0.0;
+        }
+        let hand = self.view.own.hand.iter();
+        let cards = hand.filter(|card| needs_a_tag(card.def)).count() as f32;
+        let rig = self.view.rig.iter().filter_map(|card| card.card.known);
+        let resources = rig.filter(|card| card.def.card_type == CardType::Resource);
+        let resource = resources.map(|card| in_rig(card.def) - 2.0);
+        cards * 2.0 + resource.fold(0.0, f32::max)
+    }
+
     fn effect(self, effect: &Effect, on: On<'_>) -> f32 {
         let all = |effects: &[Effect]| self.effects(effects, on.def, on.installed);
         let amount = |amount: Amount| self.amount(amount, on) as f32;
@@ -289,13 +310,22 @@ impl<'a> Scales<'a> {
             Effect::LoseClicks(clicks) => {
                 -(self.clicks().saturating_sub(1).min(*clicks) as f32 * CLICK)
             }
-            Effect::GiveTags(tags) => self.against_the_runner(amount(*tags) * TAG),
+            Effect::GiveTags(tags) => {
+                let more = if amount(*tags) > 0.0 {
+                    self.chance()
+                } else {
+                    0.0
+                };
+                self.against_the_runner(amount(*tags) * TAG) + more
+            }
             Effect::Damage(kind, damage) => {
                 let each = match kind {
                     DamageKind::Net | DamageKind::Meat => CARD,
                     DamageKind::Core => 6.0,
                 };
-                self.against_the_runner(amount(*damage) * each)
+                let kills = amount(*damage) > self.grip() as f32;
+                let worth = self.against_the_runner(amount(*damage) * each);
+                worth + self.against_the_runner(if kills { DEATH } else { 0.0 })
             }
             Effect::Place(counter, placed, _) => counted(*counter, amount(*placed)),
             Effect::Derez(_) => 3.0,
@@ -388,6 +418,20 @@ impl<'a> Scales<'a> {
             _ => None,
         }
     }
+}
+
+/// Whether a card does something only to a tagged Runner.
+fn needs_a_tag(def: &CardDef) -> bool {
+    def.abilities.iter().any(|ability| {
+        let tagged = |effect: &Effect| match effect {
+            Effect::If { condition, .. } => *condition == Condition::Tagged,
+            _ => false,
+        };
+        matches!(
+            ability,
+            Ability::Always(Constant::PlayOnlyIf(Condition::Tagged))
+        ) || ability.effects().iter().flat_map(Effect::all).any(tagged)
+    })
 }
 
 /// What a cost is worth to whoever pays it.

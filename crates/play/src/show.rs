@@ -191,6 +191,8 @@ pub struct Beat {
     /// How the Runner's rig stood just after, when something other than
     /// installing changed it.
     pub rig: Option<Vec<CardShown>>,
+    /// The Runner's maximum hand size, which cards and core damage change.
+    pub maximum_hand_size: i32,
 }
 
 /// A card's title, as printed.
@@ -584,10 +586,16 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Found { side, card } => Beat {
             cards: vec![card.def.id],
-            say: format!(
-                "The Corp found {} in R&D and added it to HQ",
-                card.def.title
-            ),
+            say: match side {
+                Side::Corp => format!(
+                    "The Corp found {} in R&D and added it to HQ",
+                    card.def.title
+                ),
+                Side::Runner => format!(
+                    "You found {} in your stack and added it to your grip",
+                    card.def.title
+                ),
+            },
             ..plain("found", *side, 0)
         },
         Event::SubroutineBroken { index, .. } => Beat {

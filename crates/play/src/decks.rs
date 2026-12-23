@@ -102,19 +102,25 @@ fn plain(title: &str) -> String {
 
 /// Every deck that comes with the game, by the name of its file.
 static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
-    let read = |file, text| {
-        let deck = Decklist::read(text);
-        (file, deck.unwrap_or_else(|error| panic!("{file}: {error}")))
-    };
-    vec![
-        read("loup", include_str!("../decks/loup.txt")),
-        read("weyland", include_str!("../decks/weyland.txt")),
-        read("starter-corp", include_str!("../decks/starter-corp.txt")),
-        read(
+    let files = [
+        ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
+        ("jinteki", include_str!("../decks/jinteki.txt")),
+        ("loup", include_str!("../decks/loup.txt")),
+        ("nbn", include_str!("../decks/nbn.txt")),
+        ("starter-corp", include_str!("../decks/starter-corp.txt")),
+        (
             "starter-runner",
             include_str!("../decks/starter-runner.txt"),
         ),
-    ]
+        ("tao", include_str!("../decks/tao.txt")),
+        ("weyland", include_str!("../decks/weyland.txt")),
+        ("zahya", include_str!("../decks/zahya.txt")),
+    ];
+    let read = |(file, text)| {
+        let deck = Decklist::read(text);
+        (file, deck.unwrap_or_else(|error| panic!("{file}: {error}")))
+    };
+    files.into_iter().map(read).collect()
 });
 
 /// Who plays whom, by the names of their decks' files.
@@ -135,8 +141,29 @@ impl Matchup {
         corp: "weyland",
         runner: "loup",
     };
+    /// Zahya against NBN.
+    pub const CRIMINAL_AGAINST_NBN: Self = Self {
+        corp: "nbn",
+        runner: "zahya",
+    };
+    /// Tāo against Haas-Bioroid.
+    pub const SHAPER_AGAINST_HAAS_BIOROID: Self = Self {
+        corp: "haas-bioroid",
+        runner: "tao",
+    };
+    /// Loup against Jinteki.
+    pub const ANARCH_AGAINST_JINTEKI: Self = Self {
+        corp: "jinteki",
+        runner: "loup",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 2] = [Self::STARTER, Self::ANARCH_AGAINST_WEYLAND];
+    pub const ALL: [Self; 5] = [
+        Self::STARTER,
+        Self::ANARCH_AGAINST_WEYLAND,
+        Self::CRIMINAL_AGAINST_NBN,
+        Self::SHAPER_AGAINST_HAAS_BIOROID,
+        Self::ANARCH_AGAINST_JINTEKI,
+    ];
 
     /// The Corp's deck.
     #[must_use]
@@ -148,6 +175,16 @@ impl Matchup {
     #[must_use]
     pub fn runner(self) -> &'static Decklist {
         deck(self.runner)
+    }
+
+    /// What to call it, such as "Loup against Weyland".
+    #[must_use]
+    pub fn title(self) -> String {
+        let short = |list: &'static Decklist| {
+            let name = list.name.split_once(':');
+            name.map_or(&*list.name, |(short, _)| short)
+        };
+        format!("{} against {}", short(self.runner()), short(self.corp()))
     }
 
     /// The one after this, and the first after the last.

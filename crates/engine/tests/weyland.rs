@@ -3,43 +3,12 @@
 mod common;
 
 use common::{
-    choose, corp_deck, go_on, in_hand, install, installed, kind, next_action, offers, play,
-    ready_to_act, remote, run, runner_deck, started_with, until,
+    HQ, RIG, advance, choose, corp_deck, go_on, in_hand, install, installed, kind, next_action,
+    offers, play, ready_to_act, remote, run, runner_deck, score, started_with, until,
 };
 use icebreach_engine::{
     Choice, DamageKind, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side, WinReason,
 };
-
-const HQ: Destination = Destination::Server(ServerId::Hq);
-const RIG: Destination = Destination::Rig;
-
-/// Advances a card this many times, over as many turns as it takes.
-fn advance(game: &mut Game, card: ObjectId, times: usize) {
-    let mut left = times;
-    while left > 0 {
-        ready_to_act(game);
-        if kind(game) != Some(DecisionKind::Action) || game.view(Side::Corp).active == Side::Runner
-        {
-            next_action(game, Side::Runner);
-            next_action(game, Side::Corp);
-        }
-        if offers(game, Choice::Advance(card)) {
-            choose(game, Choice::Advance(card));
-            left -= 1;
-        } else {
-            choose(game, Choice::GainCredit);
-        }
-    }
-}
-
-/// Scores as soon as the Corp may.
-fn score(game: &mut Game, agenda: ObjectId) -> Vec<Event> {
-    while !offers(game, Choice::Score(agenda)) {
-        let choice = game.decision().expect("the game goes on").options[0];
-        choose(game, choice);
-    }
-    choose(game, Choice::Score(agenda))
-}
 
 #[test]
 fn above_the_law_may_trash_a_resource() {

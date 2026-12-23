@@ -3,17 +3,19 @@
 use icebreach_engine::ability::{Amount, Condition, Count, Do, Filter, Pick, Trigger, Zone};
 use icebreach_engine::{Ability, CardDef, Effect, InstalledView, Side, View};
 
-/// What an amount on this card comes to now, as far as a player can tell.
-pub fn amount(view: &View, amount: Amount, on: &InstalledView) -> u32 {
+/// What an amount on this card comes to now, as far as a player can tell. A
+/// card that is not installed has no counters.
+pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
     amount.count(|count| match count {
-        Count::Counters(counter) => on.counters[counter],
+        Count::Counters(counter) => on.map_or(0, |on| on.counters[counter]),
         Count::Icebreakers => {
             let known = view.rig.iter().filter_map(|installed| installed.card.known);
             let icebreakers = known.filter(|card| card.def.is_icebreaker()).count();
             u32::try_from(icebreakers).unwrap_or(0)
         }
-        // Nobody keeps count of these from a view yet.
-        Count::PointsScoredThisTurn | Count::AccessedThisRun => 0,
+        Count::PointsScoredThisTurn => view.scored_this_turn,
+        // Only counted once the run is over, when nobody has to guess.
+        Count::AccessedThisRun => 0,
     })
 }
 
@@ -60,7 +62,7 @@ pub fn is_trap(def: &CardDef) -> bool {
 
 /// How much damage accessing this now does.
 pub fn trap(view: &View, def: &CardDef, installed: &InstalledView) -> u32 {
-    let damage = springs(def).map(|damage| amount(view, damage, installed));
+    let damage = springs(def).map(|damage| amount(view, damage, Some(installed)));
     damage.sum()
 }
 

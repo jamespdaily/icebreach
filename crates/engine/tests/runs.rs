@@ -370,10 +370,10 @@ fn red_team_pays_for_each_central_server_once_a_turn() {
         go_on(&mut game, &[Continue]);
         assert_eq!(game.view(Side::Runner).own.credits, credits);
     }
+    // Only one server is left, so there is nothing to choose.
     choose(&mut game, Choice::Use(card));
-    // Only one server is left to choose.
-    let options = &game.decision().expect("a server is chosen").options;
-    assert_eq!(options, &[Choice::Run(ServerId::Archives)]);
+    let run = game.view(Side::Runner).run.expect("it began");
+    assert_eq!(run.server, ServerId::Archives);
 }
 
 #[test]

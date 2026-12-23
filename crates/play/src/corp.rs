@@ -2,15 +2,15 @@
 //! matters, then score behind it. It decides from what the Corp can see and
 //! never looks at the Runner's hand. A proper opponent comes later.
 
-use icebreach_engine::ability::{Do, Trigger};
+use icebreach_engine::ability::{Do, Trigger, Zone};
 use icebreach_engine::{
-    Card, CardDef, CardType, Choice, Counter, DecisionKind, Destination, Effect, Game,
+    Ability, Card, CardDef, CardType, Choice, Counter, DecisionKind, Destination, Effect, Game,
     InstalledView, Instruction, ObjectId, ServerId, ServerView, Side, View,
 };
 
 use crate::reading;
 use crate::scoreboard::Player;
-use crate::worth::Scales;
+use crate::worth::{Scales, price};
 
 /// The Corp in this file, as a player for the scoreboard.
 #[derive(Clone, Copy, Debug, Default)]
@@ -34,7 +34,8 @@ pub fn answer(game: &Game) -> Option<Choice> {
         DecisionKind::Mulligan => corp.mulligan(),
         DecisionKind::Action => corp.action(),
         DecisionKind::Window => corp.window(),
-        DecisionKind::Discard => corp.discard(),
+        DecisionKind::Discard | DecisionKind::TrashFromHand => corp.discard(),
+        DecisionKind::Install => corp.install_for_free(),
         DecisionKind::Target => corp.target(),
         DecisionKind::MakeRoom => corp.offered(Choice::Done),
         DecisionKind::Trigger => corp.trigger(),
@@ -381,6 +382,42 @@ impl Corp<'_> {
             .or_else(|| {
                 self.first(|choice| matches!(choice, Choice::Rez(id) if self.should_rez(id)))
             })
+            .or_else(|| self.first(|choice| matches!(choice, Choice::UsePaid { card, .. } if self.saves_agendas(card))))
+            .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// Whether this can put agendas in Archives back into R&D, and there are
+    /// some for the Runner to find there.
+    fn saves_agendas(&self, id: ObjectId) -> bool {
+        let shuffles = |effect: &Effect| {
+            matches!(effect, Effect::Pick(pick)
+                if pick.from[..] == [Zone::Discard] && pick.then == Do::ShuffleIntoDeck)
+        };
+        let paid = |ability: &Ability| matches!(ability, Ability::Paid { effects, .. } if effects.iter().any(shuffles));
+        let able = self
+            .def(id)
+            .is_some_and(|def| def.abilities.iter().any(paid));
+        able && self.view.own.discard.iter().any(|card| is_agenda(card.def))
+    }
+
+    /// Installs what a card allows: ice in front of whatever has least, or
+    /// something that pays. An agenda is not put where the Runner is running.
+    fn install_for_free(&self) -> Option<Choice> {
+        let ice = |choice: &Choice| match choice {
+            Choice::Install {
+                card,
+                at: Destination::Server(server),
+            } => {
+                let is_ice = self.def(*card).is_some_and(CardDef::is_ice);
+                let ahead = self.server(*server).map(|server| server.ice.len());
+                ahead.filter(|_| is_ice && *server != ServerId::Archives)
+            }
+            _ => None,
+        };
+        let thinnest = self.options.iter().filter(|choice| ice(choice).is_some());
+        let thinnest = thinnest.min_by_key(|choice| ice(choice)).copied();
+        thinnest
+            .or_else(|| self.install(|used| used == Use::Income, Destination::NewRemote))
             .or_else(|| self.offered(Choice::Pass))
     }
 
@@ -412,7 +449,7 @@ impl Corp<'_> {
         };
         let effects = reading::set_off_by(card.def, &Trigger::TurnBegan).flat_map(Effect::all);
         let damage = effects.map(|effect| match effect {
-            Effect::Damage(_, amount) => reading::amount(&self.view, *amount, installed),
+            Effect::Damage(_, amount) => reading::amount(&self.view, *amount, Some(installed)),
             _ => 0,
         });
         damage.sum()
@@ -469,10 +506,28 @@ impl Corp<'_> {
     /// Uses everything it may, but waits with damage until it hurts.
     fn trigger(&self) -> Option<Choice> {
         self.first(|choice| match choice {
-            Choice::Trigger(id) => !self.is_a_bomb(id) || self.hits_hard(id),
+            Choice::Trigger(id) => {
+                (!self.is_a_bomb(id) || self.hits_hard(id)) && self.is_worth_its_cost(id)
+            }
             _ => false,
         })
         .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// Whether a card that charges for ending a run is asked to when it
+    /// matters enough.
+    fn is_worth_its_cost(&self, id: ObjectId) -> bool {
+        let Some(def) = self.def(id) else {
+            return true;
+        };
+        let approached = &Trigger::ServerApproached;
+        reading::set_off_by(def, approached).all(|effect| match effect {
+            Effect::Pay { costs, then } if then.contains(&Effect::EndRun) => {
+                let price: f32 = costs.iter().map(|cost| price(*cost)).sum();
+                self.worth_of_ending_the_run() > price
+            }
+            _ => true,
+        })
     }
 
     /// Picks what is best for the Corp out of what a card offers.
@@ -536,7 +591,7 @@ impl Corp<'_> {
     /// easiest place to steal from.
     fn discard(&self) -> Option<Choice> {
         let keep = |choice: &Choice| {
-            let Choice::Discard(id) = choice else {
+            let (Choice::Discard(id) | Choice::Target(id)) = choice else {
                 return 0;
             };
             match self.def(*id).map(|def| def.card_type) {
@@ -549,8 +604,16 @@ impl Corp<'_> {
         self.options.iter().copied().min_by_key(keep)
     }
 
-    /// An agenda if there is one, otherwise whatever is worth most.
+    /// What it can best do without, if that is what it is asked for, and no
+    /// more than it must. Otherwise an agenda if there is one, or whatever is
+    /// worth most.
     fn target(&self) -> Option<Choice> {
+        let asked = self.asked_by.map(|asked| asked.effect);
+        let trashes = matches!(asked, Some(Effect::Pick(pick))
+            if pick.from[..] == [Zone::Hand] && pick.then == Do::Trash);
+        if trashes {
+            return self.offered(Choice::Done).or_else(|| self.discard());
+        }
         let worth = |choice: &Choice| match choice {
             Choice::Target(id) => self
                 .def(*id)

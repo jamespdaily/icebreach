@@ -30,6 +30,8 @@ pub struct View {
     pub tags: u32,
     /// Core damage the Runner has taken.
     pub core_damage: u32,
+    /// Printed points on the agendas the Corp scored this turn.
+    pub scored_this_turn: u32,
     /// The run in progress, if any.
     pub run: Option<RunView>,
 }
@@ -207,6 +209,7 @@ impl View {
             memory_limit: state.memory_limit(),
             tags: state.tags,
             core_damage: state.core_damage,
+            scored_this_turn: state.points_scored_this_turn(),
             run: state.run.as_ref().map(|run| {
                 let breach = run.breach.as_ref();
                 RunView {

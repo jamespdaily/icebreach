@@ -2,7 +2,8 @@
 //!
 //! `cargo run --release -p icebreach-play --example scoreboard -- 100`
 //!
-//! Three more numbers set how hard the players that think do so: games, rounds and
+//! The name of a deck leaves out the matchups without it. Three more numbers
+//! set how hard the players that think do so: games, rounds and
 //! turns, as in [`Effort`].
 
 use std::env;
@@ -23,8 +24,13 @@ fn main() {
         },
         _ => Effort::default(),
     };
+    let deck = env::args().skip(1).find(|arg| arg.parse::<u32>().is_err());
+    let wanted = |matchup: &Matchup| {
+        let deck = deck.as_deref().unwrap_or_default();
+        matchup.to_string().contains(deck)
+    };
     let [balanced, bold, careful] = Runner::kinds();
-    for matchup in Matchup::ALL {
+    for matchup in Matchup::ALL.into_iter().filter(wanted) {
         println!("== {matchup}");
         compare("balanced Runner", matchup, games, effort, || {
             balanced.clone()

@@ -209,11 +209,11 @@ impl Tools {
                 };
                 for effect in effects {
                     if let Some(by) = effect.strengthens() {
-                        stronger = Some((index, reading::amount(view, by, installed), price));
+                        stronger = Some((index, reading::amount(view, by, Some(installed)), price));
                     }
                     if let Some(by) = effect.weakens_ice() {
                         let counters = tools.weaken.1 + installed.counters[Counter::Virus];
-                        tools.weaken = (reading::amount(view, by, installed), counters);
+                        tools.weaken = (reading::amount(view, by, Some(installed)), counters);
                     }
                     match effect {
                         Effect::Break { up_to, kind } if suits(def, *kind) => {

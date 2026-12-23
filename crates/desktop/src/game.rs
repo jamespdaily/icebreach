@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_play::show::{Beat, Name, RunShown, Scene, Shown, TollShown, agenda_points};
+use icebreach_play::show::{
+    Beat, CardShown, Name, RunShown, Scene, Shown, TollShown, agenda_points,
+};
 use icebreach_play::{Effort, Matchup, Session};
 
 /// What is on the table right now. While a choice plays out, this is behind
@@ -204,6 +206,7 @@ impl Table {
         if let Some(rig) = &beat.rig {
             self.scene.rig.clone_from(rig);
         }
+        self.scene.maximum_hand_size = beat.maximum_hand_size;
         if !beat.say.is_empty() {
             self.caption.clone_from(&beat.say);
         }
@@ -263,23 +266,7 @@ impl Table {
             ("installed", false) => 1.05,
             ("advanced", _) => 0.95,
             ("drew", true) => {
-                // The new cards get their real ids once the table catches up.
-                let drawn = beat.cards.iter().enumerate().map(|(i, &name)| {
-                    icebreach_play::show::CardShown {
-                        id: format!("drawn {} {i}", scene.hand.len()),
-                        name,
-                        kind: "",
-                        cost: 0,
-                        credits: 0,
-                        virus: 0,
-                        host: None,
-                        strength: None,
-                        style: "",
-                    }
-                });
-                let drawn: Vec<_> = drawn.collect();
-                scene.deck = scene.deck.saturating_sub(drawn.len());
-                scene.hand.extend(drawn);
+                self.leave_stack(&beat.cards);
                 0.5
             }
             ("drew", false) => 0.2,
@@ -290,7 +277,6 @@ impl Table {
                 }
                 if beat.kind == "core_damage" {
                     self.scene.core_damage += beat.amount;
-                    self.scene.maximum_hand_size -= beat.amount.cast_signed();
                 }
                 if beat.kind == "discarded" { 0.5 } else { 1.5 }
             }
@@ -363,7 +349,10 @@ impl Table {
                 self.show = None;
                 1.3
             }
-            ("found", _) => {
+            ("found", runner) => {
+                if runner {
+                    self.leave_stack(&beat.cards);
+                }
                 self.show = first;
                 1.7
             }
@@ -434,6 +423,26 @@ impl Table {
                 2.0
             }
             _ => 0.0,
+        }
+    }
+
+    /// Moves cards from the stack to the grip. They get their real ids once the
+    /// table catches up.
+    fn leave_stack(&mut self, names: &[Name]) {
+        let scene = &mut self.scene;
+        scene.deck = scene.deck.saturating_sub(names.len());
+        for &name in names {
+            scene.hand.push(CardShown {
+                id: format!("drawn {}", scene.hand.len()),
+                name,
+                kind: "",
+                cost: 0,
+                credits: 0,
+                virus: 0,
+                host: None,
+                strength: None,
+                style: "",
+            });
         }
     }
 
@@ -559,11 +568,8 @@ mod tests {
     #[test]
     fn playing_out_every_beat_ends_where_the_rules_engine_is() {
         for seed in 0..60 {
-            let matchup = if seed % 4 < 2 {
-                Matchup::STARTER
-            } else {
-                Matchup::ANARCH_AGAINST_WEYLAND
-            };
+            let place = usize::try_from(seed / 2).expect("small") % Matchup::ALL.len();
+            let matchup = Matchup::ALL[place];
             let mut table = if seed % 2 == 0 {
                 Table::playing(matchup, Session::between(matchup, seed))
             } else {
@@ -576,8 +582,9 @@ mod tests {
                 }
                 let pick = (turn * 31 + seed as usize * 17) % count;
                 let label = table.options()[pick].label.clone();
-                for beat in table.session.choose(pick) {
-                    assert!(table.play(&beat) >= 0.0);
+                let beats = table.session.choose(pick);
+                for beat in &beats {
+                    assert!(table.play(beat) >= 0.0);
                 }
                 let (shown, real) = (&table.scene, table.session.scene());
                 let about = format!("seed {seed}, choice {turn}: {label}");
@@ -595,7 +602,11 @@ mod tests {
                 assert_eq!(harm(shown), harm(&real), "harm, {about}");
                 assert_eq!(shown.points, real.points, "points, {about}");
                 assert_eq!(names(shown), names(&real), "grip, {about}");
-                if !label.starts_with("Install") {
+                // A card held up as it is installed joins the rig at the end.
+                if !beats
+                    .iter()
+                    .any(|beat| beat.runner && beat.kind == "installed")
+                {
                     let rig = |scene: &Scene| -> Vec<_> {
                         let cards = scene.rig.iter();
                         cards.map(|card| (card.id.clone(), card.virus)).collect()

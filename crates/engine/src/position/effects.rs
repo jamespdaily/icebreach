@@ -240,10 +240,14 @@ impl Position {
             Effect::Forbid(until, what) => self.state.forbidden.push((*until, *what)),
             Effect::Run(plan) => {
                 let servers = self.state.servers_to_run(plan.servers);
-                if !servers.is_empty() {
-                    self.frames.push(Frame::ChooseServer { source, plan });
-                    let options = servers.into_iter().map(Choice::Run).collect();
-                    self.ask_for(source, effect, Side::Runner, DecisionKind::Server, options);
+                match servers[..] {
+                    [] => {}
+                    [only] => self.begin_run(only, Some((source, plan)), events),
+                    _ => {
+                        self.frames.push(Frame::ChooseServer { source, plan });
+                        let options = servers.into_iter().map(Choice::Run).collect();
+                        self.ask_for(source, effect, Side::Runner, DecisionKind::Server, options);
+                    }
                 }
             }
             Effect::AccessMore(amount) => {

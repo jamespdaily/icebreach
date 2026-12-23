@@ -1,6 +1,6 @@
 //! What things are called, and how amounts are written.
 
-use icebreach_engine::ability::{Amount, Filter};
+use icebreach_engine::ability::{Amount, Cost, Duration, Filter, Forbidden};
 use icebreach_engine::{
     CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Subtype,
 };
@@ -79,6 +79,30 @@ fn number(amount: Amount, one: &str) -> String {
     count(amount.least() as usize, one)
 }
 
+/// What paying something is, such as "pay 2 credits".
+pub fn cost(cost: Cost) -> String {
+    match cost {
+        Cost::Credits(credits) => format!("pay {}", count(credits as usize, "credit")),
+        Cost::Clicks(clicks) | Cost::LoseClicks(clicks) => {
+            format!("spend {}", count(clicks as usize, "click"))
+        }
+        Cost::Counters(_, counters) => {
+            format!("spend {}", count(counters as usize, "counter"))
+        }
+        Cost::TrashThis => "trash it".to_owned(),
+        Cost::RemoveThis => "remove it from the game".to_owned(),
+        Cost::TrashFromHand(cards) => format!("trash {} from hand", count(cards, "card")),
+        Cost::TakeTags(tags) => format!("take {}", count(tags as usize, "tag")),
+    }
+}
+
+/// The same text with a capital letter to begin with.
+pub fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
 /// "No ice", "1 piece of ice", "2 pieces of ice".
 pub fn pieces(ice: usize) -> String {
     match ice {
@@ -139,10 +163,24 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             "Trash a program".to_owned(),
             "the Corp chooses which".to_owned(),
         ),
+        effect if reading::trashes_from_rig(effect) == Some(&Filter::Any) => (
+            "Trash one of your cards".to_owned(),
+            "the Corp chooses which".to_owned(),
+        ),
         effect if reading::installs_inward(effect) => (
             "Corp may install ice".to_owned(),
             "directly inward, for free".to_owned(),
         ),
+        Effect::MayInstall(_) => ("Corp may install a card".to_owned(), String::new()),
+        Effect::Forbid(Duration::Run, Forbidden::StealingAndTrashing) => (
+            "No stealing or trashing".to_owned(),
+            "for the rest of this run".to_owned(),
+        ),
+        Effect::UnlessRunnerPays { costs, effects } => {
+            let costs: Vec<String> = costs.iter().map(|cost| self::cost(*cost)).collect();
+            let unless = format!("unless you {}", costs.join(" or "));
+            (subroutine(effects).0, unless)
+        }
         Effect::MayJackOut => (String::new(), "then you may jack out".to_owned()),
         Effect::GainCredits(amount) => (
             format!("Corp gains {}", number(*amount, "credit")),

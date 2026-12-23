@@ -289,8 +289,18 @@ impl Thinking<'_> {
             | DecisionKind::Window
             | DecisionKind::Break
             | DecisionKind::Target
-            | DecisionKind::Option
-            | DecisionKind::Search => None,
+            | DecisionKind::Option => None,
+            DecisionKind::Search => self.best(|choice| {
+                let found = self.view.own.searching.iter().find(|card| match choice {
+                    Choice::Target(id) => card.id == id,
+                    _ => false,
+                });
+                found.map_or(0.0, |card| {
+                    1.0 + self
+                        .worth_of_installing(card.def, Destination::Rig)
+                        .max(0.0)
+                })
+            }),
         }
     }
 
@@ -870,11 +880,18 @@ impl Thinking<'_> {
 
     /// Pays to get in if what is inside is worth it.
     fn pay(&self) -> Option<Choice> {
-        let run = self.view.run.as_ref()?;
-        let inside = self.worth_of_breaching(run.server, 0);
+        let asked = self.game.decision()?.asked_by?;
+        let Effect::UnlessRunnerPays { effects, .. } = asked.effect else {
+            return None;
+        };
+        let run = self.view.run.as_ref();
+        let otherwise = match run.filter(|_| effects.contains(&Effect::EndRun)) {
+            Some(run) => -self.worth_of_breaching(run.server, 0),
+            None => Scales::new(&self.view, Side::Runner).effects(effects, asked.card.def, None),
+        };
         self.best(|choice| match choice {
-            Choice::Pay(cost) => inside - worth::price(cost),
-            _ => 0.0,
+            Choice::Pay(cost) => -worth::price(cost),
+            _ => otherwise,
         })
     }
 

@@ -18,6 +18,10 @@ against a Corp that thinks ahead. In early development.
   `cardface.js` draws cards and `game.js` ties them to the engine. Build it with
   `web/build.sh`, then serve the folder with any web server. `?deal=7` always
   deals the same game.
+- `crates/play/decks`: the decks, one plain text file each.
+- `tools`: for adding cards. `card_data.py` fetches card data and texts,
+  `card_art.py` cuts the art out of the print-and-play sheets, and
+  `card_faces.mjs` draws the desktop version's card faces.
 - `docs/rules`: the rules model, and what each System Gateway card needs from the engine.
 
 Run the checks with `cargo test`, `cargo clippy --all-targets` and `cargo fmt --check`.

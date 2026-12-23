@@ -3,50 +3,15 @@
 mod common;
 
 use common::{
-    choose, corp_deck, go_on, in_hand, install, installed, kind, next_action, offers, play,
-    ready_to_act, run, runner_deck, started_with, until,
+    HQ, RIG, choose, corp_deck, facing, go_on, in_hand, install, installed, kind, meet,
+    next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with, until,
 };
 use icebreach_engine::{
-    Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Side,
+    Choice, Counter, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side,
 };
-
-const HQ: Destination = Destination::Server(ServerId::Hq);
-const RIG: Destination = Destination::Rig;
-
-/// The Runner's first turn, with this Corp card installed somewhere.
-fn facing(corp: &str, at: Destination, runner: Deck, needed: &[&str]) -> (Game, ObjectId) {
-    let mut hands = vec!["hedge_fund", corp];
-    hands.extend(needed);
-    let corp_cards = corp_deck("hedge_fund", 10).with(corp, 30);
-    let mut game = started_with(corp_cards, runner, &hands);
-    play(&mut game, "hedge_fund");
-    let card = install(&mut game, corp, at);
-    next_action(&mut game, Side::Runner);
-    (game, card)
-}
 
 fn virus(game: &Game, card: ObjectId) -> u32 {
     installed(game, card).expect("still installed").counters[Counter::Virus]
-}
-
-/// Has the ice at the Runner's position rezzed, and stops at the encounter.
-fn meet(game: &mut Game, ice: ObjectId) {
-    go_on(game, &[Choice::Rez(ice)]);
-    until(game, DecisionKind::Window);
-    assert!(
-        game.view(Side::Runner)
-            .run
-            .expect("running")
-            .encounter
-            .is_some()
-    );
-}
-
-/// The number of a card's paid ability, among everything it does.
-fn paid(game: &Game, card: ObjectId) -> Option<Choice> {
-    let options = &game.decision()?.options;
-    let of_card = |c: &&Choice| matches!(c, Choice::UsePaid { card: it, .. } if *it == card);
-    options.iter().find(of_card).copied()
 }
 
 #[test]

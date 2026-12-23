@@ -195,7 +195,10 @@ pub fn until(game: &mut Game, wanted: DecisionKind) -> Vec<Event> {
     while kind(game) != Some(wanted) {
         let choices = [Choice::Continue, Choice::Pass];
         let choice = choices.into_iter().find(|choice| offers(game, *choice));
-        events.extend(choose(game, choice.expect("the run goes on")));
+        events.extend(choose(
+            game,
+            choice.unwrap_or_else(|| panic!("the run stopped at {:?}", game.decision())),
+        ));
     }
     events
 }
@@ -216,4 +219,71 @@ pub fn next_action(game: &mut Game, side: Side) {
 pub fn pass_to(game: &mut Game, side: Side) {
     next_action(game, side);
     assert!(game.outcome().is_none(), "the game ended");
+}
+
+/// The Runner's first turn, with this Corp card installed somewhere.
+pub fn facing(corp: &str, at: Destination, runner: Deck, needed: &[&str]) -> (Game, ObjectId) {
+    let mut hands = vec!["hedge_fund", corp];
+    hands.extend(needed);
+    let corp_cards = corp_deck("hedge_fund", 10).with(corp, 30);
+    let mut game = started_with(corp_cards, runner, &hands);
+    play(&mut game, "hedge_fund");
+    let card = install(&mut game, corp, at);
+    next_action(&mut game, Side::Runner);
+    (game, card)
+}
+
+/// Has the ice at the Runner's position rezzed, and stops at the encounter.
+pub fn meet(game: &mut Game, ice: ObjectId) {
+    go_on(game, &[Choice::Rez(ice)]);
+    until(game, DecisionKind::Window);
+    assert!(
+        game.view(Side::Runner)
+            .run
+            .expect("running")
+            .encounter
+            .is_some()
+    );
+}
+
+/// The number of a card's paid ability, among everything it does.
+pub fn paid(game: &Game, card: ObjectId) -> Option<Choice> {
+    let options = &game.decision()?.options;
+    let of_card = |c: &&Choice| matches!(c, Choice::UsePaid { card: it, .. } if *it == card);
+    options.iter().find(of_card).copied()
+}
+
+/// Advances a card this many times, over as many turns as it takes.
+pub fn advance(game: &mut Game, card: ObjectId, times: usize) {
+    let mut left = times;
+    while left > 0 {
+        ready_to_act(game);
+        if kind(game) != Some(DecisionKind::Action) || game.view(Side::Corp).active == Side::Runner
+        {
+            next_action(game, Side::Runner);
+            next_action(game, Side::Corp);
+        }
+        if offers(game, Choice::Advance(card)) {
+            choose(game, Choice::Advance(card));
+            left -= 1;
+        } else {
+            choose(game, Choice::GainCredit);
+        }
+    }
+}
+
+/// Scores as soon as the Corp may.
+pub fn score(game: &mut Game, agenda: ObjectId) -> Vec<Event> {
+    while !offers(game, Choice::Score(agenda)) {
+        let choice = game.decision().expect("the game goes on").options[0];
+        choose(game, choice);
+    }
+    choose(game, Choice::Score(agenda))
+}
+
+pub const HQ: Destination = Destination::Server(ServerId::Hq);
+pub const RIG: Destination = Destination::Rig;
+
+pub fn credits(game: &Game, side: Side) -> u32 {
+    game.view(side).own.credits
 }

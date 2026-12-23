@@ -97,11 +97,15 @@ fn is_influence(problem: &DeckProblem) -> bool {
 
 #[test]
 fn a_deck_holds_only_its_own_kind_of_card() {
-    let deck = legal().with("sure_gamble", 1).with("no_such_card", 1);
+    let deck = legal()
+        .with("sure_gamble", 1)
+        .with("luminal_transubstantiation", 1)
+        .with("no_such_card", 1);
     let problems = deck.problems();
     for problem in [
         DeckProblem::UnknownCard("no_such_card".to_owned()),
         DeckProblem::WrongSide("Sure Gamble"),
+        DeckProblem::ForeignAgenda("Luminal Transubstantiation"),
     ] {
         assert!(
             problems.contains(&problem),

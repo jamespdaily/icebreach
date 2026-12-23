@@ -32,16 +32,12 @@ use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
 use game::{Happened, Pick, Playback, Preview, Table};
-use icebreach_play::{Matchup, Session};
+use icebreach_play::Session;
 
 fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
-    let matchup = if check.starter {
-        Matchup::STARTER
-    } else {
-        Matchup::ANARCH_AGAINST_WEYLAND
-    };
+    let matchup = check.matchup;
     let mut table = if check.punishing {
         Table::playing(matchup, Session::punishing(matchup, seed))
     } else {
@@ -209,7 +205,8 @@ fn keys(
             picks.write(Pick::OtherDecks);
         } else {
             *asked = Some(now);
-            table.caption = "Press F2 again to leave this game and play the other decks".into();
+            let next = table.matchup.next().title();
+            table.caption = format!("Press F2 again to leave this game and play {next}");
         }
     }
     if keys.just_pressed(KeyCode::KeyU) {
