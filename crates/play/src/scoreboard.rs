@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn the_same_seeds_play_the_same_games() {
-        for matchup in [Matchup::Starter, Matchup::AnarchAgainstWeyland] {
+        for matchup in Matchup::ALL {
             let play = || series(matchup, 4, || Scripted, Runner::default);
             let first = play();
             assert_eq!(first.games.len(), 4);
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn it_tells_a_good_player_from_an_idle_one() {
-        let matchup = Matchup::Starter;
+        let matchup = Matchup::STARTER;
         let practised = series(matchup, 12, || Scripted, Runner::default);
         let idle = series(matchup, 12, || Scripted, || Idle);
         assert!(
@@ -239,7 +239,7 @@ mod tests {
     /// neither player decides any differently.
     #[test]
     fn nobody_looks_at_hidden_cards() {
-        for (seed, matchup) in [(1, Matchup::Starter), (2, Matchup::AnarchAgainstWeyland)] {
+        for (seed, matchup) in [(1, Matchup::STARTER), (2, Matchup::ANARCH_AGAINST_WEYLAND)] {
             let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
             let mut runner = Runner::default();
             let mut changed = 0;

@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn each_core_damage_burns_one_part_and_each_tag_lights_one_beam() {
-        let mut table = Table::new(Matchup::AnarchAgainstWeyland, 1);
+        let mut table = Table::new(Matchup::ANARCH_AGAINST_WEYLAND, 1);
         table.scene.core_damage = 2;
         table.scene.tags = 1;
         let reactions = after(&table, 5.0);
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn waves_start_with_credits_and_die_down() {
-        let table = Table::new(Matchup::AnarchAgainstWeyland, 1);
+        let table = Table::new(Matchup::ANARCH_AGAINST_WEYLAND, 1);
         let theme = Theme::new(&table);
         let mut reactions = Reactions::default();
         reactions.answer("credits_spent", 3, &theme);

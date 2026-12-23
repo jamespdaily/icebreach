@@ -1,8 +1,8 @@
 //! A position a few turns in, for tests that need ice to run at.
 
-use icebreach_engine::{Choice, DecisionKind, Destination, Game, ServerId, Side};
+use icebreach_engine::{Choice, DecisionKind, Destination, Game, ServerId, Setup, Side};
 
-use crate::decks::starter_setup;
+use crate::decks::Matchup;
 
 /// The deal where the script below leads to a turn worth playing.
 const SEED: u64 = 81_423;
@@ -17,7 +17,11 @@ pub fn start() -> Game {
 }
 
 fn play_to_the_turn(seed: u64) -> Option<Game> {
-    let (mut game, _) = Game::new(starter_setup(seed, 1)).ok()?;
+    let setup = Setup {
+        points_to_win: 1,
+        ..Matchup::STARTER.setup(seed)
+    };
+    let (mut game, _) = Game::new(setup).ok()?;
     loop {
         let decision = game.decision()?;
         let view = game.view(decision.side);

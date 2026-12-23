@@ -24,8 +24,8 @@ fn main() {
         _ => Effort::default(),
     };
     let [balanced, bold, careful] = Runner::kinds();
-    for matchup in [Matchup::Starter, Matchup::AnarchAgainstWeyland] {
-        println!("== {matchup:?}");
+    for matchup in Matchup::ALL {
+        println!("== {matchup}");
         compare("balanced Runner", matchup, games, effort, || {
             balanced.clone()
         });

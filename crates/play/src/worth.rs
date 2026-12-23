@@ -535,7 +535,7 @@ mod tests {
 
     /// What the card is worth played, and installed.
     fn weigh(card: &str) -> (f32, f32) {
-        let (game, _) = Game::new(Matchup::Starter.setup(1)).expect("the decks can be played");
+        let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("the decks can be played");
         let def = cards::find(card).expect("a real card");
         let view = game.view(def.side);
         let scales = Scales::new(&view, def.side);

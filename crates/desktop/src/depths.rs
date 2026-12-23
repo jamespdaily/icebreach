@@ -10,10 +10,11 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use icebreach_play::show::ServerShown;
 
+use crate::cards::CardArt;
 use crate::game::Table;
 use crate::layout::{Lane, SERVERS, WIDEST, ice_front, lanes, shaft_front};
 use crate::mesh::Shape;
-use crate::run::{Head, colour_of, random};
+use crate::run::{Head, random};
 use crate::table::{Builder, Furniture, InLane, Unreflected, at, glow, surface};
 use crate::theme::{CorpLook, Theme};
 
@@ -451,6 +452,7 @@ pub fn hang(
     time: Res<Time>,
     table: Res<Table>,
     theme: Res<Theme>,
+    art: Res<CardArt>,
     mut barriers: Query<(
         Entity,
         &mut Barrier,
@@ -488,7 +490,7 @@ pub fn hang(
                     .is_some_and(|ice| broken == ice.subroutines.len())
             });
             let colour = match &ice.ice {
-                Some(ice) => colour_of(ice.name) * 1.5,
+                Some(ice) => art.glow_of(ice.name) * 1.5,
                 None => theme.corp.accent * 0.6,
             };
             let power = match () {

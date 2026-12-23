@@ -6,6 +6,7 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::prelude::*;
 use icebreach_play::show::{IceShown, Name};
 
+use crate::cards::CardArt;
 use crate::depths::{DOOR, END, dive};
 use crate::game::{Happened, Preview, Table};
 use crate::layout::{PORT_Y, ice_front, lanes, shaft_front};
@@ -30,24 +31,10 @@ pub struct RunArt {
     edge: Handle<Mesh>,
     bar: Handle<Mesh>,
     cube: Handle<Mesh>,
-    pictures: Vec<(Name, Handle<Image>)>,
 }
 
 impl FromWorld for RunArt {
     fn from_world(world: &mut World) -> Self {
-        let assets = world.resource::<AssetServer>().clone();
-        let ice = [
-            "ballista",
-            "bran_1_0",
-            "diviner",
-            "karuna",
-            "palisade",
-            "pharos",
-            "ping",
-            "tithe",
-            "whitespace",
-        ];
-        let pictures = ice.map(|name| (name, assets.load(format!("art/{name}.jpg"))));
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         Self {
             pane: meshes.add(Shape::default().sheet(PICTURE, 0.03, 0.0).build()),
@@ -62,23 +49,7 @@ impl FromWorld for RunArt {
                     .sheet(Vec2::new(1.0, 1.0), 0.05, 0.6)
                     .build(),
             ),
-            pictures: pictures.to_vec(),
         }
-    }
-}
-
-/// The colour a piece of ice glows.
-pub fn colour_of(ice: Name) -> LinearRgba {
-    match ice {
-        "bran_1_0" => LinearRgba::rgb(0.55, 0.2, 1.0),
-        "karuna" => LinearRgba::rgb(1.0, 0.22, 0.05),
-        "palisade" => LinearRgba::rgb(0.15, 1.0, 0.62),
-        "tithe" => LinearRgba::rgb(1.0, 0.16, 0.36),
-        "diviner" => LinearRgba::rgb(0.2, 0.5, 1.0),
-        "ballista" => LinearRgba::rgb(0.55, 0.75, 1.0),
-        "pharos" => LinearRgba::rgb(1.0, 0.62, 0.3),
-        "ping" => LinearRgba::rgb(1.0, 0.85, 0.05),
-        _ => LinearRgba::rgb(0.8, 0.85, 1.0),
     }
 }
 
@@ -257,6 +228,7 @@ pub fn project(
     mut commands: Commands,
     table: Res<Table>,
     art: Res<RunArt>,
+    cards: Res<CardArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut open: Query<&mut Hologram>,
 ) {
@@ -282,22 +254,30 @@ pub fn project(
     // Beside the ice, towards the middle, so that both can be seen.
     let aside = if lane.x < 0.0 { 3.1 } else { -3.1 };
     let x = (lane.x + aside) / NEARER;
-    raise(&mut commands, &art, &mut materials, ice, &run.broken, x);
+    raise(
+        &mut commands,
+        &art,
+        &cards,
+        &mut materials,
+        ice,
+        &run.broken,
+        x,
+    );
 }
 
 fn raise(
     commands: &mut Commands,
     art: &RunArt,
+    cards: &CardArt,
     materials: &mut Assets<StandardMaterial>,
     ice: &IceShown,
     broken: &[bool],
     x: f32,
 ) {
-    let colour = colour_of(ice.name);
-    let picture = art.pictures.iter().find(|(name, _)| *name == ice.name);
+    let colour = cards.glow_of(ice.name);
     // The picture itself is shown as it was painted. Effects go around it.
     let pane = materials.add(StandardMaterial {
-        base_color_texture: picture.map(|(_, image)| image.clone()),
+        base_color_texture: cards.paintings.get(ice.name).cloned(),
         unlit: true,
         ..default()
     });

@@ -38,9 +38,9 @@ fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
     let matchup = if check.starter {
-        Matchup::Starter
+        Matchup::STARTER
     } else {
-        Matchup::AnarchAgainstWeyland
+        Matchup::ANARCH_AGAINST_WEYLAND
     };
     let mut table = if check.punishing {
         Table::playing(matchup, Session::punishing(matchup, seed))
@@ -91,7 +91,7 @@ fn main() -> AppExit {
         (
             (cards::shrink_copies, keys, check::drive, hud::fit),
             (game::pick, game::play).chain(),
-            theme::choose,
+            (theme::choose, cards::fetch, cards::find_glows),
             (
                 table::build,
                 circuit::lay,

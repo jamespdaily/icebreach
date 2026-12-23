@@ -34,7 +34,7 @@ impl Session {
     /// Deals a new game and plays up to the Runner's first choice.
     #[must_use]
     pub fn new(seed: u64) -> Self {
-        Self::between(Matchup::Starter, seed)
+        Self::between(Matchup::STARTER, seed)
     }
 
     /// As [`Session::new`], with these decks.
@@ -871,7 +871,7 @@ mod tests {
     #[test]
     fn every_game_ends_and_every_option_reads_as_words() {
         for seed in 1..=30 {
-            for matchup in [Matchup::Starter, Matchup::AnarchAgainstWeyland] {
+            for matchup in Matchup::ALL {
                 play(&mut Session::between(matchup, seed), seed * 7_919);
             }
         }
@@ -896,7 +896,7 @@ mod tests {
     /// Plays a game between the factions with random picks and returns what
     /// each beat was about: its kind and first card, and what it said.
     fn faction_game(seed: u64) -> Vec<(String, String)> {
-        let mut session = Session::between(Matchup::AnarchAgainstWeyland, seed);
+        let mut session = Session::between(Matchup::ANARCH_AGAINST_WEYLAND, seed);
         let mut random = seed * 7_919;
         let mut log = Vec::new();
         while !session.options.is_empty() {
@@ -953,7 +953,7 @@ mod tests {
     fn whatever_breaks_the_last_subroutine_is_offered() {
         let mut met = 0;
         for seed in 1..=120 {
-            let mut session = Session::between(Matchup::AnarchAgainstWeyland, seed);
+            let mut session = Session::between(Matchup::ANARCH_AGAINST_WEYLAND, seed);
             let mut random = seed * 7_919;
             while !session.options.is_empty() {
                 if breaks_all_at_once(&session.game) {

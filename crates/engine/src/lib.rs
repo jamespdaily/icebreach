@@ -11,6 +11,7 @@
 pub mod ability;
 mod card;
 pub mod cards;
+mod deck_building;
 mod event;
 mod game;
 mod happening;
@@ -28,6 +29,7 @@ mod view;
 
 pub use ability::{Ability, Condition, Cost, Counter, Effect};
 pub use card::{Card, CardDef, CardType, Faction, IceKind, ObjectId, SeenCard, Subtype};
+pub use deck_building::DeckProblem;
 pub use event::{Cards, DamageKind, Event};
 pub use game::{
     Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError,

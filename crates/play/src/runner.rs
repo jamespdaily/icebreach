@@ -1169,7 +1169,7 @@ mod tests {
 
     #[test]
     fn it_remembers_what_it_left_in_a_remote() {
-        let (game, _) = Game::new(Matchup::Starter.setup(1)).expect("the decks can be played");
+        let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("the decks can be played");
         let card = card(&game, Side::Corp);
         let mut runner = Runner::default();
         runner.saw(&accessed(card, ServerId::Hq));
@@ -1180,7 +1180,7 @@ mod tests {
 
     #[test]
     fn a_card_it_left_on_rd_is_new_only_once() {
-        let (game, _) = Game::new(Matchup::Starter.setup(1)).expect("the decks can be played");
+        let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("the decks can be played");
         let card = card(&game, Side::Corp);
         let mut runner = Runner::default();
         let worth = |runner: &Runner| {

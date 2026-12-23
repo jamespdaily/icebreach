@@ -379,7 +379,7 @@ mod tests {
         mut thinker: Thinker,
         mut check: impl FnMut(&mut Thinker, &Game, Choice),
     ) {
-        let matchup = Matchup::AnarchAgainstWeyland;
+        let matchup = Matchup::ANARCH_AGAINST_WEYLAND;
         let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
         let mut runner = Runner::default();
         while let Some(decision) = game.decision() {

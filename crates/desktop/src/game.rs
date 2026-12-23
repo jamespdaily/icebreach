@@ -14,7 +14,7 @@ use icebreach_play::{Effort, Matchup, Session};
 /// the rules engine and catches up one beat at a time.
 #[derive(Resource)]
 pub struct Table {
-    matchup: Matchup,
+    pub matchup: Matchup,
     session: Session,
     pub scene: Scene,
     /// A card held up for everyone to see.
@@ -483,10 +483,7 @@ pub fn pick(
             }
             Pick::NewGame => *table = Table::new(table.matchup, seed_from_clock()),
             Pick::OtherDecks => {
-                let other = match table.matchup {
-                    Matchup::Starter => Matchup::AnarchAgainstWeyland,
-                    Matchup::AnarchAgainstWeyland => Matchup::Starter,
-                };
+                let other = table.matchup.next();
                 *table = Table::new(other, seed_from_clock());
             }
         }
@@ -541,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_choice_is_worked_out_in_the_background() {
-        let session = Session::between(Matchup::Starter, 3);
+        let session = Session::between(Matchup::STARTER, 3);
         let mut expected = session.clone();
         let beats = expected.choose(0);
         let mut playback = Playback::default();
@@ -563,9 +560,9 @@ mod tests {
     fn playing_out_every_beat_ends_where_the_rules_engine_is() {
         for seed in 0..60 {
             let matchup = if seed % 4 < 2 {
-                Matchup::Starter
+                Matchup::STARTER
             } else {
-                Matchup::AnarchAgainstWeyland
+                Matchup::ANARCH_AGAINST_WEYLAND
             };
             let mut table = if seed % 2 == 0 {
                 Table::playing(matchup, Session::between(matchup, seed))

@@ -147,9 +147,9 @@ mod tests {
 
     #[test]
     fn the_look_follows_who_is_playing_and_its_pictures_exist() {
-        let faction = Theme::new(&Table::new(Matchup::AnarchAgainstWeyland, 1));
+        let faction = Theme::new(&Table::new(Matchup::ANARCH_AGAINST_WEYLAND, 1));
         assert!(faction.runner == &ANARCH && faction.corp == &WEYLAND);
-        let starter = Theme::new(&Table::new(Matchup::Starter, 1));
+        let starter = Theme::new(&Table::new(Matchup::STARTER, 1));
         assert!(starter.runner == &LONER && starter.corp == &MEGACORP);
         for Theme { runner, corp } in [faction, starter] {
             let surfaces = [runner.board, runner.board_glow, runner.front];

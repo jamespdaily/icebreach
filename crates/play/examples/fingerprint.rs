@@ -8,7 +8,7 @@ use icebreach_play::{Matchup, Runner, Scripted};
 fn main() {
     let games = std::env::args().nth(1);
     let games = games.and_then(|games| games.parse().ok()).unwrap_or(100);
-    for matchup in [Matchup::Starter, Matchup::AnarchAgainstWeyland] {
+    for matchup in Matchup::ALL {
         for (kind, runner) in Runner::kinds().into_iter().enumerate() {
             for seed in 1..=games {
                 let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks are legal");
@@ -27,7 +27,7 @@ fn main() {
                 }
                 let view = game.view(Side::Corp);
                 println!(
-                    "{matchup:?} {kind} {seed}: {:?} after {} choices, {events} events, turn {}, \
+                    "{matchup} {kind} {seed}: {:?} after {} choices, {events} events, turn {}, \
                      {} and {} credits",
                     game.outcome(),
                     game.choices_made(),

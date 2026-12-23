@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use icebreach_play::Matchup;
 use icebreach_play::show::{Name, is_ice};
 
 use crate::game::{Pick, Playback, Table};
@@ -23,6 +24,9 @@ pub struct CardArt {
     close: HashMap<Name, Handle<StandardMaterial>>,
     /// For showing a card on the screen.
     pub pictures: HashMap<Name, Handle<Image>>,
+    /// What is painted on ice, for its hologram, and the colour it glows in.
+    pub paintings: HashMap<Name, Handle<Image>>,
+    glows: HashMap<Name, LinearRgba>,
     pub corp_back: Handle<StandardMaterial>,
     pub runner_back: Handle<StandardMaterial>,
     ice_back: Handle<StandardMaterial>,
@@ -42,81 +46,18 @@ struct CardMeshes {
     outline: Handle<Mesh>,
 }
 
-/// Every card in the decks.
-const CARDS: [Name; 50] = [
-    "above_the_law",
-    "ballista",
-    "botulus",
-    "bran_1_0",
-    "buzzsaw",
-    "carmen",
-    "carnivore",
-    "clearinghouse",
-    "cleaver",
-    "cookbook",
-    "creative_commission",
-    "diviner",
-    "docklands_pass",
-    "fermenter",
-    "government_subsidy",
-    "hedge_fund",
-    "jailbreak",
-    "karuna",
-    "leech",
-    "malapert_data_vault",
-    "manegarm_skunkworks",
-    "mayfly",
-    "nico_campaign",
-    "offworld_office",
-    "overclock",
-    "palisade",
-    "pennyshaver",
-    "pharos",
-    "ping",
-    "red_team",
-    "regolith_mining_license",
-    "rene_loup_arcemont_party_animal",
-    "retribution",
-    "seamless_launch",
-    "send_a_message",
-    "smartware_distributor",
-    "superconducting_hub",
-    "sure_gamble",
-    "telework_contract",
-    "the_catalyst_convention_breaker",
-    "the_syndicate_profit_over_principle",
-    "tithe",
-    "tread_lightly",
-    "unity",
-    "urtica_cipher",
-    "verbal_plasticity",
-    "vrcation",
-    "weyland_consortium_built_to_last",
-    "whitespace",
-    "wildcat_strike",
-];
-
 impl FromWorld for CardArt {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>().clone();
         let picture = |file: String| -> Handle<Image> { assets.load(format!("cards/{file}.jpg")) };
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
-        // Cards glow a little, so that they can be read in the dark.
-        let mut printed = |image: Handle<Image>, own_light: f32| {
-            materials.add(StandardMaterial {
-                base_color: Color::srgb(0.86, 0.86, 0.86),
-                base_color_texture: Some(image.clone()),
-                emissive: LinearRgba::WHITE * own_light,
-                emissive_texture: Some(image),
-                perceptual_roughness: 0.5,
-                reflectance: 0.35,
-                ..default()
-            })
-        };
+        let mut printed = |image, own_light| materials.add(printed(image, own_light));
         let mut art = Self {
             table: HashMap::new(),
             close: HashMap::new(),
             pictures: HashMap::new(),
+            paintings: HashMap::new(),
+            glows: HashMap::new(),
             corp_back: printed(picture("back-corp".into()), 0.4),
             runner_back: printed(picture("back-run".into()), 0.4),
             ice_back: printed(picture("back-ice".into()), 0.4),
@@ -126,14 +67,6 @@ impl FromWorld for CardArt {
             ready: Handle::default(),
             pointed: Handle::default(),
         };
-        for name in CARDS {
-            let big = picture(format!("{name}-big"));
-            let close = printed(big.clone(), 0.3);
-            let small = printed(picture(format!("{name}-small")), 0.3);
-            art.pictures.insert(name, big);
-            art.close.insert(name, close);
-            art.table.insert(name, small);
-        }
         // Seen from behind around a card that is face down.
         let mut around = |colour, power| {
             materials.add(StandardMaterial {
@@ -152,6 +85,90 @@ impl FromWorld for CardArt {
     }
 }
 
+/// Cards glow a little, so that they can be read in the dark.
+fn printed(image: Handle<Image>, own_light: f32) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgb(0.86, 0.86, 0.86),
+        base_color_texture: Some(image.clone()),
+        emissive: LinearRgba::WHITE * own_light,
+        emissive_texture: Some(image),
+        perceptual_roughness: 0.5,
+        reflectance: 0.35,
+        ..default()
+    }
+}
+
+/// Loads the pictures of every card in the decks being played.
+pub fn fetch(
+    table: Res<Table>,
+    assets: Res<AssetServer>,
+    mut art: ResMut<CardArt>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut playing: Local<Option<Matchup>>,
+) {
+    if playing.replace(table.matchup) == Some(table.matchup) {
+        return;
+    }
+    for def in table.matchup.cards() {
+        let name = def.id;
+        if art.pictures.contains_key(name) {
+            continue;
+        }
+        let big: Handle<Image> = assets.load(format!("cards/{name}-big.jpg"));
+        let small = assets.load(format!("cards/{name}-small.jpg"));
+        art.close
+            .insert(name, materials.add(printed(big.clone(), 0.3)));
+        art.table.insert(name, materials.add(printed(small, 0.3)));
+        art.pictures.insert(name, big);
+        if def.is_ice() {
+            let painting = assets.load(format!("art/{name}.jpg"));
+            art.paintings.insert(name, painting);
+        }
+    }
+}
+
+/// Finds the colour of each painting as it loads.
+pub fn find_glows(
+    mut loaded: MessageReader<AssetEvent<Image>>,
+    images: Res<Assets<Image>>,
+    mut art: ResMut<CardArt>,
+) {
+    for event in loaded.read() {
+        let AssetEvent::Added { id } = event else {
+            continue;
+        };
+        let mut paintings = art.paintings.iter();
+        let painting = paintings.find(|(_, painting)| painting.id() == *id);
+        let Some(name) = painting.map(|(name, _)| *name) else {
+            continue;
+        };
+        let pixels = images.get(*id).and_then(|image| image.data.as_ref());
+        if let Some(glow) = pixels.and_then(|pixels| main_colour(pixels)) {
+            art.glows.insert(name, glow);
+        }
+    }
+}
+
+/// The hue there is most of in a painting, as a light. `pixels` are red, green,
+/// blue and something else, over and over.
+fn main_colour(pixels: &[u8]) -> Option<LinearRgba> {
+    const HUES: usize = 24;
+    let mut found = [0.0; HUES];
+    // Every 50th or so is enough.
+    for pixel in pixels.as_chunks::<4>().0.iter().step_by(53) {
+        let colour = Hsva::from(Srgba::rgb_u8(pixel[0], pixel[1], pixel[2]));
+        let hue = (colour.hue / 360.0 * HUES as f32) as usize % HUES;
+        // Vivid colours are what stands out.
+        found[hue] += colour.saturation * colour.saturation * colour.value;
+    }
+    // A colour rarely keeps to one part of the wheel.
+    let around =
+        |hue: usize| found[hue] + 0.5 * (found[(hue + 1) % HUES] + found[(hue + HUES - 1) % HUES]);
+    let most = (0..HUES).max_by(|a, b| around(*a).total_cmp(&around(*b)))?;
+    let hue = (most as f32 + 0.5) * 360.0 / HUES as f32;
+    (found[most] > 0.001).then(|| LinearRgba::from(Hsva::new(hue, 0.88, 1.0, 1.0)))
+}
+
 impl CardMeshes {
     fn new(meshes: &mut Assets<Mesh>, height: f32) -> Self {
         let size = Vec2::new(1.0, height);
@@ -164,6 +181,12 @@ impl CardMeshes {
 }
 
 impl CardArt {
+    /// The colour a piece of ice glows.
+    pub fn glow_of(&self, ice: Name) -> LinearRgba {
+        let pale = LinearRgba::rgb(0.8, 0.85, 1.0);
+        self.glows.get(ice).copied().unwrap_or(pale)
+    }
+
     fn face(&self, place: &Place) -> Handle<StandardMaterial> {
         let up_close = matches!(place.zone, Zone::Hand | Zone::Show);
         let faces = if up_close { &self.close } else { &self.table };
@@ -523,19 +546,34 @@ pub fn outline(
 
 #[cfg(test)]
 mod tests {
-    use icebreach_play::show::title;
+    use std::path::Path;
 
     use super::*;
 
     #[test]
-    fn every_card_has_its_pictures() {
-        let cards = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/cards");
-        for name in CARDS {
-            assert!(!title(name).is_empty(), "{name} is not a card");
-            for size in ["big", "small"] {
-                let file = format!("{cards}/{name}-{size}.jpg");
-                assert!(std::path::Path::new(&file).exists(), "{file} is missing");
+    fn every_card_in_a_deck_has_its_pictures() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        for def in Matchup::ALL.into_iter().flat_map(Matchup::cards) {
+            let name = def.id;
+            let mut files = vec![
+                format!("cards/{name}-big.jpg"),
+                format!("cards/{name}-small.jpg"),
+            ];
+            if def.is_ice() {
+                files.push(format!("art/{name}.jpg"));
+            }
+            for file in files {
+                assert!(assets.join(&file).is_file(), "{file} is missing");
             }
         }
+    }
+
+    #[test]
+    fn ice_glows_in_the_colour_there_is_most_of() {
+        let grey = [90, 90, 90, 255].repeat(400);
+        assert_eq!(main_colour(&grey), None);
+        let red = [200, 20, 20, 255].repeat(300);
+        let glow = main_colour(&[grey, red].concat()).expect("some of it has a colour");
+        assert!(glow.red > 3.0 * glow.green && glow.red > 3.0 * glow.blue);
     }
 }
