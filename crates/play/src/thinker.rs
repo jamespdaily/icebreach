@@ -36,6 +36,7 @@ impl Effort {
         let cores = thread::available_parallelism().map_or(1, NonZero::get);
         Self {
             games: 4,
+            rounds: 4,
             // Leaves the other half for drawing.
             threads: (cores / 2).clamp(1, 8),
             ..Self::default()
@@ -48,7 +49,9 @@ impl Default for Effort {
         Self {
             games: 2,
             rounds: 3,
-            turns: 4,
+            // Over 60 games each way, looking 10 ahead did no better, and
+            // looking 2 ahead did worse as Weyland.
+            turns: 6,
             threads: 1,
         }
     }

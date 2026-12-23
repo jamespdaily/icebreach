@@ -1,12 +1,11 @@
 # icebreach
 
 A single-player card game with full rules enforcement. You play the Runner
-against a scripted Corp, with the two System Gateway starter decks. In early
-development.
+against a Corp that thinks ahead. In early development.
 
 - `crates/engine`: the rules engine. No graphics, no input, no clock.
-- `crates/play`: a game as a player sees it, with the scripted Corp and the
-  planner that works out ways past a piece of ice. To see how often the Corp
+- `crates/play`: a game as a player sees it, with the Corp that thinks
+  ahead and the planner that works out ways past a piece of ice. To see how often the Corp
   beats a practice Runner over many games, run
   `cargo run --release -p icebreach-play --example scoreboard -- 1000`.
 - `crates/desktop`: the game on the desktop, in 3D, built on Bevy. Run it with

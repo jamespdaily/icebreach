@@ -15,8 +15,8 @@ PLAYING
   Click End turn, at the bottom of the dial, when you have no clicks left.
   Point at any face-up card to read it.
 
-  You play Loup, an Anarch, against Weyland. Their decks are the starter decks
-  with a few more cards, and go over the influence limit for now.
+  You play Loup, an Anarch, against Weyland. The Corp thinks ahead: it knows
+  which cards are in your deck, but never looks at your grip.
 
 KEYS
   F2   New game with the other decks: the plain starter decks, or back again
