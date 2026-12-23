@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    HQ, RIG, choose, corp_deck, facing, go_on, in_hand, install, installed, kind, meet,
+    HQ, RIG, act, choose, corp_deck, facing, go_on, in_hand, install, installed, kind, meet,
     next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with, until,
 };
 use icebreach_engine::{
@@ -124,7 +124,7 @@ fn fermenter_grows_each_turn_and_cashes_out() {
     next_action(&mut game, Side::Runner);
     assert_eq!(virus(&game, fermenter), 2);
     let before = game.view(Side::Runner).own;
-    choose(&mut game, Choice::Use(fermenter));
+    act(&mut game, fermenter);
     let after = game.view(Side::Runner).own;
     assert_eq!(after.credits, before.credits + 4);
     assert_eq!(after.clicks, before.clicks - 1);

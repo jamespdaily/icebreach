@@ -4,8 +4,8 @@
 mod common;
 
 use common::{
-    choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play, run, runner_deck,
-    started, started_with, until,
+    act, choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play, run,
+    runner_deck, started, started_with, until,
 };
 use icebreach_engine::Choice::{Access, Continue, JackOut, Pass, PayFromCard, TrashAccessed};
 use icebreach_engine::{
@@ -371,13 +371,13 @@ fn red_team_pays_for_each_central_server_once_a_turn() {
     let mut game = against("hedge_fund", "red_team");
     let card = install(&mut game, "red_team", Destination::Rig);
     for (server, credits) in [(ServerId::Hq, 3), (ServerId::Rd, 6)] {
-        choose(&mut game, Choice::Use(card));
+        act(&mut game, card);
         choose(&mut game, Choice::Run(server));
         go_on(&mut game, &[Continue]);
         assert_eq!(game.view(Side::Runner).own.credits, credits);
     }
     // Only one server is left, so there is nothing to choose.
-    choose(&mut game, Choice::Use(card));
+    act(&mut game, card);
     let run = game.view(Side::Runner).run.expect("it began");
     assert_eq!(run.server, ServerId::Archives);
 }

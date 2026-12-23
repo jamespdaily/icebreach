@@ -11,7 +11,7 @@ use crate::{DamageKind, IceKind, ServerId, Side, Subtype, WinReason};
 pub enum Ability {
     /// Carried out when an event or operation is played.
     Play(Vec<Effect>),
-    /// An action its controller may spend a click on. No card has two.
+    /// An action its controller may spend a click on.
     Action {
         /// What it costs besides the click.
         costs: Vec<Cost>,
@@ -71,8 +71,27 @@ pub enum Ability {
         /// What it does.
         effects: Vec<Effect>,
     },
+    /// Something its controller may pay for to keep a thing from happening
+    /// [9.9].
+    Prevents {
+        /// What it prevents.
+        what: Preventable,
+        /// What it costs, all of it.
+        costs: Vec<Cost>,
+        /// What else has to be true to use it, if anything.
+        only_if: Option<Condition>,
+    },
     /// True for as long as the card is active.
     Always(Constant),
+}
+
+/// What an ability can keep from happening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preventable {
+    /// 1 net damage.
+    NetDamage,
+    /// An ability of a piece of ice that happens when it is encountered.
+    WhenEncountered,
 }
 
 /// Who can use an action on a card.
@@ -109,6 +128,8 @@ pub enum Limit {
     OncePerTurn,
     /// Once each run.
     OncePerRun,
+    /// Once each encounter.
+    OncePerEncounter,
 }
 
 /// What an ability costs to use.
@@ -165,6 +186,8 @@ pub enum Cost {
     RevealAndTrash(usize),
     /// Reveal this many random cards from hand and trash them.
     TrashAtRandom(usize),
+    /// Put this many random cards from hand on the bottom of your deck.
+    BottomAtRandom(usize),
     /// Return this many of the Corp's cards on this card to HQ.
     ReturnHosted(usize),
     /// Take this many bad publicity.
@@ -208,6 +231,8 @@ pub enum Amount {
     Each(u32, Count),
     /// This much, plus 1 for each of something.
     Plus(u32, Count),
+    /// 1 for each of something, but no more than this.
+    AtMost(u32, Count),
 }
 
 /// Something that can be counted.
@@ -246,6 +271,8 @@ pub enum Count {
     TypesInArchives,
     /// Cards picked for the last instruction that had you pick some.
     JustPicked,
+    /// Cards in HQ.
+    CardsInHq,
 }
 
 impl Amount {
@@ -255,6 +282,7 @@ impl Amount {
             Self::Fixed(amount) => amount,
             Self::Each(each, of) => each * count(of),
             Self::Plus(least, of) => least + count(of),
+            Self::AtMost(most, of) => count(of).min(most),
         }
     }
 
@@ -315,6 +343,12 @@ pub enum Trigger {
     RezzedDuringRunOnHere(Filter),
     /// The Runner encountered the ice this card is on.
     HostEncountered,
+    /// The Runner passed the ice this card is on.
+    HostPassed,
+    /// The Corp rezzed the ice this card is on.
+    HostRezzed,
+    /// The ice this card is on was turned face down again.
+    HostDerezzed,
     /// The Runner bypassed any ice.
     AnyIceBypassed,
     /// The Runner passed rezzed ice of one of these kinds.
@@ -324,6 +358,10 @@ pub enum Trigger {
     /// The Corp installed this card from anywhere but HQ. This works even face
     /// down.
     InstalledFromElsewhere,
+    /// The Corp installed a card in the root of a server.
+    InstalledInRoot,
+    /// The Corp installed a card in or protecting a remote server.
+    InstalledInRemote,
     /// The Runner accessed the card while it was installed. This works even
     /// face down [7.1.3].
     AccessedWhileInstalled,
@@ -353,6 +391,8 @@ pub enum Trigger {
     YouInstalled(Filter),
     /// You trashed a card of yours like this, wherever it was.
     YouTrashed(Filter),
+    /// This card was trashed from a hand or a deck, whoever did it.
+    TrashedUnplayed,
     /// The Corp advanced a card that had no advancement counters.
     AdvancedUntouched,
     /// The Corp advanced this card.
@@ -378,6 +418,9 @@ pub enum Trigger {
     Finished(Filter),
     /// You took the action on an installed card like this.
     TookActionOn(Filter),
+    /// You finished an action that you have now taken exactly this many times
+    /// this turn.
+    TookSameAction(usize),
     /// This happened while the card was in your discard pile. Its other
     /// abilities do not work there.
     InDiscard(Box<Self>),
@@ -387,12 +430,14 @@ pub enum Trigger {
     YouTrashedFromHand,
     /// You played a card like this.
     YouPlayed(Filter),
-    /// The Runner began a run.
-    RunBegan,
+    /// The Runner began a run on one of these servers.
+    RunBegan(Servers),
     /// The Runner approached the server this card is in the root of.
     ServerApproached,
     /// The Runner made a successful run on one of these servers.
     RunSucceeded(Servers),
+    /// The Runner made a successful run on this card's server.
+    RunSucceededHere,
     /// The Runner made a successful run on another server than this card's.
     RunSucceededElsewhere,
     /// The Runner made a successful run on the server that the ice this card
@@ -463,6 +508,8 @@ pub enum Constant {
     /// The first operation with the double subtype that you play each turn
     /// costs a click less.
     FirstDoubleCheaper,
+    /// This card can be rezzed only while this is true.
+    RezOnlyIf(Condition),
     /// Rezzing this card costs one of these too [1.16.10].
     RezAlsoCosts(Vec<Cost>),
     /// Rezzing this card can cost this many credits less for something else.
@@ -478,6 +525,10 @@ pub enum Constant {
     InstalledFaceup,
     /// This card can only be in these servers.
     OnlyIn(Servers),
+    /// There can be no more than this many remote servers.
+    RemoteLimit(usize),
+    /// The first run each turn cannot be on a remote server.
+    FirstRunNotRemote,
     /// Cards like this can be installed on this one, for so many credits less.
     HostsInstalls(Filter, u32),
     /// The cards on this card can be played and installed as if they were in
@@ -499,7 +550,13 @@ pub enum Constant {
     /// Once each time the Runner breaches Archives, they may put a card they
     /// would access there on this one, face up, and not access it.
     HostsFromArchives,
-    /// The Runner has to pay this too to steal one of these agendas.
+    /// The Runner has to pay this too to trash this card while accessing it.
+    TrashingAlsoCosts(Cost),
+    /// While its subroutines resolve, the Runner cannot spend credits if this
+    /// is true.
+    FreezesCredits(Condition),
+    /// The Runner has to pay this too to steal one of these agendas. For
+    /// those in the card's own server that is persistent [9.1.7a].
     StealingAlsoCosts(Agendas, Cost),
     /// This agenda is worth this many points less to the Runner.
     WorthLessToRunner(u32),
@@ -532,6 +589,8 @@ pub enum Purpose {
     Trashing,
     /// Anything, during a run.
     DuringRuns,
+    /// Anything, during a run that this card started.
+    DuringItsRuns,
     /// Rezzing assets in the root of this server and ice protecting it.
     RezzingHere,
 }
@@ -583,6 +642,8 @@ pub enum Scope {
     Every(Filter),
     /// Every card like this in or protecting the server this card is in.
     Here(Filter),
+    /// Every other card like this where the card this one is on is.
+    AroundHost(Filter),
 }
 
 /// How long something lasts.
@@ -603,6 +664,8 @@ pub enum Forbidden {
     Scoring,
     /// The Runner cannot steal or trash the Corp's cards.
     StealingAndTrashing,
+    /// Subroutines on the ice being encountered cannot end the run.
+    EndingTheRunHere,
 }
 
 /// A card an instruction is about.
@@ -649,6 +712,8 @@ pub enum Zone {
     /// Ice protecting the server that was last run on, or that was when this
     /// was promised.
     IceWhereRun,
+    /// Ice that does not protect the attacked server.
+    IceElsewhere,
     /// Ice protecting the server this card is in, or was in.
     IceHere,
     /// The root of the server this card is in, or was in.
@@ -767,6 +832,8 @@ pub enum Do {
     /// Swap the ice being approached with the one picked, which is not
     /// installed.
     SwapWithApproached,
+    /// Swap this ice with the one picked, which is not installed.
+    SwapInFor(Which),
     /// Put them on this card, face up. They are not installed.
     Host,
     /// Move this card, which stays installed, onto the one picked.
@@ -808,6 +875,9 @@ pub enum Where {
     Remote,
     /// In or protecting another server than this card.
     AnotherServer,
+    /// In or protecting another remote server than the card that set the
+    /// ability off.
+    AnotherRemote,
     /// On this card, or on ice if it is a trojan.
     OnThis,
 }
@@ -894,8 +964,12 @@ pub enum Effect {
     RemoveCounters(Counter, u32),
     /// Take this many credits from this card, or as many as it has.
     TakeCredits(u32),
-    /// Trash this card.
-    TrashThis,
+    /// Trash an installed card.
+    Trash(Which),
+    /// Trash this many cards from the top of your deck.
+    TrashFromTop(usize),
+    /// Shuffle this card into its owner's deck.
+    ShuffleThisIn,
     /// Remove this card from the game.
     RemoveThis,
     /// Turn a card face down again.
@@ -1051,13 +1125,19 @@ pub enum Effect {
     Breach(ServerId),
     /// This run does not breach the server it reaches.
     InsteadOfBreach,
+    /// This run breaches this server, and not the one it reaches.
+    BreachInstead(ServerId),
+    /// For the rest of the run the Runner can access nothing but this card.
+    AccessOnly(Which),
+    /// For the rest of the run the Runner cannot access this card.
+    CannotAccess(Which),
     /// The Runner encounters the ice they just passed again.
     EncounterAgain,
     /// The Runner trashes the ice they are encountering.
     TrashEncountered,
-    /// A piece of ice gains this subroutine after its others, for the rest of
-    /// the run.
-    GainSubroutine(Which, Vec<Self>),
+    /// A piece of ice gains this subroutine, so many times, after its others
+    /// for the rest of the run.
+    GainSubroutine(Which, Amount, Vec<Self>),
     /// Pass the ice being encountered without more ado [6.5.8].
     Bypass,
     /// End the run.
@@ -1125,6 +1205,34 @@ pub enum Condition {
     IsKind(IceKind),
     /// The ice this card is on is not of this kind.
     HostIsNot(IceKind),
+    /// The Runner is encountering ice like this.
+    Encountering(Filter),
+    /// A card like this is on the ice being encountered.
+    EncounteredHosts(Filter),
+    /// The ice this card is on protects the attacked server.
+    RunOnHostServer,
+    /// The attacked server is this one.
+    RunOn(ServerId),
+    /// A run is in progress, and no subroutine has been broken in it.
+    UnbrokenRun,
+    /// The Runner has gained clicks during runs at least this many times this
+    /// turn.
+    ClickGainsInRuns(usize),
+    /// A piece of ice was derezzed during the run in progress.
+    DerezzedIceThisRun,
+    /// In the encounter that just ended, no card with this subtype broke a
+    /// printed subroutine.
+    PrintedUnbrokenBy(Subtype),
+    /// Something was picked for the last instruction that had someone pick.
+    PickedAny,
+    /// A card like this is face up in Archives.
+    FaceupInArchives(Filter),
+    /// This agenda is in the Runner's score area.
+    IsStolen,
+    /// The grip has at least this many cards.
+    GripAtLeast(usize),
+    /// The Corp has more credits in their pool than the Runner.
+    CorpRicher,
     /// The ice being encountered has at most this much strength.
     EncounteredStrengthAtMost(u32),
     /// This ice has trashed an installed card of the Runner's during this
@@ -1259,7 +1367,7 @@ impl Effect {
             | Self::UnlessRunnerPays { effects, .. }
             | Self::As(_, effects)
             | Self::IfIt(_, effects)
-            | Self::GainSubroutine(_, effects)
+            | Self::GainSubroutine(_, _, effects)
             | Self::WhenTurnEnds(effects)
             | Self::AfterRun(effects) => Box::new(effects.iter()),
             Self::Pick(pick) => Box::new(pick.after.iter()),
@@ -1268,7 +1376,7 @@ impl Effect {
             Self::Run(plan) => Box::new(
                 plan.at_first
                     .iter()
-                    .chain(&plan.on_first_ice)
+                    .chain(plan.on_ice.iter().flatten())
                     .chain(&plan.if_successful)
                     .chain(&plan.afterwards),
             ),
@@ -1288,6 +1396,7 @@ impl Ability {
                 ..
             } | Self::Always(
                 Constant::AccessesHere(_)
+                    | Constant::StealingAlsoCosts(Agendas::FromHere, _)
                     | Constant::Change(Change {
                         persistent: true,
                         ..
@@ -1306,7 +1415,7 @@ impl Ability {
             | Self::Subroutine(effects)
             | Self::When { effects, .. }
             | Self::TrashAccessed { then: effects, .. } => effects,
-            Self::Always(_) => &[],
+            Self::Prevents { .. } | Self::Always(_) => &[],
         }
     }
 }

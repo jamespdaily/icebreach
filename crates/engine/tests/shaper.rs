@@ -3,8 +3,9 @@
 mod common;
 
 use common::{
-    HQ, RIG, advance, choose, corp_deck, credits, facing, go_on, in_hand, install, installed, kind,
-    meet, next_action, offers, paid, ready_to_act, run, runner_deck, score, started_with, until,
+    HQ, RIG, act, advance, choose, corp_deck, credits, facing, go_on, in_hand, install, installed,
+    kind, meet, next_action, offers, paid, ready_to_act, run, runner_deck, score, started_with,
+    until,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ServerId, Side,
@@ -112,7 +113,7 @@ fn conduit_digs_deeper_the_more_counters_it_has() {
     let mut accessed = Vec::new();
     for _ in 0..3 {
         ready_to_act(&mut game);
-        let events = choose(&mut game, Choice::Use(conduit));
+        let events = act(&mut game, conduit);
         let more = until(&mut game, DecisionKind::Trigger);
         let seen = |e: &&Event| matches!(e, Event::Accessed { .. });
         accessed.push(events.iter().chain(&more).filter(seen).count());

@@ -3,9 +3,9 @@
 mod common;
 
 use common::{
-    HQ, RIG, choose, credits, go_on, hand_size, in_hand, install, installed, kind, meet,
-    next_action, next_turn, offers, on_card, paid, play, ready_to_act, run, run_through, table,
-    table_for, through, until,
+    HQ, RIG, act, can_act, choose, credits, go_on, hand_size, in_hand, install, installed, kind,
+    meet, next_action, next_turn, offers, on_card, paid, play, ready_to_act, run, run_through,
+    table, table_for, through, until,
 };
 use icebreach_engine::{
     Card, Cards, Choice, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId,
@@ -245,13 +245,13 @@ fn vic_draws_and_sheds_a_tag_once_a_turn() {
     let me = game.view(Side::Runner).own.identity.id;
     let (cards, pool) = (hand_size(&game, Side::Runner), credits(&game, Side::Runner));
     ready_to_act(&mut game);
-    choose(&mut game, Choice::Use(me));
+    act(&mut game, me);
     ready_to_act(&mut game);
     assert_eq!(game.view(Side::Runner).tags, 0);
     assert_eq!(hand_size(&game, Side::Runner), cards + 1);
     assert_eq!(credits(&game, Side::Runner), pool - 1);
     assert_eq!(clicks(&game, Side::Runner), 2);
-    assert!(!offers(&game, Choice::Use(me)));
+    assert!(!can_act(&game, me));
 }
 
 #[test]
@@ -313,10 +313,10 @@ fn rotary_trades_tags_for_accesses_until_the_corp_smashes_it() {
     assert_eq!(events.iter().filter(seen).count(), 2);
     assert_eq!(game.view(Side::Runner).tags, 1);
     ready_to_act(&mut game);
-    assert!(!offers(&game, Choice::Use(console)), "only the Corp can");
+    assert!(!can_act(&game, console), "only the Corp can");
     next_action(&mut game, Side::Corp);
     let pool = credits(&game, Side::Corp);
-    choose(&mut game, Choice::Use(console));
+    act(&mut game, console);
     assert_eq!(credits(&game, Side::Corp), pool - 2);
     assert!(installed(&game, console).is_none());
 }
@@ -329,7 +329,7 @@ fn baker_goes_from_archives_to_hq_for_a_stealth_credit() {
     install(&mut game, "touchstone", RIG);
     next_turn(&mut game);
     next_action(&mut game, Side::Runner);
-    choose(&mut game, Choice::Use(baker));
+    act(&mut game, baker);
     let events = through(&mut game, &[Choice::Run(ServerId::Hq)]);
     let went = |events: &[Event], to: ServerId| {
         let mut events = events.iter();
@@ -340,12 +340,12 @@ fn baker_goes_from_archives_to_hq_for_a_stealth_credit() {
     next_action(&mut game, Side::Runner);
     play(&mut game, "sure_gamble");
     ready_to_act(&mut game);
-    choose(&mut game, Choice::Use(baker));
+    act(&mut game, baker);
     let events = through(&mut game, &[Choice::Run(ServerId::Hq)]);
     assert!(went(&events, ServerId::Hq));
     assert!(!went(&events, ServerId::Archives));
     ready_to_act(&mut game);
-    assert!(!offers(&game, Choice::Use(baker)));
+    assert!(!can_act(&game, baker));
 }
 
 #[test]

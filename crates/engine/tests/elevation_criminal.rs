@@ -3,8 +3,9 @@
 mod common;
 
 use common::{
-    HQ, RIG, choose, corp_deck, credits, facing, go_on, in_hand, install, installed, kind, meet,
-    next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with, until,
+    HQ, RIG, act, can_act, choose, corp_deck, credits, facing, go_on, in_hand, install, installed,
+    kind, meet, next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with,
+    until,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Side,
@@ -224,11 +225,11 @@ fn detente_takes_one_card_a_turn_and_trades_two_for_an_access() {
     run(&mut game, ServerId::Hq);
     until(&mut game, DecisionKind::Action);
     assert_eq!(game.view(Side::Runner).hosted.len(), 1, "once a turn");
-    assert!(!offers(&game, Choice::Use(console)), "it takes two");
+    assert!(!can_act(&game, console), "it takes two");
 
     let (mut game, console) = detente_with(2);
     let hand = game.view(Side::Corp).own.hand.len();
-    choose(&mut game, Choice::Use(console));
+    act(&mut game, console);
     assert!(game.view(Side::Runner).hosted.is_empty());
     assert_eq!(game.view(Side::Corp).own.hand.len(), hand + 2);
     let events = choose(&mut game, Choice::Option(0));
@@ -247,7 +248,7 @@ fn the_corp_can_use_detente_and_the_runner_decides() {
     let (mut game, console) = detente_with(2);
     next_action(&mut game, Side::Corp);
     let clicks = game.view(Side::Corp).own.clicks;
-    choose(&mut game, Choice::Use(console));
+    act(&mut game, console);
     assert_eq!(game.view(Side::Corp).own.clicks, clicks - 1);
     let decision = game.decision().expect("the Runner decides");
     assert_eq!(

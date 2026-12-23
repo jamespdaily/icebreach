@@ -18,8 +18,9 @@ pub struct RunPlan {
     pub during: Vec<Change>,
     /// What happens when the run begins.
     pub at_first: Vec<Effect>,
-    /// What happens the first time the Runner encounters ice.
-    pub on_first_ice: Vec<Effect>,
+    /// What happens the first time the Runner encounters ice, the second, and
+    /// so on.
+    pub on_ice: Vec<Vec<Effect>>,
     /// Where the Runner goes instead, once past the ice.
     pub detour: Option<Detour>,
     /// What happens if the run is successful.
@@ -64,6 +65,10 @@ pub(crate) struct LastRun {
     pub successful: bool,
     /// Whether any subroutine resolved.
     pub subroutine_resolved: bool,
+    /// Whether any subroutine was broken.
+    pub broken: bool,
+    /// Whether any ice was derezzed.
+    pub derezzed_ice: bool,
 }
 
 /// Some of the servers.
@@ -131,6 +136,8 @@ pub(crate) struct Run {
     /// What is left of the credits the Runner got for the Corp's bad
     /// publicity [10.6.3].
     pub fund: u32,
+    /// The card that started the run, if one did.
+    pub by: Option<ObjectId>,
     /// The servers that the card that started the run lets the Runner run.
     pub meant_for: Servers,
     /// The card that started the run, and what it does if successful.
@@ -141,8 +148,14 @@ pub(crate) struct Run {
     pub extra_access: usize,
     /// Whether something happens instead of the breach.
     pub skips_breach: bool,
-    /// What a card does when the Runner first encounters ice.
-    pub on_first_ice: Option<(Card, &'static [Effect])>,
+    /// The server to breach, if it is not the one being run on.
+    pub breaches: Option<ServerId>,
+    /// The only cards the Runner can access, if a card says so.
+    pub access_only: Option<ObjectId>,
+    /// Cards the Runner cannot access.
+    pub access_not: Vec<ObjectId>,
+    /// What a card does the next times the Runner encounters ice.
+    pub on_ice: Option<(Card, &'static [Vec<Effect>])>,
     /// Subroutines that ice has gained for the run.
     pub gained: Vec<(ObjectId, &'static [Effect])>,
     /// What cards said to do when the run ends.
@@ -241,9 +254,16 @@ impl State {
             detour: plan.and_then(|(card, _, plan)| Some((card, plan.detour.as_ref()?))),
             fund: self.bad_publicity,
             skips_breach: false,
-            on_first_ice: plan
-                .filter(|(_, _, plan)| !plan.on_first_ice.is_empty())
-                .map(|(card, _, plan)| (card, plan.on_first_ice.as_slice())),
+            breaches: plan.and_then(|(_, _, plan)| {
+                plan.if_successful.iter().find_map(|effect| match effect {
+                    Effect::BreachInstead(server) => Some(*server),
+                    _ => None,
+                })
+            }),
+            access_only: None,
+            access_not: Vec::new(),
+            on_ice: plan.map(|(card, _, plan)| (card, plan.on_ice.as_slice())),
+            by: plan.map(|(card, ..)| card.id),
             gained: Vec::new(),
             meant_for: plan.map_or(Servers::Any, |(_, _, plan)| plan.servers),
             if_successful: plan.map(|(card, _, plan)| (card, plan.if_successful.as_slice())),
@@ -354,7 +374,37 @@ impl State {
             breaks: Vec::new(),
             trashed: false,
         });
+        self.used_this_encounter.clear();
         events.push(Event::IceEncountered { card: ice });
+    }
+
+    /// Gives ice a subroutine after its others for the rest of the run.
+    pub fn gain_for_run(
+        &mut self,
+        ice: ObjectId,
+        effects: &'static [Effect],
+        events: &mut Vec<Event>,
+    ) {
+        let encountered = self.encountered().filter(|card| card.id == ice);
+        let Some(run) = &mut self.run else {
+            return;
+        };
+        run.gained.push((ice, effects));
+        if let (Some(card), Some(encounter)) = (encountered, &mut run.encounter) {
+            encounter.subroutines.push(effects);
+            encounter.broken.push(false);
+            events.push(Event::SubroutineGained {
+                card,
+                effects,
+                last: true,
+            });
+        }
+    }
+
+    /// The ice whose subroutines are resolving, if any are.
+    pub fn resolving(&self) -> Option<Card> {
+        let encounter = self.run.as_ref()?.encounter.as_ref()?;
+        self.encountered().filter(|_| encounter.next > 0)
     }
 
     /// Gives the ice being encountered a subroutine before its others.
@@ -368,7 +418,11 @@ impl State {
             for (index, _) in &mut encounter.breaks {
                 *index += 1;
             }
-            events.push(Event::SubroutineGained { card, effects });
+            events.push(Event::SubroutineGained {
+                card,
+                effects,
+                last: false,
+            });
         }
     }
 
@@ -380,7 +434,8 @@ impl State {
     }
 
     pub fn end_encounter(&mut self) {
-        self.run_mut().encounter = None;
+        let encounter = self.run_mut().encounter.take();
+        self.last_encounter = encounter.or(self.last_encounter.take());
         self.expire(Duration::Encounter);
     }
 
@@ -419,6 +474,7 @@ impl State {
         let encounter = encounter.expect("ice is being encountered");
         encounter.broken[index] = true;
         encounter.breaks.push((index, by));
+        self.last_run.broken = true;
         events.push(Event::SubroutineBroken { card, index });
     }
 
@@ -550,6 +606,11 @@ impl State {
         }
         if let Some(limit) = self.limits_accesses(breach.server, breach) {
             candidates.retain(|candidate| *candidate == Candidate::Card(limit));
+        }
+        if let Some(run) = &self.run {
+            let is = |candidate: &Candidate, id| *candidate == Candidate::Card(id);
+            candidates.retain(|c| run.access_only.is_none_or(|only| is(c, only)));
+            candidates.retain(|c| !run.access_not.iter().any(|id| is(c, *id)));
         }
         candidates
     }

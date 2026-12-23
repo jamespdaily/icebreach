@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use icebreach_engine::ability::{
-    Amount, Condition, Constant, Count, Counter, Do, Filter, Pick, Trigger, Zone,
+    Amount, Condition, Constant, Count, Counter, Do, Filter, Forbidden, Pick, Trigger, Which, Zone,
 };
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Cost, Effect, IceKind, InstalledView, Side, Subtype, View,
@@ -66,6 +66,14 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
                 .map(|card| std::mem::discriminant(&card.def.card_type));
             let types: HashSet<_> = types.collect();
             u32::try_from(types.len()).unwrap_or(0)
+        }
+        // The card that counts them has yet to leave HQ.
+        Count::CardsInHq => {
+            let cards = match view.own.identity.def.side {
+                Side::Corp => view.own.hand.len().saturating_sub(1),
+                Side::Runner => view.opponent.hand_size,
+            };
+            u32::try_from(cards).unwrap_or(0)
         }
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
@@ -245,6 +253,19 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
             let copies = area.iter().filter(|other| other.def.id == *card).count();
             Some(copies >= *least)
         }
+        Condition::CorpRicher => Some(corp.1 > runner.1),
+        Condition::GripAtLeast(least) => Some(runner.2 >= *least),
+        Condition::Encountering(like) => {
+            let ice = encountered(view)?;
+            Some(ice.card.known.is_some_and(|card| fits(like, card.def)))
+        }
+        Condition::EncounteredHosts(like) => {
+            let ice = encountered(view)?.card.id;
+            let mut hosted = view.rig.iter().filter(|card| card.host == Some(ice));
+            Some(hosted.any(|on| on.card.known.is_some_and(|card| fits(like, card.def))))
+        }
+        Condition::Running => Some(view.run.is_some()),
+        Condition::RunOn(server) => view.run.as_ref().map(|run| run.server == *server),
         Condition::MemoryFull => Some(view.memory_used >= view.memory_limit),
         Condition::MemoryUnused => Some(view.memory_used < view.memory_limit),
         Condition::Installed(Side::Runner, like) => Some(in_rig(view, like)),
@@ -256,6 +277,41 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+/// The ice the Runner is at, if any.
+fn encountered(view: &View) -> Option<&InstalledView> {
+    let ice = view.run.as_ref()?.ice?;
+    let mut all = view.servers.iter().flat_map(|server| &server.ice);
+    all.find(|installed| installed.card.id == ice)
+}
+
+/// Whether the ice this is on protects the attacked server.
+pub fn is_run_past(view: &View, on: &InstalledView) -> bool {
+    let run = view.run.as_ref().map(|run| run.server);
+    let mut servers = view.servers.iter().filter(|it| Some(it.id) == run);
+    servers.any(|server| server.ice.iter().any(|ice| on.host == Some(ice.card.id)))
+}
+
+/// The kind of ice whose subroutines this keeps from ending the run, if it does
+/// that.
+pub fn blunts(ability: &Ability) -> Option<IceKind> {
+    let Ability::Paid {
+        effects,
+        only_if: Some(Condition::Encountering(Filter::Is(subtype))),
+        ..
+    } = ability
+    else {
+        return None;
+    };
+    let ends = |effect: &Effect| matches!(effect, Effect::Forbid(_, Forbidden::EndingTheRunHere));
+    let kind = match subtype {
+        Subtype::Barrier => IceKind::Barrier,
+        Subtype::CodeGate => IceKind::CodeGate,
+        Subtype::Sentry => IceKind::Sentry,
+        _ => return None,
+    };
+    effects.iter().any(ends).then_some(kind)
 }
 
 /// The only subtype that can break this ice, if it is so particular.
@@ -300,7 +356,7 @@ fn springs(def: &CardDef) -> impl Iterator<Item = Amount> {
 pub fn wears_out(def: &CardDef) -> bool {
     let mut effects = def.abilities.iter().flat_map(Ability::effects);
     effects.any(
-        |effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::TrashThis)),
+        |effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::Trash(Which::This))),
     )
 }
 

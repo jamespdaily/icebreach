@@ -1,11 +1,12 @@
 //! What things are called, and how amounts are written.
 
 use icebreach_engine::ability::{
-    Amount, Change, Cost, Count, Counter, Do, Duration, Filter, Forbidden, Pick, Scope, Stat,
-    Where, Which, Zone,
+    Amount, Change, Cost, Count, Counter, Do, Duration, Filter, Forbidden, Pick, Price, Scope,
+    Stat, Where, Which, Zone,
 };
 use icebreach_engine::{
-    CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Side, Subtype,
+    CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Servers, Side,
+    Subtype,
 };
 
 use crate::reading;
@@ -84,6 +85,7 @@ fn number(amount: Amount, one: &str) -> String {
         Amount::Fixed(amount) => count(amount as usize, one),
         Amount::Each(each, of) => format!("{} for each {}", count(each as usize, one), each_of(of)),
         Amount::Plus(least, of) => format!("{least} {one}s, and 1 more for each {}", each_of(of)),
+        Amount::AtMost(most, of) => format!("1 {one} for each {}, up to {most}", each_of(of)),
     }
 }
 
@@ -106,6 +108,7 @@ fn each_of(count: Count) -> String {
         Count::OtherUnrezzedIce => "other unrezzed piece of ice",
         Count::TypesInArchives => "card type faceup in Archives",
         Count::JustPicked => "card picked",
+        Count::CardsInHq => "card in HQ",
     };
     counted.to_owned()
 }
@@ -238,6 +241,7 @@ fn place_of(zones: &[Zone], by: Side) -> String {
             | Zone::LookedAt
             | Zone::Installed(_)
             | Zone::IceWhereRun
+            | Zone::IceElsewhere
             | Zone::IceHere
             | Zone::RootHere
             | Zone::Revealed
@@ -264,7 +268,8 @@ pub fn picking(pick: &Pick, by: Side) -> String {
         place if place.is_empty() => String::new(),
         place => format!(" from {place}"),
     };
-    let yours = by == Side::Runner || is_from(Side::Runner) || pick.from.contains(&Zone::Heap);
+    let yours = !is_from(Side::Corp)
+        && (by == Side::Runner || is_from(Side::Runner) || pick.from.contains(&Zone::Heap));
     let (hand, deck) = if yours {
         ("your grip", "your stack")
     } else {
@@ -291,6 +296,7 @@ pub fn picking(pick: &Pick, by: Side) -> String {
         Do::Reveal | Do::RevealOthers => format!("reveal {one}{from}"),
         Do::Swap => "swap two pieces of ice".to_owned(),
         Do::SwapWithApproached | Do::SwapWith(_) => "swap it with another piece of ice".to_owned(),
+        Do::SwapInFor(_) => format!("swap this ice with {one}{from}"),
         Do::Host | Do::Attach(_) => format!("host {one}{from}"),
         Do::InstallInward => format!("install {one}{from} directly inward"),
         Do::Arrange => format!("arrange the top cards of {deck}"),
@@ -340,6 +346,10 @@ pub fn cost(cost: Cost) -> String {
             )
         }
         Cost::ReturnHosted(cards) => format!("return {} to HQ", count(cards, "card")),
+        Cost::BottomAtRandom(cards) => format!(
+            "add {} from your grip at random to the bottom of your stack",
+            count(cards, "card")
+        ),
         Cost::RemoveTags(tags) => format!("remove {}", count(tags as usize, "tag")),
         Cost::TagsForStolen => "remove as many tags as the agenda is worth".to_owned(),
         Cost::SufferNetDamage(damage) => format!("suffer {damage} net damage"),
@@ -376,6 +386,20 @@ pub fn pieces(ice: usize) -> String {
 /// What picking one of the Runner's options does.
 pub fn option(effects: &[Effect]) -> String {
     let all = effects.iter().map(|effect| match effect {
+        Effect::GainClicks(clicks) => format!("gain {}", count(*clicks as usize, "click")),
+        Effect::Run(plan) => format!("run {}", servers(plan.servers)),
+        Effect::Place(kind, amount, Which::This) => {
+            format!("place {} on it", number(*amount, counter(*kind)))
+        }
+        Effect::Install(install) => {
+            let price = match install.price {
+                Price::Full => String::new(),
+                Price::Less(less) => format!(", paying {} less", count(less as usize, "credit")),
+                Price::Free => " for free".to_owned(),
+            };
+            let from = place_of(&install.from, Side::Runner);
+            format!("install {} from {from}{price}", a(&install.like))
+        }
         Effect::Draw(cards) => format!("draw {}", number(*cards, "card")),
         Effect::RemoveTags(1) => "remove 1 tag".to_owned(),
         Effect::RemoveTags(tags) => format!("remove up to {tags} tags"),
@@ -403,6 +427,21 @@ pub fn option(effects: &[Effect]) -> String {
         "Decline".to_owned()
     } else {
         sentence(&all.join(", then "))
+    }
+}
+
+/// The servers a card lets the Runner run, such as "any server".
+fn servers(servers: Servers) -> &'static str {
+    match servers {
+        Servers::Any => "any server",
+        Servers::Central => "a central server",
+        Servers::Remote => "a remote server",
+        Servers::Hq => "HQ",
+        Servers::Rd => "R&D",
+        Servers::Archives => "Archives",
+        Servers::HqOrRd => "HQ or R&D",
+        Servers::CentralNotRunThisTurn => "a central server you have not run this turn",
+        Servers::ProtectedByIce => "a server protected by ice",
     }
 }
 
@@ -475,6 +514,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
                     format!("if you have {credits} credits or fewer")
                 }
                 Condition::Tagged => "if you are tagged".to_owned(),
+                Condition::CorpRicher => "if the Corp has more credits than you".to_owned(),
                 Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
                 Condition::Threat(level) => format!("if the threat level is {level} or greater"),
                 Condition::TagsAtLeast(tags) => format!("if you have {tags} or more tags"),
@@ -584,7 +624,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             format!("Place {} on this ice", number(*amount, counter(*kind))),
             String::new(),
         ),
-        Effect::TrashThis => ("Trash this ice".to_owned(), String::new()),
+        Effect::Trash(Which::This) => ("Trash this ice".to_owned(), String::new()),
         Effect::LoseClicks(clicks) => (
             format!("Lose {}", count(*clicks as usize, "click")),
             String::new(),
@@ -626,6 +666,14 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             (format!("Corp {costs} to {to}"), String::new())
         }
         Effect::Bypass => ("Bypass the ice".to_owned(), String::new()),
+        Effect::AccessOnly(_) => (
+            "You can access only this card".to_owned(),
+            "for the rest of this run".to_owned(),
+        ),
+        Effect::CannotAccess(_) => (
+            "You can't access this card".to_owned(),
+            "for the rest of this run".to_owned(),
+        ),
         other => (format!("{other:?}"), String::new()),
     });
     let (main, mut more) = parts.next().unwrap_or_default();

@@ -197,6 +197,49 @@ impl State {
                     .map(|area| area.iter().filter(|card| card.def.id == *id).count());
                 counts.any(|count| count >= *copies)
             }
+            Condition::Encountering(like) => {
+                let ice = self.encountered().and_then(|ice| self.find_installed(ice.id));
+                ice.is_some_and(|ice| match like {
+                    Filter::Is(subtype) if let Some(kind) = subtype.ice_kind() => {
+                        self.is_kind(ice.card, kind)
+                    }
+                    _ => like.fits(ice.card, Some(ice), self.turn),
+                })
+            }
+            Condition::EncounteredHosts(like) => self.encountered().is_some_and(|ice| {
+                let mut on_it = self.rig.iter().filter(|card| card.host == Some(ice.id));
+                on_it.any(|card| like.fits(card.card, Some(card), self.turn))
+            }),
+            Condition::RunOnHostServer => {
+                let host = self.host_of(source).and_then(|host| self.whereabouts(host));
+                self.is_run_on(|server| host == Some(server))
+            }
+            Condition::RunOn(wanted) => self.is_run_on(|server| server == *wanted),
+            Condition::UnbrokenRun => self.run.is_some() && !self.last_run.broken,
+            Condition::ClickGainsInRuns(times) => {
+                let gained = |happening: &&Happening| {
+                    matches!(happening, Happening::ClicksGainedInRun)
+                };
+                self.history.iter().filter(gained).count() >= *times
+            }
+            Condition::DerezzedIceThisRun => self.run.is_some() && self.last_run.derezzed_ice,
+            Condition::PrintedUnbrokenBy(subtype) => {
+                self.last_encounter.as_ref().is_some_and(|encounter| {
+                    !encounter.breaks.iter().any(|(index, with)| {
+                        encounter.printed.contains(index) && with.def.is(*subtype)
+                    })
+                })
+            }
+            Condition::PickedAny => self.just_picked > 0,
+            Condition::FaceupInArchives(like) => {
+                let mut archives = self.players[Side::Corp].discard.iter();
+                archives.any(|discarded| {
+                    discarded.faceup && like.fits(discarded.card, None, self.turn)
+                })
+            }
+            Condition::IsStolen => runner.score_area.iter().any(|agenda| agenda.id == source),
+            Condition::GripAtLeast(cards) => runner.hand.len() >= *cards,
+            Condition::CorpRicher => self.players[Side::Corp].credits > runner.credits,
             Condition::IceWhereRun => !self.ice_where_run(None).is_empty(),
             Condition::SuccessfulRunOn(server) => self.has_succeeded_on(*server),
             Condition::Hosts(filters) => filters.iter().all(|filter| {
@@ -289,6 +332,10 @@ impl State {
             Count::JustPicked => {
                 u32::try_from(self.just_picked).expect("nobody picks that many cards")
             }
+            Count::CardsInHq => {
+                let hand = self.players[Side::Corp].hand.len();
+                u32::try_from(hand).expect("a hand never has that many cards")
+            }
             Count::OtherUnrezzedIce => {
                 let ice = self.servers.iter().flat_map(|server| &server.ice);
                 let others = ice.filter(|ice| !ice.is_faceup() && ice.card.id != source);
@@ -355,6 +402,14 @@ impl State {
                         && filter.fits(card, installed, self.turn)
                 }
                 Scope::Host => self.host_of(source.id) == Some(card.id),
+                Scope::AroundHost(filter) => {
+                    let host = self.host_of(source.id);
+                    let server = host.and_then(|host| self.whereabouts(host));
+                    server.is_some()
+                        && host != Some(card.id)
+                        && self.whereabouts(card.id) == server
+                        && filter.fits(card, installed, self.turn)
+                }
                 _ => false,
             })
             .map(|(source, change)| self.by(change, source.id))
@@ -405,9 +460,20 @@ impl State {
     /// Cards with credits on them that can be spent on this. What the Runner
     /// has for bad publicity counts as being on the Corp's identity.
     pub fn purses(&self, side: Side, spending: Spending) -> Vec<(ObjectId, u32)> {
+        if self.cannot_spend(side) {
+            return Vec::new();
+        }
         let mut purses = Vec::new();
         if side == Side::Runner && self.run.is_some() {
-            let played = self.play_area.iter();
+            // Credits on an event are for anything, unless it says what for.
+            let played = self.play_area.iter().filter(|played| {
+                let constants = played.card.def.constants();
+                let mut purposes = constants.filter_map(|constant| match constant {
+                    Constant::PaysFor(purpose) => Some(purpose),
+                    _ => None,
+                });
+                purposes.all(|purpose| self.pays(purpose, played.card, spending))
+            });
             purses.extend(played.map(|played| (played.card, played.counters[Counter::Credit])));
         }
         if let Some(run) = self.run.as_ref().filter(|_| side == Side::Runner) {
@@ -436,6 +502,10 @@ impl State {
             }
             (Purpose::Trashing, Spending::Trashing) => true,
             (Purpose::DuringRuns, _) => self.run.is_some(),
+            (Purpose::DuringItsRuns, _) => self
+                .run
+                .as_ref()
+                .is_some_and(|run| run.by == Some(source.id)),
             (Purpose::RezzingHere, Spending::Rezzing(card)) => {
                 (card.def.is_ice() || Filter::Asset.fits(card, None, self.turn))
                     && self.whereabouts(card.id) == self.whereabouts(source.id)
@@ -476,8 +546,21 @@ impl State {
     pub fn pool_for(&self, side: Side, spending: Spending) -> u32 {
         match spending {
             Spending::Stealth => 0,
+            _ if self.cannot_spend(side) => 0,
             _ => self.pool(side),
         }
+    }
+
+    /// Whether the ice whose subroutines are resolving keeps this player from
+    /// spending credits.
+    fn cannot_spend(&self, side: Side) -> bool {
+        let resolving = self.resolving().filter(|_| side == Side::Runner);
+        resolving.is_some_and(|ice| {
+            ice.def.constants().any(|constant| match constant {
+                Constant::FreezesCredits(condition) => self.holds(condition, ice.id),
+                _ => false,
+            })
+        })
     }
 
     fn change_to_player(&self, stat: Stat, side: Side) -> i32 {
@@ -522,7 +605,9 @@ impl State {
             Scope::Cause => Changed::One(cause?),
             Scope::EncounteredIce(_) => Changed::One(self.encountered()?.id),
             Scope::Every(filter) => Changed::Every(filter),
-            Scope::Here(_) => unreachable!("nothing changes a server for a while"),
+            Scope::Here(_) | Scope::AroundHost(_) => {
+                unreachable!("nothing changes a server for a while")
+            }
         };
         let amount = self.amount(change.by, source);
         let stays = until == Duration::Encounter
@@ -671,6 +756,7 @@ impl State {
             Cost::JackOut => self.run.is_some(),
             Cost::TrashFromHand(cards)
             | Cost::RevealAndTrash(cards)
+            | Cost::BottomAtRandom(cards)
             | Cost::TrashAtRandom(cards) => cards <= player.hand.len(),
             Cost::TakeTags(_) | Cost::SufferNetDamage(_) | Cost::TakeBadPublicity(_) => true,
             Cost::CreditPerSubroutine => self
@@ -742,7 +828,8 @@ impl State {
         let active = self
             .active_cards(Side::Corp)
             .filter(|card| card.id != agenda.id);
-        for card in [agenda].into_iter().chain(active) {
+        let outlasting = self.outlasting.iter().map(|(card, _)| *card);
+        for card in [agenda].into_iter().chain(active).chain(outlasting) {
             for constant in card.def.constants() {
                 let Constant::StealingAlsoCosts(agendas, cost) = constant else {
                     continue;
@@ -750,7 +837,7 @@ impl State {
                 let applies = match agendas {
                     Agendas::This => card.id == agenda.id,
                     Agendas::FromHere => self.whereabouts(card.id) == Some(from),
-                    Agendas::Any => true,
+                    Agendas::Any => self.find_installed(card.id).is_some(),
                 };
                 match cost {
                     _ if !applies => {}
@@ -785,16 +872,45 @@ impl State {
             .collect()
     }
 
+    /// Whether the next run cannot be on a remote server.
+    fn keeps_off_remotes(&self) -> bool {
+        let ran = |happening: &Happening| matches!(happening, Happening::RunBegan(_));
+        let mut constants = self
+            .active_cards(Side::Corp)
+            .flat_map(|card| card.def.constants());
+        constants.any(|constant| *constant == Constant::FirstRunNotRemote)
+            && !self.history.iter().any(ran)
+    }
+
+    /// Whether the Corp can have another remote server.
+    pub fn has_room_for_remote(&self) -> bool {
+        let remotes = self.servers.iter().filter(|server| server.id.is_remote());
+        let remotes = remotes.count();
+        let mut constants = self
+            .active_cards(Side::Corp)
+            .flat_map(|card| card.def.constants());
+        constants.all(|c| !matches!(c, Constant::RemoteLimit(most) if remotes >= *most))
+    }
+
+    /// Whether a card of the Corp's can be rezzed now, whatever it costs.
+    pub fn may_be_rezzed(&self, card: Card) -> bool {
+        card.def.constants().all(|constant| match constant {
+            Constant::RezOnlyIf(condition) => self.holds(condition, card.id),
+            _ => true,
+        })
+    }
+
     /// Servers a card can run now.
     pub fn servers_to_run(&self, servers: Servers) -> Vec<ServerId> {
         let has_run = |id: ServerId| {
             let mut history = self.history.iter();
             history.any(|happening| matches!(happening, Happening::RunBegan(ran) if *ran == id))
         };
+        let no_remotes = self.keeps_off_remotes();
         self.servers
             .iter()
             .map(|server| server.id)
-            .filter(|id| servers.include(*id))
+            .filter(|id| servers.include(*id) && !(no_remotes && id.is_remote()))
             .filter(|id| match servers {
                 Servers::CentralNotRunThisTurn => !has_run(*id),
                 Servers::ProtectedByIce => !self.server(*id).ice.is_empty(),

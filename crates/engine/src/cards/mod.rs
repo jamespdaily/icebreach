@@ -3,6 +3,7 @@
 mod elevation;
 mod rebellion_without_rehearsal;
 mod system_gateway;
+mod the_automata_initiative;
 mod vantage_point;
 mod words;
 
@@ -15,6 +16,7 @@ static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
     cards.extend(elevation::cards());
     cards.extend(vantage_point::cards());
     cards.extend(rebellion_without_rehearsal::cards());
+    cards.extend(the_automata_initiative::cards());
     cards
 });
 

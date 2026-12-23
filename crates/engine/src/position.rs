@@ -2,6 +2,7 @@ mod effects;
 mod run;
 
 use std::cmp::Reverse;
+use std::mem::discriminant;
 
 use self::effects::Context;
 use self::run::{AccessStep, RunStep};
@@ -14,10 +15,10 @@ use crate::ongoing::Spending;
 use crate::run::{Detour, Promise, RunPlan};
 use crate::server::Installed;
 use crate::setup::ResolvedDeck;
-use crate::state::{Installing, STARTING_HAND, State};
+use crate::state::{Installing, STARTING_HAND, State, Tossed};
 use crate::{
-    Ability, Card, CardDef, CardType, Choice, Decision, DecisionKind, Destination, Effect, Event,
-    Instruction, ObjectId, ServerId, Side, Subtype, Waiting, WinReason,
+    Ability, Card, CardDef, CardType, Choice, DamageKind, Decision, DecisionKind, Destination,
+    Effect, Event, Instruction, ObjectId, ServerId, Servers, Side, Subtype, Waiting, WinReason,
 };
 
 /// What either player's basic action about tags costs, on top of a click
@@ -185,11 +186,34 @@ enum Frame {
     Breach(ServerId),
     /// The Runner accesses whatever is left in the server they are breaching.
     Accesses,
+    /// Something is about to happen that either player may prevent. They get
+    /// this many more chances to, starting with this side.
+    Threatened {
+        threat: Threat,
+        side: Side,
+        chances: u8,
+    },
     /// Both players bid in secret, the Corp first.
     Psi {
         context: Context,
         effect: &'static Effect,
         corp: Option<u32>,
+    },
+}
+
+/// What is about to happen [9.9].
+#[derive(Clone, Copy, Debug)]
+enum Threat {
+    Damage {
+        context: Context,
+        effect: &'static Effect,
+        kind: DamageKind,
+        amount: u32,
+    },
+    /// An ability of ice that it has when it is encountered.
+    Ability {
+        context: Context,
+        effects: &'static [Effect],
     },
 }
 
@@ -225,6 +249,8 @@ struct Pending {
     /// Which of the card's abilities it is, if using it uses it up this turn.
     once: Option<usize>,
     optional: bool,
+    /// Whether it is what ice does when it is encountered.
+    on_encounter: bool,
     effects: &'static [Effect],
 }
 
@@ -246,6 +272,7 @@ impl Pending {
             },
             once: None,
             optional: false,
+            on_encounter: false,
             effects,
         }
     }
@@ -321,8 +348,20 @@ impl Position {
     fn catch_up(&mut self, events: &mut Vec<Event>) {
         let returning = std::mem::take(&mut self.state.returning_publicity);
         self.take_bad_publicity(returning, events);
-        for (card, installed) in std::mem::take(&mut self.state.tossed) {
-            self.announce(Happening::Tossed { card, installed });
+        for tossed in std::mem::take(&mut self.state.tossed) {
+            let Tossed {
+                card,
+                installed,
+                by,
+            } = tossed;
+            self.announce(Happening::Tossed {
+                card,
+                installed,
+                by,
+            });
+        }
+        for card in std::mem::take(&mut self.state.derezzed) {
+            self.announce(Happening::Derezzed(card));
         }
     }
 
@@ -409,6 +448,11 @@ impl Position {
                 effect,
                 corp,
             } => self.psi_step(context, effect, corp, events),
+            Frame::Threatened {
+                threat,
+                side,
+                chances,
+            } => self.threat_step(threat, side, chances, events),
             Frame::TrashFromHand {
                 side,
                 cards,
@@ -541,7 +585,12 @@ impl Position {
             }
             TurnStep::AfterAction => {
                 self.state.finished_action = true;
-                (TurnStep::BeforeAction, None)
+                let taken = self.state.actions.split_last();
+                let times = taken.map_or(0, |(last, before)| {
+                    1 + before.iter().filter(|b| is_same_action(**b, *last)).count()
+                });
+                let pending = self.hear(Happening::ActionTaken { side, times });
+                (TurnStep::BeforeAction, Some(Frame::Reaction(pending)))
             }
             // Nothing is left to choose, but the turn does not slip away: once
             // it ends the opponent may act, and nothing can be taken back.
@@ -596,7 +645,8 @@ impl Position {
         let player = &state.players[side];
         let mut actions = vec![Choice::GainCredit, Choice::Draw];
         if side == Side::Runner {
-            actions.extend(state.servers.iter().map(|server| Choice::Run(server.id)));
+            let servers = state.servers_to_run(Servers::Any);
+            actions.extend(servers.into_iter().map(Choice::Run));
         }
         if side == Side::Corp && player.clicks >= PURGE_CLICKS {
             actions.push(Choice::Purge);
@@ -614,19 +664,8 @@ impl Position {
                 }
             }
         }
-        let used_from_hand = player.hand.iter().filter(|card| {
-            let mut abilities = card.def.abilities.iter();
-            abilities.any(|a| {
-                matches!(
-                    a,
-                    Ability::Action {
-                        from_hand: true,
-                        ..
-                    }
-                )
-            }) && self.can_act_with(**card, side)
-        });
-        actions.extend(used_from_hand.map(|card| Choice::Use(card.id)));
+        let from_hand = player.hand.iter();
+        actions.extend(from_hand.flat_map(|card| self.actions_on(*card, side)));
         for card in player.hand.iter().copied().chain(state.as_in_hand(side)) {
             if card.def.is_playable() {
                 if self.can_play(card, 1) {
@@ -638,8 +677,7 @@ impl Position {
         }
         let is_installed = |card: &Card| state.find_installed(card.id).is_some();
         let elsewhere = state.active_cards(side).filter(|card| !is_installed(card));
-        let usable = elsewhere.filter(|card| self.can_act_with(*card, side));
-        actions.extend(usable.map(|card| Choice::Use(card.id)));
+        actions.extend(elsewhere.flat_map(|card| self.actions_on(card, side)));
         let again = player.discard.iter().map(|discarded| discarded.card);
         let again = again.filter(|card| {
             let mut constants = card.def.constants();
@@ -652,8 +690,8 @@ impl Position {
         {
             let own = installed.card.def.side == side;
             let id = installed.card.id;
-            if installed.is_faceup() && self.can_act_with(installed.card, side) {
-                actions.push(Choice::Use(id));
+            if installed.is_faceup() {
+                actions.extend(self.actions_on(installed.card, side));
             }
             if own
                 && side == Side::Corp
@@ -666,12 +704,12 @@ impl Position {
         actions
     }
 
-    /// Whether a player can use the action on an active card, with a click to
-    /// spend on it.
-    fn can_act_with(&self, card: Card, side: Side) -> bool {
+    /// The actions on an active card, or one in hand, that a player can take
+    /// with a click to spend.
+    fn actions_on(&self, card: Card, side: Side) -> Vec<Choice> {
         let context = Context::new(side, card);
-        let mut abilities = card.def.abilities.iter().enumerate();
-        abilities.any(|(index, ability)| {
+        let abilities = card.def.abilities.iter().enumerate();
+        let usable = abilities.filter(|&(index, ability)| {
             let Ability::Action {
                 costs,
                 once_per_turn,
@@ -703,7 +741,10 @@ impl Position {
                 && self.can_pay_all(costs, context)
                 && more.sum::<u32>() < self.state.players[side].clicks
                 && !(*once_per_turn && self.state.used.contains(&(card.id, index)))
-        })
+        });
+        let card = card.id;
+        let choices = usable.map(|(ability, _)| Choice::Use { card, ability });
+        choices.collect()
     }
 
     /// Whether a card can be played now, by spending this many clicks on top of
@@ -773,7 +814,11 @@ impl Position {
                 .iter()
                 .filter(|server| server.is_remote() || !card.def.fills_a_remote())
                 .map(|server| Destination::Server(server.id))
-                .chain([Destination::NewRemote])
+                .chain(
+                    state
+                        .has_room_for_remote()
+                        .then_some(Destination::NewRemote),
+                )
                 .filter(|at| {
                     card.def.can_be_in(match at {
                         Destination::Server(id) => *id,
@@ -964,8 +1009,13 @@ impl Position {
             self.state.refill(card, events);
             self.hear(Happening::Installed { card, for_nothing })
         } else {
-            let card = card.id;
-            self.hear(Happening::CorpInstalled { card, from_hq })
+            let server = self.state.whereabouts(card.id);
+            self.hear(Happening::CorpInstalled {
+                card: card.id,
+                from_hq,
+                in_root: !card.def.is_ice(),
+                in_remote: server.is_some_and(ServerId::is_remote),
+            })
         };
         if let Some((source, effects)) = then {
             pending.push(Pending::promised(Promise {
@@ -1029,6 +1079,9 @@ impl Position {
     /// Every way the Corp could pay to rez a card for so many credits less.
     fn ways_to_rez(&self, card: Card, less: u32) -> Vec<Choice> {
         let side = Side::Corp;
+        if !self.state.may_be_rezzed(card) {
+            return Vec::new();
+        }
         let price = self.state.rez_cost(card).saturating_sub(less);
         let funds = self.state.funds(side, Spending::Rezzing(card));
         let can_pay = |cost: Cost| self.state.can_pay(side, cost, card.id);
@@ -1196,13 +1249,18 @@ impl Position {
         let Pending {
             context,
             once,
+            on_encounter,
             effects,
             ..
         } = self.reaction_mut().remove(index);
         if let Some(ability) = once {
             self.state.used.push((source, ability));
         }
-        self.use_ability(context, effects, events);
+        if on_encounter {
+            self.threaten(Threat::Ability { context, effects });
+        } else {
+            self.use_ability(context, effects, events);
+        }
     }
 
     fn rez(&mut self, id: ObjectId, events: &mut Vec<Event>) {
@@ -1274,6 +1332,14 @@ impl Position {
 
     /// Carries out a legal choice.
     pub fn answer(&mut self, side: Side, choice: Choice, events: &mut Vec<Event>) {
+        // A program trashed to fit the others in is no action.
+        if matches!(
+            self.frames.last(),
+            Some(Frame::Turn(_, TurnStep::AfterAction))
+        ) && !matches!(choice, Choice::Trash(_))
+        {
+            self.state.actions.push(choice);
+        }
         match choice {
             Choice::Keep | Choice::EndTurn => {}
             Choice::Mulligan => {
@@ -1333,16 +1399,13 @@ impl Position {
                     untouched,
                 });
             }
-            Choice::Use(id) => {
+            Choice::Use { card: id, ability } => {
                 self.state.spend_click(side, events);
                 let card = self.usable(id);
-                let mut abilities = card.def.abilities.iter().enumerate();
-                let action = abilities.find_map(|(index, ability)| match ability {
-                    Ability::Action { costs, effects, .. } => Some((index, costs, effects)),
-                    _ => None,
-                });
-                let (index, costs, effects) = action.expect("only cards with one are offered");
-                self.state.used.push((id, index));
+                let Ability::Action { costs, effects, .. } = &card.def.abilities[ability] else {
+                    unreachable!("only actions are offered");
+                };
+                self.state.used.push((id, ability));
                 let context = Context::new(side, card);
                 self.frames.push(Frame::Finished(card));
                 self.use_ability(context, effects, events);
@@ -1351,6 +1414,7 @@ impl Position {
                 }
                 self.pay_all(costs, context, events);
             }
+            Choice::Prevent(id) => self.prevent(id, events),
             Choice::Discard(id) => match self.frames.last_mut() {
                 Some(Frame::DiscardDownTo { chosen, .. } | Frame::TrashFromHand { chosen, .. }) => {
                     chosen.push(id);
@@ -1495,7 +1559,7 @@ impl Position {
                 other => unreachable!("only costs are split, not {other:?}"),
             },
             Choice::Access(candidate) => self.access(candidate, events),
-            Choice::TrashAccessed => self.pay_to_trash(),
+            Choice::TrashAccessed => self.pay_to_trash(events),
             Choice::TrashAccessedWith(id) => self.trash_accessed_with(id, events),
             Choice::Steal => self.pay_to_steal(events),
             Choice::Server(server) => {
@@ -1503,9 +1567,9 @@ impl Position {
                     self.move_to_root(id, server, events);
                 }
             }
-            Choice::Pass => match self.frames.last() {
+            Choice::Pass => match self.frames.last_mut() {
                 Some(Frame::Reaction(_)) => self.decline(side),
-                Some(&Frame::Search { to_top }) => {
+                Some(&mut Frame::Search { to_top }) => {
                     self.frames.pop();
                     self.found(side, None, to_top, events);
                 }
@@ -1518,13 +1582,16 @@ impl Position {
                     self.frames.pop();
                     self.sabotage(&[], cards, events);
                 }
-                Some(&Frame::InstallFrom { install, .. }) => {
+                Some(&mut Frame::InstallFrom { install, .. }) => {
                     self.frames.pop();
                     self.stop_searching(install, side, events);
                 }
+                Some(Frame::Pick { .. }) => {
+                    self.frames.pop();
+                    self.state.just_picked = 0;
+                }
                 Some(
-                    Frame::Pick { .. }
-                    | Frame::MayPlay
+                    Frame::MayPlay
                     | Frame::MayRez(_)
                     | Frame::ChooseServer { .. }
                     | Frame::ChooseSubroutine
@@ -1544,6 +1611,10 @@ impl Position {
                     self.resolve(context, effects);
                 }
                 Some(Frame::Access(_)) => {}
+                Some(Frame::Threatened { side, chances, .. }) => {
+                    *side = side.opponent();
+                    *chances -= 1;
+                }
                 _ => self.pass_priority(),
             },
         }
@@ -1687,6 +1758,19 @@ fn hosting(host: Card, card: Card, turn: u32) -> Option<u32> {
         Constant::HostsInstalls(like, less) if like.fits(card, None, turn) => Some(*less),
         _ => None,
     })
+}
+
+/// Whether two choices are the same action. Which card it is about matters only
+/// if the action is on that card.
+fn is_same_action(a: Choice, b: Choice) -> bool {
+    match (a, b) {
+        (Choice::Use { .. }, Choice::Use { .. }) => a == b,
+        (
+            Choice::Install { .. } | Choice::InstallFaceup { .. },
+            Choice::Install { .. } | Choice::InstallFaceup { .. },
+        ) => true,
+        _ => discriminant(&a) == discriminant(&b),
+    }
 }
 
 const fn is_program(card: Card) -> bool {

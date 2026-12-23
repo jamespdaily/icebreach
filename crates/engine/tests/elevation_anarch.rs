@@ -3,8 +3,9 @@
 mod common;
 
 use common::{
-    HQ, RIG, choose, corp_deck, credits, facing, go_on, in_hand, install, installed, kind, meet,
-    next_action, offers, paid, play, ready_to_act, remote, run, runner_deck, started_with, until,
+    HQ, RIG, act, can_act, choose, corp_deck, credits, facing, go_on, in_hand, install, installed,
+    kind, meet, next_action, offers, paid, play, ready_to_act, remote, run, runner_deck,
+    started_with, until,
 };
 use icebreach_engine::{
     Cards, Choice, Cost, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, Outcome,
@@ -77,7 +78,7 @@ fn topan_installs_for_2_less_and_takes_a_meat_damage() {
     let mut game = against_an_open_corp(runner, &[]);
     let topan = game.view(Side::Runner).own.identity.id;
     ready_to_act(&mut game);
-    choose(&mut game, Choice::Use(topan));
+    act(&mut game, topan);
     let card = in_hand(&game, Side::Runner, "hantu");
     choose(&mut game, Choice::Install { card, at: RIG });
     // Hantu gets its counters at the same time, so the Runner picks the order.
@@ -89,7 +90,7 @@ fn topan_installs_for_2_less_and_takes_a_meat_damage() {
     assert_eq!((view.own.hand.len(), view.own.discard.len()), (3, 1));
     assert_eq!(view.own.clicks, 3);
     ready_to_act(&mut game);
-    assert!(!offers(&game, Choice::Use(topan)), "once per turn");
+    assert!(!can_act(&game, topan), "once per turn");
 }
 
 #[test]
@@ -99,7 +100,7 @@ fn topan_is_flatlined_by_installing_their_last_card() {
     let topan = game.view(Side::Runner).own.identity.id;
     let install_with_topan = |game: &mut Game| {
         ready_to_act(game);
-        choose(game, Choice::Use(topan));
+        act(game, topan);
         let card = in_hand(game, Side::Runner, "gourmand");
         choose(game, Choice::Install { card, at: RIG });
         if kind(game) == Some(DecisionKind::MakeRoom) {
@@ -475,12 +476,12 @@ fn rent_rioters_need_three_clicks() {
     ready_to_act(&mut game);
     assert_eq!(game.view(Side::Runner).own.clicks, 3);
     let mut late = game.clone();
-    choose(&mut game, Choice::Use(rioters));
+    act(&mut game, rioters);
     let view = game.view(Side::Runner);
     assert_eq!((view.own.credits, view.own.clicks), (5 - 2 + 9, 0));
     assert!(view.rig.is_empty());
 
     choose(&mut late, Choice::GainCredit);
     ready_to_act(&mut late);
-    assert!(!offers(&late, Choice::Use(rioters)));
+    assert!(!can_act(&late, rioters));
 }

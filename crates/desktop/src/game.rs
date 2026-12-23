@@ -376,7 +376,12 @@ impl Table {
                 self.show = first;
                 (1.0 + 0.5 * beat.amount as f32).min(3.0)
             }
-            ("shuffled_in", _) => {
+            ("removed", _) => 0.8,
+            ("shuffled_in", false) => {
+                self.show = first;
+                1.2
+            }
+            ("shuffled_in", true) => {
                 scene.deck += 1;
                 self.leave_hand(first);
                 0.8

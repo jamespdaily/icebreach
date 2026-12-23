@@ -1,10 +1,10 @@
 //! How instructions on cards are carried out, and how abilities are paid for.
 
 use super::run::RunStep;
-use super::{Frame, Pending, Position};
+use super::{Frame, Pending, Position, Threat};
 use crate::ability::{
-    Ability, Alternative, Amount, Condition, Constant, Counter, Do, Duration, Filter, Install,
-    Limit, Pick, Price, Stat, Where, Which, Zone,
+    Ability, Alternative, Amount, Condition, Constant, Counter, Do, Duration, Filter, Forbidden,
+    Install, Limit, Pick, Preventable, Price, Stat, Where, Which, Zone,
 };
 use crate::happening::Happening;
 use crate::ongoing::Spending;
@@ -13,7 +13,7 @@ use crate::server::Installed;
 use crate::state::Looking;
 use crate::{
     Card, CardType, Cards, Choice, Cost, DamageKind, DecisionKind, Destination, Effect, Event,
-    IceKind, Instruction, ObjectId, Pile, ServerId, Side, Subtype,
+    IceKind, Instruction, ObjectId, Pile, ServerId, Side, Subtype, Waiting,
 };
 
 /// The most either player can bid in a Psi Game [10.14.6b].
@@ -77,6 +77,9 @@ impl Position {
                     Limit::FirstEachTurn => !state.history.iter().any(|past| waiting_for(*past)),
                     Limit::OncePerTurn => !state.used.contains(&(source.id, index)),
                     Limit::OncePerRun => !state.used_this_run.contains(&(source.id, index)),
+                    Limit::OncePerEncounter => {
+                        !state.used_this_encounter.contains(&(source.id, index))
+                    }
                 };
                 if waiting_for(happening) && allowed() {
                     set_off.push(Pending {
@@ -87,6 +90,10 @@ impl Position {
                         },
                         once: (*limit == Limit::OncePerTurn).then_some(index),
                         optional: *optional,
+                        on_encounter: matches!(
+                            happening,
+                            Happening::Encountered(ice) if ice.id == source.id
+                        ),
                         effects,
                     });
                 }
@@ -155,7 +162,12 @@ impl Position {
                 let cards = self.cards(*amount, context);
                 self.state.draw(side, cards, events);
             }
-            Effect::GainClicks(amount) => self.state.gain_clicks(side, *amount, events),
+            Effect::GainClicks(amount) => {
+                self.state.gain_clicks(side, *amount, events);
+                if side == Side::Runner && self.state.run.is_some() {
+                    self.announce(Happening::ClicksGainedInRun);
+                }
+            }
             Effect::LoseClicks(amount) => self.state.lose_clicks(side, *amount, events),
             Effect::ClicksNextTurn(who, more) => self.state.more_clicks.push((*who, *more)),
             Effect::TakeBadPublicity(amount) => self.take_bad_publicity(*amount, events),
@@ -271,6 +283,23 @@ impl Position {
                     run.skips_breach = true;
                 }
             }
+            Effect::BreachInstead(server) => {
+                if let Some(run) = &mut self.state.run {
+                    run.breaches = Some(*server);
+                }
+            }
+            Effect::AccessOnly(which) => {
+                let only = self.which(*which, context);
+                if let Some(run) = &mut self.state.run {
+                    run.access_only = only;
+                }
+            }
+            Effect::CannotAccess(which) => {
+                let card = self.which(*which, context);
+                if let Some(run) = &mut self.state.run {
+                    run.access_not.extend(card);
+                }
+            }
             Effect::EncounterAgain => {
                 let mut frames = self.frames.iter_mut().rev();
                 let run = frames.find_map(|frame| match frame {
@@ -286,11 +315,11 @@ impl Position {
                     self.do_to(Do::Trash, &[ice.id], context, events);
                 }
             }
-            Effect::GainSubroutine(which, effects) => {
-                if let Some(ice) = self.which(*which, context)
-                    && let Some(run) = &mut self.state.run
-                {
-                    run.gained.push((ice, effects));
+            Effect::GainSubroutine(which, times, effects) => {
+                if let Some(ice) = self.which(*which, context) {
+                    for _ in 0..self.amount(*times, context) {
+                        self.state.gain_for_run(ice, effects, events);
+                    }
                 }
             }
             Effect::WhenTurnEnds(effects) => self.state.at_turn_end.push(Promise {
@@ -316,15 +345,7 @@ impl Position {
                 effects,
             ),
             Effect::IfIt(like, then) => {
-                let turn = self.state.turn;
-                let fits = |id| match self.state.find_installed(id) {
-                    Some(it) => like.fits(it.card, Some(it), turn),
-                    None => {
-                        let card = self.in_hand_or_discard(side, id);
-                        card.is_some_and(|card| like.fits(card, None, turn))
-                    }
-                };
-                if context.it.is_some_and(fits) {
+                if self.it_fits(like, context) {
                     self.resolve(context, then);
                 }
             }
@@ -358,10 +379,12 @@ impl Position {
             }
             Effect::Damage(kind, amount) => {
                 let amount = self.amount(*amount, context);
-                if amount > 0 {
-                    self.state.damage(*kind, amount, events);
-                    self.announce(Happening::DidDamage(side));
-                }
+                self.threaten(Threat::Damage {
+                    context,
+                    effect,
+                    kind: *kind,
+                    amount,
+                });
             }
             Effect::Place(counter, amount, which) => {
                 let amount = self.amount(*amount, context);
@@ -370,14 +393,20 @@ impl Position {
                 }
             }
             Effect::TakeCredits(most) => self.take_credits(*most, context, events),
-            Effect::TrashThis => {
+            Effect::Trash(which) => {
+                let card = self.which(*which, context);
+                let card = card.filter(|card| self.state.find_installed(*card).is_some());
+                self.do_to(Do::Trash, card.as_slice(), context, events);
+            }
+            Effect::TrashFromTop(cards) => self.state.trash_from_top(side, *cards, events),
+            Effect::ShuffleThisIn => {
+                let owner = source.def.side;
                 if self.state.find_installed(source.id).is_some() {
-                    if side == source.def.side {
-                        self.state.trash_own(source.id, events);
-                    } else {
-                        self.state.trash_installed(source.id, events);
-                    }
+                    self.state.take_back(source.id, Pile::Deck, events);
+                } else {
+                    self.state.put_back(owner, source.id, true, events);
                 }
+                self.state.shuffle(owner, events);
             }
             Effect::Derez(which) => {
                 if let Some(card) = self.which(*which, context) {
@@ -592,6 +621,7 @@ impl Position {
             }
             Effect::AccessHq => self.access_hq(events),
             Effect::Bypass => self.bypass(events),
+            Effect::EndRun if self.is_harmless(source) => {}
             Effect::EndRun => match side {
                 Side::Corp => self.corp_ends_the_run(events),
                 Side::Runner => self.end_the_run(),
@@ -632,6 +662,155 @@ impl Position {
                 }
             }
         }
+    }
+
+    /// Whether subroutines of this ice, which are resolving, cannot end the run.
+    fn is_harmless(&self, ice: Card) -> bool {
+        self.state.resolving() == Some(ice) && self.state.is_forbidden(Forbidden::EndingTheRunHere)
+    }
+
+    /// Whether [`Which::It`] is like this, wherever it is.
+    fn it_fits(&self, like: &Filter, context: Context) -> bool {
+        let turn = self.state.turn;
+        context.it.is_some_and(|id| {
+            self.state.find_installed(id).map_or_else(
+                || {
+                    let card = self.in_hand_or_discard(context.side, id);
+                    card.is_some_and(|card| like.fits(card, None, turn))
+                },
+                |it| like.fits(it.card, Some(it), turn),
+            )
+        })
+    }
+
+    /// Lets something happen once either player has had the chance to prevent
+    /// it.
+    pub(super) fn threaten(&mut self, threat: Threat) {
+        self.frames.push(Frame::Threatened {
+            threat,
+            side: self.state.active,
+            chances: 2,
+        });
+    }
+
+    /// Asks whether someone prevents what is about to happen, or carries it
+    /// out if nobody will.
+    pub(super) fn threat_step(
+        &mut self,
+        threat: Threat,
+        side: Side,
+        chances: u8,
+        events: &mut Vec<Event>,
+    ) {
+        if matches!(threat, Threat::Damage { amount: 0, .. }) {
+            return;
+        }
+        if chances == 0 {
+            match threat {
+                Threat::Damage {
+                    context,
+                    kind,
+                    amount,
+                    ..
+                } => {
+                    self.state.damage(context.side, kind, amount, events);
+                    self.announce(Happening::DidDamage(context.side));
+                }
+                Threat::Ability { context, effects } => {
+                    self.use_ability(context, effects, events);
+                }
+            }
+            return;
+        }
+        let usable = self.state.active_cards(side);
+        let usable = usable.filter(|card| self.way_to_prevent(threat, *card).is_some());
+        let mut options: Vec<Choice> = usable.map(|card| Choice::Prevent(card.id)).collect();
+        if options.is_empty() {
+            self.frames.push(Frame::Threatened {
+                threat,
+                side: side.opponent(),
+                chances: chances - 1,
+            });
+            return;
+        }
+        options.push(Choice::Pass);
+        self.frames.push(Frame::Threatened {
+            threat,
+            side,
+            chances,
+        });
+        match threat {
+            Threat::Damage {
+                context,
+                effect,
+                kind,
+                amount,
+            } => {
+                let kind = DecisionKind::PreventDamage(kind, amount);
+                self.ask_for(context.source, effect, side, kind, options);
+            }
+            Threat::Ability { context, effects } => {
+                self.ask(side, DecisionKind::PreventAbility, options);
+                if let Some(decision) = &mut self.decision {
+                    decision.waiting.push(Waiting {
+                        card: context.source,
+                        effects,
+                    });
+                }
+            }
+        }
+    }
+
+    /// What it costs to prevent this with a card, if that can be done now.
+    fn way_to_prevent(&self, threat: Threat, card: Card) -> Option<&'static [Cost]> {
+        let stops = |what: Preventable| match threat {
+            Threat::Damage { kind, .. } => {
+                what == Preventable::NetDamage && kind == DamageKind::Net
+            }
+            Threat::Ability { .. } => what == Preventable::WhenEncountered,
+        };
+        let context = Context::new(card.def.side, card);
+        card.def.abilities.iter().find_map(|ability| match ability {
+            Ability::Prevents {
+                what,
+                costs,
+                only_if,
+            } if stops(*what)
+                && only_if
+                    .as_ref()
+                    .is_none_or(|condition| self.state.holds(condition, card.id))
+                && self.can_pay_all(costs, context) =>
+            {
+                Some(costs.as_slice())
+            }
+            _ => None,
+        })
+    }
+
+    /// Prevents some of what is about to happen with a card.
+    pub(super) fn prevent(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+        let Some(&Frame::Threatened { threat, .. }) = self.frames.last() else {
+            unreachable!("only a threat can be prevented");
+        };
+        let card = self.usable(id);
+        let costs = self.way_to_prevent(threat, card);
+        let costs = costs.expect("only cards that can prevent it are offered");
+        match self.frames.last_mut() {
+            Some(Frame::Threatened {
+                threat: Threat::Damage { amount, .. },
+                chances,
+                ..
+            }) => {
+                *amount -= 1;
+                *chances = 2;
+            }
+            _ => {
+                self.frames.pop();
+            }
+        }
+        let side = card.def.side;
+        events.push(Event::AbilityUsed { side, card });
+        self.pay_all(costs, Context::new(side, card), events);
     }
 
     /// Asks someone to pick one more option, unless none would do anything.
@@ -1139,6 +1318,12 @@ impl Position {
                 Zone::IceWhereRun => {
                     cards.extend(like.among(state.ice_where_run(context.server), state.turn));
                 }
+                Zone::IceElsewhere => {
+                    let attacked = state.run.as_ref().map(|run| run.server);
+                    let others = state.servers.iter();
+                    let others = others.filter(|server| Some(server.id) != attacked);
+                    cards.extend(others.flat_map(|server| like.among(&server.ice, state.turn)));
+                }
                 Zone::RootHere | Zone::IceHere => {
                     let here = state.last_whereabouts(context.source.id);
                     let mut servers = state.servers.iter();
@@ -1307,8 +1492,11 @@ impl Position {
                 }
             }
             Do::Reveal => {
-                let shown = cards.iter();
-                let shown = shown.filter_map(|id| self.in_hand_or_discard(side, *id));
+                let looked_at = |id| self.state.looked_at(side).find(|card| card.id == id);
+                let shown = cards.iter().filter_map(|id| {
+                    let held = self.in_hand_or_discard(side, *id);
+                    held.or_else(|| looked_at(*id))
+                });
                 let shown = shown.collect();
                 self.state.reveal(side, shown, events);
             }
@@ -1321,6 +1509,12 @@ impl Position {
                 let approached = self.state.run.as_ref().and_then(|run| run.ice);
                 if let Some(ice) = approached {
                     self.state.swap_in(ice, cards[0], events);
+                }
+            }
+            Do::SwapInFor(which) => {
+                let old = self.which(which, context);
+                if let Some(old) = old.filter(|id| self.state.find_installed(*id).is_some()) {
+                    self.state.swap_in(old, cards[0], events);
                 }
             }
             Do::PutOnBottom => {
@@ -1470,7 +1664,12 @@ impl Position {
         }
         let only = install.only.map(|which| self.which(which, context));
         let source = context.source.id;
-        let here = self.state.whereabouts(source).map(Destination::Server);
+        // The server it cannot go in, if it has to go in another.
+        let here = match install.to {
+            Where::AnotherRemote => context.cause.and_then(|card| self.state.whereabouts(card)),
+            _ => self.state.whereabouts(source),
+        };
+        let here = here.map(Destination::Server);
         cards
             .into_iter()
             .filter(|card| only.is_none_or(|only| only == Some(card.id)))
@@ -1496,7 +1695,16 @@ impl Position {
 
     pub(super) fn can_pay_all(&self, costs: &[Cost], context: Context) -> bool {
         let can_pay = |cost: &Cost| self.state.can_pay(context.side, *cost, context.source.id);
+        // Several of them may take cards from the same hand.
+        let cards = costs.iter().map(|cost| match cost {
+            Cost::TrashFromHand(cards)
+            | Cost::RevealAndTrash(cards)
+            | Cost::TrashAtRandom(cards)
+            | Cost::BottomAtRandom(cards) => *cards,
+            _ => 0,
+        });
         costs.iter().all(can_pay)
+            && cards.sum::<usize>() <= self.state.players[context.side].hand.len()
     }
 
     pub(super) fn pay_all(&mut self, costs: &[Cost], context: Context, events: &mut Vec<Event>) {
@@ -1526,7 +1734,8 @@ impl Position {
             }
             (Cost::DerezThis, _) => self.state.derez(source.id, events),
             (Cost::AddThisToHand, _) => self.state.take_back(source.id, Pile::Hand, events),
-            (Cost::TrashTopOfDeck, _) => self.sabotage(&[], 1, events),
+            (Cost::TrashTopOfDeck, Side::Corp) => self.sabotage(&[], 1, events),
+            (Cost::TrashTopOfDeck, Side::Runner) => self.state.trash_from_top(side, 1, events),
             (Cost::TakeBadPublicity(amount), _) => self.take_bad_publicity(amount, events),
             (Cost::StealthCredits(amount), _) => self.owe(side, amount, Spending::Stealth),
             (Cost::StealthForAccessed, _) => {
@@ -1559,6 +1768,11 @@ impl Position {
                 let cards: Vec<ObjectId> = cards.iter().map(|card| card.id).collect();
                 self.trash_from_hand(side, &cards, true, events);
             }
+            (Cost::BottomAtRandom(cards), _) => {
+                for card in self.state.at_random(side, cards) {
+                    self.state.put_on_bottom(side, card.id, events);
+                }
+            }
             (Cost::TrashThis, _) => self.state.trash_own(source.id, events),
             (Cost::RemoveThis, _) => self.state.remove_from_game(source.id, events),
             (Cost::TrashHardwareFromHand, _) => self.frames.push(Frame::TrashFromHand {
@@ -1590,10 +1804,7 @@ impl Position {
                 self.choose_tags(tags, None, events);
             }
             (Cost::SufferNetDamage(amount), _) => {
-                self.state.damage(DamageKind::Net, amount, events);
-                let suffered = self.state.damaged.clone();
-                let suffered = suffered.into_iter().map(|card| (card, false));
-                self.state.tossed.extend(suffered);
+                self.state.damage(side, DamageKind::Net, amount, events);
             }
             (Cost::TrashWhereAttacked(subtype), _) => {
                 self.frames.push(Frame::TrashWhereAttacked(subtype));
@@ -1636,6 +1847,9 @@ impl Position {
             Effect::OneOf { options, .. } => options.iter().all(|option| {
                 !self.is_open(option, context) || self.comes_to_nothing(&option.effects, context)
             }),
+            Effect::IfIt(like, then) => {
+                !self.it_fits(like, context) || self.comes_to_nothing(then, context)
+            }
             Effect::HostFromHq => self.state.players[Side::Corp].hand.is_empty(),
             Effect::HostFromTop => self.state.players[context.side].deck.is_empty(),
             Effect::MoveToAnotherRoot => self.state.other_roots(context.source).is_empty(),
@@ -1675,6 +1889,9 @@ impl Position {
                     && match limit {
                         Limit::OncePerTurn => !state.used.contains(&(card.id, index)),
                         Limit::OncePerRun => !state.used_this_run.contains(&(card.id, index)),
+                        Limit::OncePerEncounter => {
+                            !state.used_this_encounter.contains(&(card.id, index))
+                        }
                         Limit::None | Limit::FirstEachTurn => true,
                     }
                     && effects
@@ -1717,6 +1934,7 @@ impl Position {
         match limit {
             Limit::OncePerTurn => self.state.used.push((id, index)),
             Limit::OncePerRun => self.state.used_this_run.push((id, index)),
+            Limit::OncePerEncounter => self.state.used_this_encounter.push((id, index)),
             Limit::None | Limit::FirstEachTurn => {}
         }
         let context = Context::new(side, source);
@@ -1754,6 +1972,13 @@ fn way_to(way: Choice, to: Where, source: ObjectId, here: Option<Destination>) -
             _ => false,
         },
         Where::AnotherServer => Some(at) != here,
+        Where::AnotherRemote => {
+            let remote = match at {
+                Destination::Server(server) => server.is_remote(),
+                at => at == Destination::NewRemote,
+            };
+            remote && Some(at) != here
+        }
         // A trojan goes on ice as ever, and anything else on the card itself.
         Where::OnThis => match (way, at) {
             (Choice::Install { card, .. }, Destination::Rig) => {

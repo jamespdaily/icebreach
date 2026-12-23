@@ -4,7 +4,7 @@
 //! wants to choose from but far too slow for a computer player that thinks
 //! about thousands of encounters.
 
-use icebreach_engine::ability::Limit;
+use icebreach_engine::ability::{Condition, Limit, Which};
 use icebreach_engine::{
     Ability, CardDef, Choice, Cost, Counter, Decision, DecisionKind, Effect, InstalledView,
     ObjectId, Subtype, View,
@@ -34,6 +34,8 @@ pub struct Tactic {
     /// The icebreaker, its abilities to break and get stronger, and how many
     /// times to do the second.
     breaker: Option<(ObjectId, usize, usize, u32)>,
+    /// Whether that icebreaker only keeps the subroutines from ending the run.
+    blunts: bool,
 }
 
 /// An icebreaker that works on the ice.
@@ -48,6 +50,9 @@ struct Breaker {
     /// How many subroutines of this ice it can break in all.
     most: u32,
     trashes: bool,
+    /// Whether it breaks nothing, but keeps subroutines from ending the run,
+    /// all of them for the one price.
+    blunts: bool,
     stronger: Vec<Stronger>,
 }
 
@@ -81,7 +86,12 @@ impl Tactic {
         let run = view.run.as_ref()?;
         let mut ice = view.servers.iter().flat_map(|server| &server.ice);
         let ice = ice.find(|ice| Some(ice.card.id) == run.ice)?;
-        let broken = &run.encounter.as_ref()?.broken;
+        let encounter = run.encounter.as_ref()?;
+        let broken = &encounter.broken;
+        // The ones that do nothing but end the run.
+        let only_end = encounter.subroutines.iter().enumerate();
+        let only_end = only_end.filter(|(_, effects)| ***effects == [Effect::EndRun]);
+        let only_end: u32 = only_end.map(|(index, _)| bit(index)).sum();
         let tools = Tools::of(view, ice, ice.card.known?.def);
         let credits = view.funds;
         let mut best = Self::default();
@@ -94,9 +104,10 @@ impl Tactic {
                 }
             }
         };
-        let unbroken = broken.iter().enumerate().filter(|(_, broken)| !**broken);
-        let unbroken: u32 = unbroken.map(|(index, _)| 1 << index).sum();
-        for breaks in (1..=unbroken).filter(|breaks| breaks & !unbroken == 0) {
+        let unbroken = broken.iter().zip(&encounter.subroutines).enumerate();
+        let unbroken = unbroken.filter(|(_, (broken, _))| !**broken);
+        let unbroken = unbroken.map(|(index, (_, effects))| (index, *effects));
+        for breaks in ways_to_break(unbroken) {
             let count = breaks.count_ones();
             for on_host in 0..=count.min(tools.on_host) {
                 let (clicks, price, most, at_once) = match tools.on_ice {
@@ -123,7 +134,8 @@ impl Tactic {
                         consider(tactic);
                         continue;
                     }
-                    for breaker in &tools.breakers {
+                    let able = |breaker: &&Breaker| !breaker.blunts || breaks & !only_end == 0;
+                    for breaker in tools.breakers.iter().filter(able) {
                         let strength = ice.strength.unwrap_or(0);
                         tools.with(breaker, strength, left, tactic, &mut consider);
                     }
@@ -141,7 +153,7 @@ impl Tactic {
         let broken = encounter.map_or(&[][..], |encounter| &encounter.broken);
         match decision.kind {
             DecisionKind::Break => {
-                let mut wanted = (0..broken.len()).filter(|index| self.breaks & (1 << index) != 0);
+                let mut wanted = (0..broken.len()).filter(|index| self.breaks & bit(*index) != 0);
                 let next = wanted.find(|index| offered(&Choice::Break(*index)));
                 let next = next.map(Choice::Break);
                 next.or(Some(Choice::Done).filter(offered)).unwrap_or(first)
@@ -151,7 +163,7 @@ impl Tactic {
             }
             _ => {
                 let done =
-                    |(index, broken): (usize, &bool)| *broken || self.breaks & (1 << index) == 0;
+                    |(index, broken): (usize, &bool)| *broken || self.breaks & bit(index) == 0;
                 let wanted = if broken.iter().enumerate().all(done) {
                     None
                 } else {
@@ -194,6 +206,10 @@ impl Tactic {
             *times -= 1;
             *stronger
         } else {
+            if self.blunts {
+                // Once is enough, though they are all still there.
+                self.breaks = 0;
+            }
             *breaks
         };
         Some(Choice::UsePaid {
@@ -228,6 +244,9 @@ impl Tools {
         let stealth = stealth_credits(view);
         for (installed, card) in rig() {
             let mut breaks = None;
+            let mut blunts = false;
+            // How often it may be used on one piece of ice.
+            let mut uses = u32::MAX;
             let mut stronger = Vec::new();
             for (index, ability) in card.abilities.iter().enumerate() {
                 let Ability::Paid {
@@ -245,9 +264,11 @@ impl Tools {
                     continue;
                 };
                 let closed = |condition| reading::holds(view, condition) == Some(false);
+                let elsewhere = *only_if == Some(Condition::RunOnHostServer)
+                    && !reading::is_run_past(view, installed);
                 let empty = matches!(cost, Cost::Counters(counter, amount)
                     if installed.counters[*counter] < *amount);
-                if empty || only_if.as_ref().is_some_and(closed) {
+                if empty || elsewhere || only_if.as_ref().is_some_and(closed) {
                     continue;
                 }
                 let once = *limit != Limit::None;
@@ -255,6 +276,12 @@ impl Tools {
                     Cost::Credits(price) => *price,
                     _ => 0,
                 };
+                if let Some(kind) = reading::blunts(ability)
+                    && reading::is_kind(view, ice, kind)
+                {
+                    breaks = Some((index, price, 0, u32::MAX));
+                    blunts = true;
+                }
                 for effect in effects {
                     if let Some(by) = effect.strengthens() {
                         let virus = match cost {
@@ -298,11 +325,17 @@ impl Tools {
                         {
                             let many = u32::try_from(*up_to).unwrap_or(u32::MAX);
                             breaks = Some((index, price, *each, many));
+                            uses = if once { 1 } else { u32::MAX };
                         }
                         Effect::BreakOnHost
                             if only.is_none() && installed.host == Some(ice.card.id) =>
                         {
-                            tools.on_host += installed.counters[Counter::Virus];
+                            if matches!(cost, Cost::Credits(_)) {
+                                breaks = Some((index, price, 0, 1));
+                                uses = if once { 1 } else { u32::MAX };
+                            } else {
+                                tools.on_host += installed.counters[Counter::Virus];
+                            }
                         }
                         _ => {}
                     }
@@ -311,7 +344,7 @@ impl Tools {
             if let (Some((index, price, each, up_to)), Some(strength)) =
                 (breaks, installed.strength)
             {
-                let trashes_after = |effect: &Effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::TrashThis));
+                let trashes_after = |effect: &Effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::Trash(Which::This)));
                 let trashes = |ability: &Ability| {
                     matches!(ability, Ability::Paid { effects, .. }
                         if effects.iter().any(trashes_after))
@@ -325,8 +358,9 @@ impl Tools {
                     up_to,
                     most: match limited {
                         Some(except) if !card.is(except) => 1,
-                        _ => u32::MAX,
+                        _ => uses.saturating_mul(up_to),
                     },
+                    blunts,
                     trashes: card.abilities.iter().any(trashes),
                     stronger,
                 });
@@ -361,6 +395,7 @@ impl Tools {
                         + left * breaker.each,
                     virus: tactic.virus + weaken + times * virus,
                     trashes: breaker.trashes,
+                    blunts: breaker.blunts,
                     weaken,
                     breaker: Some((breaker.card, breaker.breaks, ability, times)),
                     ..tactic
@@ -383,6 +418,38 @@ impl Tools {
     }
 }
 
+/// The bit that stands for a subroutine. Ice can gain any number of them, and
+/// nobody breaks more than there are bits.
+pub fn bit(index: usize) -> u32 {
+    let index = u32::try_from(index).unwrap_or(u32::MAX);
+    1_u32.checked_shl(index).unwrap_or(0)
+}
+
+/// Every choice of subroutines to break, but for breaking none. Of those that
+/// do the same it only ever takes the first few, because it makes no difference
+/// which ones they are.
+fn ways_to_break(subroutines: impl Iterator<Item = (usize, &'static [Effect])>) -> Vec<u32> {
+    let mut groups: Vec<(&[Effect], Vec<u32>)> = Vec::new();
+    for (index, effects) in subroutines {
+        match groups.iter_mut().find(|(same, _)| *same == effects) {
+            Some((_, bits)) => bits.push(bit(index)),
+            None => groups.push((effects, vec![bit(index)])),
+        }
+    }
+    let mut ways = vec![0];
+    for (_, bits) in groups {
+        let first: Vec<u32> = (0..=bits.len()).map(|n| bits[..n].iter().sum()).collect();
+        let more = ways
+            .iter()
+            .flat_map(|way| first.iter().map(move |bits| way | bits));
+        ways = more.collect();
+    }
+    ways.retain(|way| *way != 0);
+    ways.sort_unstable();
+    ways.dedup();
+    ways
+}
+
 /// Credits the Runner can spend from cards with the stealth subtype.
 pub fn stealth_credits(view: &View) -> u32 {
     let rig = view.rig.iter().filter(|installed| {
@@ -398,7 +465,7 @@ pub fn stealth_credits(view: &View) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use icebreach_engine::{Game, Side};
+    use icebreach_engine::{Event, Game, Side};
 
     use super::*;
     use crate::decks::Matchup;
@@ -490,5 +557,59 @@ mod tests {
             compared > 20 && dearer * 20 <= compared,
             "{dearer} of {compared}"
         );
+    }
+
+    #[test]
+    fn subroutines_that_do_the_same_are_not_told_apart() {
+        static END: [Effect; 1] = [Effect::EndRun];
+        static LOSE: [Effect; 1] = [Effect::LoseClicks(1)];
+        let ways = |all: &[&'static [Effect]]| ways_to_break(all.iter().copied().enumerate());
+        assert_eq!(ways(&[&END, &END]), [0b01, 0b11]);
+        assert_eq!(ways(&[&LOSE, &END]), [0b01, 0b10, 0b11]);
+        // Ice may gain more of them than there are bits.
+        assert_eq!(ways(&[&END as &[_]; 40]).len(), 32);
+    }
+
+    /// Banner breaks nothing. Once it is used, what is left on the barrier no
+    /// longer matters.
+    #[test]
+    fn a_barrier_can_be_passed_with_its_subroutines_unbroken() {
+        let mut passed = 0;
+        for seed in 1..=12 {
+            let matchup = Matchup::LOUP_AGAINST_HAAS_BIOROID;
+            let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+            let mut runner = Runner::default();
+            let mut used = false;
+            while let Some(decision) = game.decision() {
+                let side = decision.side;
+                let choice = match side {
+                    Side::Runner => runner.answer(&game),
+                    Side::Corp => Scripted.answer(&game),
+                };
+                let choice = choice.expect("there is always an answer");
+                let view = game.view(Side::Runner);
+                if let (Side::Runner, Choice::UsePaid { card, .. }) = (side, choice) {
+                    let mut rig = view.rig.iter().filter_map(|card| card.card.known);
+                    let def = rig.find(|known| known.id == card).map(|known| known.def);
+                    if def.is_some_and(|def| def.id == "banner") {
+                        assert!(!used, "once is enough");
+                        used = true;
+                    }
+                }
+                let events = game.choose(choice).expect("the answer is legal");
+                for event in &events {
+                    match event {
+                        Event::IcePassed { .. } if used => {
+                            passed += 1;
+                            used = false;
+                        }
+                        Event::RunEnded { .. } => used = false,
+                        _ => {}
+                    }
+                    runner.saw(event);
+                }
+            }
+        }
+        assert!(passed > 0);
     }
 }

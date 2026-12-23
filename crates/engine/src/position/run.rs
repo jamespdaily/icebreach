@@ -116,6 +116,7 @@ impl Position {
         let run = self.state.run_mut();
         let rezzed = run.encounter.is_some();
         let (server, ice) = (run.server, run.ice);
+        self.state.last_encounter = None;
         self.state.end_encounter();
         events.push(Event::IcePassed { rezzed });
         let mut pending = Vec::new();
@@ -173,7 +174,12 @@ impl Position {
                         self.frames.push(window(WindowKind::Encounter));
                         let mut pending = self.hear(Happening::Encountered(ice));
                         let run = self.state.run_mut();
-                        if let Some((source, effects)) = run.on_first_ice.take() {
+                        let next = run.on_ice.and_then(|(source, each)| {
+                            let (next, rest) = each.split_first()?;
+                            run.on_ice = Some((source, rest));
+                            Some((source, next))
+                        });
+                        if let Some((source, effects)) = next {
                             pending.push(Pending::promised(Promise {
                                 source,
                                 it: None,
@@ -244,7 +250,8 @@ impl Position {
             }
             RunStep::Breach => {
                 let run = self.state.run_mut();
-                let breach = (!run.skips_breach).then_some(Frame::Breach(run.server));
+                let breach =
+                    (!run.skips_breach).then(|| Frame::Breach(run.breaches.unwrap_or(run.server)));
                 (RunStep::End, breach)
             }
             RunStep::End => {
@@ -448,7 +455,10 @@ impl Position {
                     accessed.from != AccessedFrom::Discard && self.state.may_take(accessed.card);
                 let funds = self.state.funds(Side::Runner, Spending::Trashing);
                 let cost = self.state.trash_cost(accessed.card);
-                let affordable = cost.is_some_and(|cost| cost <= funds);
+                let more = trashing_costs(accessed.card);
+                let runner = Context::new(Side::Runner, accessed.card);
+                let affordable =
+                    cost.is_some_and(|cost| cost <= funds) && self.can_pay_all(&more, runner);
                 let mut options = self.cards_that_take(accessed.card, may_trash);
                 if affordable && may_trash {
                     options.insert(0, Choice::TrashAccessed);
@@ -521,9 +531,13 @@ impl Position {
                 true => state.hosted_on(card.id).next().is_none(),
                 false => may_trash,
             };
+            let mut all = costs.clone();
+            if !*hosts {
+                all.extend(trashing_costs(accessed));
+            }
             possible
                 && like.fits(accessed, None, state.turn)
-                && self.can_pay_all(costs, Context::new(Side::Runner, *card))
+                && self.can_pay_all(&all, Context::new(Side::Runner, *card))
                 && !(*once_per_turn && state.used.contains(&(card.id, index)))
         };
         let cards = state.rig.iter().map(|installed| installed.card);
@@ -555,6 +569,9 @@ impl Position {
             AccessStep::Trash
         }));
         self.pay_all(costs, context, events);
+        if !*hosts {
+            self.pay_more_to_trash(events);
+        }
     }
 
     /// Has the Runner pay for the agenda they are accessing, and then steal it.
@@ -606,12 +623,20 @@ impl Position {
         self.ask(side, DecisionKind::TrashFromHand, options);
     }
 
-    pub(super) fn pay_to_trash(&mut self) {
+    /// Pays what the accessed card says it costs to trash besides credits.
+    fn pay_more_to_trash(&mut self, events: &mut Vec<Event>) {
+        let accessed = self.state.accessing.expect("a card is being accessed").card;
+        let context = Context::new(Side::Runner, accessed);
+        self.pay_all(&trashing_costs(accessed), context, events);
+    }
+
+    pub(super) fn pay_to_trash(&mut self, events: &mut Vec<Event>) {
         let accessed = self.state.accessing.expect("a card is being accessed");
         let cost = self.state.trash_cost(accessed.card);
         let cost = cost.expect("only cards with a trash cost are offered");
         self.frames.push(Frame::Access(AccessStep::Trash));
         self.owe(Side::Runner, cost, Spending::Trashing);
+        self.pay_more_to_trash(events);
     }
 
     /// Whether a paid ability of `card` can be used now, as far as when goes.
@@ -801,6 +826,16 @@ impl Position {
         let options = options.collect();
         self.ask(Side::Runner, DecisionKind::Break, options);
     }
+}
+
+/// What the Runner has to pay to trash this card on top of anything else.
+fn trashing_costs(card: Card) -> Vec<Cost> {
+    let constants = card.def.constants();
+    let costs = constants.filter_map(|constant| match constant {
+        Constant::TrashingAlsoCosts(cost) => Some(*cost),
+        _ => None,
+    });
+    costs.collect()
 }
 
 /// Which ability of this card trashes a card being accessed, if any does.

@@ -31,6 +31,10 @@ pub(crate) enum Happening {
         card: ObjectId,
         /// Whether it was in HQ.
         from_hq: bool,
+        /// Whether it went in a root, and not in front of a server.
+        in_root: bool,
+        /// Whether that was a remote server.
+        in_remote: bool,
     },
     /// The Corp rezzed this card, perhaps during a run on its server.
     Rezzed {
@@ -39,6 +43,8 @@ pub(crate) enum Happening {
         /// The server being run on, if any.
         during: Option<ServerId>,
     },
+    /// This card of the Corp's was turned face down again.
+    Derezzed(Card),
     /// This card moved to the root of another server.
     Moved(Card),
     Emptied(Card),
@@ -74,11 +80,21 @@ pub(crate) enum Happening {
     Purged,
     /// The Corp trashed cards from R&D.
     TrashedFromRd,
-    /// The Runner trashed this card of their own, wherever it was.
+    /// This card of the Runner's was trashed, by themselves if it was
+    /// installed.
     Tossed {
         card: Card,
         installed: bool,
+        by: Side,
     },
+    /// This player finished an action, which they have now taken this many
+    /// times this turn.
+    ActionTaken {
+        side: Side,
+        times: usize,
+    },
+    /// The Runner gained clicks during a run.
+    ClicksGainedInRun,
     /// This card was played and has resolved, or the action on it has.
     Finished(Card),
     /// A player took the action on this installed card.
@@ -158,6 +174,7 @@ impl Happening {
             | Self::Forfeited(card)
             | Self::Tossed { card, .. }
             | Self::Moved(card)
+            | Self::Derezzed(card)
             | Self::Finished(card)
             | Self::TookActionOn(card)
             | Self::Encountered(card)
@@ -217,9 +234,25 @@ impl State {
             (Trigger::FullyBroke(kind), Happening::FullyBroken { ice, by }) => {
                 by == Some(source) && self.is_kind(ice, *kind)
             }
-            (Trigger::HostEncountered, Happening::Encountered(ice)) => {
+            (Trigger::HostEncountered, Happening::Encountered(ice))
+            | (Trigger::HostRezzed, Happening::Rezzed { card: ice, .. })
+            | (Trigger::HostDerezzed, Happening::Derezzed(ice)) => {
                 self.host_of(source.id) == Some(ice.id)
             }
+            (Trigger::HostPassed, Happening::Passed { ice, .. }) => {
+                self.host_of(source.id) == Some(ice)
+            }
+            (Trigger::TookSameAction(wanted), Happening::ActionTaken { side, times }) => {
+                side == source.def.side && times == *wanted
+            }
+            (
+                Trigger::TrashedUnplayed,
+                Happening::Tossed {
+                    card,
+                    installed: false,
+                    ..
+                },
+            ) => this(card.id),
             (Trigger::RezzedIcePassed(kinds), Happening::Passed { rezzed, .. }) => {
                 rezzed.is_some_and(|ice| kinds.iter().any(|kind| self.is_kind(ice, *kind)))
             }
@@ -228,6 +261,7 @@ impl State {
                 Happening::CorpInstalled {
                     card,
                     from_hq: false,
+                    ..
                 },
             ) => this(card),
             (Trigger::RezzedDuringRun(filter), Happening::Rezzed { card, during, .. }) => {
@@ -323,8 +357,10 @@ impl State {
                 let host = self.host_of(source.id);
                 host.and_then(|host| self.whereabouts(host)) == Some(server)
             }
-            (Trigger::YouTrashed(filter), Happening::Tossed { card, .. })
-            | (Trigger::YouInstalled(filter), Happening::Installed { card, .. })
+            (Trigger::YouTrashed(filter), Happening::Tossed { card, by, .. }) => {
+                by == source.def.side && card.def.side == by && filter.fits(card, None, self.turn)
+            }
+            (Trigger::YouInstalled(filter), Happening::Installed { card, .. })
             | (Trigger::YouPlayed(filter), Happening::Played(card)) => {
                 card.def.side == source.def.side && filter.fits(card, None, self.turn)
             }
@@ -337,9 +373,11 @@ impl State {
             ) => card.def.side == source.def.side,
             (Trigger::ServerApproached, Happening::ServerApproached(server))
             | (Trigger::IceApproachedHere, Happening::IceApproached(server))
+            | (Trigger::RunSucceededHere, Happening::RunSucceeded { server, .. })
             | (Trigger::SpentFromCardsHere, Happening::SpentFromCards(server))
             | (Trigger::RunEndedHere, Happening::RunEnded { server, .. }) => here(server),
             (Trigger::RunSucceeded(servers), Happening::RunSucceeded { server, .. })
+            | (Trigger::RunBegan(servers), Happening::RunBegan(server))
             | (Trigger::RunEnded(servers), Happening::RunEnded { server, .. })
             | (
                 Trigger::SuccessfulRunEnded(servers),
@@ -369,7 +407,13 @@ impl State {
             | (Trigger::AnyRezzed, Happening::Rezzed { .. })
             | (Trigger::AnyIceBypassed, Happening::Bypassed(_))
             | (Trigger::AnyTurnEnded, Happening::DiscardPhaseEnded(_))
-            | (Trigger::RunBegan, Happening::RunBegan(_))
+            | (Trigger::InstalledInRoot, Happening::CorpInstalled { in_root: true, .. })
+            | (
+                Trigger::InstalledInRemote,
+                Happening::CorpInstalled {
+                    in_remote: true, ..
+                },
+            )
             | (Trigger::AnyIceEncountered, Happening::Encountered(_))
             | (
                 Trigger::RunSucceededAfterSubroutine,

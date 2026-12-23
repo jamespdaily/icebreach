@@ -3,10 +3,10 @@
 mod common;
 
 use common::{
-    HQ, RIG, RUNNER, advance, choose, corp_deck, credits, face, go_on, hand_size, in_hand, install,
-    installed, kind, next_action, next_turn, offers, on_card, on_other, paid, play, quietly,
-    ready_to_act, rez, run, run_through, runner_deck, score, score_one, skip_to, started_with,
-    table, table_for, take_trigger, through,
+    HQ, RIG, RUNNER, act, advance, can_act, choose, corp_deck, credits, face, go_on, hand_size,
+    in_hand, install, installed, kind, next_action, next_turn, offers, on_card, on_other, paid,
+    play, quietly, ready_to_act, rez, run, run_through, runner_deck, score, score_one, skip_to,
+    started_with, table, table_for, take_trigger, through,
 };
 use icebreach_engine::{
     Card, Choice, Cost, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId,
@@ -263,7 +263,7 @@ fn jk_dumont_banks_credits_and_goes_back_to_hq() {
     let banked = on_card(&game, jk, Counter::Credit);
     assert!(banked >= 3);
     let before = credits(&game, Side::Corp);
-    choose(&mut game, Choice::Use(jk));
+    act(&mut game, jk);
     assert_eq!(credits(&game, Side::Corp), before + banked);
     assert!(hand(&game).contains(&"janaina_jk_dumont_kindelan"));
     assert_eq!(kind(&game), Some(DecisionKind::Install));
@@ -352,7 +352,7 @@ fn working_prototype_counts_rezzes() {
     next_action(&mut game, Side::Corp);
     assert_eq!(on_card(&game, machine, Counter::Power), 2);
     let before = credits(&game, Side::Corp);
-    choose(&mut game, Choice::Use(machine));
+    act(&mut game, machine);
     assert_eq!(credits(&game, Side::Corp), before + 3);
     assert_eq!(on_card(&game, machine, Counter::Power), 1);
 }
@@ -387,11 +387,11 @@ fn the_holo_man_advances_faster_without_installs() {
     rez(&mut game, man);
     quietly(&mut game, Side::Runner);
     quietly(&mut game, Side::Corp);
-    choose(&mut game, Choice::Use(man));
+    act(&mut game, man);
     go_on(&mut game, &[Choice::Target(ice)]);
     assert_eq!(on_card(&game, ice, Counter::Advancement), 3);
     ready_to_act(&mut game);
-    assert!(!offers(&game, Choice::Use(man)), "once per turn");
+    assert!(!can_act(&game, man), "once per turn");
 }
 
 #[test]
@@ -426,7 +426,7 @@ fn eminent_domain_installs_and_rezzes_from_hq() {
     let mut game = table(&["eminent_domain", "nico_campaign"], &[]);
     let before = credits(&game, Side::Corp);
     let card = in_hand(&game, Side::Corp, "eminent_domain");
-    choose(&mut game, Choice::Use(card));
+    act(&mut game, card);
     let nico = in_hand(&game, Side::Corp, "nico_campaign");
     let events = choose(
         &mut game,
@@ -610,7 +610,7 @@ fn nuvem_looks_ahead_after_operations() {
     assert_eq!(credits(&game, Side::Corp), before + 2);
     // Expendable cards count as well, but only the first trashed card pays.
     let card = in_hand(&game, Side::Corp, "descent");
-    choose(&mut game, Choice::Use(card));
+    act(&mut game, card);
     let top = game.decision().expect("trash it?").options[0];
     choose(&mut game, top);
     go_on(&mut game, &[Choice::Done]);

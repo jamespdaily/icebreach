@@ -2,7 +2,9 @@
 //! matters, then score behind it. It decides from what the Corp can see and
 //! never looks at the Runner's hand. A proper opponent comes later.
 
-use icebreach_engine::ability::{Agendas, Amount, Constant, Count, Do, Filter, Trigger, Zone};
+use icebreach_engine::ability::{
+    Agendas, Amount, Constant, Count, Do, Filter, Stat, Trigger, Zone,
+};
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Choice, Cost, Counter, DecisionKind, Destination, Effect,
     Game, InstalledView, Instruction, ObjectId, ServerId, ServerView, Side, View,
@@ -169,7 +171,7 @@ impl Corp<'_> {
             .or_else(|| self.draw())
             .or_else(|| {
                 self.first(|choice| {
-                    matches!(choice, Choice::Use(id)
+                    matches!(choice, Choice::Use { card: id, .. }
                         if self.has_room_for(id) && !self.only_moves(id) && self.is_ripe(id))
                 })
             })
@@ -204,10 +206,15 @@ impl Corp<'_> {
         drawn == 0 || (own.hand.len() <= 3 && own.deck_size > drawn + 6)
     }
 
-    /// Uses what one of the Runner's own cards lets the Corp do.
+    /// Uses what a card on the Runner's side lets the Corp do, whether it is one
+    /// of their own or an agenda they stole.
     fn use_against_the_runner(&self) -> Option<Choice> {
-        let mut rig = self.view.rig.iter();
-        rig.find_map(|card| self.offered(Choice::Use(card.card.id)))
+        let theirs = |id| {
+            let mut rig = self.view.rig.iter();
+            let mut stolen = self.view.opponent.score_area.iter();
+            rig.any(|card| card.card.id == id) || stolen.any(|card| card.id == id)
+        };
+        self.first(|choice| matches!(choice, Choice::Use { card, .. } if theirs(card)))
     }
 
     /// Whether all an action does is change where ice is, which has no end.
@@ -254,6 +261,25 @@ impl Corp<'_> {
                             && (card.def.is_ice() || Use::of(card.def).is_some())
                     })
                 }
+                // Only ice that is worth advancing gains from it, and this is
+                // ice itself.
+                Effect::Pick(pick)
+                    if costs.contains(&Cost::RevealAndTrashThis)
+                        && matches!(pick.then, Do::Place(Counter::Advancement, _)) =>
+                {
+                    let Do::Place(_, counters) = pick.then else {
+                        return false;
+                    };
+                    let mut agendas = self.agendas().filter(|(agenda, _)| {
+                        let def = self.def(*agenda);
+                        def.is_some_and(|def| reading::fits(&pick.like, def))
+                    });
+                    agendas.any(|(_, needs)| needs > 0 && needs <= counters.least())
+                }
+                // It is worth more as a threat, until it wins the game.
+                Effect::Damage(_, damage) if costs.contains(&Cost::RevealAndTrashThis) => {
+                    damage.least() as usize > self.view.opponent.hand_size
+                }
                 _ => true,
             })
     }
@@ -262,7 +288,7 @@ impl Corp<'_> {
     /// left and the hand has room for what it gives.
     fn use_up(&self) -> Option<Choice> {
         self.first(|choice| {
-            let Choice::Use(id) = choice else {
+            let Choice::Use { card: id, .. } = choice else {
                 return false;
             };
             let long = |cost: &Cost| matches!(cost, Cost::Clicks(_));
@@ -660,7 +686,15 @@ impl Corp<'_> {
 
     fn install_an_asset(&self) -> Option<Choice> {
         let remotes = self.view.servers.iter().filter(|s| s.id.is_remote());
-        if self.credits() < 2 || remotes.count() >= 4 {
+        // One of them has to be left to score in.
+        let limits = self.view.own.identity.def.abilities.iter();
+        let limits = limits.filter_map(|ability| match ability {
+            Ability::Always(Constant::RemoteLimit(most)) => Some(*most),
+            _ => None,
+        });
+        let kept = usize::from(self.scoring_remote().is_none());
+        let most = limits.min().map_or(4, |most| most.saturating_sub(kept));
+        if self.credits() < 2 || remotes.count() >= most {
             return None;
         }
         self.install(|used| used == Use::Income, Destination::NewRemote)
@@ -672,7 +706,12 @@ impl Corp<'_> {
             return None;
         }
         let Some(remote) = self.scoring_remote() else {
-            return self.install_ice(Destination::NewRemote, true);
+            // There may be no room for another.
+            let mut remotes = self.view.servers.iter().filter(|it| it.id.is_remote());
+            let there_is = remotes.next().map(|remote| Destination::Server(remote.id));
+            return self
+                .install_ice(Destination::NewRemote, true)
+                .or_else(|| self.install_ice(there_is?, true));
         };
         let central = |id| {
             let guards = |used| matches!(used, Use::Guard | Use::Prize);
@@ -769,7 +808,9 @@ impl Corp<'_> {
             return run == Some(ServerId::Hq) && hand.any(|card| is_agenda(card.def));
         }
         let price: f32 = costs.iter().map(|cost| price(*cost)).sum();
-        last_chance && effects.iter().any(stops) && self.worth_of_ending_the_run() > price
+        last_chance
+            && effects.iter().flat_map(Effect::all).any(stops)
+            && self.worth_of_ending_the_run() > price
     }
 
     /// Installs what a card allows: ice in front of whatever has least, an
@@ -898,6 +939,21 @@ impl Corp<'_> {
                 let here = server(id).is_some_and(|server| server.id == run.server);
                 here && run.ice.is_none() && run.ice_ahead == 0
             }
+            // What ends a run on another server costs nothing to hide until then.
+            (CardType::Asset { .. }, Some(run)) => {
+                let elsewhere = server(id).is_some_and(|server| server.id != run.server);
+                let affordable = |ability: &Ability| {
+                    matches!(ability, Ability::Paid { costs, .. }
+                    if costs.iter().all(|cost| match cost {
+                        Cost::RemoveTags(tags) => self.view.tags >= *tags,
+                        _ => true,
+                    }))
+                };
+                let mut abilities = def.abilities.iter().enumerate();
+                elsewhere
+                    && abilities
+                        .any(|(index, ability)| affordable(ability) && self.keeps_out(id, index))
+            }
             (CardType::Asset { .. }, None) if self.view.active == Side::Corp => {
                 // The Corp's turn has a window before it formally begins
                 // [5.6.1b]. Rezzed there, a card that waits for that pays at
@@ -928,11 +984,22 @@ impl Corp<'_> {
                 (!waits || self.hits_hard(id))
                     && self.is_worth_its_cost(id)
                     && !self.wastes_ice(id)
+                    && !self.leaves_its_post(id)
                     && self.can_spare_cards(id)
             }
             _ => false,
         })
         .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// Whether this would move a card away from where the Corp scores.
+    fn leaves_its_post(&self, id: ObjectId) -> bool {
+        let here = self.scoring_remote().filter(|server| holds(server, id));
+        let moves = |def: &CardDef| {
+            let mut effects = def.abilities.iter().flat_map(Ability::effects);
+            effects.any(|effect| *effect == Effect::MoveToAnotherRoot)
+        };
+        here.is_some() && self.def(id).is_some_and(moves)
     }
 
     /// Whether using this gives up ice the Corp has paid for, or turns up ice
@@ -958,6 +1025,17 @@ impl Corp<'_> {
         let mut effects = optional.flatten().flat_map(Effect::all);
         effects.any(|effect| match effect {
             Effect::Pick(pick) if pick.then == Do::Rez => hidden == 0,
+            // A credit makes up for only the cheapest ice.
+            Effect::Pick(pick)
+                if pick.then == Do::Derez && pick.from[..] == [Zone::IceElsewhere] =>
+            {
+                let here = run.map(|run| run.server);
+                let elsewhere = self.view.servers.iter().filter(|it| Some(it.id) != here);
+                let ice = elsewhere.flat_map(|server| &server.ice);
+                let rezzed = ice.filter(|ice| ice.faceup);
+                let mut known = rezzed.filter_map(|ice| ice.card.known);
+                !known.any(|card| card.def.cost <= 2)
+            }
             Effect::Pick(pick) if pick.then == Do::Derez => {
                 hidden == 0 && pick.from[..] == [Zone::Installed(Side::Corp)]
             }
@@ -1013,6 +1091,9 @@ impl Corp<'_> {
             }
             if effects.contains(&Effect::EndRun) {
                 return self.worth_of_ending_the_run();
+            }
+            if let [Effect::LookAtTop { cards: 1, then, .. }] = &effects[..] {
+                return how_common(then);
             }
             if let [Effect::Pay { costs, then }] = &effects[..]
                 && then.contains(&Effect::EndRun)
@@ -1104,6 +1185,9 @@ impl Corp<'_> {
             None => return self.cheapest(),
             Some(Effect::Pick(pick)) => match (&pick.from[..], pick.then) {
                 ([Zone::LookedAt], Do::Trash) => return self.discard(),
+                // The Runner should not know what is in HQ, let alone be paid
+                // for it.
+                ([Zone::Hand], Do::Reveal) => return self.no_more(),
                 ([Zone::Hand], Do::ShuffleIntoDeck | Do::PutOnTop) => {
                     return self.put_back(pick.then);
                 }
@@ -1113,7 +1197,10 @@ impl Corp<'_> {
                     return self.best_to_advance();
                 }
                 ([Zone::Installed(Side::Corp)], Do::Choose) => return self.least_in_need(),
-                ([Zone::Installed(Side::Corp)] | [Zone::IceWhereRun], Do::Derez) => {
+                (
+                    [Zone::Installed(Side::Corp)] | [Zone::IceWhereRun | Zone::IceElsewhere],
+                    Do::Derez,
+                ) => {
                     return self.cheapest();
                 }
                 ([Zone::FacedownArchives], Do::TurnUp) => return self.discard(),
@@ -1223,6 +1310,22 @@ impl Corp<'_> {
     }
 }
 
+/// How likely the top card of R&D is to be of the kind that this can pick, next
+/// to the other kinds.
+fn how_common(then: &[Effect]) -> f32 {
+    let like = then.iter().find_map(|effect| match effect {
+        Effect::Pick(pick) => Some(&pick.like),
+        _ => None,
+    });
+    match like {
+        Some(Filter::Ice) => 4.0,
+        Some(Filter::Operation) => 3.0,
+        Some(Filter::Agenda) => 2.0,
+        Some(Filter::Asset) => 1.0,
+        _ => 0.0,
+    }
+}
+
 /// Whether an operation becomes an agenda.
 fn scores(def: &CardDef) -> bool {
     let mut effects = reading::played(def).iter();
@@ -1241,16 +1344,21 @@ fn clicks_to_play(def: &CardDef) -> u32 {
 /// Whether an upgrade has to be face up on the Corp's own turn, or before the
 /// Runner gets to the ice.
 fn works_early(def: &CardDef) -> bool {
-    reading::triggers(def).any(|trigger| {
-        matches!(
-            trigger,
-            Trigger::ActionPhaseEnded
-                | Trigger::IceApproachedHere
-                | Trigger::SpentFromCardsHere
-                | Trigger::Scored(Agendas::Any)
-                | Trigger::Stolen(Agendas::Any)
-        )
-    })
+    let cheaper = |ability: &Ability| {
+        matches!(ability, Ability::Always(Constant::Change(change))
+            if change.stat == Stat::RezCost && change.less)
+    };
+    def.abilities.iter().any(cheaper)
+        || reading::triggers(def).any(|trigger| {
+            matches!(
+                trigger,
+                Trigger::ActionPhaseEnded
+                    | Trigger::IceApproachedHere
+                    | Trigger::SpentFromCardsHere
+                    | Trigger::Scored(Agendas::Any)
+                    | Trigger::Stolen(Agendas::Any)
+            )
+        })
 }
 
 /// Whether a card is trashed at the start of a turn for money that depends on

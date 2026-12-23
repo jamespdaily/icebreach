@@ -162,6 +162,24 @@ pub fn offers(game: &Game, choice: Choice) -> bool {
     game.decision().is_some_and(|d| d.options.contains(&choice))
 }
 
+/// The first action on this card that can be taken.
+pub fn action_on(game: &Game, card: ObjectId) -> Option<Choice> {
+    let options = &game.decision()?.options;
+    let on_it = |choice: &&Choice| matches!(choice, Choice::Use { card: it, .. } if *it == card);
+    options.iter().find(on_it).copied()
+}
+
+pub fn can_act(game: &Game, card: ObjectId) -> bool {
+    action_on(game, card).is_some()
+}
+
+/// Takes the first action on this card that can be taken.
+pub fn act(game: &mut Game, card: ObjectId) -> Vec<Event> {
+    ready_to_act(game);
+    let action = action_on(game, card).expect("there is an action on the card");
+    choose(game, action)
+}
+
 pub fn remote(number: u32) -> Destination {
     Destination::Server(ServerId::Remote(number))
 }

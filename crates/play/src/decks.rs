@@ -103,6 +103,8 @@ fn plain(title: &str) -> String {
 /// Every deck that comes with the game, by the name of its file.
 static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
     let files = [
+        ("a-teia", include_str!("../decks/a-teia.txt")),
+        ("arissana", include_str!("../decks/arissana.txt")),
         ("au-co", include_str!("../decks/au-co.txt")),
         ("bangun", include_str!("../decks/bangun.txt")),
         ("baz", include_str!("../decks/baz.txt")),
@@ -111,15 +113,19 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
             "editorial-division",
             include_str!("../decks/editorial-division.txt"),
         ),
+        ("epiphany", include_str!("../decks/epiphany.txt")),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
+        ("haas-overtime", include_str!("../decks/haas-overtime.txt")),
         ("hiram", include_str!("../decks/hiram.txt")),
         ("humanity", include_str!("../decks/humanity.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
         ("leo", include_str!("../decks/leo.txt")),
         ("leo-luxury", include_str!("../decks/leo-luxury.txt")),
         ("loup", include_str!("../decks/loup.txt")),
+        ("loup-wheels", include_str!("../decks/loup-wheels.txt")),
         ("magdalene", include_str!("../decks/magdalene.txt")),
         ("melies-u", include_str!("../decks/melies-u.txt")),
+        ("mercury", include_str!("../decks/mercury.txt")),
         ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
         ("nebula", include_str!("../decks/nebula.txt")),
@@ -142,6 +148,10 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("topan", include_str!("../decks/topan.txt")),
         ("vic", include_str!("../decks/vic.txt")),
         ("weyland", include_str!("../decks/weyland.txt")),
+        (
+            "weyland-cerrado",
+            include_str!("../decks/weyland-cerrado.txt"),
+        ),
         ("zahya", include_str!("../decks/zahya.txt")),
         (
             "zahya-little-knife",
@@ -293,8 +303,28 @@ impl Matchup {
         corp: "humanity",
         runner: "sebastiao",
     };
+    /// Arissana against A Teia.
+    pub const ARISSANA_AGAINST_A_TEIA: Self = Self {
+        corp: "a-teia",
+        runner: "arissana",
+    };
+    /// Mercury against Weyland.
+    pub const MERCURY_AGAINST_WEYLAND: Self = Self {
+        corp: "weyland-cerrado",
+        runner: "mercury",
+    };
+    /// Loup against Epiphany Analytica.
+    pub const LOUP_AGAINST_EPIPHANY: Self = Self {
+        corp: "epiphany",
+        runner: "loup-wheels",
+    };
+    /// Loup against Haas-Bioroid.
+    pub const LOUP_AGAINST_HAAS_BIOROID: Self = Self {
+        corp: "haas-overtime",
+        runner: "loup-wheels",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 29] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -320,6 +350,10 @@ impl Matchup {
         Self::ZAHYA_AGAINST_NUVEM,
         Self::TAO_AGAINST_THUNDERBOLT,
         Self::SEBASTIAO_AGAINST_HUMANITY,
+        Self::ARISSANA_AGAINST_A_TEIA,
+        Self::MERCURY_AGAINST_WEYLAND,
+        Self::LOUP_AGAINST_EPIPHANY,
+        Self::LOUP_AGAINST_HAAS_BIOROID,
     ];
 
     /// The Corp's deck.

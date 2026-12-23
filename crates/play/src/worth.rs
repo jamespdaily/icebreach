@@ -133,16 +133,12 @@ impl<'a> Scales<'a> {
     }
 
     /// What the action on an installed card gives, less what it costs beyond
-    /// the click.
-    pub fn using(self, installed: &InstalledView) -> f32 {
+    /// the click. A card may have more than one.
+    pub fn using(self, installed: &InstalledView, ability: usize) -> f32 {
         let Some(card) = installed.card.known else {
             return 0.0;
         };
-        let action = card.def.abilities.iter().find_map(|ability| match ability {
-            Ability::Action { costs, effects, .. } => Some((costs, effects)),
-            _ => None,
-        });
-        let Some((costs, effects)) = action else {
+        let Some(Ability::Action { costs, effects, .. }) = card.def.abilities.get(ability) else {
             return 0.0;
         };
         let gives = self.effects(effects, card.def, Some(installed));
@@ -152,7 +148,15 @@ impl<'a> Scales<'a> {
         if gone && grows(card.def) && gives < 8.0 && self.credits() >= 3 {
             return 0.0;
         }
-        gives - costs.iter().map(|cost| price(*cost)).sum::<f32>()
+        // The card's other action goes with it.
+        let actions = card.def.abilities.iter();
+        let actions = actions.filter(|ability| matches!(ability, Ability::Action { .. }));
+        let lost = if gone && actions.count() > 1 {
+            3.0
+        } else {
+            0.0
+        };
+        gives - lost - costs.iter().map(|cost| price(*cost)).sum::<f32>()
     }
 
     /// What a card gives over the rest of the game once it is installed or
@@ -241,7 +245,10 @@ impl<'a> Scales<'a> {
             Ability::Always(Constant::StealingAlsoCosts(Agendas::Any, cost)) => {
                 self.against_the_runner(price(*cost) * 0.3 * turns)
             }
-            Ability::Always(Constant::NoSuccessHere) => 3.0,
+            Ability::Always(Constant::NoSuccessHere | Constant::FirstRunNotRemote) => 3.0,
+            Ability::Always(Constant::TrashingAlsoCosts(cost)) => {
+                self.against_the_runner(price(*cost) * 0.3)
+            }
             Ability::Always(Constant::AccessesHere(_)) => 2.0 * ACCESS,
             Ability::Always(Constant::BurdensHaste | Constant::TrashingTaxed(..)) => 2.0,
             Ability::Always(Constant::HostsFromArchives) => 3.0,
@@ -266,8 +273,13 @@ impl<'a> Scales<'a> {
                 | Constant::WorthLessToRunner(_)
                 | Constant::WorksWhenStolen
                 | Constant::OnlyBrokenBy(_)
-                | Constant::BreaksLimited(_),
+                | Constant::BreaksLimited(_)
+                | Constant::RezOnlyIf(_)
+                | Constant::RemoteLimit(_)
+                | Constant::FreezesCredits(_),
             )
+            // The counters it takes are what is worth something.
+            | Ability::Prevents { .. }
             | Ability::Play(_)
             | Ability::Subroutine(_)
             | Ability::Paid { .. } => 0.0,
@@ -493,6 +505,13 @@ impl<'a> Scales<'a> {
                 let worth = fitting.map(|card| self.bringing_back(install, card.def));
                 worth.fold(0.0, f32::max)
             }
+            // Something among them will do.
+            Effect::Install(install) if install.from[..] == [Zone::JustDiscarded] => {
+                match install.price {
+                    Price::Less(less) => less as f32 + 0.5,
+                    _ => 1.0,
+                }
+            }
             Effect::Install(_) => 1.0,
             Effect::MayPlay(from, like) => self.best_to_play(from, like),
             Effect::RemoveTags(tags) => {
@@ -560,7 +579,12 @@ impl<'a> Scales<'a> {
             Effect::Breach(_) => self.against_the_corp(ACCESS),
             Effect::InsteadOfBreach => -self.against_the_corp(ACCESS),
             Effect::EncounterAgain => self.against_the_runner(2.0),
-            Effect::GainSubroutine(_, effects) => all(effects) * 0.7,
+            Effect::GainSubroutine(_, times, effects) => {
+                all(effects) * amount(*times).min(2.0) * 0.7
+            }
+            // It takes a point back from the Runner.
+            Effect::ShuffleThisIn => self.against_the_runner(7.0),
+            Effect::AccessOnly(_) => self.against_the_corp(-ACCESS),
             Effect::BecomeKind(kind) => {
                 let breakers = self.view.rig.iter().filter_map(|card| card.card.known);
                 let broken = breakers.clone().any(|card| breaks(card.def, *kind));
@@ -573,7 +597,10 @@ impl<'a> Scales<'a> {
             Effect::CannotScore(_) => -0.5,
             Effect::Forbid(..) => 0.0,
             Effect::TakeCredits(_)
-            | Effect::TrashThis
+            | Effect::Trash(_)
+            | Effect::TrashFromTop(_)
+            | Effect::BreachInstead(_)
+            | Effect::CannotAccess(_)
             | Effect::RemoveThis
             | Effect::Shuffle
             | Effect::RemoveFromTop(_)
@@ -661,6 +688,8 @@ impl<'a> Scales<'a> {
                     Do::PutOnBottom | Do::PutOnTop => 0.3,
                     Do::RevealOthers => -0.5,
                     Do::SwapWithApproached => 2.0,
+                    // The new ice has to be paid for again.
+                    Do::SwapInFor(_) => -1.0,
                     // It saves most of the click that installing each would take.
                     Do::Host => 0.9,
                     Do::Attach(_) => 1.0,
@@ -758,9 +787,10 @@ pub fn price(cost: Cost) -> f32 {
         Cost::StealthForAccessed => 1.0,
         Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount as f32 * CLICK,
         Cost::TakeTags(amount) => amount as f32 * TAG,
-        Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards) | Cost::TrashAtRandom(cards) => {
-            cards as f32 * CARD
-        }
+        Cost::TrashFromHand(cards)
+        | Cost::RevealAndTrash(cards)
+        | Cost::TrashAtRandom(cards)
+        | Cost::BottomAtRandom(cards) => cards as f32 * CARD,
         // It leaves the Corp a point or two further from winning.
         Cost::Forfeit => 8.0,
         Cost::ReturnHosted(cards) => cards as f32 * 0.5,
@@ -832,7 +862,14 @@ fn times(trigger: &Trigger, turns: f32) -> f32 {
         | Trigger::TrashedFromRd
         | Trigger::Moved => 0.3,
         Trigger::RezzedDuringRunOnHere(_) | Trigger::AnyIceBypassed => 0.2,
-        Trigger::RunBegan => 1.2,
+        Trigger::RunBegan(servers) if servers.include(ServerId::Remote(1)) => 1.2,
+        Trigger::RunBegan(_) => 0.3,
+        Trigger::HostPassed | Trigger::InstalledInRoot => 0.6,
+        Trigger::InstalledInRemote => 0.8,
+        Trigger::RunSucceededHere | Trigger::TookSameAction(_) | Trigger::TrashedUnplayed => 0.3,
+        // It is turned up once, and seldom down again.
+        Trigger::HostRezzed => return 0.7,
+        Trigger::HostDerezzed => return 0.1,
         Trigger::AnyIceRezzed | Trigger::GainedCreditsFrom(_) => 0.5,
         Trigger::FaceupAgendaAccessed => 0.1,
         Trigger::Scored(Agendas::This) | Trigger::Stolen(Agendas::This) => return 1.0,

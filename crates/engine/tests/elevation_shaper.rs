@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    HQ, RIG, choose, corp_deck, credits, facing, go_on, in_hand, install, installed, kind, meet,
-    next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with, until,
+    HQ, RIG, act, choose, corp_deck, credits, facing, go_on, in_hand, install, installed, kind,
+    meet, next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with, until,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Setup,
@@ -236,7 +236,7 @@ fn madani_holds_programs_and_installs_one_each_turn() {
         "it has none of its own"
     );
     ready_to_act(&mut game);
-    choose(&mut game, Choice::Use(madani));
+    act(&mut game, madani);
     assert!(!offers(&game, Choice::Pass) && !offers(&game, Choice::Done));
     for _ in 0..2 {
         let card = game.decision().expect("a program").options[0];

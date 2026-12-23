@@ -336,7 +336,7 @@ fn check_view(game: &Game) {
     let view = game.view(Side::Runner);
     if let Some(run) = game.view(Side::Corp).run {
         let from_deck = |card: &SeenCard| card.known.is_none();
-        assert!(run.server == ServerId::Rd || !run.accessed.iter().any(from_deck));
+        assert!(run.bound_for == ServerId::Rd || !run.accessed.iter().any(from_deck));
     }
     let making_room = game.decision().map(|d| d.kind) == Some(DecisionKind::MakeRoom);
     assert!(view.memory_used <= view.memory_limit || making_room);
@@ -357,7 +357,7 @@ fn check_view(game: &Game) {
         for card in server.ice.iter().chain(&server.root) {
             // The Runner knows a facedown card only while breaching its server.
             let accessed = view.run.as_ref().is_some_and(|run| {
-                run.server == server.id && run.accessed.iter().any(|a| a.id == card.card.id)
+                run.bound_for == server.id && run.accessed.iter().any(|a| a.id == card.card.id)
             });
             assert_eq!(card.card.known.is_some(), card.faceup || accessed);
         }

@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    choose, corp_deck, go_on, install, installed, kind, next_action, offers, pass_to, play, remote,
-    runner_deck, started_with,
+    act, can_act, choose, corp_deck, go_on, install, installed, kind, next_action, offers, pass_to,
+    play, remote, runner_deck, started_with,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, Outcome, ServerId,
@@ -325,7 +325,7 @@ fn regolith_mining_license_pays_15_and_is_trashed() {
     while installed(&game, asset).is_some() {
         next_action(&mut game, Side::Corp);
         let before = credits(&game, Side::Corp);
-        choose(&mut game, Choice::Use(asset));
+        act(&mut game, asset);
         assert_eq!(credits(&game, Side::Corp), before + 3);
         uses += 1;
     }
@@ -345,9 +345,9 @@ fn telework_contract_pays_3_once_a_turn_until_it_is_empty() {
     let job = install(&mut game, "telework_contract", Destination::Rig);
     for turn in 1..=3 {
         let before = credits(&game, Side::Runner);
-        choose(&mut game, Choice::Use(job));
+        act(&mut game, job);
         assert_eq!(credits(&game, Side::Runner), before + 3);
-        assert!(!offers(&game, Choice::Use(job)));
+        assert!(!can_act(&game, job));
         assert_eq!(installed(&game, job).is_none(), turn == 3);
         pass_to(&mut game, Side::Corp);
         pass_to(&mut game, Side::Runner);
@@ -358,7 +358,7 @@ fn telework_contract_pays_3_once_a_turn_until_it_is_empty() {
 fn smartware_distributor_pays_1_each_turn() {
     let mut game = runner_game("smartware_distributor");
     let card = install(&mut game, "smartware_distributor", Destination::Rig);
-    choose(&mut game, Choice::Use(card));
+    act(&mut game, card);
     assert_eq!(
         installed(&game, card).map(|c| c.counters[Counter::Credit]),
         Some(3)
@@ -378,7 +378,7 @@ fn pennyshaver_places_a_credit_then_takes_them_all() {
     let mut game = runner_game("pennyshaver");
     let console = install(&mut game, "pennyshaver", Destination::Rig);
     let before = credits(&game, Side::Runner);
-    choose(&mut game, Choice::Use(console));
+    act(&mut game, console);
     assert_eq!(credits(&game, Side::Runner), before + 1);
     assert_eq!(
         installed(&game, console).map(|c| c.counters[Counter::Credit]),

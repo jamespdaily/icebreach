@@ -213,10 +213,12 @@ pub enum Event {
     IceBypassed { card: ObjectId },
     /// The Runner is running this server now, in place of another.
     RunMoved { server: ServerId },
-    /// Ice gained a subroutine before its others for the encounter.
+    /// The ice being encountered gained a subroutine, before its others or
+    /// after them.
     SubroutineGained {
         card: Card,
         effects: &'static [Effect],
+        last: bool,
     },
     /// A subroutine was broken. They count from 0.
     SubroutineBroken { card: ObjectId, index: usize },

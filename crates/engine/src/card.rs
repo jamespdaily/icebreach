@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Side;
 use crate::ability::{
-    Ability, Change, Condition, Constant, Cost, Effect, Filter, Limit, Timing, Trigger, Users,
+    Ability, Change, Condition, Constant, Cost, Effect, Filter, Limit, Preventable, Timing,
+    Trigger, Users,
 };
 use crate::printed::Printed;
 
@@ -293,7 +294,11 @@ impl CardDef {
     /// Lets the ability just added be used only while something is true.
     pub(crate) fn usable_if(mut self, condition: Condition) -> Self {
         match self.abilities.last_mut() {
-            Some(Ability::Action { only_if, .. } | Ability::Paid { only_if, .. }) => {
+            Some(
+                Ability::Action { only_if, .. }
+                | Ability::Paid { only_if, .. }
+                | Ability::Prevents { only_if, .. },
+            ) => {
                 *only_if = Some(condition);
             }
             other => unreachable!("{other:?} is not used"),
@@ -363,6 +368,15 @@ impl CardDef {
         self
     }
 
+    /// Limits the paid ability just added to once each encounter.
+    pub(crate) fn once_per_encounter(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::Paid { limit, .. }) => *limit = Limit::OncePerEncounter,
+            other => unreachable!("{other:?} has no such limit"),
+        }
+        self
+    }
+
     /// Lets the ability just added outlast the card.
     pub(crate) fn persistent(mut self) -> Self {
         match self.abilities.last_mut() {
@@ -427,6 +441,15 @@ impl CardDef {
         effects: impl Into<Vec<Effect>>,
     ) -> Self {
         self.paid_when(Timing::Anytime, costs, effects)
+    }
+
+    /// Keeps something from happening, for a price.
+    pub(crate) fn prevents(self, what: Preventable, costs: impl Into<Vec<Cost>>) -> Self {
+        self.with(Ability::Prevents {
+            what,
+            costs: costs.into(),
+            only_if: None,
+        })
     }
 
     /// Trashes a card like this while the Runner is accessing it.

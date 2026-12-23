@@ -174,7 +174,7 @@ fn criminal() -> Vec<CardDef> {
                 [Breached(ServerId::Hq), Breached(ServerId::Rd)],
                 [pay([TakeTags(1)], [AccessMore(1.into())])],
             )
-            .action_costing([Credits(2)], [Effect::TrashThis])
+            .action_costing([Credits(2)], [Effect::Trash(Which::This)])
             .used_by(Users::Opponent)
             .usable_if(Tagged),
         card("baker")
@@ -191,7 +191,7 @@ fn criminal() -> Vec<CardDef> {
             [Effect::If {
                 condition: IceRezzedThisTurn,
                 then: vec![one_of(Runner, [vec![draw(2)], vec![RemoveTags(1)]])],
-                otherwise: vec![Effect::TrashThis],
+                otherwise: vec![Effect::Trash(Which::This)],
             }],
         ),
     ]
@@ -229,7 +229,7 @@ fn shaper() -> Vec<CardDef> {
         card("methuselah")
             .always(more(Memory, 1))
             .may_when(
-                [RunBegan],
+                [RunBegan(Servers::Any)],
                 [pay([TrashHardwareFromHand], [place(Credit, 2)])],
             )
             .always(PaysFor(DuringRuns)),
@@ -417,7 +417,7 @@ fn jinteki() -> Vec<CardDef> {
                 net_damage(Each(1, Count::Tags)),
                 GiveTags(Each(1, Count::Tags)),
             ])
-            .subroutine([tag(1), Effect::TrashThis]),
+            .subroutine([tag(1), Effect::Trash(Which::This)]),
         card("cultivate").on_play([LookAtTop {
             deck: Corp,
             cards: 5,
@@ -476,7 +476,7 @@ fn nbn() -> Vec<CardDef> {
                     Effect::If {
                         condition: Condition::Counters(Power, 1),
                         then: Vec::new(),
-                        otherwise: vec![Effect::TrashThis],
+                        otherwise: vec![Effect::Trash(Which::This)],
                     },
                 ],
             ),
@@ -619,8 +619,9 @@ fn neutral() -> Vec<CardDef> {
                 )],
             )
             .always(WorthLessToRunner(1)),
-        card("word_on_the_street")
-            .always(BurdensHaste)
-            .when([ScoredAfterWaiting], [Effect::TrashThis, gain(4), draw(1)]),
+        card("word_on_the_street").always(BurdensHaste).when(
+            [ScoredAfterWaiting],
+            [Effect::Trash(Which::This), gain(4), draw(1)],
+        ),
     ]
 }

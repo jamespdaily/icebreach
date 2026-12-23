@@ -3,9 +3,9 @@
 mod common;
 
 use common::{
-    CORP, HQ, RIG, choose, corp_deck, credits, facing, go_on, hand_size, in_hand, install,
-    installed, kind, meet, next_action, offers, on_card, paid, play, run, run_through, runner_deck,
-    started, table, table_for, through, until,
+    CORP, HQ, RIG, act, can_act, choose, corp_deck, credits, facing, go_on, hand_size, in_hand,
+    install, installed, kind, meet, next_action, offers, on_card, paid, play, run, run_through,
+    runner_deck, started, table, table_for, through, until,
 };
 use icebreach_engine::{
     Card, Cards, Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId,
@@ -91,7 +91,7 @@ fn eye_for_an_eye_tags_accesses_more_and_trashes_for_a_card() {
 fn privileged_access_swaps_the_breach_for_a_tag_and_a_resource() {
     let mut game = runner_turn(&[], &["privileged_access", "friend_of_a_friend"]);
     let friend = install(&mut game, "friend_of_a_friend", RIG);
-    choose(&mut game, Choice::Use(friend));
+    act(&mut game, friend);
     choose(&mut game, Choice::Option(0));
     let friend = game.view(Side::Runner).own.discard[0].id;
     let before = credits(&game, Side::Runner);
@@ -209,7 +209,7 @@ fn boi_tata_is_cheaper_after_trashing_your_own() {
         &["boi_tata", "friend_of_a_friend"],
     );
     let friend = install(&mut game, "friend_of_a_friend", RIG);
-    choose(&mut game, Choice::Use(friend));
+    act(&mut game, friend);
     choose(&mut game, Choice::Option(1));
     let boi = install(&mut game, "boi_tata", RIG);
     run(&mut game, ServerId::Hq);
@@ -272,13 +272,13 @@ fn friend_of_a_friend_pays_more_to_the_clean() {
     let mut game = runner_turn(&[], &["friend_of_a_friend", "friend_of_a_friend"]);
     let friend = install(&mut game, "friend_of_a_friend", RIG);
     let before = credits(&game, Side::Runner);
-    choose(&mut game, Choice::Use(friend));
+    act(&mut game, friend);
     choose(&mut game, Choice::Option(1));
     assert_eq!(credits(&game, Side::Runner), before + 9);
     assert_eq!(tags(&game), 1);
     let friend = install(&mut game, "friend_of_a_friend", RIG);
     let before = credits(&game, Side::Runner);
-    choose(&mut game, Choice::Use(friend));
+    act(&mut game, friend);
     assert_eq!(credits(&game, Side::Runner), before + 5, "the only option");
     assert_eq!(tags(&game), 0);
 }
@@ -465,7 +465,7 @@ fn juli_repays_the_first_click_spent_on_a_resource() {
     let juli = install(&mut game, "juli_moreira_lee", RIG);
     let friend = install(&mut game, "friend_of_a_friend", RIG);
     assert_eq!(clicks(&game), 2);
-    choose(&mut game, Choice::Use(friend));
+    act(&mut game, friend);
     go_on(&mut game, &[Choice::Option(1)]);
     assert_eq!(clicks(&game), 2);
     assert_eq!(on_card(&game, juli, Counter::Power), 3);
@@ -543,7 +543,7 @@ fn trick_shot_funds_two_runs() {
 fn cataloguer_arranges_or_breaches_rd() {
     let mut game = runner_turn(&[], &["cataloguer"]);
     let list = install(&mut game, "cataloguer", RIG);
-    assert!(!offers(&game, Choice::Use(list)));
+    assert!(!can_act(&game, list));
     let events = run_through(&mut game, ServerId::Rd, &[Choice::Trigger(list)]);
     assert_eq!(accessed(&events), 0);
     let looked = events.iter().find_map(|event| match event {
@@ -552,7 +552,7 @@ fn cataloguer_arranges_or_breaches_rd() {
     });
     assert!(matches!(looked, Some(Cards::Known(cards)) if cards.len() == 4));
     assert_eq!(on_card(&game, list, Counter::Power), 1);
-    let mut events = choose(&mut game, Choice::Use(list));
+    let mut events = act(&mut game, list);
     events.extend(through(&mut game, &[]));
     assert_eq!(accessed(&events), 1);
     assert!(game.view(Side::Runner).run.is_none());

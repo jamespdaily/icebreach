@@ -147,9 +147,10 @@ fn anarch() -> Vec<CardDef> {
             .cheaper_if(1, TrashedOwnThisTurn)
             .encounter(Credits(3), [strengthen(3)])
             .cheaper_if(1, TrashedOwnThisTurn),
-        card("heliamphora")
-            .always(HostsFromArchives)
-            .when([Purged], [TrashFromHqAtRandom(2), Effect::TrashThis]),
+        card("heliamphora").always(HostsFromArchives).when(
+            [Purged],
+            [TrashFromHqAtRandom(2), Effect::Trash(Which::This)],
+        ),
         card("arruaceiras_crew")
             .encounter(TakeTags(1), [weaken_ice(2)])
             .once_per_turn()
@@ -209,7 +210,7 @@ fn criminal() -> Vec<CardDef> {
         card("alarm_clock").may_when(
             [TurnBegan],
             [Effect::Run(RunPlan {
-                on_first_ice: vec![runner_may([pay(Clicks(2), [Bypass])])],
+                on_ice: vec![vec![runner_may([pay(Clicks(2), [Bypass])])]],
                 ..plan(Servers::Hq)
             })],
         ),
@@ -272,7 +273,7 @@ fn criminal() -> Vec<CardDef> {
                     [pay(CreditPerSubroutine, [Bypass])],
                 )],
             )
-            .when([Purged], [Effect::TrashThis]),
+            .when([Purged], [Effect::Trash(Which::This)]),
         card("amelia_earhart")
             .when(
                 [RunEnded(Servers::HqOrRd)],
@@ -287,7 +288,7 @@ fn criminal() -> Vec<CardDef> {
             ),
         card("juli_moreira_lee")
             .when([Installed], [place(Power, 4)])
-            .when([Emptied], [Effect::TrashThis])
+            .when([Emptied], [Effect::Trash(Which::This)])
             .when(
                 [TookActionOn(Resource)],
                 [RemoveCounters(Power, 1), GainClicks(1)],
@@ -337,7 +338,7 @@ fn shaper() -> Vec<CardDef> {
         ]),
         card("cataloguer")
             .when([Installed], [place(Power, 2)])
-            .when([Emptied], [Effect::TrashThis])
+            .when([Emptied], [Effect::Trash(Which::This)])
             .may_when(
                 [RunSucceeded(Servers::Rd)],
                 [pay(
@@ -443,13 +444,13 @@ fn haas_bioroid() -> Vec<CardDef> {
             [RezzedDuringRun(both([Ice, armed]))],
             [
                 Effect::Change(Duration::Run, more(Strength, 1).cause()),
-                GainSubroutine(Which::Cause, vec![unless(TrashAnother, [EndRun])]),
+                GainSubroutine(Which::Cause, 1.into(), vec![unless(TrashAnother, [EndRun])]),
             ],
         ),
         card("lightning_laboratory")
             .when([Scored(This)], [place(Agenda, 1)])
             .may_when(
-                [RunBegan],
+                [RunBegan(Servers::Any)],
                 [pay(
                     Cost::Counters(Agenda, 1),
                     [
@@ -621,7 +622,7 @@ fn jinteki() -> Vec<CardDef> {
             .subroutine([tag(2)])
             .subroutine([net_damage(3)]),
         card("tributary")
-            .may_when([RunBegan], [MoveToOutermost])
+            .may_when([RunBegan(Servers::Any)], [MoveToOutermost])
             .first_each_turn()
             .subroutine([
                 corp_may([draw(1)]),

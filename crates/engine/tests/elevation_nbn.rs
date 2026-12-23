@@ -3,9 +3,9 @@
 mod common;
 
 use common::{
-    HQ, advance, choose, corp_deck, credits, facing, go_on, hand_size, in_hand, install, installed,
-    kind, next_action, offers, on_card, on_other, paid, play, ready_to_act, rez, run, runner_deck,
-    score_one, skip_to, started_with, take_trigger, until,
+    HQ, act, advance, can_act, choose, corp_deck, credits, facing, go_on, hand_size, in_hand,
+    install, installed, kind, next_action, offers, on_card, on_other, paid, play, ready_to_act,
+    rez, run, runner_deck, score_one, skip_to, started_with, take_trigger, until,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ServerId, Side,
@@ -84,9 +84,9 @@ fn synapse_global_installs_for_free_when_a_tag_goes() {
     let mut game = tagged(deck, &[]);
     next_action(&mut game, Side::Corp);
     let synapse = game.view(Side::Corp).own.identity.id;
-    assert!(offers(&game, Choice::Use(synapse)));
+    assert!(can_act(&game, synapse));
     let before = credits(&game, Side::Corp);
-    choose(&mut game, Choice::Use(synapse));
+    act(&mut game, synapse);
     assert_eq!(game.view(Side::Corp).tags, 0);
     assert_eq!(kind(&game), Some(DecisionKind::Install));
     let card = in_hand(&game, Side::Corp, "palisade");
@@ -100,7 +100,7 @@ fn synapse_global_installs_for_free_when_a_tag_goes() {
         "and it cost nothing"
     );
     ready_to_act(&mut game);
-    assert!(!offers(&game, Choice::Use(synapse)), "there is no tag left");
+    assert!(!can_act(&game, synapse), "there is no tag left");
 }
 
 #[test]
@@ -133,10 +133,10 @@ fn next_big_thing_works_even_when_stolen() {
     until(&mut game, DecisionKind::Action);
     let agenda = game.view(Side::Runner).own.score_area[0].id;
     assert_eq!(on_other(&game, agenda, Counter::Agenda), 1);
-    assert!(!offers(&game, Choice::Use(agenda)), "it is the Corp's");
+    assert!(!can_act(&game, agenda), "it is the Corp's");
     next_action(&mut game, Side::Corp);
     let hand = hand_size(&game, Side::Corp);
-    choose(&mut game, Choice::Use(agenda));
+    act(&mut game, agenda);
     assert_eq!(hand_size(&game, Side::Corp), hand + 4);
     for _ in 0..2 {
         let card = game.decision().expect("shuffling").options[0];
@@ -145,7 +145,7 @@ fn next_big_thing_works_even_when_stolen() {
     choose(&mut game, Choice::Done);
     assert_eq!(hand_size(&game, Side::Corp), hand + 2);
     ready_to_act(&mut game);
-    assert!(!offers(&game, Choice::Use(agenda)), "the counter is spent");
+    assert!(!can_act(&game, agenda), "the counter is spent");
 }
 
 #[test]

@@ -140,7 +140,10 @@ fn runner() -> Vec<CardDef> {
         card("mayfly")
             .interface(
                 Credits(1),
-                [break_up_to(1, None), AfterRun(vec![Effect::TrashThis])],
+                [
+                    break_up_to(1, None),
+                    AfterRun(vec![Effect::Trash(Which::This)]),
+                ],
             )
             .encounter(Credits(1), [strengthen(1)]),
         card("unity")
@@ -148,14 +151,14 @@ fn runner() -> Vec<CardDef> {
             .encounter(Credits(1), [strengthen(Each(1, Count::Icebreakers))]),
         card("red_team")
             .when([Installed], [place(Credit, 12)])
-            .when([Emptied], [Effect::TrashThis])
+            .when([Emptied], [Effect::Trash(Which::This)])
             .action([run(Servers::CentralNotRunThisTurn, [TakeCredits(3)])]),
         card("smartware_distributor")
             .action([place(Credit, 3)])
             .when([TurnBegan], [TakeCredits(1)]),
         card("telework_contract")
             .when([Installed], [place(Credit, 9)])
-            .when([Emptied], [Effect::TrashThis])
+            .when([Emptied], [Effect::Trash(Which::This)])
             .action([TakeCredits(3)])
             .once_per_turn(),
         card("verbal_plasticity").always(FirstBasicDraw(2)),
@@ -229,11 +232,11 @@ fn corp() -> Vec<CardDef> {
             .anytime(Cost::RemoveThis, [shuffle_back(2)]),
         card("nico_campaign")
             .when([Rezzed], [place(Credit, 9)])
-            .when([Emptied], [Effect::TrashThis, draw(1)])
+            .when([Emptied], [Effect::Trash(Which::This), draw(1)])
             .when([TurnBegan], [TakeCredits(3)]),
         card("regolith_mining_license")
             .when([Rezzed], [place(Credit, 15)])
-            .when([Emptied], [Effect::TrashThis])
+            .when([Emptied], [Effect::Trash(Which::This)])
             .action([TakeCredits(3)]),
         card("urtica_cipher")
             .always(Advanceable)

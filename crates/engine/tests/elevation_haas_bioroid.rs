@@ -3,9 +3,9 @@
 mod common;
 
 use common::{
-    HQ, advance, choose, corp_deck, credits, facing, go_on, hand_size, in_hand, install, installed,
-    kind, next_action, offers, on_card, paid, play, ready_to_act, rez, run, runner_deck, score_one,
-    skip_to, started_with, take_trigger, until,
+    HQ, act, advance, can_act, choose, corp_deck, credits, facing, go_on, hand_size, in_hand,
+    install, installed, kind, next_action, offers, on_card, paid, play, ready_to_act, rez, run,
+    runner_deck, score_one, skip_to, started_with, take_trigger, until,
 };
 use icebreach_engine::{
     Candidate, Choice, Counter, DecisionKind, Deck, Destination, Game, ObjectId, ServerId, Side,
@@ -210,11 +210,11 @@ fn humanoid_resources_spends_a_whole_turn_on_a_new_hand() {
     let asset = install(&mut game, "humanoid_resources", Destination::NewRemote);
     rez(&mut game, asset);
     ready_to_act(&mut game);
-    assert!(!offers(&game, Choice::Use(asset)), "it needs 3 clicks");
+    assert!(!can_act(&game, asset), "it needs 3 clicks");
     next_action(&mut game, Side::Runner);
     next_action(&mut game, Side::Corp);
     let (before, hand) = (credits(&game, Side::Corp), hand_size(&game, Side::Corp));
-    choose(&mut game, Choice::Use(asset));
+    act(&mut game, asset);
     assert!(installed(&game, asset).is_none());
     assert_eq!(credits(&game, Side::Corp), before + 4);
     assert_eq!(hand_size(&game, Side::Corp), hand + 3);

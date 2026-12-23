@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    HQ, RIG, choose, credits, damage, go_on, hand_size, in_hand, install, installed, kind,
+    HQ, RIG, act, choose, credits, damage, go_on, hand_size, in_hand, install, installed, kind,
     next_action, next_turn, offers, on_card, paid, play, ready_to_act, run, run_through, table,
     through, until,
 };
@@ -140,7 +140,7 @@ fn ezam_swaps_for_a_click_and_strengthens_all_ice() {
     run_through(&mut game, ServerId::Hq, &[Choice::Rez(near)]);
     assert_eq!(installed(&game, near).expect("there").strength, Some(3));
     next_action(&mut game, Side::Corp);
-    choose(&mut game, Choice::Use(near));
+    act(&mut game, near);
     through(&mut game, &[Choice::Target(far)]);
     assert_eq!(ice_on(&game, ServerId::Hq), [far]);
     assert_eq!(ice_on(&game, ServerId::Rd), [near]);

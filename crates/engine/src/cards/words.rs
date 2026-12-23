@@ -123,7 +123,7 @@ pub(super) const fn plan(servers: Servers) -> RunPlan {
         optional: false,
         during: Vec::new(),
         at_first: Vec::new(),
-        on_first_ice: Vec::new(),
+        on_ice: Vec::new(),
         detour: None,
         if_successful: Vec::new(),
         afterwards: Vec::new(),

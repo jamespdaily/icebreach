@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    HQ, RIG, choose, credits, damage, face, go_on, hand_size, in_hand, install, installed, kind,
-    next_action, offers, on_card, paid, play, run, run_through, skip_to, table, take_trigger,
+    HQ, RIG, act, choose, credits, damage, face, go_on, hand_size, in_hand, install, installed,
+    kind, next_action, offers, on_card, paid, play, run, run_through, skip_to, table, take_trigger,
     through,
 };
 use icebreach_engine::{
@@ -253,7 +253,7 @@ fn descent_ends_runs_and_buries_agendas() {
     let mut game = table(&["descent", "kingmaking"], &[]);
     let card = in_hand(&game, Side::Corp, "descent");
     let deck = game.view(Side::Corp).own.deck_size;
-    choose(&mut game, Choice::Use(card));
+    act(&mut game, card);
     let agenda = in_hand(&game, Side::Corp, "kingmaking");
     let mut events = go_on(&mut game, &[Choice::Target(agenda)]);
     events.extend(go_on(&mut game, &[Choice::Done]));

@@ -773,10 +773,22 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             ..about("hand", card, format!("Install {}", title(card)))
         },
         Choice::Install { card, .. } => about("hand", card, format!("Install {}", title(card))),
-        Choice::Use(card) if def(card).is_some_and(holds_cards) => {
+        Choice::Use { card, .. } if def(card).is_some_and(holds_cards) => {
             about("rig", card, format!("Host programs on {}", title(card)))
         }
-        Choice::Use(card) => about("rig", card, format!("Use {}", own(card))),
+        Choice::Use { card, ability } => Shown {
+            detail: def(card).map_or_else(String::new, |def| one_of_two(def, ability)),
+            ..about("rig", card, format!("Use {}", own(card)))
+        },
+        Choice::Prevent(card) => {
+            let what = match kind {
+                DecisionKind::PreventDamage(kind, _) => {
+                    format!("Prevent 1 {} damage", format!("{kind:?}").to_lowercase())
+                }
+                _ => "Prevent it".to_owned(),
+            };
+            about("step", card, format!("{what} with {}", title(card)))
+        }
         Choice::UsePaid { card, .. } if def(card).is_some_and(holds_cards) => Shown {
             detail: "You pay its install cost.".to_owned(),
             ..about(
@@ -881,6 +893,21 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             about("step", card, format!("Use {}", own(card)))
         }
         Choice::Trigger(card) => about("step", card, own(card).to_owned()),
+        Choice::Target(card) if def(card).is_none() => {
+            let mut servers = view.servers.iter();
+            let holds = |server: &&ServerView| server.root.iter().any(|it| it.card.id == card);
+            let place = servers.find(holds).map(|server| text::server(server.id));
+            Shown {
+                detail: advanced(view, card),
+                ..about(
+                    "step",
+                    card,
+                    place.map_or("An unrezzed card".to_owned(), |place| {
+                        format!("The unrezzed card in {place}")
+                    }),
+                )
+            }
+        }
         Choice::Target(card) | Choice::Trash(card) => about("step", card, title(card)),
         Choice::Pass if kind == DecisionKind::Access => shown(
             "step",
@@ -909,6 +936,10 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             let server = server.unwrap_or_default();
             shown("step", &format!("Carry on to {server}"), "")
         }
+        Choice::Pass if matches!(kind, DecisionKind::PreventDamage(..)) => {
+            shown("step", "Take the damage", "")
+        }
+        Choice::Pass if kind == DecisionKind::PreventAbility => shown("step", "Let it happen", ""),
         Choice::Pass if kind == DecisionKind::Server => shown("step", "Don't run", ""),
         Choice::Pass if kind == DecisionKind::Play => shown("step", "Don't play one", ""),
         Choice::Pass if kind == DecisionKind::Window => shown("step", "Not now", ""),
@@ -1099,6 +1130,17 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "No clicks left",
             "Once you end your turn, nothing can be taken back.".to_owned(),
         ),
+        DecisionKind::PreventDamage(kind, damage) => {
+            let kind = format!("{kind:?}").to_lowercase();
+            ask(
+                &format!("Prevent {kind} damage?"),
+                format!("You are about to suffer {damage}. Your grip holds {cards}."),
+            )
+        }
+        DecisionKind::PreventAbility => ask(
+            "Prevent what this ice does?",
+            "It has an ability for when you encounter it.".to_owned(),
+        ),
         DecisionKind::MakeRoom if view.installing.is_none() => ask(
             "Not enough memory",
             "Your programs no longer fit. Trash one.".to_owned(),
@@ -1285,6 +1327,25 @@ fn question(game: &Game, view: &View) -> (String, String) {
             _ => ask("Choose a card", from_asker()),
         },
         _ => ask("Choose one", from_asker()),
+    }
+}
+
+/// What one of a card's actions does, if it has others to tell it from.
+fn one_of_two(def: &CardDef, ability: usize) -> String {
+    let actions = def.abilities.iter();
+    let actions = actions.filter(|ability| matches!(ability, Ability::Action { .. }));
+    match def.abilities.get(ability) {
+        Some(Ability::Action { costs, effects, .. }) if actions.count() > 1 => {
+            let does = text::option(effects);
+            let costs: Vec<String> = costs.iter().map(|cost| text::cost(*cost)).collect();
+            if costs.is_empty() {
+                format!("{does}.")
+            } else {
+                let costs = text::sentence(&costs.join(" and "));
+                format!("{costs} to {}.", text::within(&does))
+            }
+        }
+        _ => String::new(),
     }
 }
 

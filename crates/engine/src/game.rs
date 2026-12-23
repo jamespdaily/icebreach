@@ -5,8 +5,8 @@ use thiserror::Error;
 
 use crate::position::Position;
 use crate::{
-    Candidate, Card, Cost, Destination, Effect, Event, ObjectId, Outcome, RULES_VERSION, ServerId,
-    Setup, SetupError, Side, View,
+    Candidate, Card, Cost, DamageKind, Destination, Effect, Event, ObjectId, Outcome,
+    RULES_VERSION, ServerId, Setup, SetupError, Side, View,
 };
 
 /// A game in progress or finished.
@@ -122,6 +122,10 @@ pub enum DecisionKind {
     Steal,
     /// Bid credits in secret.
     Bid,
+    /// Prevent some of this much damage, or pass.
+    PreventDamage(DamageKind, u32),
+    /// Keep an ability from resolving, or pass.
+    PreventAbility,
 }
 
 /// An answer to a decision.
@@ -164,8 +168,15 @@ pub enum Choice {
     Purge,
     /// Action: advance this installed card for 1 credit.
     Advance(ObjectId),
-    /// Action: use the action printed on this card.
-    Use(ObjectId),
+    /// Action: use an action printed on this card.
+    Use {
+        /// The card.
+        card: ObjectId,
+        /// Which of the card's abilities.
+        ability: usize,
+    },
+    /// Use this card to prevent something.
+    Prevent(ObjectId),
     /// Trash this installed card to make room.
     Trash(ObjectId),
     /// Finish making room, breaking subroutines or picking cards.

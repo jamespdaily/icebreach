@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    HQ, RIG, RUNNER, advance, choose, credits, damage, hand_size, in_hand, install, installed,
+    HQ, RIG, RUNNER, act, advance, choose, credits, damage, hand_size, in_hand, install, installed,
     kind, next_action, next_turn, offers, on_card, on_other, paid, play, ready_to_act, rez, run,
     run_through, score, score_one, table, table_for, through, until,
 };
@@ -178,8 +178,7 @@ fn reanimation_protocol_brings_ice_back_for_10_less() {
     // Tocsin trashes itself from HQ, and costs 8 to rez.
     let mut game = table(&["reanimation_protocol", "tocsin", "lionsmane"], &[]);
     let tocsin = in_hand(&game, Side::Corp, "tocsin");
-    let use_it = Choice::Use(tocsin);
-    choose(&mut game, use_it);
+    act(&mut game, tocsin);
     through(&mut game, &[]);
     assert_eq!(ids(&game.view(Side::Corp).own.discard), ["tocsin"]);
     assert_eq!(credits(&game, Side::Corp), 4);
@@ -200,7 +199,7 @@ fn tocsin_fetches_a_barrier_and_a_sentry() {
     let mut game = table(&["tocsin", "lionsmane", "paywall"], &[]);
     let tocsin = in_hand(&game, Side::Corp, "tocsin");
     let before = hand(&game);
-    choose(&mut game, Choice::Use(tocsin));
+    act(&mut game, tocsin);
     for _ in 0..2 {
         let first = game.decision().expect("searching").options[0];
         assert!(matches!(first, Choice::Target(_)));
@@ -217,7 +216,7 @@ fn tocsin_fetches_a_barrier_and_a_sentry() {
 fn retirement_plan_installs_from_archives() {
     let mut game = table(&["retirement_plan", "tocsin"], &[]);
     let tocsin = in_hand(&game, Side::Corp, "tocsin");
-    choose(&mut game, Choice::Use(tocsin));
+    act(&mut game, tocsin);
     through(&mut game, &[]);
     play(&mut game, "retirement_plan");
     through(&mut game, &[]);

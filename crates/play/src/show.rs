@@ -490,6 +490,7 @@ pub const fn changes_rig(event: &Event) -> bool {
         } | Event::Purged { .. }
             | Event::Hosted { .. }
             | Event::Attached { .. }
+            | Event::Removed { .. }
             | Event::Trashed {
                 side: Side::Runner,
                 ..
@@ -503,12 +504,16 @@ pub const fn changes_rig(event: &Event) -> bool {
 }
 
 /// Whether this changes the Runner's score area. The Corp can take agendas
-/// back out of it by installing them.
+/// back out of it by installing them, or shuffling them into R&D.
 pub const fn changes_score_area(event: &Event) -> bool {
     matches!(
         event,
         Event::Stolen { .. }
             | Event::Forfeited { .. }
+            | Event::Returned {
+                side: Side::Corp,
+                ..
+            }
             | Event::Installed {
                 side: Side::Corp,
                 ..
@@ -934,7 +939,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             say: format!("You looked at {} on top of R&D", list(&titles(cards))),
             ..plain("looked_at_rd", Side::Runner, 0)
         },
-        Event::SubroutineGained { card, effects } => Beat {
+        Event::SubroutineGained { card, effects, .. } => Beat {
             ice: Some(face_up_ice(view, *card, strength(view, *card))),
             say: format!(
                 "{} gained a subroutine: {}",
@@ -968,6 +973,23 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 format!("{} was shuffled into your stack", card.def.title)
             }),
             ..plain("shuffled_in", Side::Runner, 0)
+        },
+        Event::Removed { side, card } => Beat {
+            cards: vec![card.def.id],
+            say: format!("{} was removed from the game", card.def.title),
+            ..plain("removed", *side, 0)
+        },
+        Event::Returned {
+            side: Side::Corp,
+            card: SeenCard {
+                known: Some(card), ..
+            },
+            to_deck: true,
+            ..
+        } => Beat {
+            cards: vec![card.def.id],
+            say: format!("{} was shuffled into R&D", card.def.title),
+            ..plain("shuffled_in", Side::Corp, 0)
         },
         Event::Revealed { side, cards } if !cards.is_empty() => Beat {
             cards: names(cards),

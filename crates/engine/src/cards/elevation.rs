@@ -192,7 +192,7 @@ fn shaper() -> Vec<CardDef> {
             .encounter(Credits(2), [strengthen(2)]),
         card("knickknack_obrian")
             .may_when(
-                [RunBegan],
+                [RunBegan(Servers::Any)],
                 [pay(
                     [TrashAnother],
                     [gain(Each(1, Count::CostOfTrashed)), draw(1)],
@@ -270,19 +270,19 @@ fn criminal() -> Vec<CardDef> {
             ),
         card("open_market")
             .when([Installed], [place(Credit, 6)])
-            .when([Emptied], [Effect::TrashThis])
+            .when([Emptied], [Effect::Trash(Which::This)])
             .when([TurnBegan], [TakeCredits(1)])
             .always(PaysFor(Installing(both([
                 Resource,
                 either([Is(Subtype::Connection), Is(Subtype::Job)]),
             ])))),
         card("side_hustle").when(
-            [Installed, RunBegan],
+            [Installed, RunBegan(Servers::Any)],
             [
                 place(Credit, 1),
                 when_true(
                     Condition::Counters(Credit, 6),
-                    [TakeCredits(u32::MAX), Effect::TrashThis, draw(1)],
+                    [TakeCredits(u32::MAX), Effect::Trash(Which::This), draw(1)],
                 ),
             ],
         ),
@@ -338,7 +338,7 @@ fn haas_bioroid() -> Vec<CardDef> {
         ),
         card("otto_campaign")
             .when([Rezzed], [place(Credit, 6)])
-            .when([Emptied], [Effect::TrashThis, GainClicks(2)])
+            .when([Emptied], [Effect::Trash(Which::This), GainClicks(2)])
             .when([TurnBegan], [TakeCredits(2)]),
         card("nanomanagement").on_play([GainClicks(2)]),
         card("top_down_solutions").on_play([draw(2), install_up_to(2)]),
@@ -643,7 +643,7 @@ fn weyland() -> Vec<CardDef> {
             ),
         card("anthill_excavation_contract")
             .when([Rezzed], [place(Credit, 8)])
-            .when([Emptied], [Effect::TrashThis])
+            .when([Emptied], [Effect::Trash(Which::This)])
             .when([TurnBegan], [TakeCredits(4), draw(1)]),
         card("plutus")
             .always(RezAlsoCosts(vec![Forfeit, RevealAndTrash(3)]))
@@ -687,7 +687,10 @@ fn neutral() -> Vec<CardDef> {
             .when([RezzedDuringRunHere], [Purge])
             .subroutine([EndRun]),
         card("lamplighter")
-            .when([Scored(FromHere), Stolen(FromHere)], [Effect::TrashThis])
+            .when(
+                [Scored(FromHere), Stolen(FromHere)],
+                [Effect::Trash(Which::This)],
+            )
             .subroutine([unless([Credits(3)], [tag(1)])])
             .subroutine([when_true(Tagged, [EndRun])]),
         card("petty_cash")

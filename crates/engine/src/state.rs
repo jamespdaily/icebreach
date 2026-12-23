@@ -4,12 +4,12 @@ use crate::ability::{Constant, Duration, Forbidden, Price};
 use crate::happening::Happening;
 use crate::ongoing::Lasting;
 use crate::rng::Rng;
-use crate::run::{Accessed, Breach, LastRun, Promise, Run};
+use crate::run::{Accessed, Breach, Encounter, LastRun, Promise, Run};
 use crate::server::{Counters, Installed, Kinds, Server};
 use crate::setup::ResolvedDeck;
 use crate::{
-    Card, CardDef, CardType, Cards, Counter, DamageKind, Destination, Effect, Event, ObjectId,
-    Origin, Pile, ServerId, Side, cards,
+    Card, CardDef, CardType, Cards, Choice, Counter, DamageKind, Destination, Effect, Event,
+    ObjectId, Origin, Pile, ServerId, Side, cards,
 };
 
 pub(crate) const STARTING_CREDITS: u32 = 5;
@@ -112,6 +112,14 @@ pub struct HostedCard {
     pub faceup: bool,
 }
 
+/// A card of the Runner's that has just been trashed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tossed {
+    pub card: Card,
+    pub installed: bool,
+    pub by: Side,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DiscardedCard {
     pub card: Card,
@@ -172,6 +180,8 @@ pub(crate) struct State {
     pub accessing: Option<Accessed>,
     /// What has come of the run in progress, or of the last one.
     pub last_run: LastRun,
+    /// The encounter that last ended.
+    pub last_encounter: Option<Encounter>,
     /// The cards accessed in Archives during that run.
     pub accessed_in_archives: Vec<&'static str>,
     /// What has happened this turn that abilities may ask about.
@@ -181,6 +191,10 @@ pub(crate) struct State {
     pub used: Vec<(ObjectId, usize)>,
     /// The same for abilities that have one use each run.
     pub used_this_run: Vec<(ObjectId, usize)>,
+    /// The same for abilities that have one use each encounter.
+    pub used_this_encounter: Vec<(ObjectId, usize)>,
+    /// Every action taken this turn.
+    pub actions: Vec<Choice>,
     /// Whether the active player has finished an action this turn.
     pub finished_action: bool,
     /// Whether a terminal operation has ended the action phase [5.4.3].
@@ -203,9 +217,10 @@ pub(crate) struct State {
     /// Bad publicity that was on cards that left play, which the Corp has yet
     /// to take back.
     pub returning_publicity: u32,
-    /// Cards the Runner has trashed of their own, which abilities have yet to
-    /// hear about, and whether each was installed.
-    pub tossed: Vec<(Card, bool)>,
+    /// Trashed cards of the Runner's that abilities have yet to hear about.
+    pub tossed: Vec<Tossed>,
+    /// The same for cards of the Corp's that were turned face down again.
+    pub derezzed: Vec<Card>,
     /// Cards that count as agendas because a card says so.
     pub made_agendas: Vec<MadeAgenda>,
     /// The other side the Corp has secretly given its identity.
@@ -233,7 +248,8 @@ pub(crate) struct State {
     pub forbidden: Vec<(Duration, Forbidden)>,
     /// What the last damage trashed.
     pub damaged: Vec<Card>,
-    /// What was last discarded for being over a maximum hand size.
+    /// What was last discarded for being over a maximum hand size, or trashed
+    /// from the top of the stack.
     pub just_discarded: Vec<Card>,
     /// What the card last trashed as a [`Cost::TrashAnother`] cost.
     ///
@@ -291,10 +307,13 @@ impl State {
             breach: None,
             accessing: None,
             last_run: LastRun::default(),
+            last_encounter: None,
             accessed_in_archives: Vec::new(),
             history: Vec::new(),
             used: Vec::new(),
             used_this_run: Vec::new(),
+            used_this_encounter: Vec::new(),
+            actions: Vec::new(),
             finished_action: false,
             action_phase_over: false,
             unscorable: Vec::new(),
@@ -306,6 +325,7 @@ impl State {
             bad_publicity: 0,
             returning_publicity: 0,
             tossed: Vec::new(),
+            derezzed: Vec::new(),
             made_agendas: Vec::new(),
             other_side: None,
             protected: Vec::new(),
@@ -348,6 +368,7 @@ impl State {
         self.turn += 1;
         self.history.clear();
         self.used.clear();
+        self.actions.clear();
         self.departed.clear();
         self.finished_action = false;
         self.action_phase_over = false;
@@ -641,7 +662,7 @@ impl State {
 
     /// Trashes cards at random from the grip, all at once. More damage than
     /// there are cards wins the game for the Corp [1.7.2b].
-    pub fn damage(&mut self, kind: DamageKind, amount: u32, events: &mut Vec<Event>) {
+    pub fn damage(&mut self, by: Side, kind: DamageKind, amount: u32, events: &mut Vec<Event>) {
         self.damaged.clear();
         for _ in 0..amount {
             let grip = &mut self.players[Side::Runner].hand;
@@ -659,6 +680,7 @@ impl State {
             self.core_damage += amount;
         }
         let cards = self.damaged.clone();
+        self.toss(&cards, by);
         let flatlined = cards.len() < usize::try_from(amount).expect("damage is small");
         events.push(Event::Damaged {
             kind,
@@ -1124,6 +1146,10 @@ impl State {
         {
             installed.became = Kinds::default();
             let card = installed.card;
+            self.derezzed.push(card);
+            if self.run.is_some() && card.def.is_ice() {
+                self.last_run.derezzed_ice = true;
+            }
             events.push(Event::Derezzed { card });
         }
     }
@@ -1181,7 +1207,11 @@ impl State {
             (trashed, events.last())
             && *side == Side::Runner
         {
-            self.tossed.push((*card, true));
+            self.tossed.push(Tossed {
+                card: *card,
+                installed: true,
+                by: Side::Runner,
+            });
         }
     }
 
@@ -1468,7 +1498,7 @@ impl State {
     ) {
         let cards = self.discard_all(side, ids, revealed);
         if side == Side::Runner {
-            self.tossed.extend(cards.iter().map(|card| (*card, false)));
+            self.toss(&cards, side);
         }
         let cards = Cards::Known(cards);
         events.push(Event::TrashedFromHand {
@@ -1578,22 +1608,39 @@ impl State {
         if from_rd == 0 {
             return;
         }
-        let corp = &mut self.players[Side::Corp];
-        let left = corp.deck.len().saturating_sub(from_rd);
-        let cards: Vec<Card> = corp
+        self.trash_from_top(Side::Corp, from_rd, events);
+    }
+
+    /// Trashes this many cards from the top of a deck, or as many as it has.
+    pub fn trash_from_top(&mut self, side: Side, cards: usize, events: &mut Vec<Event>) {
+        let player = &mut self.players[side];
+        let left = player.deck.len().saturating_sub(cards);
+        let cards: Vec<Card> = player
             .deck
             .drain(left..)
             .rev()
             .map(|card| new_object(&mut self.next_object, card.def))
             .collect();
-        corp.discard.extend(cards.iter().map(|&card| DiscardedCard {
-            card,
-            faceup: false,
-        }));
+        let faceup = side == Side::Runner;
+        let discarded = cards.iter().map(|&card| DiscardedCard { card, faceup });
+        player.discard.extend(discarded);
+        if side == Side::Runner {
+            self.toss(&cards, side);
+            self.just_discarded.clone_from(&cards);
+        }
         events.push(Event::TrashedFromDeck {
-            side: Side::Corp,
+            side,
             cards: Cards::Known(cards),
         });
+    }
+
+    /// Notes that cards of the Runner's were trashed from their grip or stack.
+    fn toss(&mut self, cards: &[Card], by: Side) {
+        self.tossed.extend(cards.iter().map(|&card| Tossed {
+            card,
+            installed: false,
+            by,
+        }));
     }
 
     fn discard_all(&mut self, side: Side, ids: &[ObjectId], revealed: bool) -> Vec<Card> {
