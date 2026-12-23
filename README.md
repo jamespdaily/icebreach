@@ -21,7 +21,7 @@ against a Corp that thinks ahead. In early development.
 - `crates/play/decks`: the decks, one plain text file each.
 - `tools`: for adding cards. `card_data.py` fetches card data and texts,
   `card_art.py` cuts the art out of the print-and-play sheets, and
-  `card_faces.mjs` draws the desktop version's card faces.
+  `card_fronts.py` fetches the printed fronts for the desktop version.
 - `docs/rules`: the rules model, and what each System Gateway card needs from the engine.
 
 Run the checks with `cargo test`, `cargo clippy --all-targets` and `cargo fmt --check`.

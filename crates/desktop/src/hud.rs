@@ -2,16 +2,17 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_play::show::{CardShown, Scene, ServerShown, Shown, title};
+use icebreach_play::show::{CardShown, Name, Scene, ServerShown, Shown, title};
 use icebreach_play::text::count;
 
-use crate::cards::{Card, CardArt, Hovered};
+use crate::cards::{Card, Hovered};
 use crate::counters::{Control, click_spots, hidden_tags};
 use crate::game::{Happened, Pick, Playback, Preview, Table};
 use crate::layout::{CORP_SCREEN, DIAL, HEAP, MEMORY, STACK, Zone, ice_y, lanes, places};
 use crate::run::{Bar, Hologram, WIDTH};
 use crate::table::{ServerPad, at};
 use crate::theme::Theme;
+use crate::words::{Look, Piece, text_of};
 
 /// The screen height everything is sized for.
 const HEIGHT: f32 = 1080.0;
@@ -40,6 +41,9 @@ pub struct Letters {
     hq: Handle<Image>,
     rd: Handle<Image>,
     archives: Handle<Image>,
+    subroutine: Handle<Image>,
+    trash: Handle<Image>,
+    recurring: Handle<Image>,
 }
 
 impl FromWorld for Letters {
@@ -59,21 +63,35 @@ impl FromWorld for Letters {
             hq: symbol("hq"),
             rd: symbol("rd"),
             archives: symbol("archives"),
+            subroutine: symbol("subroutine"),
+            trash: symbol("trash_ability"),
+            recurring: symbol("recurring"),
         }
     }
 }
 
 impl Letters {
     fn text(&self, words: &str, size: f32, colour: Color) -> impl Bundle + use<> {
+        let bold = size >= 22.0;
+        self.print(
+            words,
+            if bold { &self.bold } else { &self.normal },
+            size,
+            colour,
+        )
+    }
+
+    fn print(
+        &self,
+        words: &str,
+        font: &Handle<Font>,
+        size: f32,
+        colour: Color,
+    ) -> impl Bundle + use<> {
         (
             Text::new(words),
             TextFont {
-                font: if size >= 22.0 {
-                    self.bold.clone()
-                } else {
-                    self.normal.clone()
-                }
-                .into(),
+                font: font.clone().into(),
                 font_size: FontSize::Px(size),
                 ..default()
             },
@@ -97,6 +115,31 @@ impl Letters {
         )
     }
 
+    /// Part of what a card says.
+    fn piece(&self, word: &mut ChildSpawnerCommands, piece: &Piece) {
+        const SIZE: f32 = 20.0;
+        match piece {
+            Piece::Letters { text, look } => {
+                let (font, colour) = match look {
+                    Look::Plain => (&self.normal, INK),
+                    Look::Strong => (&self.bold, LIME),
+                    Look::Aside => (&self.normal, SOFT),
+                };
+                word.spawn(self.print(text, font, SIZE, colour));
+            }
+            Piece::Symbol(symbol) => {
+                let image = match symbol.as_str() {
+                    "mu" => &self.memory,
+                    "subroutine" => &self.subroutine,
+                    "trash" => &self.trash,
+                    "recurring-credit" => &self.recurring,
+                    unit => self.unit(unit),
+                };
+                word.spawn(self.symbol(image, SIZE, INK));
+            }
+        }
+    }
+
     fn unit(&self, unit: &str) -> &Handle<Image> {
         match unit {
             "click" => &self.click,
@@ -114,7 +157,7 @@ pub struct Redrawn;
 #[derive(Component)]
 pub struct Pin(Vec3);
 
-/// The big picture of the card being pointed at.
+/// The text of the card being pointed at.
 #[derive(Component)]
 pub struct Closer;
 
@@ -131,18 +174,6 @@ pub struct Words(Option<usize>);
 pub struct Hurt;
 
 pub fn set_up(mut commands: Commands) {
-    commands.spawn((
-        Closer,
-        ImageNode::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(150),
-            ..default()
-        },
-        Visibility::Hidden,
-        GlobalZIndex(5),
-        Pickable::IGNORE,
-    ));
     commands.spawn((
         Hurt,
         Node {
@@ -841,38 +872,84 @@ fn button(
         );
 }
 
-/// Shows the card being pointed at large enough to read.
+/// Shows what the card being pointed at says, large enough to read. Cards in the
+/// grip and those held up are that large themselves.
 pub fn look_closer(
+    mut commands: Commands,
     camera: Single<(&Camera, &GlobalTransform)>,
     window: Single<&Window>,
-    art: Res<CardArt>,
+    letters: Res<Letters>,
     cards: Query<(&Card, &Hovered)>,
-    mut closer: Single<(&mut ImageNode, &mut Node, &mut Visibility), With<Closer>>,
+    old: Query<Entity, With<Closer>>,
+    mut shown: Local<Option<(Name, bool)>>,
 ) {
-    let (image, node, seen) = &mut *closer;
-    let pointed = cards
+    let (camera, view) = *camera;
+    let small = |card: &Card| !matches!(card.place.zone, Zone::Hand | Zone::Show);
+    let mut pointed = cards
         .iter()
-        .find(|(card, hovered)| hovered.0 && !matches!(card.place.zone, Zone::Hand | Zone::Show));
-    let picture = pointed.and_then(|(card, _)| {
-        let name = card.place.name?;
-        Some((name, art.pictures.get(name)?, card.place.at))
+        .filter(|(card, hovered)| hovered.0 && small(card));
+    let reading = pointed.find_map(|(card, _)| {
+        let spot = card.place.at;
+        let x = camera
+            .world_to_viewport(view, at(spot.x, spot.y, 0.0))
+            .map_or(0.0, |spot| spot.x);
+        // On the far side of the screen from the card, so as not to cover it.
+        Some((card.place.name?, x > window.width() / 2.0))
     });
-    let Some((name, picture, spot)) = picture else {
-        seen.set_if_neq(Visibility::Hidden);
+    if reading == *shown {
+        return;
+    }
+    *shown = reading;
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let Some((name, on_left)) = reading else {
         return;
     };
-    let sideways = icebreach_play::show::is_ice(name);
-    image.image = picture.clone();
-    node.width = px(if sideways { 760 } else { 430 });
-    // On the far side of the screen from the card, so as not to cover it.
-    let (camera, view) = *camera;
-    let x = camera
-        .world_to_viewport(view, at(spot.x, spot.y, 0.0))
-        .map_or(0.0, |spot| spot.x);
-    let far_left = x > window.width() / 2.0;
-    node.left = if far_left { px(36) } else { auto() };
-    node.right = if far_left { auto() } else { px(36) };
-    seen.set_if_neq(Visibility::Inherited);
+    let l = &*letters;
+    commands
+        .spawn((
+            Closer,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(150),
+                left: if on_left { px(36) } else { auto() },
+                right: if on_left { auto() } else { px(36) },
+                width: px(480),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(px(24), px(18)),
+                row_gap: px(12),
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(px(12)),
+                ..default()
+            },
+            BackgroundColor(PANEL.with_alpha(1.0)),
+            BorderColor::all(SOFT.with_alpha(0.5)),
+            GlobalZIndex(9),
+            Pickable::IGNORE,
+        ))
+        .with_children(|panel| {
+            panel.spawn(l.text(title(name), 26.0, INK));
+            for line in text_of(name) {
+                let row = Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    align_items: AlignItems::Center,
+                    column_gap: px(6),
+                    row_gap: px(3),
+                    ..default()
+                };
+                panel.spawn((row, Pickable::IGNORE)).with_children(|row| {
+                    for word in line {
+                        row.spawn((side_by_side(1.0), Pickable::IGNORE))
+                            .with_children(|whole| {
+                                for piece in word {
+                                    l.piece(whole, &piece);
+                                }
+                            });
+                    }
+                });
+            }
+        });
 }
 
 /// What it would take to get into the server being pointed at.

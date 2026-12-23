@@ -6,8 +6,8 @@ cropped, and ice is turned upright, the way it lies on the table.
     python3 tools/card_art.py sheets elevation
     python3 tools/card_art.py sheets elevation biawak sang_kancil
 
-Needs Pillow. The art goes to `web/cards`; `tools/card_faces.mjs` then makes the
-cards to read when pointing at one.
+Needs Pillow. The art goes to `web/cards`, and that of ice to the desktop
+version too, for its holograms.
 """
 
 import sys
@@ -17,6 +17,7 @@ from PIL import Image
 
 ROOT = Path(__file__).parent.parent
 ART = ROOT / "web/cards"
+ICE_ART = ROOT / "crates/desktop/assets/art"
 
 # Where a card is at 300 dots per inch, and where on it the art is, as left,
 # top, width and height.
@@ -188,4 +189,5 @@ for name in sys.argv[3:] or cards:
         art = front.crop((x, y, x + width, y + height))
         if box == ICE:
             art = art.transpose(Image.ROTATE_270)
-        art.save(ART / f"{name}.jpg", quality=87, optimize=True)
+        for folder in (ART, ICE_ART) if box == ICE else (ART,):
+            art.save(folder / f"{name}.jpg", quality=87, optimize=True)

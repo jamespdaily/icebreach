@@ -21,6 +21,7 @@ mod run;
 mod table;
 mod theme;
 mod tracing;
+mod words;
 
 use bevy::camera::{CameraMainTextureUsages, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;

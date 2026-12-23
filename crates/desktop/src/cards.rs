@@ -22,8 +22,6 @@ const THICK: f32 = 0.018;
 pub struct CardArt {
     /// The printed front of each card.
     fronts: HashMap<Name, Handle<StandardMaterial>>,
-    /// Each card set in larger type, to read when pointing at one.
-    pub pictures: HashMap<Name, Handle<Image>>,
     /// What is painted on ice, for its hologram, and the colour it glows in.
     pub paintings: HashMap<Name, Handle<Image>>,
     glows: HashMap<Name, LinearRgba>,
@@ -47,16 +45,15 @@ struct CardMeshes {
 impl FromWorld for CardArt {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>().clone();
-        let picture = |file: String| -> Handle<Image> { assets.load(format!("cards/{file}.jpg")) };
+        let picture = |file: String| -> Handle<Image> { assets.load(format!("backs/{file}.jpg")) };
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
         let mut printed = |image, own_light| materials.add(printed(image, own_light));
         let mut art = Self {
             fronts: HashMap::new(),
-            pictures: HashMap::new(),
             paintings: HashMap::new(),
             glows: HashMap::new(),
-            corp_back: printed(picture("back-corp".into()), 0.4),
-            runner_back: printed(picture("back-run".into()), 0.4),
+            corp_back: printed(picture("corp".into()), 0.4),
+            runner_back: printed(picture("runner".into()), 0.4),
             meshes: CardMeshes::default(),
             pile: Handle::default(),
             ready: Handle::default(),
@@ -105,13 +102,11 @@ pub fn fetch(
     }
     for def in table.matchup.cards() {
         let name = def.id;
-        if art.pictures.contains_key(name) {
+        if art.fronts.contains_key(name) {
             continue;
         }
         let front = assets.load(format!("fronts/{name}.jpg"));
         art.fronts.insert(name, materials.add(printed(front, 0.3)));
-        let picture = assets.load(format!("cards/{name}.jpg"));
-        art.pictures.insert(name, picture);
         if def.is_ice() {
             let painting = assets.load(format!("art/{name}.jpg"));
             art.paintings.insert(name, painting);
@@ -547,7 +542,7 @@ mod tests {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         for def in Matchup::ALL.into_iter().flat_map(Matchup::cards) {
             let name = def.id;
-            let mut files = vec![format!("fronts/{name}.jpg"), format!("cards/{name}.jpg")];
+            let mut files = vec![format!("fronts/{name}.jpg")];
             if def.is_ice() {
                 files.push(format!("art/{name}.jpg"));
             }

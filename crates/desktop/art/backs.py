@@ -50,5 +50,5 @@ def upright(path):
     return under
 
 
-upright("Corp-Backs-Fan.png").save("tex/back-corp.png")
-upright("New-Backs-Spread.png").save("tex/back-run.png")
+upright("Corp-Backs-Fan.png").save("tex/corp.png")
+upright("New-Backs-Spread.png").save("tex/runner.png")
