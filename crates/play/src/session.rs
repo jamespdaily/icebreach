@@ -889,6 +889,14 @@ mod tests {
         assert!(log.iter().any(|(_, say)| say.contains("meat damage")));
     }
 
+    #[test]
+    fn central_servers_lie_in_the_order_players_know() {
+        let servers = midgame().scene().board.servers;
+        let names: Vec<_> = servers.iter().map(|server| &*server.name).collect();
+        assert_eq!(names[..3], ["Archives", "R&D", "HQ"]);
+        assert!(servers[3..].iter().all(|server| server.remote));
+    }
+
     /// Once nothing is left to spend the encounter is over at once, and that
     /// must not hide the option.
     #[test]

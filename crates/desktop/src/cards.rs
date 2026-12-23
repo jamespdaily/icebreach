@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use icebreach_play::show::{Name, is_ice};
 
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, ICE, Place, STACK, Zone, hand_is_low, places};
+use crate::layout::{CARD, ICE, Place, ROOT_Y, STACK, Zone, hand_is_low, places};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_TURN, TEAL, Unreflected, at, glow};
 
@@ -316,10 +316,10 @@ fn origin(place: &Place, table: &Table) -> Transform {
     };
     let (x, y) = match place.zone {
         Zone::Hand => (STACK.x, STACK.y),
-        Zone::Ice | Zone::Root => (lane("HQ"), 3.36),
+        Zone::Ice | Zone::Root => (lane("HQ"), ROOT_Y),
         Zone::Show => match &table.scene.run {
-            Some(run) => (lane(&run.server), 3.36),
-            None => (lane("HQ"), 3.36),
+            Some(run) => (lane(&run.server), ROOT_Y),
+            None => (lane("HQ"), ROOT_Y),
         },
         _ => return resting(place),
     };

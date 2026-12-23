@@ -17,8 +17,10 @@ const RIG_Y: f32 = -1.33;
 /// Where the servers go. The Corp's identity and agendas are to the right.
 pub const SERVERS: (f32, f32) = (-6.0, 4.36);
 /// How wide a strip is while there is room.
-pub const WIDEST: f32 = 2.06;
-const ROOT_Y: f32 = 3.36;
+pub const WIDEST: f32 = 1.80;
+/// Where the cards in servers are, and how wide.
+pub const ROOT_Y: f32 = 3.40;
+pub const ROOT: f32 = 0.84;
 /// Where cables plug in to reach the servers.
 pub const PORT_Y: f32 = -0.02;
 pub const STACK: Vec2 = Vec2::new(2.9, -3.02);
@@ -103,6 +105,15 @@ pub fn ice_y(lane: Lane, number: usize, of: usize) -> f32 {
 /// The edge of a piece of ice that a run comes up against.
 pub fn ice_front(lane: Lane, number: usize, of: usize) -> f32 {
     ice_y(lane, number, of) - ice_width(lane) * ICE / 2.0
+}
+
+/// Where a server's shaft begins, seen from the player. It opens only as far as
+/// its ice reaches, so a server grows as the Corp protects it.
+pub fn shaft_front(lane: Lane, ice: usize) -> f32 {
+    match ice {
+        0 => ROOT_Y - ROOT * CARD / 2.0 - 0.12,
+        ice => ice_front(lane, ice - 1, ice) - 0.12,
+    }
 }
 
 /// Where everything goes. `show` is a card being held up.
@@ -297,28 +308,34 @@ fn corp(board: &Board) -> Vec<Place> {
             turn: 0.0,
         }));
         let middle = (server.root.len() as f32 - 1.0) / 2.0;
-        let step = ((lane.width - 0.9) / server.root.len().max(1) as f32).min(0.5);
+        let step = ((lane.width - ROOT) / server.root.len().max(1) as f32).min(0.5);
         places.extend(server.root.iter().enumerate().map(|(i, card)| {
             // Upgrades in the root of a central server sit beside its cards.
-            let aside = if server.remote { 0.0 } else { 0.55 };
+            let aside = if server.remote { 0.0 } else { 0.42 };
             Place {
                 key: card.id.clone(),
                 name: card.name,
                 zone: Zone::Root,
                 at: Vec2::new(lane.x + aside + (i as f32 - middle) * step, ROOT_Y),
                 height: 0.05 * i as f32,
-                width: 0.8,
+                width: ROOT,
                 turn: 0.0,
             }
         }));
         if server.name == "Archives" {
             let (known, hidden) = &board.archives;
             let first = known.len().saturating_sub(3);
+            // Side by side once there are cards of both kinds.
+            let (left, right) = if known.is_empty() || *hidden == 0 {
+                (0.0, 0.0)
+            } else {
+                (-0.4, 0.4)
+            };
             places.extend((0..*hidden).map(|i| Place {
                 key: format!("archives hidden {i}"),
                 name: None,
                 zone: Zone::Archives,
-                at: Vec2::new(lane.x - 0.3, ROOT_Y - 0.02 * i as f32),
+                at: Vec2::new(lane.x + left, ROOT_Y - 0.02 * i as f32),
                 height: 0.02 * i as f32,
                 width: 0.74,
                 turn: 0.05,
@@ -332,7 +349,7 @@ fn corp(board: &Board) -> Vec<Place> {
                         key: format!("archives {i}"),
                         name: Some(name),
                         zone: Zone::Archives,
-                        at: Vec2::new(lane.x + 0.24, ROOT_Y),
+                        at: Vec2::new(lane.x + right, ROOT_Y),
                         height: 0.02 * i as f32 + 0.02,
                         width: 0.74,
                         turn: ((i * 37 % 11) as f32 - 5.0) * 0.015,
@@ -439,7 +456,7 @@ mod tests {
                     lane.x + lane.width / 2.0 <= SERVERS.1 + 0.001,
                     "{number} of {count}"
                 );
-                assert!((0..5).all(|i| ice_y(lane, i, 5) - ice_width(lane) * ICE / 2.0 > PORT_Y));
+                assert!((0..=5).all(|ice| shaft_front(lane, ice) > PORT_Y));
             }
         }
     }

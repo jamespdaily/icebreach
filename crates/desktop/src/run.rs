@@ -8,7 +8,7 @@ use icebreach_play::show::{IceShown, Name};
 
 use crate::depths::{DOOR, END, dive};
 use crate::game::{Happened, Preview, Table};
-use crate::layout::{PORT_Y, ice_front, lanes};
+use crate::layout::{PORT_Y, ice_front, lanes, shaft_front};
 use crate::mesh::Shape;
 use crate::table::{ACID, Furniture, StandIn, Unreflected, at, glow};
 use crate::theme::Theme;
@@ -86,10 +86,11 @@ pub fn colour_of(ice: Name) -> LinearRgba {
 #[derive(Component)]
 pub struct Head;
 
-/// The line of power behind it: from the rig to the port, and down from there.
+/// The line of power behind it: from the rig to the port, over the glass, and down the shaft.
 #[derive(Component, PartialEq)]
 pub enum Line {
     Table,
+    Glass,
     Shaft,
 }
 
@@ -135,7 +136,7 @@ pub fn set_up(
         })
     };
     let line = signal(runner.accent, 12.0);
-    for part in [Line::Table, Line::Shaft] {
+    for part in [Line::Table, Line::Glass, Line::Shaft] {
         commands.spawn((
             Furniture,
             part,
@@ -219,21 +220,30 @@ pub fn power(
     let y = -place.translation.z;
     let y = y + (to - y) * ease;
     let tremble = (time.elapsed_secs() * 31.0).sin() * 0.008;
-    let tip = dive(lane, y) + Vec3::X * tremble;
+    let front = shaft_front(lane, count);
+    let tip = dive(lane, front, y) + Vec3::X * tremble;
     **place = Transform::from_translation(tip).with_scale(Vec3::splat(0.12));
     let port = at(lane.x, PORT_Y, 0.12);
+    let edge = at(lane.x, front, 0.12);
     // From the top edge of the rig, clear of the cards in it.
     let rig = at(lane.x, -0.4, 0.085);
     for (line, mut place, mut seen) in &mut lines {
         let (from, to) = match line {
             Line::Table => (rig, port),
-            Line::Shaft => (port, tip),
+            Line::Glass if y > front => (port, edge),
+            Line::Glass => (port, tip),
+            Line::Shaft if y > front => (edge, tip),
+            Line::Shaft => (tip, tip),
         };
         let way = to - from;
         *place = Transform::from_translation((from + to) / 2.0)
             .looking_to(way.normalize_or(Vec3::NEG_Z), Vec3::Y)
             .with_scale(Vec3::new(0.035 + tremble.abs(), 0.03, way.length()));
-        seen.set_if_neq(Visibility::Inherited);
+        seen.set_if_neq(if way.length() > 0.001 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
     let arrived = run.successful && END - y < 0.25;
     if arrived && !std::mem::replace(&mut *inside, arrived) {

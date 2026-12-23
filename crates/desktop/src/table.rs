@@ -15,7 +15,7 @@ use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
 use crate::depths::{self, fade};
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{PILE, PORT_Y, STACK, lanes};
+use crate::layout::{PILE, PORT_Y, ROOT, ROOT_Y, STACK, lanes, shaft_front};
 use crate::mesh::Shape;
 use crate::theme::{CorpLook, RunnerLook, Theme};
 use crate::tracing::Tracing;
@@ -338,7 +338,8 @@ fn room_light(way: Vec3, theme: Theme) -> Vec3 {
     dark + pink + blue + lamp + sign
 }
 
-/// Draws a strip for each server whenever their number changes.
+/// Draws a strip for each server whenever there are more or fewer servers or
+/// pieces of ice.
 pub fn draw_lanes(
     mut commands: Commands,
     table: Res<Table>,
@@ -348,17 +349,17 @@ pub fn draw_lanes(
     assets: Res<AssetServer>,
     theme: Res<Theme>,
     old: Query<Entity, With<InLane>>,
-    mut drawn: Local<usize>,
+    mut drawn: Local<Vec<usize>>,
 ) {
     let servers = &table.scene.board.servers;
-    if servers.len() == *drawn && !theme.is_changed() {
+    let ice = || servers.iter().map(|server| server.ice.len());
+    if ice().eq(drawn.iter().copied()) && !theme.is_changed() {
         return;
     }
-    *drawn = servers.len();
+    *drawn = ice().collect();
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let names: Vec<&str> = servers.iter().map(|server| server.name.as_str()).collect();
     depths::open(
         &mut commands,
         &mut meshes,
@@ -366,19 +367,22 @@ pub fn draw_lanes(
         &mut images,
         &assets,
         theme.corp,
-        &names,
+        servers,
     );
     let ring = materials.add(surface(LinearRgba::rgb(0.10, 0.11, 0.14), 0.2, 1.0));
     let dark = materials.add(surface(LinearRgba::rgb(0.01, 0.01, 0.015), 0.5, 0.0));
     for (server, lane) in servers.iter().zip(lanes(servers.len())) {
+        let front = shaft_front(lane, server.ice.len());
+        let shaft = Vec2::new(lane.width - 0.1, 4.10 - front);
+        let frame = meshes.add(Shape::default().band(shaft, 0.05, 0.012).build());
+        // The way to a server can be clicked as well as the server.
         let size = Vec2::new(lane.width - 0.1, 3.9);
-        let frame = meshes.add(Shape::default().band(size, 0.05, 0.012).build());
         commands.spawn((
             InLane,
             Frame(server.name.clone()),
             Mesh3d(frame),
             MeshMaterial3d(materials.add(glow(theme.corp.accent, 0.4))),
-            Transform::from_translation(at(lane.x, 2.15, -0.008)),
+            Transform::from_translation(at(lane.x, (4.10 + front) / 2.0, -0.008)),
         ));
         // Its own material, so that it can light up alone.
         let pad = materials.add(StandardMaterial {
@@ -513,7 +517,7 @@ fn run_on(
 
 /// How tall a pile of this many cards is.
 pub fn pile_height(cards: usize) -> f32 {
-    0.016 * cards as f32
+    0.011 * cards as f32
 }
 
 /// Keeps each pile as tall as the number of cards in it.
@@ -558,8 +562,8 @@ pub fn draw_piles(
     for (pile, mut place, mut seen) in &mut piles {
         let (count, x, y, width) = match pile {
             Pile::Stack => (table.scene.deck, STACK.x, STACK.y, PILE),
-            Pile::Rd => (board.deck, lane("R&D"), 3.36, 0.78),
-            Pile::Hq => (board.hand, lane("HQ"), 3.36, 0.78),
+            Pile::Rd => (board.deck, lane("R&D"), ROOT_Y, ROOT),
+            Pile::Hq => (board.hand, lane("HQ"), ROOT_Y, ROOT),
         };
         let tall = pile_height(count);
         *place = Transform::from_translation(at(x, y, tall)).with_scale(Vec3::new(

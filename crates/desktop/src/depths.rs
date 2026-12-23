@@ -8,9 +8,10 @@ use bevy::math::Affine2;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use icebreach_play::show::ServerShown;
 
 use crate::game::Table;
-use crate::layout::{Lane, SERVERS, WIDEST, ice_front, lanes};
+use crate::layout::{Lane, SERVERS, WIDEST, ice_front, lanes, shaft_front};
 use crate::mesh::Shape;
 use crate::run::{Head, colour_of, random};
 use crate::table::{Builder, Furniture, InLane, Unreflected, at, glow, surface};
@@ -27,10 +28,10 @@ const BARRIER: f32 = 1.5;
 const CORE: Vec2 = Vec2::new(3.1, 1.7);
 const PACKETS: u32 = 9;
 
-/// Where a run is once it has got this far up a server's lane. It goes down
-/// all the way.
-pub fn dive(lane: Lane, y: f32) -> Vec3 {
-    let part = (y / CORE.x).clamp(0.0, 1.0);
+/// Where a run is once it has got this far up a server's lane. From the front
+/// of the shaft it goes down all the way.
+pub fn dive(lane: Lane, front: f32, y: f32) -> Vec3 {
+    let part = ((y - front) / (CORE.x - front)).clamp(0.0, 1.0);
     at(lane.x, y, 0.12 - (CORE.y + 0.12) * part)
 }
 
@@ -172,12 +173,14 @@ pub fn open(
     images: &mut Assets<Image>,
     assets: &AssetServer,
     corp: &CorpLook,
-    servers: &[&str],
+    servers: &[ServerShown],
 ) {
     let (near, far) = HOLE;
-    let middle = (near.y + far.y) / 2.0;
-    let deep = far.y - near.y;
     let lines = images.add(lines());
+    let glass = Glass {
+        etching: assets.load(format!("table/{}", corp.etching)),
+        corp,
+    };
     let packet = meshes.add(Shape::default().wall(0.022, 0.4).build());
     let falling = materials.add(StandardMaterial {
         alpha_mode: AlphaMode::Add,
@@ -186,7 +189,18 @@ pub fn open(
         ..glow(corp.accent, 1.6)
     });
     let lanes = lanes(servers.len());
-    for (number, (&server, lane)) in servers.iter().zip(&lanes).enumerate() {
+    for (number, (server, lane)) in servers.iter().zip(&lanes).enumerate() {
+        let front = shaft_front(*lane, server.ice.len());
+        let middle = (front + far.y) / 2.0;
+        let deep = far.y - front;
+        let half = lane.width / 2.0;
+        glass.lay(
+            commands,
+            meshes,
+            materials,
+            Vec2::new(lane.x - half, near.y),
+            Vec2::new(lane.x + half, front),
+        );
         let mut wall = |width: f32, place: Transform, power: f32| {
             // Walls close together would drown the cards between them.
             let colour = corp.accent * (power * lane.width / WIDEST);
@@ -194,7 +208,7 @@ pub fn open(
                 InLane,
                 Unreflected,
                 Wall {
-                    server: server.to_owned(),
+                    server: server.name.clone(),
                     colour,
                 },
                 Mesh3d(meshes.add(Shape::default().wall(width, WALLS).build())),
@@ -228,7 +242,7 @@ pub fn open(
                 InLane,
                 Unreflected,
                 Wall {
-                    server: server.to_owned(),
+                    server: server.name.clone(),
                     colour,
                 },
                 Mesh3d(ring.clone()),
@@ -248,19 +262,63 @@ pub fn open(
                 },
                 Mesh3d(packet.clone()),
                 MeshMaterial3d(falling.clone()),
-                Transform::from_translation(at(x, 0.8 + 3.3 * any(4), 0.0)),
+                Transform::from_translation(at(x, front + 0.1 + (deep - 0.2) * any(4), 0.0)),
             ));
         }
     }
     let from = lanes
         .last()
         .map_or(SERVERS.0, |lane| lane.x + lane.width / 2.0);
-    cover(commands, meshes, materials, assets, corp, from);
+    glass.lay(commands, meshes, materials, Vec2::new(from, near.y), far);
+    mark(commands, meshes, materials, assets, corp, from);
 }
 
-/// The glass over the part of the hole that has no servers, from here to the
-/// right.
-fn cover(
+/// The glass over the parts of the hole that are not open.
+struct Glass<'a> {
+    etching: Handle<Image>,
+    corp: &'a CorpLook,
+}
+
+impl Glass<'_> {
+    /// Covers a part of the hole. The etching runs on from one part to the
+    /// next.
+    fn lay(
+        &self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+        from: Vec2,
+        to: Vec2,
+    ) {
+        let (near, far) = HOLE;
+        let (size, whole) = (to - from, far - near);
+        let glass = StandardMaterial {
+            base_color: self.corp.glass.into(),
+            emissive: self.corp.etching_glow,
+            emissive_texture: Some(self.etching.clone()),
+            // Rough enough not to mirror the lamp as a white spot.
+            perceptual_roughness: 0.42,
+            reflectance: 0.2,
+            uv_transform: Affine2::from_scale_angle_translation(
+                size / whole,
+                0.0,
+                Vec2::new(from.x - near.x, far.y - to.y) / whole,
+            ),
+            ..default()
+        };
+        let middle = (from + to) / 2.0;
+        commands.spawn((
+            InLane,
+            Mesh3d(meshes.add(Shape::default().sheet(size, 0.0001, 0.3).build())),
+            MeshMaterial3d(materials.add(glass)),
+            Transform::from_translation(at(middle.x, middle.y, -0.02)),
+        ));
+    }
+}
+
+/// The Corp's mark on the glass to the right of its servers, for as long as
+/// there is room for it.
+fn mark(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
@@ -268,35 +326,10 @@ fn cover(
     corp: &CorpLook,
     from: f32,
 ) {
-    let picture = |name: &str| assets.load(format!("table/{name}"));
-    let (near, far) = HOLE;
-    let size = Vec2::new(far.x - from, far.y - near.y);
-    let share = size.x / (far.x - near.x);
-    let glass = StandardMaterial {
-        base_color: corp.glass.into(),
-        emissive: corp.etching_glow,
-        emissive_texture: Some(picture(corp.etching)),
-        perceptual_roughness: 0.16,
-        reflectance: 0.5,
-        uv_transform: Affine2::from_scale_angle_translation(
-            Vec2::new(share, 1.0),
-            0.0,
-            Vec2::new(1.0 - share, 0.0),
-        ),
-        ..default()
-    };
-    let middle = at(from + size.x / 2.0, (near.y + far.y) / 2.0, -0.02);
-    commands.spawn((
-        InLane,
-        Mesh3d(meshes.add(Shape::default().sheet(size, 0.03, 0.3).build())),
-        MeshMaterial3d(materials.add(glass)),
-        Transform::from_translation(middle),
-    ));
-    // The Corp's mark, for as long as there is room for it.
     let room = SERVERS.1 - from;
     if room > 1.5 {
         let mark = StandardMaterial {
-            emissive_texture: Some(picture(corp.emblem)),
+            emissive_texture: Some(assets.load(format!("table/{}", corp.emblem))),
             alpha_mode: AlphaMode::Add,
             reflectance: 0.0,
             ..glow(corp.emblem_glow, 1.0)

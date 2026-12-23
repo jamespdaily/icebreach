@@ -6,8 +6,8 @@
 )]
 
 use icebreach_engine::{
-    Card, CardType, Cards, DamageKind, Event, InstalledView, ObjectId, SeenCard, ServerId, Side,
-    View,
+    Card, CardType, Cards, DamageKind, Event, InstalledView, ObjectId, SeenCard, ServerId,
+    ServerView, Side, View,
 };
 use serde::Serialize;
 
@@ -306,7 +306,7 @@ pub fn board(view: &View) -> Board {
         archives: (names(&corp.discard), corp.facedown_discards),
         points: corp.points,
         scored: names(&corp.score_area),
-        servers: view.servers.iter().map(server).collect(),
+        servers: in_order(&view.servers).into_iter().map(server).collect(),
     }
 }
 
@@ -346,6 +346,19 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::CreditsTaken { .. }
             | Event::Found { .. }
     )
+}
+
+/// Servers from left to right as they lie on the table: Archives, R&D and HQ,
+/// and then the remotes.
+fn in_order(servers: &[ServerView]) -> Vec<&ServerView> {
+    let mut servers: Vec<_> = servers.iter().collect();
+    servers.sort_by_key(|server| match server.id {
+        ServerId::Archives => 0,
+        ServerId::Rd => 1,
+        ServerId::Hq => 2,
+        ServerId::Remote(_) => 3,
+    });
+    servers
 }
 
 /// Whether this changes the Runner's rig in a way worth seeing at once. A card
