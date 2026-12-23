@@ -4,8 +4,8 @@ use super::{Frame, Position, WindowKind, pending};
 use crate::card::Ability;
 use crate::run::{AccessedFrom, RunPlan};
 use crate::{
-    Candidate, Card, CardType, Choice, Condition, Cost, DecisionKind, Effect, Event, IceKind,
-    ObjectId, ServerId, Side, Trigger,
+    Candidate, Card, CardType, Choice, Condition, Cost, DamageKind, DecisionKind, Effect, Event,
+    IceKind, ObjectId, ServerId, Side, Trigger,
 };
 
 /// The steps of a run. Paid ability windows where the Corp cannot rez and
@@ -372,13 +372,15 @@ impl Position {
             Effect::RunnerLosesCredits(amount) => {
                 self.state.lose_credits(Side::Runner, amount, events);
             }
-            Effect::NetDamage(amount) => self.state.net_damage(amount, events),
+            Effect::NetDamage(amount) => self.state.damage(DamageKind::Net, amount, events),
+            Effect::CoreDamage(amount) => self.state.damage(DamageKind::Core, amount, events),
             Effect::NetDamagePlusAdvancement(amount) => {
                 let counters = self
                     .state
                     .find_installed(source)
                     .map_or(0, |installed| installed.advancement);
-                self.state.net_damage(amount + counters, events);
+                self.state
+                    .damage(DamageKind::Net, amount + counters, events);
             }
             Effect::EndRun => self.end_the_run(),
             Effect::EndRunIf(condition) => {

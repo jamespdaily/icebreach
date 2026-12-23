@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::state::{DiscardedCard, State, WinReason, new_object, take};
+use crate::state::{DiscardedCard, State, new_object, take};
 use crate::{
     Card, CardDef, CardType, Constant, Cost, Effect, Event, ObjectId, SeenCard, ServerId, Side,
 };
@@ -472,30 +472,6 @@ impl State {
         *credits -= amount;
         if amount > 0 {
             events.push(Event::CreditsLost { side, amount });
-        }
-    }
-
-    /// Trashes cards at random from the grip, all at once. More damage than
-    /// there are cards wins the game for the Corp [1.7.2b].
-    pub fn net_damage(&mut self, amount: u32, events: &mut Vec<Event>) {
-        self.damaged.clear();
-        for _ in 0..amount {
-            let grip = &mut self.players[Side::Runner].hand;
-            if grip.is_empty() {
-                break;
-            }
-            let trashed = grip.remove(self.rng.index(grip.len()));
-            let card = new_object(&mut self.next_object, trashed.def);
-            self.players[Side::Runner]
-                .discard
-                .push(DiscardedCard { card, faceup: true });
-            self.damaged.push(card);
-        }
-        let cards = self.damaged.clone();
-        let flatlined = cards.len() < usize::try_from(amount).expect("damage is small");
-        events.push(Event::NetDamage { amount, cards });
-        if flatlined {
-            self.end(Side::Corp, WinReason::Flatlined, events);
         }
     }
 

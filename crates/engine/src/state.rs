@@ -5,12 +5,13 @@ use crate::run::Run;
 use crate::server::{Installed, Server};
 use crate::setup::ResolvedDeck;
 use crate::{
-    Card, CardDef, CardType, Cards, Constant, Destination, Event, ObjectId, ServerId, Side,
+    Card, CardDef, CardType, Cards, Constant, DamageKind, Destination, Event, ObjectId, ServerId,
+    Side,
 };
 
 pub(crate) const STARTING_CREDITS: u32 = 5;
 pub(crate) const STARTING_HAND: usize = 5;
-const MAXIMUM_HAND_SIZE: usize = 5;
+const MAXIMUM_HAND_SIZE: i32 = 5;
 const MEMORY_LIMIT: u32 = 4;
 
 /// How a finished game ended.
@@ -27,7 +28,8 @@ pub struct Outcome {
 pub enum WinReason {
     /// They have enough agenda points [1.7.2a].
     AgendaPoints,
-    /// The Runner took more damage than they had cards [1.7.2b].
+    /// The Runner took more damage than they had cards, or ended a turn with a
+    /// maximum hand size below 0 [1.7.2b].
     Flatlined,
     /// The Corp had to draw with too few cards in R&D [1.7.2c].
     CorpDeckedOut,
@@ -128,6 +130,10 @@ pub(crate) struct State {
     pub hq_breached_on: u32,
     /// What the last damage trashed.
     pub damaged: Vec<Card>,
+    /// Tags on the Runner. With any at all they are tagged [10.5.2].
+    pub tags: u32,
+    /// Core damage the Runner has taken this game.
+    pub core_damage: u32,
     points_to_win: u32,
     pub active: Side,
     pub turn: u32,
@@ -172,6 +178,8 @@ impl State {
             successful_run_on: 0,
             hq_breached_on: 0,
             damaged: Vec::new(),
+            tags: 0,
+            core_damage: 0,
             points_to_win,
             active: Side::Corp,
             turn: 0,
@@ -340,12 +348,17 @@ impl State {
             .flat_map(|card| card.def.constants())
     }
 
-    pub fn maximum_hand_size(&self, side: Side) -> usize {
+    /// Core damage can take this below 0 [5.5.3b].
+    pub fn maximum_hand_size(&self, side: Side) -> i32 {
         let bonus = |constant| match constant {
             Constant::HandSize(cards) => cards,
             _ => 0,
         };
-        MAXIMUM_HAND_SIZE + self.constants(side).map(bonus).sum::<usize>()
+        let lost = match side {
+            Side::Corp => 0,
+            Side::Runner => self.core_damage.cast_signed(),
+        };
+        MAXIMUM_HAND_SIZE + self.constants(side).map(bonus).sum::<i32>() - lost
     }
 
     pub fn memory_limit(&self) -> u32 {
@@ -361,6 +374,50 @@ impl State {
             .iter()
             .map(|program| program.card.def.memory())
             .sum()
+    }
+
+    pub fn give_tags(&mut self, amount: u32, events: &mut Vec<Event>) {
+        self.tags += amount;
+        events.push(Event::TagsTaken { amount });
+    }
+
+    pub fn remove_tag(&mut self, events: &mut Vec<Event>) {
+        self.tags = self
+            .tags
+            .checked_sub(1)
+            .expect("only a tagged Runner is offered this");
+        events.push(Event::TagsRemoved { amount: 1 });
+    }
+
+    /// Trashes cards at random from the grip, all at once. More damage than
+    /// there are cards wins the game for the Corp [1.7.2b].
+    pub fn damage(&mut self, kind: DamageKind, amount: u32, events: &mut Vec<Event>) {
+        self.damaged.clear();
+        for _ in 0..amount {
+            let grip = &mut self.players[Side::Runner].hand;
+            if grip.is_empty() {
+                break;
+            }
+            let trashed = grip.remove(self.rng.index(grip.len()));
+            let card = new_object(&mut self.next_object, trashed.def);
+            self.players[Side::Runner]
+                .discard
+                .push(DiscardedCard { card, faceup: true });
+            self.damaged.push(card);
+        }
+        if kind == DamageKind::Core {
+            self.core_damage += amount;
+        }
+        let cards = self.damaged.clone();
+        let flatlined = cards.len() < usize::try_from(amount).expect("damage is small");
+        events.push(Event::Damaged {
+            kind,
+            amount,
+            cards,
+        });
+        if flatlined {
+            self.end(Side::Corp, WinReason::Flatlined, events);
+        }
     }
 
     /// Takes the basic action's draw, which some cards make larger.

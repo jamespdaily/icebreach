@@ -142,6 +142,8 @@ pub enum Trigger {
     Installed,
     /// The card was rezzed.
     Rezzed,
+    /// This ice was rezzed during a run on the server it protects.
+    RezzedDuringRunHere,
     /// The last credit was taken from the card [10.9].
     Emptied,
     /// The Corp scored this agenda.
@@ -165,7 +167,7 @@ pub enum Constant {
     /// The Corp can advance the card, rezzed or not [1.18.3].
     Advanceable,
     /// Its controller's maximum hand size is this much larger.
-    HandSize(usize),
+    HandSize(i32),
     /// The Runner has this much more memory.
     Memory(u32),
     /// Its controller's first basic draw each turn is this many cards.
@@ -236,6 +238,13 @@ pub enum Effect {
     AddStrengthPerIcebreaker,
     /// Trash this card when the run ends.
     TrashSelfAfterRun,
+    /// Give the Runner this many tags.
+    GiveTags(u32),
+    /// Do this much core damage, which also lowers the Runner's maximum hand
+    /// size for good.
+    CoreDamage(u32),
+    /// The Corp trashes an installed program of its choice.
+    TrashProgram,
 }
 
 /// Something an instruction checks.

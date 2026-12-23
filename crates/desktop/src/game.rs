@@ -201,12 +201,24 @@ impl Table {
                 0.5
             }
             ("drew", false) => 0.2,
-            ("discarded" | "damage", true) => {
+            ("discarded" | "damage" | "core_damage", true) => {
                 for &name in &beat.cards {
                     self.leave_hand(Some(name));
                     self.scene.heap.push(name);
                 }
-                if beat.kind == "damage" { 1.5 } else { 0.5 }
+                if beat.kind == "core_damage" {
+                    self.scene.core_damage += beat.amount;
+                    self.scene.maximum_hand_size -= beat.amount.cast_signed();
+                }
+                if beat.kind == "discarded" { 0.5 } else { 1.5 }
+            }
+            ("tags_taken", _) => {
+                scene.tags += beat.amount;
+                1.2
+            }
+            ("tags_removed", _) => {
+                scene.tags = scene.tags.saturating_sub(beat.amount);
+                0.4
             }
             ("discarded", false) => 0.7,
             ("run_began", _) => {

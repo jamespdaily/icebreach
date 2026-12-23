@@ -6,7 +6,8 @@
 )]
 
 use icebreach_engine::{
-    Card, CardType, Cards, Event, InstalledView, ObjectId, SeenCard, ServerId, Side, View,
+    Card, CardType, Cards, DamageKind, Event, InstalledView, ObjectId, SeenCard, ServerId, Side,
+    View,
 };
 use serde::Serialize;
 
@@ -28,6 +29,13 @@ pub struct Scene {
     pub stolen: Vec<Name>,
     pub points_to_win: u32,
     pub memory: (u32, u32),
+    /// Tags on the Runner.
+    pub tags: u32,
+    /// Core damage the Runner has taken.
+    pub core_damage: u32,
+    /// How many cards the Runner may keep at the end of a turn. Below 0 they
+    /// are flatlined then.
+    pub maximum_hand_size: i32,
     pub hand: Vec<CardShown>,
     pub rig: Vec<CardShown>,
     /// Credits on a card being played, for the current run only.
@@ -500,11 +508,26 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             cards: name(card).into_iter().collect(),
             ..plain("trashed", *side, 0)
         },
-        Event::NetDamage { amount, cards } => Beat {
-            cards: names(cards),
-            say: format!("Damage trashed {}", list(&titles(cards))),
-            ..plain("damage", Side::Runner, *amount)
+        Event::Damaged {
+            kind,
+            amount,
+            cards,
+        } => {
+            let (kind, word) = match kind {
+                DamageKind::Net => ("damage", "net"),
+                DamageKind::Core => ("core_damage", "core"),
+            };
+            Beat {
+                cards: names(cards),
+                say: format!("{amount} {word} damage trashed {}", list(&titles(cards))),
+                ..plain(kind, Side::Runner, *amount)
+            }
+        }
+        Event::TagsTaken { amount } => Beat {
+            say: format!("You took {}", text::count(*amount as usize, "tag")),
+            ..plain("tags_taken", Side::Runner, *amount)
         },
+        Event::TagsRemoved { amount } => plain("tags_removed", Side::Runner, *amount),
         Event::Discarded { side, cards } => Beat {
             cards: names_of(cards),
             say: format!("{} discarded down to hand size", who(*side)),

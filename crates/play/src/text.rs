@@ -37,8 +37,8 @@ pub fn style(def: &CardDef) -> &'static str {
 pub fn place(def: &CardDef) -> &'static str {
     match def.id {
         "bran_1_0" => "gatekeeper",
-        "karuna" | "tithe" => "lotus",
-        "palisade" => "wall",
+        "karuna" | "tithe" | "bumi_1_0" => "lotus",
+        "palisade" | "ping" => "wall",
         "diviner" => "eye",
         "whitespace" => "arch",
         _ => "gate",
@@ -88,6 +88,17 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         Effect::NetDamage(amount) => (
             format!("{amount} net damage"),
             format!("trash {} at random", count(*amount as usize, "card")),
+        ),
+        Effect::CoreDamage(amount) => (
+            format!("{amount} core damage"),
+            format!(
+                "trash {} at random, and your maximum hand size drops by {amount}",
+                count(*amount as usize, "card")
+            ),
+        ),
+        Effect::TrashProgram => (
+            "Trash a program".to_owned(),
+            "the Corp chooses which".to_owned(),
         ),
         Effect::MayJackOut => (String::new(), "then you may jack out".to_owned()),
         Effect::MayInstallIceInward => (

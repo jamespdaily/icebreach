@@ -1,4 +1,4 @@
-//! System Gateway. So far, every card in the two starter decks.
+//! System Gateway. So far, every card in the two starter decks, and Ping.
 
 use crate::CardType::{
     Agenda, Asset, Event, Hardware, Ice, Identity, Operation, Program, Resource, Upgrade,
@@ -11,15 +11,15 @@ use crate::Constant::{
 use crate::Cost::{Clicks, Credits, LoseClicks as LosingClicks};
 use crate::Effect::{
     AccessMore, AddStrength, AddStrengthPerIcebreaker, Break, Draw, EndRun, EndRunIf,
-    EndRunUnlessPaid, GainCredits, LoseClicks, MayInstallIceInward, MayJackOut, NetDamage,
-    NetDamagePlusAdvancement, PlaceAdvancement, PlaceCredits, RezIceForFree, Run,
+    EndRunUnlessPaid, GainCredits, GiveTags, LoseClicks, MayInstallIceInward, MayJackOut,
+    NetDamage, NetDamagePlusAdvancement, PlaceAdvancement, PlaceCredits, RezIceForFree, Run,
     RunnerLosesCredits, TakeCredits, TrashSelf, TrashSelfAfterRun,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
 use crate::Trigger::{
-    AccessedWhileInstalled, Emptied, Installed, Rezzed, Scored, ServerApproached, Stolen,
-    SuccessfulRun, TurnBegan,
+    AccessedWhileInstalled, Emptied, Installed, Rezzed, RezzedDuringRunHere, Scored,
+    ServerApproached, Stolen, SuccessfulRun, TurnBegan,
 };
 use crate::{CardDef, CardType, RunPlan, Servers};
 
@@ -203,6 +203,9 @@ fn corp() -> Vec<CardDef> {
             .subroutine([NetDamage(2)]),
         ice("palisade", "Palisade", 3, Barrier, 2)
             .always(StrengthOnRemote(2))
+            .subroutine([EndRun]),
+        ice("ping", "Ping", 2, Barrier, 1)
+            .when(RezzedDuringRunHere, [GiveTags(1)])
             .subroutine([EndRun]),
         ice("tithe", "Tithe", 1, Sentry, 1)
             .subroutine([NetDamage(1)])

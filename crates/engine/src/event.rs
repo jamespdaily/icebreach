@@ -104,12 +104,29 @@ pub enum Event {
     },
     /// The Runner stole an agenda.
     Stolen { card: Card, points: u32 },
-    /// The Runner took net damage, which trashed these cards.
-    NetDamage { amount: u32, cards: Vec<Card> },
+    /// The Runner took damage, which trashed these cards.
+    Damaged {
+        kind: DamageKind,
+        amount: u32,
+        cards: Vec<Card>,
+    },
+    /// The Runner took tags.
+    TagsTaken { amount: u32 },
+    /// The Runner got rid of tags.
+    TagsRemoved { amount: u32 },
     /// The run is over.
     RunEnded { server: ServerId, successful: bool },
     /// The game is over.
     GameEnded(Outcome),
+}
+
+/// The kinds of damage [10.4.2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageKind {
+    /// Trashes cards from the grip.
+    Net,
+    /// As net damage, and the Runner can keep fewer cards from then on.
+    Core,
 }
 
 /// Cards in an event, which one player may not be allowed to see.
@@ -194,7 +211,7 @@ impl Event {
                 | Self::Scored { .. }
                 | Self::ArchivesTurnedUp { .. }
                 | Self::Accessed { .. }
-                | Self::NetDamage { .. }
+                | Self::Damaged { .. }
                 // The Corp has shown it will not rez that ice.
                 | Self::IcePassed { rezzed: false }
         )

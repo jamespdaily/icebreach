@@ -1,5 +1,5 @@
 use icebreach_engine::{
-    CardDef, Choice, Cost, DecisionKind, Effect, Event, Game, ObjectId, Replay, ServerId,
+    CardDef, CardType, Choice, Cost, DecisionKind, Effect, Event, Game, ObjectId, Replay, ServerId,
     ServerView, Side, View, WinReason,
 };
 
@@ -93,6 +93,9 @@ impl Session {
             stolen: show::names(&view.own.score_area),
             points_to_win: self.game.points_to_win(),
             memory: (view.memory_used, view.memory_limit),
+            tags: view.tags,
+            core_damage: view.core_damage,
+            maximum_hand_size: view.own.maximum_hand_size,
             hand: view.own.hand.iter().copied().map(show::card).collect(),
             rig: view.rig.iter().filter_map(show::installed).collect(),
             run_credits: view.play_area.iter().map(|played| played.credits).sum(),
@@ -328,18 +331,30 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     let effects: Vec<Effect> = fires
         .flat_map(|(effects, _)| effects.iter().copied())
         .collect();
-    let damage: u32 = effects
-        .iter()
-        .map(|effect| match effect {
-            Effect::NetDamage(amount) => *amount,
-            _ => 0,
-        })
-        .sum();
+    let sum = |amount: fn(&Effect) -> u32| effects.iter().map(amount).sum::<u32>();
+    let net = sum(|effect| match effect {
+        Effect::NetDamage(amount) => *amount,
+        _ => 0,
+    });
+    let core = sum(|effect| match effect {
+        Effect::CoreDamage(amount) => *amount,
+        _ => 0,
+    });
+    let kinds = [(net, "net"), (core, "core")];
+    let kinds = kinds.iter().filter(|(amount, _)| *amount > 0);
+    let kinds: Vec<String> = kinds
+        .map(|(n, kind)| format!("{n} {kind} damage"))
+        .collect();
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let damage = net + core;
     let mut lines = Vec::new();
     if damage as usize > view.own.hand.len() {
-        lines.push(format!("{damage} net damage would flatline you."));
+        lines.push(format!("{} would flatline you.", show::list(&kinds)));
     } else if damage > 0 {
-        lines.push(format!("You take {damage} net damage."));
+        lines.push(format!("You take {}.", show::list(&kinds)));
+    }
+    if effects.contains(&Effect::TrashProgram) && has_program(view) {
+        lines.push("The Corp trashes one of your programs.".to_owned());
     }
     if effects.contains(&Effect::MayInstallIceInward) {
         lines.push("The Corp may install ice in your path.".to_owned());
@@ -351,6 +366,11 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
         lines.push("You can't break it now.".to_owned());
     }
     lines.join(" ")
+}
+
+fn has_program(view: &View) -> bool {
+    let mut cards = view.rig.iter().filter_map(|installed| installed.card.known);
+    cards.any(|card| matches!(card.def.card_type, CardType::Program { .. }))
 }
 
 /// What a choice costs the Runner now, with every discount counted.
@@ -414,6 +434,7 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
         Choice::EndTurn => shown("turn", "End turn", ""),
         Choice::GainCredit => shown("basic", "Gain 1 credit", ""),
         Choice::Draw => shown("basic", "Draw a card", ""),
+        Choice::RemoveTag => shown("tag", "Remove 1 tag", ""),
         Choice::Play(card) => about("hand", card, format!("Play {}", title(card))),
         Choice::Install { card, .. } => about("hand", card, format!("Install {}", title(card))),
         Choice::Use(card) => about("rig", card, format!("Use {}", title(card))),
@@ -496,9 +517,6 @@ fn no_ice(view: &View, id: ServerId) -> bool {
     servers.any(|server| server.id == id && server.ice.is_empty())
 }
 
-/// Nothing in the starter decks changes how many cards the Runner may keep.
-const HAND_SIZE: usize = 5;
-
 fn question(game: &Game, view: &View) -> (String, String) {
     let Some(decision) = game.decision() else {
         return Default::default();
@@ -530,11 +548,11 @@ fn question(game: &Game, view: &View) -> (String, String) {
             let damage = plan::encountered(game)
                 .iter()
                 .flat_map(|effects| effects.iter())
-                .any(|effect| matches!(effect, Effect::NetDamage(_)));
+                .any(|effect| matches!(effect, Effect::NetDamage(_) | Effect::CoreDamage(_)));
             if damage {
                 ask(
                     "Break subroutines?",
-                    format!("Your grip holds {cards}. Each net damage trashes 1 at random."),
+                    format!("Your grip holds {cards}. Each point of damage trashes 1 at random."),
                 )
             } else {
                 ask("Break subroutines?", String::new())
@@ -561,13 +579,17 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 "Accessed. Pay its trash cost?".to_owned(),
             )
         }
-        DecisionKind::Discard => ask(
-            "Discard down to 5",
-            format!(
-                "Choose {} more from your grip.",
-                decision.options.len().saturating_sub(HAND_SIZE)
-            ),
-        ),
+        DecisionKind::Discard => {
+            // A Runner who could keep fewer than none has already lost.
+            let keep = usize::try_from(view.own.maximum_hand_size).unwrap_or(0);
+            ask(
+                &format!("Discard down to {keep}"),
+                format!(
+                    "Choose {} more from your grip.",
+                    decision.options.len().saturating_sub(keep)
+                ),
+            )
+        }
         DecisionKind::Pay => ask("Pay, or the run ends", String::new()),
         _ => ask("Choose one", String::new()),
     }
@@ -589,6 +611,10 @@ fn ending(game: &Game) -> Option<Ending> {
         (true, _) => (
             "You win",
             format!("You stole {}.", taken(&view.own.score_area)),
+        ),
+        (false, WinReason::Flatlined) if view.own.maximum_hand_size < 0 => (
+            "Flatlined",
+            "You took too much core damage to go on.".to_owned(),
         ),
         (false, WinReason::Flatlined) => (
             "Flatlined",

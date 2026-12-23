@@ -26,6 +26,10 @@ pub struct View {
     pub memory_used: u32,
     /// Memory the Runner has.
     pub memory_limit: u32,
+    /// Tags on the Runner.
+    pub tags: u32,
+    /// Core damage the Runner has taken.
+    pub core_damage: u32,
     /// The run in progress, if any.
     pub run: Option<RunView>,
 }
@@ -103,6 +107,7 @@ pub struct OwnView {
     pub credits: u32,
     pub clicks: u32,
     pub hand: Vec<Card>,
+    pub maximum_hand_size: i32,
     pub deck_size: usize,
     pub discard: Vec<Card>,
     pub score_area: Vec<Card>,
@@ -150,6 +155,7 @@ impl View {
                 credits: own.credits,
                 clicks: own.clicks,
                 hand: own.hand.clone(),
+                maximum_hand_size: state.maximum_hand_size(viewer),
                 deck_size: own.deck.len(),
                 discard: own.discard.iter().map(|d| d.card).collect(),
                 score_area: own.score_area.clone(),
@@ -187,6 +193,8 @@ impl View {
             rig: installed(state, &state.rig, viewer),
             memory_used: state.memory_used(),
             memory_limit: state.memory_limit(),
+            tags: state.tags,
+            core_damage: state.core_damage,
             run: state.run.as_ref().map(|run| {
                 let breach = run.breach.as_ref();
                 RunView {

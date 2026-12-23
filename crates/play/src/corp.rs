@@ -55,8 +55,10 @@ impl Corp<'_> {
 
     fn def(&self, id: ObjectId) -> Option<&'static CardDef> {
         let installed = self.installed().filter_map(|card| card.card.known);
+        let rig = self.view.rig.iter().filter_map(|card| card.card.known);
         let own = self.view.own.hand.iter().chain(&self.view.own.discard);
         installed
+            .chain(rig)
             .chain(own.copied())
             .find(|card| card.id == id)
             .map(|card| card.def)
@@ -77,6 +79,7 @@ impl Corp<'_> {
         self.finish_an_agenda()
             .or_else(|| self.play("government_subsidy"))
             .or_else(|| self.play("hedge_fund"))
+            .or_else(|| self.first(|choice| matches!(choice, Choice::TrashResource(_))))
             .or_else(|| self.protect(1))
             .or_else(|| self.install_an_agenda())
             .or_else(|| self.advance())

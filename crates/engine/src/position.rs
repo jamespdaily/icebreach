@@ -7,8 +7,12 @@ use crate::setup::ResolvedDeck;
 use crate::state::{Installing, STARTING_HAND, State};
 use crate::{
     Card, Choice, Constant, Decision, DecisionKind, Destination, Effect, Event, ObjectId, Side,
-    Trigger,
+    Trigger, WinReason,
 };
+
+/// What either player's basic action about tags costs, on top of a click
+/// [10.5.3, 10.5.4].
+const TAG_ACTION_COST: u32 = 2;
 
 /// Everything that changes as the game goes on.
 #[derive(Clone, Debug)]
@@ -266,7 +270,11 @@ impl Position {
                 (TurnStep::Discard, None)
             }
             TurnStep::Discard => {
-                let limit = self.state.maximum_hand_size(side);
+                let Ok(limit) = usize::try_from(self.state.maximum_hand_size(side)) else {
+                    self.state
+                        .end(side.opponent(), WinReason::Flatlined, events);
+                    return;
+                };
                 let over = self.state.players[side].hand.len() > limit;
                 let discard = over.then(|| Frame::DiscardDownTo {
                     side,
@@ -295,6 +303,16 @@ impl Position {
         let mut actions = vec![Choice::GainCredit, Choice::Draw];
         if side == Side::Runner {
             actions.extend(state.servers.iter().map(|server| Choice::Run(server.id)));
+        }
+        if state.tags > 0 && player.credits >= TAG_ACTION_COST {
+            match side {
+                Side::Runner => actions.push(Choice::RemoveTag),
+                Side::Corp => {
+                    let cards = state.rig.iter().map(|installed| installed.card);
+                    let resources = cards.filter(|card| card.def.card_type == CardType::Resource);
+                    actions.extend(resources.map(|card| Choice::TrashResource(card.id)));
+                }
+            }
         }
         for card in &player.hand {
             if card.def.is_playable() {
@@ -392,13 +410,12 @@ impl Position {
                 }
             }
         };
-        let is_program = |card: &Card| matches!(card.def.card_type, CardType::Program { .. });
         cards
             .iter()
             .map(|installed| installed.card)
             .filter(|card| {
                 installing.at != Destination::Rig
-                    || (is_program(&installing.card) && is_program(card))
+                    || (is_program(installing.card) && is_program(*card))
             })
             .collect()
     }
@@ -632,7 +649,8 @@ impl Position {
                     self.state.trash_installed(source, events);
                 }
             }
-            Effect::PlaceAdvancement(_) | Effect::RezIceForFree => {
+            Effect::GiveTags(amount) => self.state.give_tags(amount, events),
+            Effect::PlaceAdvancement(_) | Effect::RezIceForFree | Effect::TrashProgram => {
                 let targets = self.targets(effect);
                 if !targets.is_empty() {
                     self.frames.push(Frame::Target(effect));
@@ -661,13 +679,18 @@ impl Position {
 
     /// The cards an effect could apply to.
     fn targets(&self, effect: Effect) -> Vec<Choice> {
+        let whose = match effect {
+            Effect::TrashProgram => Side::Runner,
+            _ => Side::Corp,
+        };
         self.state
-            .installed(Side::Corp)
+            .installed(whose)
             .filter(|installed| match effect {
                 // The text allows the Runner's cards too, where the counters
                 // would do nothing. They are left out.
                 Effect::PlaceAdvancement(_) => installed.installed_on != self.state.turn,
                 Effect::RezIceForFree => installed.card.def.is_ice() && !installed.is_faceup(),
+                Effect::TrashProgram => is_program(installed.card),
                 _ => false,
             })
             .map(|installed| Choice::Target(installed.card.id))
@@ -684,6 +707,7 @@ impl Position {
                 });
             }
             Effect::RezIceForFree => self.rez(target, events),
+            Effect::TrashProgram => self.state.trash_installed(target, events),
             Effect::MayInstallIceInward => {
                 self.state.begin_inward_install(target);
                 self.frames.push(Frame::Install);
@@ -695,7 +719,16 @@ impl Position {
     fn rez(&mut self, id: ObjectId, events: &mut Vec<Event>) {
         self.state.rez(id, events);
         let card = self.installed_mut(id).card;
-        self.trigger(card, Trigger::Rezzed);
+        // The server being run on is gone if its last card was just stolen.
+        let here = self.state.run.as_ref().is_some_and(|run| {
+            let mut servers = self.state.servers.iter();
+            servers.any(|server| {
+                server.id == run.server && server.ice.iter().any(|ice| ice.card.id == id)
+            })
+        });
+        let during_run = here.then(|| pending(card, Trigger::RezzedDuringRunHere));
+        let abilities = pending(card, Trigger::Rezzed).chain(during_run.into_iter().flatten());
+        self.frames.push(Frame::Reaction(abilities.collect()));
     }
 
     fn installed_mut(&mut self, id: ObjectId) -> &mut crate::server::Installed {
@@ -754,6 +787,16 @@ impl Position {
                 self.state.spend_click(side, events);
                 self.state.begin_install(side, card, at);
                 self.frames.push(Frame::Install);
+            }
+            Choice::RemoveTag => {
+                self.state.spend_click(side, events);
+                self.state.spend_credits(side, TAG_ACTION_COST, events);
+                self.state.remove_tag(events);
+            }
+            Choice::TrashResource(id) => {
+                self.state.spend_click(side, events);
+                self.state.spend_credits(side, TAG_ACTION_COST, events);
+                self.state.trash_installed(id, events);
             }
             Choice::Advance(id) => {
                 self.state.spend_click(side, events);
@@ -866,6 +909,10 @@ impl Position {
             *passes = 0;
         }
     }
+}
+
+const fn is_program(card: Card) -> bool {
+    matches!(card.def.card_type, CardType::Program { .. })
 }
 
 /// The abilities of a card that this trigger sets off.

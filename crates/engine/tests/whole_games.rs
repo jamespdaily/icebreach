@@ -4,7 +4,7 @@ mod common;
 
 use common::{choose, starter_setup};
 use icebreach_engine::{
-    Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Side, WinReason,
+    Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Setup, Side, WinReason,
 };
 
 /// A small generator, so the tests choose independently of the game's own.
@@ -41,6 +41,22 @@ fn cards_owned(game: &Game, side: Side) -> usize {
         + installing.count()
 }
 
+/// The starter decks, with ice that tags and does core damage in half of the
+/// games.
+fn setup(seed: u64) -> Setup {
+    let mut setup = starter_setup(seed);
+    if seed % 2 == 1 {
+        for (card, _) in &mut setup.corp.cards {
+            match card.as_str() {
+                "palisade" => *card = "ping".to_owned(),
+                "tithe" => *card = "bumi_1_0".to_owned(),
+                _ => {}
+            }
+        }
+    }
+    setup
+}
+
 /// What must be true of the table at every decision.
 fn check_view(game: &Game) {
     if game.decision().is_none() {
@@ -70,7 +86,7 @@ fn check_view(game: &Game) {
 }
 
 fn play_randomly(seed: u64) -> Game {
-    let (mut game, _) = Game::new(starter_setup(seed)).expect("the decks are legal");
+    let (mut game, _) = Game::new(setup(seed)).expect("the decks are legal");
     let mut random = seed;
     for _ in 0..5_000 {
         let Some(decision) = game.decision() else {
@@ -88,9 +104,15 @@ fn play_randomly(seed: u64) -> Game {
 #[test]
 fn random_games_finish_and_never_lose_a_card() {
     let mut outcomes = Vec::new();
+    let (mut tagged, mut hurt) = (0, 0);
     for seed in 0..500 {
-        outcomes.push(play_randomly(seed).outcome().expect("the game is over"));
+        let game = play_randomly(seed);
+        outcomes.push(game.outcome().expect("the game is over"));
+        let view = game.view(Side::Runner);
+        tagged += u32::from(view.tags > 0);
+        hurt += u32::from(view.core_damage > 0);
     }
+    assert!(tagged > 10 && hurt > 10, "{tagged} tagged, {hurt} hurt");
     // A random Corp is robbed long before it scores enough to win, so that
     // ending is tested in `scoring.rs`.
     for (winner, reason) in [

@@ -1,12 +1,17 @@
 //! Every card the engine can play, grouped by set.
 
+mod elevation;
 mod system_gateway;
 
 use std::sync::LazyLock;
 
 use crate::CardDef;
 
-static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(system_gateway::cards);
+static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
+    let mut cards = system_gateway::cards();
+    cards.extend(elevation::cards());
+    cards
+});
 
 /// Every card.
 #[must_use]

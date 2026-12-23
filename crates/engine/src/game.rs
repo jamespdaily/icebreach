@@ -92,6 +92,10 @@ pub enum Choice {
         /// Where it goes.
         at: Destination,
     },
+    /// Action: pay 2 credits to remove 1 tag.
+    RemoveTag,
+    /// Action: pay 2 credits to trash this resource of a tagged Runner.
+    TrashResource(ObjectId),
     /// Action: advance this installed card for 1 credit.
     Advance(ObjectId),
     /// Action: use the action printed on this card.
