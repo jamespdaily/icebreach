@@ -1,11 +1,12 @@
 //! Short words for writing down what cards do, so that a card reads much like
 //! its text.
 
+use super::card;
 use crate::ability::{
-    Alternative, Amount, Change, Condition, Constant, Cost, Count, Counter, Do, Duration, Effect,
-    Filter, Install, Pick, Price, Scope, Stat, Where, Which, Zone,
+    Agendas, Alternative, Amount, Change, Condition, Constant, Cost, Count, Counter, Do, Duration,
+    Effect, Filter, Install, Pick, Price, Purpose, Scope, Stat, Trigger, Where, Which, Zone,
 };
-use crate::{DamageKind, IceKind, RunPlan, Servers, Side};
+use crate::{CardDef, DamageKind, IceKind, RunPlan, Servers, Side};
 
 pub(super) fn gain(credits: impl Into<Amount>) -> Effect {
     Effect::GainCredits(credits.into())
@@ -39,6 +40,24 @@ pub(super) fn trace(base: u32, then: impl Into<Vec<Effect>>) -> Effect {
         base,
         then: then.into(),
     }
+}
+
+/// A resource that gathers credits for something, and is trouble once it has
+/// too many.
+pub(super) fn companion(id: &'static str, pays_for: Purpose, trouble: Effect) -> CardDef {
+    card(id)
+        .when(
+            [Trigger::TurnBegan, Trigger::Stolen(Agendas::Any)],
+            [place(Counter::Credit, 1)],
+        )
+        .always(Constant::PaysFor(pays_for))
+        .when(
+            [Trigger::DiscardPhaseEnded],
+            [when_true(
+                Condition::Counters(Counter::Credit, 3),
+                [trouble],
+            )],
+        )
 }
 
 /// The Corp chooses whether to do this.
@@ -137,6 +156,8 @@ pub(super) const fn plan(servers: Servers) -> RunPlan {
         afterwards: Vec::new(),
         holds_out: false,
         blanks_root: false,
+        free: false,
+        on_last_ice: Vec::new(),
     }
 }
 

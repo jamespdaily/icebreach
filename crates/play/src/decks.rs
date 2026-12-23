@@ -107,6 +107,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("ampere", include_str!("../decks/ampere.txt")),
         ("arissana", include_str!("../decks/arissana.txt")),
         ("au-co", include_str!("../decks/au-co.txt")),
+        ("az", include_str!("../decks/az.txt")),
         ("bangun", include_str!("../decks/bangun.txt")),
         ("baz", include_str!("../decks/baz.txt")),
         ("dewi", include_str!("../decks/dewi.txt")),
@@ -118,6 +119,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("epiphany", include_str!("../decks/epiphany.txt")),
         ("esa", include_str!("../decks/esa.txt")),
         ("gamenet", include_str!("../decks/gamenet.txt")),
+        ("gamenet-loot", include_str!("../decks/gamenet-loot.txt")),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
         (
             "haas-fabricator",
@@ -128,6 +130,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("hiram", include_str!("../decks/hiram.txt")),
         ("hoshiko", include_str!("../decks/hoshiko.txt")),
         ("humanity", include_str!("../decks/humanity.txt")),
+        ("hyoubu", include_str!("../decks/hyoubu.txt")),
         ("issuaq", include_str!("../decks/issuaq.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
         (
@@ -138,9 +141,14 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
             "jinteki-mitosis",
             include_str!("../decks/jinteki-mitosis.txt"),
         ),
+        ("lat", include_str!("../decks/lat.txt")),
         ("leo", include_str!("../decks/leo.txt")),
         ("leo-luxury", include_str!("../decks/leo-luxury.txt")),
         ("loup", include_str!("../decks/loup.txt")),
+        (
+            "loup-companions",
+            include_str!("../decks/loup-companions.txt"),
+        ),
         ("loup-wheels", include_str!("../decks/loup-wheels.txt")),
         ("magdalene", include_str!("../decks/magdalene.txt")),
         (
@@ -149,6 +157,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ),
         ("melies-u", include_str!("../decks/melies-u.txt")),
         ("mercury", include_str!("../decks/mercury.txt")),
+        ("mirrormorph", include_str!("../decks/mirrormorph.txt")),
         ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
         ("nebula", include_str!("../decks/nebula.txt")),
@@ -186,6 +195,10 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         (
             "weyland-cerrado",
             include_str!("../decks/weyland-cerrado.txt"),
+        ),
+        (
+            "weyland-drones",
+            include_str!("../decks/weyland-drones.txt"),
         ),
         ("zahya", include_str!("../decks/zahya.txt")),
         (
@@ -439,8 +452,33 @@ impl Matchup {
         corp: "earth-station",
         runner: "zahya-stealth",
     };
+    /// Az McCaffrey against Weyland.
+    pub const AZ_AGAINST_WEYLAND: Self = Self {
+        corp: "weyland-drones",
+        runner: "az",
+    };
+    /// Lat against MirrorMorph.
+    pub const LAT_AGAINST_MIRRORMORPH: Self = Self {
+        corp: "mirrormorph",
+        runner: "lat",
+    };
+    /// Loup against the Hyoubu Institute.
+    pub const LOUP_AGAINST_HYOUBU: Self = Self {
+        corp: "hyoubu",
+        runner: "loup-companions",
+    };
+    /// Loup against GameNET.
+    pub const LOUP_AGAINST_GAMENET: Self = Self {
+        corp: "gamenet-loot",
+        runner: "loup-companions",
+    };
+    /// Lat against the Hyoubu Institute.
+    pub const LAT_AGAINST_HYOUBU: Self = Self {
+        corp: "hyoubu",
+        runner: "lat",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 49] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -485,6 +523,11 @@ impl Matchup {
         Self::TAO_AGAINST_FABRICATOR,
         Self::HOSHIKO_AGAINST_JINTEKI,
         Self::ZAHYA_AGAINST_EARTH_STATION,
+        Self::AZ_AGAINST_WEYLAND,
+        Self::LAT_AGAINST_MIRRORMORPH,
+        Self::LOUP_AGAINST_HYOUBU,
+        Self::LOUP_AGAINST_GAMENET,
+        Self::LAT_AGAINST_HYOUBU,
     ];
 
     /// The Corp's deck.

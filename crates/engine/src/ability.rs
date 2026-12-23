@@ -96,6 +96,10 @@ pub enum Preventable {
     OwnNetDamage,
     /// An ability of a piece of ice that happens when it is encountered.
     WhenEncountered,
+    /// The base strength of a trace, which becomes 0.
+    TraceStrength,
+    /// An ability of the Corp's ending the run.
+    EndingTheRun,
 }
 
 /// Who can use an action on a card.
@@ -130,6 +134,8 @@ pub enum Limit {
     FirstEachTurn,
     /// Once each turn, whenever its controller likes.
     OncePerTurn,
+    /// Only the first time each run that its condition is met.
+    FirstEachRun,
     /// Once each run.
     OncePerRun,
     /// Once each encounter.
@@ -174,6 +180,10 @@ pub enum Cost {
     TrashResource,
     /// Trash one of your installed programs.
     TrashProgram,
+    /// Add one of your installed programs or pieces of hardware to your hand.
+    TakeBackGear,
+    /// Remove this many virus counters from your installed cards.
+    VirusCounters(u32),
     /// Remove the card itself from the game.
     RemoveThis,
     /// Trash this many cards from hand.
@@ -277,8 +287,22 @@ pub enum Count {
     InHeap(Subtype),
     /// Clicks the player whose turn it is has left.
     ClicksLeft,
-    /// Credits printed as the cost of the card just trashed to pay for this.
+    /// Credits printed as the cost of the card just trashed to pay for this, or
+    /// taken back to hand for it.
     CostOfTrashed,
+    /// Credits printed as the cost of the first card just picked.
+    CostOfPicked,
+    /// The Runner's installed cards that cost as much as the first card just
+    /// picked.
+    RigAtCostPicked,
+    /// Cards the Runner is about to draw.
+    AboutToDraw,
+    /// Cards of a type in the Runner's grip.
+    InGrip(RigType),
+    /// Credits just paid for as much of something as you liked.
+    JustPaid,
+    /// Copies of this agenda in the score area it is not in.
+    CopiesAcross,
     /// Printed points on agendas the Corp scored this turn.
     PointsScoredThisTurn,
     /// Cards accessed in this run, or in the one that just ended.
@@ -452,6 +476,9 @@ pub enum Trigger {
     YouInstalled(Filter),
     /// You trashed a card of yours like this, wherever it was.
     YouTrashed(Filter),
+    /// The Corp trashed a card of the Runner's, from anywhere, that belongs to
+    /// the faction of their identity.
+    CorpTrashedLoyal,
     /// The Corp trashed a rezzed card of its own like this, and not to install
     /// another.
     CorpTrashedRezzed(Filter),
@@ -507,6 +534,12 @@ pub enum Trigger {
     RunBegan(Servers),
     /// The Runner approached the server this card is in the root of.
     ServerApproached,
+    /// The first three actions you took this turn were all different.
+    TookThreeDifferentActions,
+    /// The Runner accessed the card that was named.
+    AccessedNamed,
+    /// You revealed at least one card.
+    YouRevealed,
     /// The Runner made a successful run on one of these servers.
     RunSucceeded(Servers),
     /// The Runner made a successful run on this card's server.
@@ -639,6 +672,14 @@ pub enum Constant {
     OnlyIn(Servers),
     /// There can be no more than this many remote servers.
     RemoteLimit(usize),
+    /// The Corp can rez this ice whenever it could rez other cards during a run
+    /// on its server.
+    RezzedLikeOthers,
+    /// While this event is being resolved, neither identity has any abilities.
+    BlanksIdentities,
+    /// Do this before the Runner draws any number of cards for the first time
+    /// each turn.
+    BeforeFirstDraw(Vec<Effect>),
     /// The first run each turn cannot be on a remote server.
     FirstRunNotRemote,
     /// Cards like this can be installed on this one, for so many credits less.
@@ -741,8 +782,12 @@ pub enum Purpose {
     Using(Filter),
     /// Trashing cards while accessing them.
     Trashing,
+    /// Using cards like this during a run.
+    UsingInRuns(Filter),
     /// Anything, during a run on one of these servers.
     DuringRuns(Servers),
+    /// Anything, during a run that has been successful.
+    DuringSuccess,
     /// Anything, during a run that this card started.
     DuringItsRuns,
     /// Rezzing assets in the root of this server and ice protecting it.
@@ -850,6 +895,8 @@ pub enum Which {
     Host,
     /// The card that set the ability off, whatever it has found since.
     Cause,
+    /// The ice being encountered.
+    Encountered,
 }
 
 /// Where cards are picked from.
@@ -888,6 +935,11 @@ pub enum Zone {
     /// Ice protecting the server that was last run on, or that was when this
     /// was promised.
     IceWhereRun,
+    /// In the root of the attacked server or protecting it, where a card from
+    /// your hand could go instead.
+    ReplaceableWhereRun,
+    /// Protecting the server chosen for this card.
+    IceWhereChosen,
     /// Ice that does not protect the attacked server.
     IceElsewhere,
     /// Ice protecting the server this card is in, or was in.
@@ -945,6 +997,8 @@ pub enum Filter {
     TrashesItself,
     /// An agenda with at most this many points printed on it.
     PointsAtMost(u32),
+    /// A card with at least this printed cost.
+    CostAtLeast(u32),
     /// Anything but this.
     Not(Box<Self>),
     /// Any of these.
@@ -1064,6 +1118,8 @@ pub enum Price {
     Full,
     /// This many credits less.
     Less(u32),
+    /// This many credits more.
+    More(u32),
     /// A credit less for each of something.
     LessEach(Count),
     /// Nothing at all.
@@ -1079,6 +1135,8 @@ pub enum Where {
     Anywhere,
     /// In or protecting a remote server.
     Remote,
+    /// In or protecting a central server.
+    Central,
     /// In or protecting a new remote server.
     NewRemote,
     /// In or protecting another server than this card.
@@ -1116,6 +1174,19 @@ pub struct Install {
     /// Whether that happens along with whatever else happens when the card is
     /// installed, and not after it.
     pub at_once: bool,
+}
+
+/// Something a card waits for once it has done what it does.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Watch {
+    /// How long it waits.
+    pub until: Duration,
+    /// Whether it happens only the first time.
+    pub once: bool,
+    /// What sets it off.
+    pub triggers: Vec<Trigger>,
+    /// What it does then.
+    pub effects: Vec<Effect>,
 }
 
 /// One of several things to choose between.
@@ -1206,7 +1277,7 @@ pub enum Effect {
         /// Whose deck.
         deck: Side,
         /// How many cards.
-        cards: usize,
+        cards: Amount,
         /// What happens to them.
         then: Vec<Self>,
     },
@@ -1218,8 +1289,28 @@ pub enum Effect {
     Purge,
     /// Turn every card in Archives face down.
     TurnArchivesDown,
+    /// The ice being encountered is of this kind too for the rest of the
+    /// encounter.
+    EncounteredBecomes(IceKind),
     /// Name a type of the Runner's cards for the rest of the encounter.
     NameType(RigType),
+    /// For a while, do something when something else happens.
+    Whenever(Watch),
+    /// Do this, and again for as long as this is true once it is done.
+    RepeatWhile(Condition, Vec<Self>),
+    /// You may pay as many credits as there are of something, or fewer. Then do
+    /// something if you paid any.
+    PayAsMany(Count, Vec<Self>),
+    /// Trash every installed card of the Runner's like this, except each that
+    /// they pay so many credits for.
+    TrashUnlessPaid(Filter, u32),
+    /// Take an action unlike any other you have taken this turn, for a click
+    /// less.
+    TakeDifferentAction,
+    /// Name a card of your opponent's.
+    NameCard(Filter),
+    /// The Runner steals the agenda they are accessing, ignoring all costs.
+    StealAccessed,
     /// Pick some cards and do something to them.
     Pick(Pick),
     /// You may take a card like this from your deck, reveal it and add it to
@@ -1233,7 +1324,7 @@ pub enum Effect {
         /// Whose deck.
         deck: Side,
         /// How many cards.
-        cards: usize,
+        cards: Amount,
         /// What happens while you look at them.
         then: Vec<Self>,
     },
@@ -1253,9 +1344,11 @@ pub enum Effect {
     PutOnTop(Which),
     /// Put a card from your hand or discard pile on the bottom of your deck.
     PutOnBottom(Which),
-    /// Add a card from your discard pile to your hand, or leave it there if that
-    /// is where it is.
+    /// Add a card from your discard pile, or one the Runner stole, to your hand,
+    /// or leave it there if that is where it is.
     AddToHand(Which),
+    /// Reveal the cards you are looking at.
+    RevealLookedAt,
     /// Add the cards you are looking at to your hand.
     TakeLookedAt,
     /// Look at the top card of your deck. If it is like this, you may reveal it
@@ -1415,6 +1508,8 @@ pub enum Effect {
     ChooseServer {
         /// Whether you may choose not to.
         optional: bool,
+        /// Whether ice has to protect it.
+        guarded: bool,
     },
     /// Turn every card on this one face up.
     TurnHostedUp,
@@ -1423,6 +1518,9 @@ pub enum Effect {
     IceGains(Vec<Self>),
     /// The Runner may jack out.
     MayJackOut,
+    /// The Runner moves to the outermost position of the server this card is or
+    /// was in, and may jack out.
+    BackToOutermost,
     /// Break up to this many subroutines on ice of this kind, or on any ice.
     Break {
         /// The most it breaks.
@@ -1522,6 +1620,8 @@ pub enum Condition {
     HostIsNot(IceKind),
     /// The Runner is encountering ice like this.
     Encountering(Filter),
+    /// The ice being encountered is of this kind.
+    EncounteringKind(IceKind),
     /// A card like this is on the ice being encountered.
     EncounteredHosts(Filter),
     /// The ice this card is on protects the attacked server.
@@ -1548,6 +1648,15 @@ pub enum Condition {
     GripAtLeast(usize),
     /// The Corp has more credits in their pool than the Runner.
     CorpRicher,
+    /// The ice being encountered has no more strength than there are counters of
+    /// this kind on this card.
+    EncounteredWithin(Counter),
+    /// The last damage trashed the card that was named.
+    DamageTrashedNamedCard,
+    /// A player has at least this many agenda points.
+    PointsAtLeast(Side, u32),
+    /// The last damage trashed a card of the type named in this encounter.
+    DamageTrashedNamed,
     /// The ice being encountered has at most this much strength.
     EncounteredStrengthAtMost(u32),
     /// This ice has trashed an installed card of the Runner's during this
@@ -1703,9 +1812,12 @@ impl Effect {
             | Self::IfIt(_, effects)
             | Self::GainSubroutine(_, _, effects)
             | Self::Repeat(_, effects)
+            | Self::RepeatWhile(_, effects)
+            | Self::PayAsMany(_, effects)
             | Self::WhenTurnEnds(effects)
             | Self::AfterRun(effects) => Box::new(effects.iter()),
             Self::Pick(pick) => Box::new(pick.after.iter()),
+            Self::Whenever(watch) => Box::new(watch.effects.iter()),
             Self::LookAtTop { then, .. }
             | Self::Dig { then, .. }
             | Self::SetAside { then, .. }

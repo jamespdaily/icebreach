@@ -2,9 +2,9 @@
 
 use super::card;
 use super::words::{
-    all_different, and_then, both, break_up_to, but_not, core_damage, corp_may, draw, either, gain,
-    install, less, may_install_free, meat_damage, more, net_damage, not, one_of, pay, pick,
-    pick_up_to, place, plan, strengthen, tag, trace, trash_from_rig, unless, when_true,
+    all_different, and_then, both, break_up_to, but_not, companion, core_damage, corp_may, draw,
+    either, gain, install, less, may_install_free, meat_damage, more, net_damage, not, one_of, pay,
+    pick, pick_up_to, place, plan, strengthen, tag, trace, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -45,7 +45,7 @@ use crate::ability::Trigger::{
     AccessedAnywhere, AccessedWhileInstalled, AnyIceEncountered, CorpCostRunnerInRun,
     DiscardPhaseEnded, Emptied, Encountered, FullyBroke, Installed, InstalledInRootHere,
     PrintedSubroutineBroken, Purged, RunBegan, RunSucceeded, RunSucceededOnChosen, RunnerTurnBegan,
-    RunnersTrashed, Scored, ServerApproached, SpentFromInstalled, Stolen, TrashedByRunner,
+    RunnersTrashed, Scored, ServerApproached, SpentFromInstalled, TrashedByRunner,
     TrashedFromGripOrStack, TurnBegan, UsedInRun, YouInstalled, YouPlayed,
 };
 use crate::ability::{
@@ -119,16 +119,6 @@ fn new_this_turn() -> Condition {
 }
 
 fn anarch() -> Vec<CardDef> {
-    // Each gathers credits, and is trouble once it has too many.
-    let companion = |id, pays_for, trouble| {
-        card(id)
-            .when([TurnBegan, Stolen(Any)], [place(Credit, 1)])
-            .always(PaysFor(pays_for))
-            .when(
-                [DiscardPhaseEnded],
-                [when_true(Condition::Counters(Credit, 3), [trouble])],
-            )
-    };
     vec![
         card("devil_charm").may_when(
             [AnyIceEncountered],
@@ -147,7 +137,7 @@ fn anarch() -> Vec<CardDef> {
             TrashThis,
             [SetAside {
                 deck: Runner,
-                cards: 6,
+                cards: 6.into(),
                 then: vec![
                     Effect::Install(Install {
                         price: Price::Less(2),
@@ -272,7 +262,7 @@ fn criminal() -> Vec<CardDef> {
                 [RunBegan(Servers::Any)],
                 [LookAtTop {
                     deck: Runner,
-                    cards: 2,
+                    cards: 2.into(),
                     then: Vec::new(),
                 }],
             )
@@ -281,7 +271,7 @@ fn criminal() -> Vec<CardDef> {
                 Credits(1),
                 [LookAtTop {
                     deck: Runner,
-                    cards: 1,
+                    cards: 1.into(),
                     then: vec![and_then(
                         pick(1, Filter::Any, [Zone::LookedAt], Do::Reveal),
                         [Effect::Install(Install {
@@ -553,7 +543,7 @@ fn jinteki() -> Vec<CardDef> {
             [
                 LookAtTop {
                     deck: Corp,
-                    cards: 1,
+                    cards: 1.into(),
                     then: vec![pick(1, Filter::Any, [Zone::LookedAt], Do::Reveal)],
                 },
                 draw(2),
@@ -587,7 +577,10 @@ fn jinteki() -> Vec<CardDef> {
             }],
         ),
         lockdown("hyoubu_precog_manifold")
-            .on_play([ChooseServer { optional: false }])
+            .on_play([ChooseServer {
+                optional: false,
+                guarded: false,
+            }])
             .when(
                 [RunSucceededOnChosen],
                 [Psi {

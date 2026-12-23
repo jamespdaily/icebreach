@@ -248,7 +248,7 @@ fn shaper() -> Vec<CardDef> {
             .always(PlayOnlyIf(RanEveryCentral))
             .on_play([SetAside {
                 deck: Corp,
-                cards: 8,
+                cards: 8.into(),
                 then: vec![access_one(), runner_may([pay(Clicks(1), [access_one()])])],
             }]),
         card("endurance")

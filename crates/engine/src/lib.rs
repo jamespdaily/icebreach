@@ -28,7 +28,7 @@ mod state;
 mod view;
 
 pub use ability::{Ability, Condition, Cost, Counter, Effect};
-pub use card::{Card, CardDef, CardType, Faction, IceKind, ObjectId, SeenCard, Subtype};
+pub use card::{Card, CardDef, CardName, CardType, Faction, IceKind, ObjectId, SeenCard, Subtype};
 pub use deck_building::DeckProblem;
 pub use event::{Cards, DamageKind, Event, Origin, Pile};
 pub use game::{

@@ -271,6 +271,7 @@ impl<'a> Scales<'a> {
             Ability::Always(Constant::BurdensHaste | Constant::TrashingTaxed(..)) => 2.0,
             Ability::Always(Constant::HostsFromArchives) => 3.0,
             Ability::Always(Constant::HostIsBlank) => 1.5,
+            Ability::Always(Constant::BeforeFirstDraw(_)) => 0.5 * turns,
             Ability::Always(Constant::SoftensEncounters(_)) => 0.8 * turns,
             // It waits for the right moment, which may not come.
             Ability::Paid { effects, .. }
@@ -287,6 +288,8 @@ impl<'a> Scales<'a> {
                 | Constant::PlayOnlyIf(_)
                 | Constant::PlayAlsoCosts(_)
                 | Constant::PlayableFromDiscard
+                | Constant::RezzedLikeOthers
+                | Constant::BlanksIdentities
                 | Constant::RezAlsoCosts(_)
                 | Constant::RezForLess(..)
                 | Constant::PaysFor(_)
@@ -530,7 +533,7 @@ impl<'a> Scales<'a> {
             Effect::RevealGrip => self.against_the_runner(0.4),
             Effect::Search(_) => CARD + 1.0,
             Effect::SearchToTop(_) => CARD,
-            Effect::LookAtTop { cards, then, .. } => *cards as f32 * 0.2 + all(then),
+            Effect::LookAtTop { cards, then, .. } => amount(*cards) * 0.2 + all(then),
             Effect::TakeLookedAt => 2.0 * CARD,
             Effect::MayRez(_, less) => *less as f32,
             Effect::MoveToServerOf(_) => 0.5,
@@ -570,6 +573,15 @@ impl<'a> Scales<'a> {
                 });
                 let cards = fitting.count().min(install.up_to) as f32;
                 cards * (CLICK + 2.0 * ADVANCEMENT)
+            }
+            // The right ice, where it is most needed.
+            Effect::Install(install) if install.to == Where::Central => {
+                let bare = |id| {
+                    let server = self.view.servers.iter().find(|server| server.id == id);
+                    server.is_none_or(|server| server.ice.is_empty())
+                };
+                let needed = bare(ServerId::Hq) || bare(ServerId::Rd);
+                CARD + CLICK + if needed { 3.0 } else { 1.0 }
             }
             // Something among them will do.
             Effect::Install(install) if install.from[..] == [Zone::JustDiscarded] => {
@@ -634,7 +646,7 @@ impl<'a> Scales<'a> {
             Effect::Trace { then, .. } => all(then) * 0.6,
             Effect::ShuffleAllIn => 1.0,
             Effect::Repeat(times, effects) => amount(*times).min(3.0) * all(effects),
-            Effect::SetAside { cards, then, .. } => *cards as f32 * 0.2 + all(then),
+            Effect::SetAside { cards, then, .. } => amount(*cards) * 0.2 + all(then),
             Effect::TrashRoot => self.against_the_corp(3.0),
             Effect::SkipDiscard => CARD,
             Effect::MayScore(_) => self.scoring_early(),
@@ -667,6 +679,34 @@ impl<'a> Scales<'a> {
                 self.against_the_runner(if broken { -3.0 } else { 2.0 })
             }
             Effect::Dig { .. } => 6.0,
+            Effect::EncounteredBecomes(kind) => {
+                let mut breakers = self.view.rig.iter().filter_map(|card| card.card.known);
+                let broken = breakers.any(|card| breaks(card.def, *kind));
+                self.against_the_corp(if broken { 2.0 } else { 0.0 })
+            }
+            // Only the ice at the very edge has to be passed again for sure.
+            Effect::BackToOutermost => self.against_the_runner(4.0),
+            Effect::Whenever(watch) => {
+                let times = if watch.once { 0.7 } else { 2.0 };
+                all(&watch.effects) * times
+            }
+            Effect::RepeatWhile(_, effects) => all(effects) * 1.2,
+            Effect::PayAsMany(count, effects) => {
+                let paid = self.amount(Amount::Each(1, *count), on).min(2) as f32;
+                (all(effects) - paid).max(0.0)
+            }
+            Effect::TrashUnlessPaid(like, price) => {
+                let runner = Scales::new(self.view, Side::Runner);
+                let lost = self.view.rig.iter().filter_map(|installed| {
+                    let def = installed.card.known?.def;
+                    let worth = runner.having(def, Some(installed)).max(in_rig(def));
+                    reading::fits(like, def).then(|| worth.min(*price as f32))
+                });
+                self.against_the_runner(lost.sum())
+            }
+            Effect::TakeDifferentAction => CLICK,
+            // The right one has to be named first, and then found.
+            Effect::StealAccessed => self.against_the_corp(4.0),
             Effect::MoveToAnotherRoot => 0.5,
             Effect::MoveToOutermost => 1.0,
             Effect::EncounterIce(_) => self.against_the_runner(2.0),
@@ -684,6 +724,8 @@ impl<'a> Scales<'a> {
             | Effect::RemoveThis
             | Effect::Shuffle
             | Effect::CannotRez(_)
+            | Effect::NameCard(_)
+            | Effect::RevealLookedAt
             | Effect::RemoveFromTop(_)
             | Effect::Reveal(_)
             | Effect::WhenTurnEnds(_)
@@ -709,7 +751,7 @@ impl<'a> Scales<'a> {
     /// one.
     fn bringing_back(self, install: &Install, def: &CardDef) -> f32 {
         let saved = match install.price {
-            Price::Full => 0,
+            Price::Full | Price::More(_) => 0,
             Price::Less(less) => less.min(def.cost),
             Price::LessEach(count) => {
                 reading::amount(self.view, Amount::Each(1, count), None).min(def.cost)
@@ -913,7 +955,8 @@ pub fn price(cost: Cost) -> f32 {
         Cost::JackOut => 3.0,
         Cost::TrashThis | Cost::RemoveThis | Cost::DerezThis => 2.0,
         Cost::CreditPerSubroutine => 2.5,
-        Cost::AddThisToHand => CLICK,
+        Cost::AddThisToHand | Cost::TakeBackGear => CLICK,
+        Cost::VirusCounters(counters) => counters as f32 * 0.5,
         Cost::TrashTopOfDeck => 0.5,
         Cost::TakeBadPublicity(amount) => amount as f32 * BAD_PUBLICITY,
         Cost::TrashAnother | Cost::TrashResource | Cost::TrashProgram => 3.0,
@@ -973,6 +1016,8 @@ fn times(trigger: &Trigger, turns: f32) -> f32 {
         Trigger::Forfeited | Trigger::Purged => return 0.2,
         Trigger::InDiscard(inner) => return times(inner, turns) * 0.3,
         Trigger::InstalledFromElsewhere => return 0.2,
+        Trigger::TookThreeDifferentActions => 0.7,
+        Trigger::CorpTrashedLoyal | Trigger::YouRevealed | Trigger::AccessedNamed => 0.5,
         Trigger::AnyTurnEnded => 2.0,
         Trigger::HostEncountered | Trigger::RezzedIcePassed(_) | Trigger::Finished(_) => 0.5,
         Trigger::HostFirstBroken | Trigger::IceEncounteredHere => 0.4,

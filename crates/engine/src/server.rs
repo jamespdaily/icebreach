@@ -114,6 +114,11 @@ impl Kinds {
         self.0[kind as usize]
     }
 
+    /// These and those.
+    pub(crate) fn with(self, those: Self) -> Self {
+        Self(std::array::from_fn(|kind| self.0[kind] || those.0[kind]))
+    }
+
     pub(crate) const fn add(&mut self, kind: IceKind) {
         self.0[kind as usize] = true;
     }

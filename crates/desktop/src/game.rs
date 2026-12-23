@@ -372,7 +372,7 @@ impl Table {
                 self.show = first;
                 1.4
             }
-            ("revealed", _) => {
+            ("revealed" | "named", _) => {
                 self.show = first;
                 (1.0 + 0.5 * beat.amount as f32).min(3.0)
             }

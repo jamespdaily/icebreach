@@ -306,7 +306,7 @@ fn haas_bioroid() -> Vec<CardDef> {
                 [Scored(Any)],
                 [LookAtTop {
                     deck: Corp,
-                    cards: 3,
+                    cards: 3.into(),
                     then: vec![may_install([Zone::LookedAt], not(Filter::Agenda))],
                 }],
             )
@@ -387,7 +387,7 @@ fn jinteki() -> Vec<CardDef> {
                     [Cost::Counters(Power, 2)],
                     [LookAtTop {
                         deck: Corp,
-                        cards: 3,
+                        cards: 3.into(),
                         then: vec![
                             pick(1, Filter::Any, [Zone::LookedAt], Do::Trash),
                             TakeLookedAt,

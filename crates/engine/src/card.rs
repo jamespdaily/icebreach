@@ -1,13 +1,14 @@
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::Side;
 use crate::ability::{
     Ability, Amount, Change, Condition, Constant, Cost, Effect, Filter, Limit, Preventable, Timing,
     Trigger, Users,
 };
 use crate::printed::Printed;
+use crate::{Side, cards};
 
 /// What a card is and does. Definitions are plain data: the engine carries
 /// them out, and an AI or interface can read them.
@@ -349,6 +350,15 @@ impl CardDef {
         self
     }
 
+    /// Limits the ability just added to the first time each run.
+    pub(crate) fn first_each_run(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::When { limit, .. }) => *limit = Limit::FirstEachRun,
+            other => unreachable!("{other:?} has no first time"),
+        }
+        self
+    }
+
     /// Limits the ability just added to once each turn.
     pub(crate) fn once_per_turn(mut self) -> Self {
         match self.abilities.last_mut() {
@@ -679,5 +689,40 @@ impl fmt::Debug for SeenCard {
             Some(card) => card.fmt(f),
             None => write!(f, "?#{}", self.id.0),
         }
+    }
+}
+
+/// The name of a card, which is the same for every copy of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CardName(&'static str);
+
+impl CardName {
+    /// The id of the card.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        self.0
+    }
+}
+
+impl Serialize for CardName {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for CardName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(deserializer)?;
+        let card = cards::find(&id);
+        card.map(CardDef::name)
+            .ok_or_else(|| D::Error::custom(format!("there is no card called {id}")))
+    }
+}
+
+impl CardDef {
+    /// The card's name, to name it by.
+    #[must_use]
+    pub const fn name(&self) -> CardName {
+        CardName(self.id)
     }
 }

@@ -2,6 +2,8 @@
 //! matters, then score behind it. It decides from what the Corp can see and
 //! never looks at the Runner's hand. A proper opponent comes later.
 
+use std::cmp::Reverse;
+
 use icebreach_engine::ability::{
     Agendas, Amount, Constant, Count, Do, Filter, Stat, Trigger, Where, Zone,
 };
@@ -53,6 +55,8 @@ pub fn answer(game: &Game) -> Option<Choice> {
             let most = u32::try_from(decision.options.len()).map_or(0, |bids| bids - 1);
             corp.offered(Choice::Bid(reading::whim(&corp.view, most)))
         }
+        DecisionKind::PayAsMany => decision.options.last().copied(),
+        DecisionKind::Name => corp.name(),
         // As much as it takes to be sure of it, or nothing.
         DecisionKind::Trace { own, other } => {
             let sure = (other + corp.view.funds + 1).saturating_sub(own);
@@ -421,8 +425,10 @@ impl Corp<'_> {
     fn punish(&self) -> Option<Choice> {
         self.play(|corp, def| {
             let hurts = |effect: &Effect| {
-                matches!(effect, Effect::Damage(..) | Effect::GiveTags(_))
-                    || reading::trashes_from_rig(effect).is_some()
+                matches!(
+                    effect,
+                    Effect::Damage(..) | Effect::GiveTags(_) | Effect::TrashUnlessPaid(..)
+                ) || reading::trashes_from_rig(effect).is_some()
             };
             let hurts = reading::played(def).iter().flat_map(Effect::all).any(hurts);
             hurts.then(|| corp.scales().playing(def))
@@ -932,7 +938,15 @@ impl Corp<'_> {
             _ => None,
         };
         let thinnest = self.options.iter().filter(|choice| ice(choice).is_some());
-        let thinnest = thinnest.min_by_key(|choice| ice(choice)).copied();
+        // The best that it could still pay for before long.
+        let affordable = self.credits() + 3;
+        let cost = |choice: &Choice| match choice {
+            Choice::Install { card, .. } => self.def(*card).map(|def| def.cost.min(affordable)),
+            _ => None,
+        };
+        let thinnest = thinnest
+            .min_by_key(|choice| (ice(choice), Reverse(cost(choice))))
+            .copied();
         thinnest
             .or_else(|| self.install_offered_agenda())
             .or_else(|| self.install(|used| used == Use::Income, Destination::NewRemote))
@@ -1219,6 +1233,30 @@ impl Corp<'_> {
         })
     }
 
+    /// The card the Runner is most likely to be holding: another copy of one
+    /// that was seen, or else one that almost every Runner plays.
+    fn name(&self) -> Option<Choice> {
+        const EVERYONES: [&str; 2] = ["sure_gamble", "jailbreak"];
+        let runner = &self.view.opponent;
+        let rig = self.view.rig.iter().filter_map(|card| card.card.known);
+        let seen: Vec<Card> = rig.chain(runner.discard.iter().copied()).collect();
+        let likely = |choice: &Choice| {
+            let Choice::Name(name) = *choice else {
+                return 0;
+            };
+            let copies = seen.iter().filter(|card| card.def.name() == name);
+            let unique = copies.clone().any(|card| card.def.unique);
+            match copies.count() {
+                0 if name.id() == EVERYONES[0] => 3,
+                0 if name.id() == EVERYONES[1] => 1,
+                1 if !unique => 4,
+                2 if !unique => 2,
+                _ => 0,
+            }
+        };
+        self.options.iter().copied().max_by_key(likely)
+    }
+
     /// Picks what is best for the Corp out of what a card offers.
     fn option(&self) -> Option<Choice> {
         let Some(Instruction {
@@ -1240,7 +1278,14 @@ impl Corp<'_> {
             if effects.contains(&Effect::EndRun) {
                 return self.worth_of_ending_the_run();
             }
-            if let [Effect::LookAtTop { cards: 1, then, .. }] = &effects[..] {
+            if let [
+                Effect::LookAtTop {
+                    cards: Amount::Fixed(1),
+                    then,
+                    ..
+                },
+            ] = &effects[..]
+            {
                 return how_common(then);
             }
             if let [Effect::Pay { costs, then }] = &effects[..]

@@ -113,14 +113,31 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
         Count::CoreDamage => view.core_damage,
         Count::BadPublicity => view.bad_publicity,
         // Few cards cost more or less than this.
-        Count::CostOfLookedAt => 2,
+        Count::CostOfLookedAt | Count::CostOfPicked | Count::JustPaid => 2,
         // As many as anyone is likely to pick.
         Count::JustPicked => 3,
-        Count::AgendasPicked => 1,
+        Count::AgendasPicked | Count::AboutToDraw => 1,
+        // The Runner will pick the cost that most of their cards have.
+        Count::RigAtCostPicked => {
+            let known = view.rig.iter().filter_map(|installed| installed.card.known);
+            let costs: Vec<u32> = known.map(|card| card.def.cost).collect();
+            let alike = |cost: &u32| costs.iter().filter(|other| *other == cost).count();
+            let most = costs.iter().filter(|cost| **cost > 0).map(alike).max();
+            u32::try_from(most.unwrap_or(0)).unwrap_or(0)
+        }
+        // A grip holds about as many of each type.
+        Count::InGrip(_) => {
+            let cards = match view.own.identity.def.side {
+                Side::Corp => view.opponent.hand_size,
+                Side::Runner => view.own.hand.len(),
+            };
+            u32::try_from(cards.div_ceil(3)).unwrap_or(0)
+        }
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
         | Count::ExcessAdvancements
         | Count::CreditsJustLost
+        | Count::CopiesAcross
         | Count::CostOfTrashed => 0,
     })
 }
@@ -187,6 +204,7 @@ pub fn fits(filter: &Filter, def: &CardDef) -> bool {
         Filter::Asset => matches!(def.card_type, CardType::Asset { .. }),
         Filter::Upgrade => matches!(def.card_type, CardType::Upgrade { .. }),
         Filter::Unique => def.unique,
+        Filter::CostAtLeast(least) => def.cost >= *least,
         Filter::Called(id) => def.id == *id,
         Filter::Operation => matches!(def.card_type, CardType::Operation { .. }),
         Filter::Event => def.card_type == CardType::Event,

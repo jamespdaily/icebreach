@@ -8,7 +8,7 @@ use crate::ongoing::Spending;
 use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
-    ServerId, Side,
+    RunCost, ServerId, Side,
 };
 
 /// The steps of a run. Paid ability windows where the Corp cannot rez and
@@ -56,7 +56,12 @@ impl Position {
         plan: Option<(Card, Option<ObjectId>, &'static RunPlan)>,
         events: &mut Vec<Event>,
     ) {
-        let cost = self.state.cost_to_run(server);
+        let free = plan.is_some_and(|(_, _, plan)| plan.free);
+        let cost = if free {
+            RunCost::default()
+        } else {
+            self.state.cost_to_run(server)
+        };
         for _ in 0..cost.clicks {
             self.state.spend_click(Side::Runner, events);
         }
@@ -112,6 +117,41 @@ impl Position {
             }
         }
         self.announce(Happening::Bypassed(ice));
+    }
+
+    /// Has the Runner pass ice that was derezzed or swapped away while they were
+    /// encountering it [6.2.7c]. Whatever did that finishes first.
+    pub(super) fn leave_ice(&mut self, ice: ObjectId) {
+        if self
+            .state
+            .encountered()
+            .is_none_or(|encountered| encountered.id != ice)
+        {
+            return;
+        }
+        let of_encounter =
+            |frame: &Frame| matches!(frame, Frame::Run(_) | Frame::ForcedEncounter { .. });
+        let Some(index) = self.frames.iter().rposition(of_encounter) else {
+            return;
+        };
+        match &mut self.frames[index] {
+            Frame::Run(step) => *step = RunStep::Pass,
+            Frame::ForcedEncounter { over, .. } => *over = true,
+            _ => {}
+        }
+        let mut place = 0;
+        self.frames.retain(|frame| {
+            place += 1;
+            let is_open = matches!(
+                frame,
+                Frame::Break { .. }
+                    | Frame::Window {
+                        kind: WindowKind::Encounter,
+                        ..
+                    }
+            );
+            !(place > index && is_open)
+        });
     }
 
     /// Moves the Runner to the outermost position of another server, whatever
@@ -209,6 +249,16 @@ impl Position {
                             Some((source, next))
                         });
                         if let Some((source, effects)) = next {
+                            pending.push(Pending::promised(Promise {
+                                source,
+                                it: None,
+                                server: Some(run.server),
+                                effects,
+                            }));
+                        }
+                        if let Some((known, source, effects)) = run.on_known_ice
+                            && known == ice.id
+                        {
                             pending.push(Pending::promised(Promise {
                                 source,
                                 it: None,
@@ -772,6 +822,7 @@ impl Position {
             Effect::MoveRunner(server) => return state.can_move_runner(*server),
             // The click for the action is still to be spent.
             Effect::Run(plan) => return !state.affordable_runs(plan.servers, 1).is_empty(),
+            Effect::Pay { costs, .. } => return self.can_pay_all(costs, context),
             Effect::Install(install) => return !self.installs(install, context).is_empty(),
             Effect::Pick(pick)
                 if pick.from.contains(&Zone::RootHere)

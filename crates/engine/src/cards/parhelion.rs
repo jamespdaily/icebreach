@@ -111,7 +111,13 @@ fn anarch() -> Vec<CardDef> {
                 }],
             ),
         card("tsakhia_bankhar_gantulga")
-            .when([TurnBegan], [ChooseServer { optional: true }])
+            .when(
+                [TurnBegan],
+                [ChooseServer {
+                    optional: true,
+                    guarded: false,
+                }],
+            )
             .always(SoftensEncounters(vec![net_damage(1)])),
     ]
 }

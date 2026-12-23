@@ -1,6 +1,6 @@
 use std::ops::{Index, IndexMut};
 
-use crate::ability::{Constant, Duration, Forbidden, Install, Price, Stat};
+use crate::ability::{Constant, Duration, Forbidden, Install, Price, Stat, Watch};
 use crate::happening::Happening;
 use crate::ongoing::Lasting;
 use crate::rng::Rng;
@@ -146,7 +146,8 @@ pub(crate) enum Whence {
 pub(crate) struct Tossed {
     pub card: Card,
     pub from: Whence,
-    pub by: Side,
+    /// Who trashed it, unless the rules did.
+    pub by: Option<Side>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -317,6 +318,18 @@ pub(crate) struct State {
     pub just_discarded: Vec<Card>,
     /// What the installed card last trashed for an ability cost.
     pub cost_of_trashed: u32,
+    /// Cards that wait for something for a while, and what for.
+    pub watching: Vec<(Card, &'static Watch)>,
+    /// The id of the card last named.
+    pub named: Option<&'static str>,
+    /// How many cards the Runner is about to draw.
+    pub about_to_draw: u32,
+    /// Credits just paid for as much of something as a player liked.
+    pub just_paid: u32,
+    /// Who has revealed cards that nothing has heard of yet.
+    pub showed: Vec<Side>,
+    /// What the first card last picked for something cost.
+    pub cost_of_picked: u32,
     /// Tags on the Runner. With any at all they are tagged [10.5.2].
     pub tags: u32,
     /// Core damage the Runner has taken this game.
@@ -419,6 +432,12 @@ impl State {
             damaged: Vec::new(),
             just_discarded: Vec::new(),
             cost_of_trashed: 0,
+            watching: Vec::new(),
+            named: None,
+            about_to_draw: 0,
+            just_paid: 0,
+            showed: Vec::new(),
+            cost_of_picked: 0,
             tags: 0,
             core_damage: 0,
             points_to_win,
@@ -708,7 +727,7 @@ impl State {
             return;
         }
         self.players[side].bury(card, true);
-        self.toss(&[card], Whence::Play, side);
+        self.toss(&[card], Whence::Play, Some(side));
         events.push(Event::Trashed {
             side,
             card: card.into(),
@@ -780,7 +799,11 @@ impl State {
             .filter(move |card| !waits(card) && !self.is_blank(card.id))
             .chain(scored.iter().copied().filter(is_agenda))
             .chain(stolen)
-            .chain([self.players[side].identity])
+            .chain(
+                [self.players[side].identity]
+                    .into_iter()
+                    .filter(|card| !self.is_blank(card.id)),
+            )
             .chain(self.lingering().filter(move |card| card.def.side == side))
     }
 
@@ -823,7 +846,7 @@ impl State {
             self.core_damaged |= amount > 0;
         }
         let cards = self.damaged.clone();
-        self.toss(&cards, Whence::Unplayed, by);
+        self.toss(&cards, Whence::Unplayed, Some(by));
         let flatlined = cards.len() < usize::try_from(amount).expect("damage is small");
         events.push(Event::Damaged {
             kind,
@@ -835,13 +858,13 @@ impl State {
         }
     }
 
-    /// Takes the basic action's draw, which some cards make larger.
-    pub fn basic_draw(&mut self, side: Side, events: &mut Vec<Event>) {
+    /// How many cards the basic action draws now, which some cards make more.
+    pub fn basic_draw(&mut self, side: Side) -> usize {
         let drew = |happening: &Happening| matches!(happening, Happening::BasicDraw);
         let first = !self.history.iter().any(drew);
         self.history.push(Happening::BasicDraw);
         let larger = self.first_basic_draw(side).filter(|_| first);
-        self.draw(side, larger.unwrap_or(1), events);
+        larger.unwrap_or(1)
     }
 
     pub fn server(&self, id: ServerId) -> &Server {
@@ -861,6 +884,9 @@ impl State {
         }
         if let Some(card) = self.take_looked_at(side, id) {
             return (card.def, false);
+        }
+        if let Some(index) = self.play_area.iter().position(|p| p.card.id == id) {
+            return (self.play_area.remove(index).card.def, true);
         }
         let stolen = &mut self.players[Side::Runner].score_area;
         if let Some(index) = stolen.iter().position(|agenda| agenda.id == id) {
@@ -898,11 +924,18 @@ impl State {
         Some(take(&mut self.players[side].deck, id))
     }
 
-    /// Trashes a card the Corp is looking at in R&D.
-    pub fn trash_looked_at(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+    /// What has happened since the run in progress began, last first.
+    pub fn this_run(&self) -> impl Iterator<Item = &Happening> {
+        let past = self.history.iter().rev();
+        past.take_while(|happening| !matches!(happening, Happening::RunBegan(_)))
+    }
+
+    /// Trashes a card that someone is looking at in R&D. The Runner's trashing
+    /// one leaves it face up, since they know it [4.4.6b].
+    pub fn trash_looked_at(&mut self, by: Side, id: ObjectId, events: &mut Vec<Event>) {
         if let Some(taken) = self.take_looked_at(Side::Corp, id) {
             let card = new_object(&mut self.next_object, taken.def);
-            self.players[Side::Corp].bury(card, false);
+            self.players[Side::Corp].bury(card, by == Side::Runner);
             events.push(Event::TrashedFromDeck {
                 side: Side::Corp,
                 cards: Cards::Known(vec![card]),
@@ -935,10 +968,12 @@ impl State {
         }
     }
 
-    /// Reveals cards that stay where they are.
-    pub fn reveal(&mut self, side: Side, cards: Vec<Card>, events: &mut Vec<Event>) {
-        if !cards.is_empty() {
+    /// Has a player reveal cards of either's that stay where they are.
+    pub fn reveal(&mut self, by: Side, cards: Vec<Card>, events: &mut Vec<Event>) {
+        if let Some(first) = cards.first() {
+            let side = first.def.side;
             self.revealed.extend(&cards);
+            self.showed.push(by);
             events.push(Event::Revealed { side, cards });
         }
     }
@@ -950,13 +985,15 @@ impl State {
         }
         let runner = &self.players[Side::Runner];
         let heap = runner.discard.iter().map(|discarded| &discarded.card);
+        let hosted = self.hosted.iter().map(|hosted| &hosted.card);
         let played = self.play_area.iter().map(|played| &played.card);
+        let elsewhere = hosted.chain(played);
         let mut cards = [&runner.identity]
             .into_iter()
             .chain(&runner.hand)
             .chain(&runner.deck)
             .chain(heap)
-            .chain(played.filter(|card| card.def.side == Side::Runner));
+            .chain(elsewhere.filter(|card| card.def.side == Side::Runner));
         if cards.any(|card| card.id == id) {
             Side::Runner
         } else {
@@ -1095,7 +1132,33 @@ impl State {
         }
     }
 
-    /// Swaps an installed piece of ice with one from HQ or Archives, which
+    /// Whether a card of the Corp's could be exactly where an installed one is
+    /// [8.8.2].
+    pub fn could_replace(&self, card: Card, old: ObjectId) -> bool {
+        let is_main = |def: &CardDef| {
+            matches!(
+                def.card_type,
+                CardType::Agenda { .. } | CardType::Asset { .. }
+            )
+        };
+        self.servers.iter().any(|server| {
+            let mut others = server.root.iter().filter(|other| other.card.id != old);
+            if others.clone().count() == server.root.len() {
+                let ice = &mut server.ice.iter();
+                return card.def.is_ice() && ice.any(|ice| ice.card.id == old);
+            }
+            let fits = match card.def.card_type {
+                CardType::Upgrade { .. } => true,
+                _ if is_main(card.def) => {
+                    server.id.is_remote() && !others.any(|other| is_main(other.card.def))
+                }
+                _ => false,
+            };
+            fits && card.def.can_be_in(server.id)
+        })
+    }
+
+    /// Swaps an installed card of the Corp's with one from HQ or Archives, which
     /// goes in unrezzed exactly where the other was [8.8.4].
     pub fn swap_in(&mut self, old: ObjectId, new: ObjectId, events: &mut Vec<Event>) {
         let corp = &self.players[Side::Corp];
@@ -1103,9 +1166,12 @@ impl State {
         let (def, seen) = self.take_out(Side::Corp, new);
         let card = new_object(&mut self.next_object, def);
         let turn = self.turn;
-        let mut ice = self.servers.iter_mut().flat_map(|server| &mut server.ice);
-        let place = ice.find(|ice| ice.card.id == old);
-        let place = place.expect("the ice being approached is installed");
+        let mut places = self
+            .servers
+            .iter_mut()
+            .flat_map(|server| server.ice.iter_mut().chain(&mut server.root));
+        let place = places.find(|place| place.card.id == old);
+        let place = place.expect("only an installed card can be swapped");
         let replaced = std::mem::replace(
             place,
             Installed {
@@ -1357,8 +1423,14 @@ impl State {
     /// Trashes an installed card and returns what it became.
     pub fn trash_installed(&mut self, id: ObjectId, events: &mut Vec<Event>) -> Card {
         let card = self.scrap(id, events);
-        self.toss(&[card], Whence::Rig, Side::Corp);
+        self.toss(&[card], Whence::Rig, Some(Side::Corp));
         card
+    }
+
+    /// Trashes an installed card because the rules do not let it stay.
+    fn trash_stranded(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+        let card = self.scrap(id, events);
+        self.toss(&[card], Whence::Rig, None);
     }
 
     fn scrap(&mut self, id: ObjectId, events: &mut Vec<Event>) -> Card {
@@ -1390,7 +1462,7 @@ impl State {
         if card.def.side == Side::Corp && rezzed && self.installing.is_none() {
             self.scrapped.push(card);
         }
-        self.toss(&[card], Whence::Rig, Side::Runner);
+        self.toss(&[card], Whence::Rig, Some(card.def.side));
     }
 
     /// Takes an installed card, or the one being accessed, out of the game for
@@ -1454,15 +1526,11 @@ impl State {
             }
         }
         while let Some(replaced) = self.replaced_card() {
-            // The rules trash it, and not the Corp.
-            if self.owner(replaced) == Side::Corp {
-                self.trash_installed(replaced, events);
-            } else {
-                self.trash_own(replaced, events);
-            }
+            // The rules trash it, and neither player.
+            self.trash_stranded(replaced, events);
         }
         while let Some(stranded) = self.stranded_card() {
-            self.trash_installed(stranded, events);
+            self.trash_stranded(stranded, events);
         }
         let gone = |hosted: &HostedCard| {
             self.set_aside_from != Some(hosted.on) && self.find_installed(hosted.on).is_none()
@@ -1497,7 +1565,7 @@ impl State {
             let card = new_object(&mut self.next_object, hosted.def);
             let side = card.def.side;
             self.players[side].bury(card, true);
-            self.toss(&[card], Whence::Host, side);
+            self.toss(&[card], Whence::Host, None);
             events.push(Event::Trashed {
                 side,
                 card: card.into(),
@@ -1581,12 +1649,14 @@ impl State {
             let card = new_object(&mut self.next_object, found.def);
             if to_top {
                 self.players[side].deck.push(card);
+                self.showed.push(side);
                 let cards = vec![card];
                 events.push(Event::Revealed { side, cards });
                 let card = card.into();
                 events.push(Event::PutOnTop { side, card });
             } else {
                 self.players[side].hand.push(card);
+                self.showed.push(side);
                 events.push(Event::Found { side, card });
             }
             card
@@ -1599,6 +1669,7 @@ impl State {
         let taken = take(&mut self.players[side].deck, id);
         let card = new_object(&mut self.next_object, taken.def);
         self.players[side].hand.push(card);
+        self.showed.push(side);
         events.push(Event::Found { side, card });
     }
 
@@ -1719,7 +1790,7 @@ impl State {
     ) {
         let cards = self.discard_all(side, ids, revealed);
         if side == Side::Runner {
-            self.toss(&cards, Whence::Unplayed, by);
+            self.toss(&cards, Whence::Unplayed, Some(by));
         }
         let cards = Cards::Known(cards);
         events.push(Event::TrashedFromHand {
@@ -1856,7 +1927,7 @@ impl State {
             player.bury(*card, faceup);
         }
         if side == Side::Runner {
-            self.toss(&cards, Whence::Unplayed, side);
+            self.toss(&cards, Whence::Unplayed, Some(side));
             self.just_discarded.clone_from(&cards);
         }
         events.push(Event::TrashedFromDeck {
@@ -1866,7 +1937,7 @@ impl State {
     }
 
     /// Notes that cards were trashed, for as many as are the Runner's.
-    fn toss(&mut self, cards: &[Card], from: Whence, by: Side) {
+    fn toss(&mut self, cards: &[Card], from: Whence, by: Option<Side>) {
         let cards = cards.iter().filter(|card| card.def.side == Side::Runner);
         self.tossed
             .extend(cards.map(|&card| Tossed { card, from, by }));

@@ -166,7 +166,7 @@ fn criminal() -> Vec<CardDef> {
                 then: vec![GainClicks(1), draw(1)],
                 otherwise: vec![LookAtTop {
                     deck: Corp,
-                    cards: 3,
+                    cards: 3.into(),
                     then: Vec::new(),
                 }],
             },
@@ -461,13 +461,13 @@ fn jinteki() -> Vec<CardDef> {
 fn nbn() -> Vec<CardDef> {
     let top_three = |then| LookAtTop {
         deck: Corp,
-        cards: 3,
+        cards: 3.into(),
         then: vec![then],
     };
     let guess = |like| {
         vec![LookAtTop {
             deck: Corp,
-            cards: 1,
+            cards: 1.into(),
             then: vec![and_then(
                 pick_up_to(1, like, [Zone::LookedAt], Do::Reveal),
                 [gain(2)],

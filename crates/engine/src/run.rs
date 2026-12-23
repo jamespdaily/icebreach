@@ -3,7 +3,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::ability::{Change, Constant, Cost, Counter, Duration, Forbidden, RigType};
-use crate::server::Counters;
+use crate::server::{Counters, Kinds};
 use crate::state::{State, new_object, take};
 use crate::{
     Ability, Card, CardDef, Effect, Event, ObjectId, Origin, SeenCard, ServerId, Side, Subtype,
@@ -36,6 +36,11 @@ pub struct RunPlan {
     /// Whether cards in the root of the attacked server have no abilities
     /// during the run.
     pub blanks_root: bool,
+    /// Whether the Runner ignores what the run costs besides the click.
+    pub free: bool,
+    /// What happens whenever the Runner encounters the ice they encountered
+    /// last during the run before.
+    pub on_last_ice: Vec<Effect>,
 }
 
 /// A change of server at the last moment.
@@ -65,6 +70,8 @@ pub(crate) struct LastRun {
     pub accessed: u32,
     /// How many times they passed ice.
     pub passed: u32,
+    /// The ice they encountered last.
+    pub last_ice: Option<ObjectId>,
     /// Whether they stole an agenda.
     pub stole: bool,
     /// The server that was last attacked.
@@ -103,6 +110,8 @@ pub enum Servers {
     ProtectedByIce,
     /// The Runner's mark, if they have one.
     Mark,
+    /// The server that was last run on.
+    LastRun,
 }
 
 impl Servers {
@@ -110,7 +119,7 @@ impl Servers {
     #[must_use]
     pub const fn include(self, server: ServerId) -> bool {
         match self {
-            Self::Any | Self::ProtectedByIce => true,
+            Self::Any | Self::ProtectedByIce | Self::LastRun => true,
             Self::Remote => server.is_remote(),
             Self::Rd => matches!(server, ServerId::Rd),
             Self::Hq => matches!(server, ServerId::Hq),
@@ -177,6 +186,8 @@ pub(crate) struct Run {
     pub access_not: Vec<ObjectId>,
     /// What a card does the next times the Runner encounters ice.
     pub on_ice: Option<(Card, &'static [Vec<Effect>])>,
+    /// What a card does whenever the Runner encounters a certain piece of ice.
+    pub on_known_ice: Option<(ObjectId, Card, &'static [Effect])>,
     /// Subroutines that ice has gained for the run.
     pub gained: Vec<(ObjectId, &'static [Effect])>,
     /// Ice of which the Runner cannot break more than one printed subroutine in
@@ -205,6 +216,8 @@ pub(crate) struct Encounter {
     pub trashed: bool,
     /// The card whose subroutine resolves instead of each of these, if any.
     pub softened_by: Option<Card>,
+    /// Kinds of ice it is until this is over, beyond what it is anyway.
+    pub became: Kinds,
     /// The type of card the Corp named for it.
     pub named: Option<RigType>,
 }
@@ -274,6 +287,7 @@ impl State {
         plan: Option<(Card, Option<ObjectId>, &'static RunPlan)>,
         events: &mut Vec<Event>,
     ) {
+        let last_ice = self.last_run.last_ice;
         self.last_run = LastRun {
             server: Some(server),
             ..LastRun::default()
@@ -296,6 +310,14 @@ impl State {
             access_not: Vec::new(),
             on_ice: plan.map(|(card, _, plan)| (card, plan.on_ice.as_slice())),
             by: plan.map(|(card, ..)| card.id),
+            on_known_ice: plan.and_then(|(card, _, plan)| {
+                let does_nothing = plan.on_last_ice.is_empty();
+                Some((
+                    last_ice.filter(|_| !does_nothing)?,
+                    card,
+                    plan.on_last_ice.as_slice(),
+                ))
+            }),
             gained: Vec::new(),
             limited: Vec::new(),
             cannot_break: Vec::new(),
@@ -396,6 +418,9 @@ impl State {
     pub fn begin_encounter(&mut self, ice: Card, events: &mut Vec<Event>) {
         let (subroutines, printed) = self.subroutines(ice);
         let softened_by = self.softener();
+        if self.run.is_some() {
+            self.last_run.last_ice = Some(ice.id);
+        }
         self.encounter = Some(Encounter {
             ice: ice.id,
             broken: vec![false; subroutines.len()],
@@ -405,6 +430,7 @@ impl State {
             breaks: Vec::new(),
             trashed: false,
             softened_by,
+            became: Kinds::default(),
             named: None,
         });
         self.used_this_encounter.clear();

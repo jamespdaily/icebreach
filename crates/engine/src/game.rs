@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::position::Position;
 use crate::{
-    Candidate, Card, Cost, DamageKind, Destination, Effect, Event, ObjectId, Outcome,
+    Candidate, Card, CardName, Cost, DamageKind, Destination, Effect, Event, ObjectId, Outcome,
     RULES_VERSION, ServerId, Setup, SetupError, Side, View,
 };
 
@@ -139,6 +139,10 @@ pub enum DecisionKind {
     PreventDamage(DamageKind, u32),
     /// Keep an ability from resolving, or pass.
     PreventAbility,
+    /// Name a card.
+    Name,
+    /// Choose how many credits to pay, with [`Choice::Bid`].
+    PayAsMany,
 }
 
 /// An answer to a decision.
@@ -152,6 +156,8 @@ pub enum Choice {
     GainCredit,
     /// Action: draw 1 card.
     Draw,
+    /// Name this card.
+    Name(CardName),
     /// Play this card. It is an action, unless a card allows it.
     Play(ObjectId),
     /// End the turn, with no clicks left.

@@ -341,7 +341,7 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
                 faceup: installed.is_faceup(),
                 counters: installed.counters,
                 host: installed.host,
-                became: installed.became,
+                became: state.became(installed),
                 strength: if visible { state.strength(id) } else { None },
                 blank: state.is_blank(id),
                 requirement: if visible {

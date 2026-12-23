@@ -4,11 +4,11 @@ use std::mem::discriminant;
 
 use crate::ability::{
     Ability, Agendas, Amount, Change, Condition, Constant, Cost, Count, Counter, Duration, Filter,
-    Forbidden, Price, Purpose, Scope, Stat, Trigger,
+    Forbidden, Price, Purpose, RigType, Scope, Stat, Trigger,
 };
 use crate::happening::Happening;
 use crate::run::{Accessed, AccessedFrom, Run, RunCost};
-use crate::server::{Counters, Installed, Server};
+use crate::server::{Counters, Installed, Kinds, Server};
 use crate::state::{State, Whence};
 use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
 
@@ -44,6 +44,14 @@ pub(crate) enum Spending {
 enum Changed {
     One(ObjectId),
     Every(&'static Filter),
+}
+
+/// Whether a card is a program or a piece of hardware.
+pub(crate) const fn is_gear(card: Card) -> bool {
+    matches!(
+        card.def.card_type,
+        CardType::Program { .. } | CardType::Hardware { .. }
+    )
 }
 
 fn signed(amount: u32, less: bool) -> i32 {
@@ -196,7 +204,7 @@ impl State {
                     happening,
                     Happening::Tossed {
                         from: Whence::Rig,
-                        by: Side::Runner,
+                        by: Some(Side::Runner),
                         ..
                     }
                 )
@@ -248,6 +256,25 @@ impl State {
             Condition::EncounteredStrengthAtMost(most) => {
                 let strength = self.encountered().and_then(|ice| self.strength(ice.id));
                 strength.is_some_and(|strength| strength <= *most)
+            }
+            Condition::EncounteringKind(kind) => {
+                let ice = self.encountered();
+                ice.is_some_and(|ice| self.is_kind(ice, *kind))
+            }
+            Condition::EncounteredWithin(counter) => {
+                let strength = self.encountered().and_then(|ice| self.strength(ice.id));
+                let counters = self.count(Count::Counters(*counter), source);
+                strength.is_some_and(|strength| strength <= counters)
+            }
+            Condition::DamageTrashedNamedCard => {
+                let mut damaged = self.damaged.iter();
+                damaged.any(|card| Some(card.def.id) == self.named)
+            }
+            Condition::PointsAtLeast(side, least) => self.points(*side) >= *least,
+            Condition::DamageTrashedNamed => {
+                let named = self.encounter.as_ref().and_then(|e| e.named);
+                let mut damaged = self.damaged.iter();
+                named.is_some_and(|named| damaged.any(|card| named.is_type_of(*card)))
             }
             Condition::TrashedThisEncounter => {
                 let encounter = self.encounter.as_ref();
@@ -339,6 +366,7 @@ impl State {
     pub fn include(&self, servers: Servers, server: ServerId) -> bool {
         match servers {
             Servers::Mark => self.mark == Some(server),
+            Servers::LastRun => self.last_run.server == Some(server),
             Servers::ProtectedByIce => {
                 let mut servers = self.servers.iter();
                 servers.any(|there| there.id == server && !there.ice.is_empty())
@@ -393,6 +421,32 @@ impl State {
             }
             Count::ClicksLeft => self.players[self.active].clicks,
             Count::CostOfTrashed => self.cost_of_trashed,
+            Count::CostOfPicked => self.cost_of_picked,
+            Count::RigAtCostPicked => {
+                let rig = self.rig.iter();
+                let alike = rig.filter(|card| card.card.def.cost == self.cost_of_picked);
+                u32::try_from(alike.count()).expect("a rig is small")
+            }
+            Count::AboutToDraw => self.about_to_draw,
+            Count::InGrip(kind) => {
+                let grip = self.players[Side::Runner].hand.iter();
+                let alike = grip.filter(|card| kind.is_type_of(**card));
+                u32::try_from(alike.count()).expect("hands are small")
+            }
+            Count::JustPaid => self.just_paid,
+            Count::CopiesAcross => {
+                let areas = [Side::Corp, Side::Runner].map(|side| &self.players[side].score_area);
+                let this = |card: &&Card| card.id == source;
+                let here = areas
+                    .iter()
+                    .find_map(|area| Some((area, area.iter().find(this)?)));
+                here.map_or(0, |(area, this)| {
+                    let across = areas.iter().filter(|other| !std::ptr::eq(**other, *area));
+                    let copies = across.flat_map(|area| area.iter());
+                    let copies = copies.filter(|card| card.def.id == this.def.id);
+                    u32::try_from(copies.count()).expect("a deck has few copies of a card")
+                })
+            }
             Count::PointsScoredThisTurn => self.points_scored_this_turn(),
             Count::AccessedThisRun => self.last_run.accessed,
             Count::ExcessAdvancements => {
@@ -493,7 +547,17 @@ impl State {
             let attacked = servers.find(|server| server.id == run.server);
             attacked.is_some_and(|server| server.root.iter().any(|card| card.card.id == id))
         };
-        self.blank.iter().any(|(card, _)| *card == id)
+        let is_identity = [Side::Corp, Side::Runner]
+            .iter()
+            .any(|side| self.players[*side].identity.id == id);
+        let mut played = self.play_area.iter();
+        let blanks_identities = is_identity
+            && played.any(|played| {
+                let mut constants = played.card.def.constants();
+                constants.any(|constant| *constant == Constant::BlanksIdentities)
+            });
+        blanks_identities
+            || self.blank.iter().any(|(card, _)| *card == id)
             || run.is_some_and(burns)
             || on_it.any(|card| card.card.def.constants().any(blanks))
     }
@@ -679,6 +743,11 @@ impl State {
             (Purpose::DuringRuns(servers), _) => {
                 self.is_run_on(|server| self.include(*servers, server))
             }
+            (
+                Purpose::UsingInRuns(filter),
+                Spending::Using(card) | Spending::Stealth(Some(card)),
+            ) => self.run.is_some() && filter.fits(card, None, self.turn),
+            (Purpose::DuringSuccess, _) => self.run.as_ref().is_some_and(|run| run.successful),
             (Purpose::DuringItsRuns, _) => self
                 .run
                 .as_ref()
@@ -830,15 +899,24 @@ impl State {
         };
         let became = || {
             let ice = self.find_installed(ice.id);
-            ice.is_some_and(|ice| ice.became.has(wanted))
+            ice.is_some_and(|ice| self.became(ice).has(wanted))
         };
         ice.def.is_kind(wanted) || became() || disguised()
+    }
+
+    /// The kinds of ice an installed card has become, beyond what it is anyway.
+    pub fn became(&self, installed: &Installed) -> Kinds {
+        let encounter = self.encounter.as_ref();
+        let encounter = encounter.filter(|encounter| encounter.ice == installed.card.id);
+        let for_now = encounter.map_or_else(Kinds::default, |encounter| encounter.became);
+        installed.became.with(for_now)
     }
 
     /// Ends everything that lasts only this long.
     pub fn expire(&mut self, duration: Duration) {
         self.lasting.retain(|lasting| lasting.until != duration);
         self.forbidden.retain(|(until, _)| *until != duration);
+        self.watching.retain(|(_, watch)| watch.until != duration);
     }
 
     pub fn is_forbidden(&self, forbidden: Forbidden) -> bool {
@@ -939,6 +1017,14 @@ impl State {
             Cost::TrashProgram => {
                 let mut rig = self.rig.iter();
                 rig.any(|card| Filter::Program.fits(card.card, None, self.turn))
+            }
+            Cost::TakeBackGear => {
+                let mut rig = self.rig.iter();
+                rig.any(|card| is_gear(card.card))
+            }
+            Cost::VirusCounters(amount) => {
+                let on = self.rig.iter().map(|card| card.counters[Counter::Virus]);
+                amount <= on.sum()
             }
             Cost::TrashHardwareFromHand => {
                 let mut hand = player.hand.iter();
@@ -1275,6 +1361,18 @@ impl CardDef {
         match self.card_type {
             CardType::Agenda { points, .. } => points,
             _ => 0,
+        }
+    }
+}
+
+impl RigType {
+    /// Whether a card is of this type.
+    fn is_type_of(self, card: Card) -> bool {
+        match self {
+            Self::Event => card.def.card_type == CardType::Event,
+            Self::Resource => card.def.card_type == CardType::Resource,
+            Self::Program => matches!(card.def.card_type, CardType::Program { .. }),
+            Self::Hardware => matches!(card.def.card_type, CardType::Hardware { .. }),
         }
     }
 }

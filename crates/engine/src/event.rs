@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Card, Counter, Effect, ObjectId, Outcome, SeenCard, ServerId, Side};
+use crate::{Card, CardName, Counter, Effect, ObjectId, Outcome, SeenCard, ServerId, Side};
 
 /// Something that happened, in the order it happened. Animation, sound and the
 /// game log are built from these.
@@ -121,6 +121,8 @@ pub enum Event {
     },
     /// Both players revealed how many credits they bid.
     BidsRevealed { corp: u32, runner: u32 },
+    /// A player named a card.
+    Named { side: Side, name: CardName },
     /// The Corp turned every card in Archives face down.
     ArchivesTurnedDown,
     /// The Corp settled how strong a trace is.

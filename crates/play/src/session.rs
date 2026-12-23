@@ -785,6 +785,9 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 DecisionKind::PreventDamage(kind, _) => {
                     format!("Prevent 1 {} damage", format!("{kind:?}").to_lowercase())
                 }
+                _ if matches!(threat(decision), Some(Effect::Trace { .. })) => {
+                    "Reduce it to 0".to_owned()
+                }
                 _ => "Prevent it".to_owned(),
             };
             about("step", card, format!("{what} with {}", title(card)))
@@ -949,6 +952,11 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::Pass if kind == DecisionKind::Window => shown("step", "Not now", ""),
         Choice::Pass if attaches(decision).is_some() => shown("step", "Leave it where it is", ""),
         Choice::Pass if kind == DecisionKind::Target => shown("step", "None of them", ""),
+        Choice::Name(name) => {
+            let named = icebreach_engine::cards::find(name.id());
+            shown("step", named.map_or("", |def| def.title), "")
+        }
+        Choice::Done if saves_cards(decision) => shown("step", "Save no more", ""),
         Choice::Done if kind == DecisionKind::Target => shown("step", "That's all", ""),
         Choice::Pass if kind == DecisionKind::Trigger => shown("step", "Don't use it", ""),
         Choice::Pass if kind == DecisionKind::Install => shown("step", "Don't install", ""),
@@ -1024,6 +1032,7 @@ fn if_any(effects: &[Effect]) -> String {
 fn outcome(effects: &[Effect]) -> String {
     match effects {
         [] | [Effect::EndRun] => "the run ends".to_owned(),
+        [Effect::Forbid(..)] => "you can't steal or trash the Corp's cards this run".to_owned(),
         [Effect::GiveTags(tags)] => {
             format!("you take {}", count(tags.least() as usize, "tag"))
         }
@@ -1162,10 +1171,21 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 format!("You are about to suffer {damage}. Your grip holds {cards}."),
             )
         }
-        DecisionKind::PreventAbility => ask(
-            "Prevent what this ice does?",
-            "It has an ability for when you encounter it.".to_owned(),
-        ),
+        DecisionKind::PreventAbility => match threat(decision) {
+            Some(Effect::EndRun) => ask(
+                "Keep the run going?",
+                "The Corp is about to end it.".to_owned(),
+            ),
+            Some(Effect::Trace { base, .. }) => ask(
+                "Weaken this trace?",
+                format!("Its base strength of {base} would become 0."),
+            ),
+            _ => ask(
+                "Prevent what this ice does?",
+                "It has an ability for when you encounter it.".to_owned(),
+            ),
+        },
+        DecisionKind::Name => ask("Name an agenda", from_asker()),
         DecisionKind::MakeRoom if view.installing.is_none() => ask(
             "Not enough memory",
             "Your programs no longer fit. Trash one.".to_owned(),
@@ -1388,6 +1408,13 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 };
                 ask(&format!("{what}{mark}"), detail.trim().to_owned())
             }
+            Some(Effect::TrashUnlessPaid(_, price)) => ask(
+                "Save which of these cards?",
+                format!(
+                    "Each costs you {} to keep.",
+                    count(*price as usize, "credit")
+                ),
+            ),
             _ => ask("Choose a card", from_asker()),
         },
         _ => ask("Choose one", from_asker()),
@@ -1431,6 +1458,7 @@ fn price_of_installing(decision: &Decision) -> String {
         Some(Effect::Install(install)) => match install.price {
             Price::Full => "You pay its cost.".to_owned(),
             Price::Less(less) => format!("You pay {} less.", count(less as usize, "credit")),
+            Price::More(more) => format!("You pay {} more.", count(more as usize, "credit")),
             Price::LessEach(of) => format!("You pay 1 credit less for each {}.", text::each_of(of)),
             Price::Free | Price::NoCredits => "You pay nothing.".to_owned(),
         },
@@ -1453,6 +1481,17 @@ fn attaches(decision: &Decision) -> Option<Which> {
 fn picks_ice(decision: &Decision) -> bool {
     let effect = decision.asked_by.map(|asked| asked.effect);
     matches!(effect, Some(Effect::Pick(pick)) if pick.like == Filter::Ice)
+}
+
+/// Whether the Runner is paying to keep cards that are about to be trashed.
+fn saves_cards(decision: &Decision) -> bool {
+    let effect = decision.asked_by.map(|asked| asked.effect);
+    matches!(effect, Some(Effect::TrashUnlessPaid(..)))
+}
+
+/// What the Runner is asked whether to prevent.
+fn threat(decision: &Decision) -> Option<&'static Effect> {
+    decision.waiting.last()?.effects.first()
 }
 
 /// Whether this is what happens to the cards being picked.

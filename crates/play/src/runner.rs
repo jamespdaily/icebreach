@@ -332,6 +332,8 @@ impl Thinking<'_> {
                 Some(Choice::Bid(reading::whim(&self.view, most)))
             }
             // What it takes to get away, if that leaves enough to go on with.
+            DecisionKind::PayAsMany => self.options.last().copied(),
+            DecisionKind::Name => self.name(),
             DecisionKind::Trace { own, other } => {
                 let needed = Choice::Bid(other.saturating_sub(own));
                 let cheap = other.saturating_sub(own) <= self.view.own.credits / 2;
@@ -420,7 +422,7 @@ impl Thinking<'_> {
             let fitting = fitting.filter(|c| !is_soon_gone(install, c.def));
             worth.extend(fitting.map(|card| {
                 let less = match install.price {
-                    Price::Full => 0,
+                    Price::Full | Price::More(_) => 0,
                     Price::Less(less) => less.min(card.def.cost),
                     Price::LessEach(count) => {
                         let less = reading::amount(&self.view, Amount::Each(1, count), None);
@@ -565,9 +567,18 @@ impl Thinking<'_> {
             }
             return self.best_to_sell(offered).map(|(id, _)| Choice::Target(id));
         };
+        if let Effect::TrashUnlessPaid(_, price) = asked.effect {
+            return Some(self.save(*price));
+        }
         let Effect::Pick(pick) = asked.effect else {
             return None;
         };
+        if pick.then == Do::PutOnBottom && pick.from[..] == [Zone::LookedAt] {
+            return self.worst_seen();
+        }
+        if pick.then == Do::Choose && pick.from[..] == [Zone::Installed(Side::Runner)] {
+            return self.most_common_cost();
+        }
         if pick.then == Do::AddToHand && pick.like == Filter::Unrezzed {
             return self.most_in_the_way();
         }
@@ -584,6 +595,65 @@ impl Thinking<'_> {
         offered
             .max_by_key(|(_, cost)| *cost)
             .map(|(choice, _)| choice)
+    }
+
+    /// Which card to pay for so that it stays, if any is worth that much.
+    fn save(&self, price: u32) -> Choice {
+        let known = self.view.rig.iter().filter_map(|card| card.card.known);
+        let offered = known.filter(|card| self.options.contains(&Choice::Target(card.id)));
+        let worth = offered.map(|card| (card.id, worth::in_rig(card.def)));
+        let best = worth.max_by(|(_, a), (_, b)| a.total_cmp(b));
+        match best {
+            Some((id, worth)) if worth > price as f32 => Choice::Target(id),
+            _ => Choice::Done,
+        }
+    }
+
+    /// The card to get rid of among those from the top of the stack. If none has
+    /// to go, one that is no use at all.
+    fn worst_seen(&self) -> Option<Choice> {
+        let seen = self.view.own.searching.iter();
+        let offered = seen.filter(|card| self.options.contains(&Choice::Target(card.id)));
+        let worth = offered.map(|card| (card.id, self.worth_keeping(*card)));
+        let (id, worth) = worth.min_by(|(_, a), (_, b)| a.total_cmp(b))?;
+        let optional = self.options.contains(&Choice::Done);
+        let stays = optional && worth >= 1.0;
+        Some(if stays {
+            Choice::Done
+        } else {
+            Choice::Target(id)
+        })
+    }
+
+    /// An installed card that costs as much as the most others do.
+    fn most_common_cost(&self) -> Option<Choice> {
+        let known = self.view.rig.iter().filter_map(|card| card.card.known);
+        self.best(|choice| {
+            let chosen = known.clone().find(|card| choice == Choice::Target(card.id));
+            let cost = chosen.map(|card| card.def.cost);
+            known
+                .clone()
+                .filter(|card| Some(card.def.cost) == cost)
+                .count() as f32
+        })
+    }
+
+    /// The agenda to name: one that was seen where it can be found, or else the
+    /// one with the most points.
+    fn name(&self) -> Option<Choice> {
+        let roots = self.view.servers.iter().flat_map(|server| &server.root);
+        let seen: Vec<_> = roots.filter_map(|card| self.known(card)).collect();
+        self.best(|choice| {
+            let Choice::Name(name) = choice else {
+                return f32::MIN;
+            };
+            let found = seen.iter().any(|def| def.name() == name);
+            let points = match icebreach_engine::cards::find(name.id()).map(|def| def.card_type) {
+                Some(CardType::Agenda { points, .. }) => points as f32,
+                _ => 0.0,
+            };
+            points + if found { 10.0 } else { 0.0 }
+        })
     }
 
     /// The card most worth accessing, among those a card lets the Runner pick

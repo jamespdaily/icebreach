@@ -1,9 +1,10 @@
 //! Things that conditional abilities can be waiting for.
 
 use crate::ability::{Ability, Agendas, Filter, Trigger};
+use crate::position::is_same_action;
 use crate::server::Installed;
 use crate::state::{State, Whence};
-use crate::{Card, CardType, ObjectId, ServerId, Side};
+use crate::{Card, CardType, Choice, ObjectId, ServerId, Side};
 
 /// Something that happened. Those from this turn are remembered, so that
 /// abilities can ask whether it was the first time.
@@ -93,7 +94,8 @@ pub(crate) enum Happening {
     Tossed {
         card: Card,
         from: Whence,
-        by: Side,
+        /// Who trashed it, unless the rules did.
+        by: Option<Side>,
     },
     /// This player finished an action, which they have now taken this many
     /// times this turn.
@@ -156,6 +158,10 @@ pub(crate) enum Happening {
     /// Its controller spent credits that were on this installed card.
     SpentFromInstalled(Card),
     ServerApproached(ServerId),
+    /// The Runner drew some cards, or tried to.
+    Drew,
+    /// A player revealed at least one card.
+    Revealed(Side),
     RunSucceeded {
         server: ServerId,
         /// Whether a subroutine resolved during the run.
@@ -437,10 +443,14 @@ impl State {
                 host.and_then(|host| self.whereabouts(host)) == Some(server)
             }
             (Trigger::YouTrashed(filter), Happening::Tossed { card, by, from }) => {
-                by == source.def.side
-                    && card.def.side == by
+                by == Some(source.def.side)
+                    && card.def.side == source.def.side
                     && from != Whence::Play
                     && filter.fits(card, None, self.turn)
+            }
+            (Trigger::CorpTrashedLoyal, Happening::Tossed { card, by, .. }) => {
+                let identity = self.players[Side::Runner].identity.def;
+                by == Some(Side::Corp) && card.def.faction == identity.faction
             }
             (Trigger::RunnersTrashed(filter), Happening::Tossed { card, .. }) => {
                 filter.fits(card, None, self.turn)
@@ -461,6 +471,21 @@ impl State {
                     ..
                 },
             ) => card.def.side == source.def.side,
+            (Trigger::TookThreeDifferentActions, Happening::ActionTaken { side, .. }) => {
+                let different = |(index, action): (usize, &Choice)| {
+                    let mut before = self.actions[..index].iter();
+                    before.all(|other| !is_same_action(*other, *action))
+                };
+                side == source.def.side
+                    && self.actions.len() == 3
+                    && self.actions.iter().enumerate().all(different)
+            }
+            (Trigger::AccessedNamed, Happening::Accessed { card, .. }) => {
+                let accessed = self.accessing.map(|accessed| accessed.card);
+                let accessed = accessed.filter(|accessed| accessed.id == card);
+                accessed.is_some_and(|accessed| self.named == Some(accessed.def.id))
+            }
+            (Trigger::YouRevealed, Happening::Revealed(by)) => by == source.def.side,
             (Trigger::ServerApproached, Happening::ServerApproached(server))
             | (Trigger::IceApproachedHere, Happening::IceApproached(server))
             | (Trigger::RunSucceededHere, Happening::RunSucceeded { server, .. })
@@ -644,6 +669,7 @@ impl Filter {
             Self::With(counter) => {
                 installed.is_some_and(|installed| installed.counters[*counter] > 0)
             }
+            Self::CostAtLeast(least) => card.def.cost >= *least,
             Self::PointsAtMost(most) => {
                 Self::Agenda.fits(card, installed, turn) && card.def.points() <= *most
             }

@@ -96,7 +96,7 @@ pub fn each_of(count: Count) -> String {
         Count::Icebreakers => "icebreaker",
         Count::InHeap(_) => "card like it in the heap",
         Count::ClicksLeft => "click left",
-        Count::CostOfTrashed => "credit the trashed card costs",
+        Count::CostOfTrashed => "credit the card you gave up costs",
         Count::PointsScoredThisTurn => "agenda point scored this turn",
         Count::AccessedThisRun => "card accessed this run",
         Count::ExcessAdvancements => "advancement counter too many",
@@ -124,6 +124,20 @@ pub fn each_of(count: Count) -> String {
         Count::AgendasPicked => "agenda picked",
         Count::CardsInGrip => "card in your grip",
         Count::IcePassed => "piece of ice you passed",
+        Count::CostOfPicked => "credit that card costs",
+        Count::CopiesAcross => "copy of it in the other score area",
+        Count::RigAtCostPicked => "installed card that costs as much",
+        Count::AboutToDraw => "card you would draw",
+        Count::InGrip(kind) => {
+            let kind = match kind {
+                RigType::Event => "event",
+                RigType::Hardware => "piece of hardware",
+                RigType::Program => "program",
+                RigType::Resource => "resource",
+            };
+            return format!("{kind} in your grip");
+        }
+        Count::JustPaid => "credit paid",
     };
     counted.to_owned()
 }
@@ -163,6 +177,10 @@ fn parts(filter: &Filter) -> (Vec<String>, Option<String>, Vec<String>) {
     let before = |word: &str| (vec![word.to_owned()], None, Vec::new());
     match filter {
         Filter::Any => (Vec::new(), None, Vec::new()),
+        Filter::CostAtLeast(least) => {
+            let costly = vec![format!("that costs {least} or more")];
+            (Vec::new(), None, costly)
+        }
         Filter::Agenda => name("agenda"),
         Filter::Asset => name("asset"),
         Filter::Upgrade => name("upgrade"),
@@ -257,6 +275,7 @@ fn place_of(zones: &[Zone], by: Side) -> String {
         (Zone::Grip, _) | (Zone::Hand, Side::Runner) => "your grip",
         (Zone::Heap, _) | (Zone::Discard | Zone::JustDiscarded, Side::Runner) => "your heap",
         (Zone::StolenForTags, _) => "your score area",
+        (Zone::ReplaceableWhereRun, _) => "the attacked server",
         (
             Zone::OnThis
             | Zone::LookedAt
@@ -265,6 +284,7 @@ fn place_of(zones: &[Zone], by: Side) -> String {
             | Zone::IceWhereRun
             | Zone::IceElsewhere
             | Zone::IceHere
+            | Zone::IceWhereChosen
             | Zone::RootHere
             | Zone::Revealed
             | Zone::CopiesOfAccessed,
@@ -386,6 +406,13 @@ pub fn cost(cost: Cost) -> String {
         Cost::TrashAtRandom(cards) => {
             format!("trash {} from your grip at random", count(cards, "card"))
         }
+        Cost::TakeBackGear => {
+            "add an installed program or piece of hardware to your grip".to_owned()
+        }
+        Cost::VirusCounters(counters) => format!(
+            "remove {} from your cards",
+            count(counters as usize, "virus counter")
+        ),
         Cost::ReturnHosted(cards) => format!("return {} to HQ", count(cards, "card")),
         Cost::BottomAtRandom(cards) => format!(
             "add {} from your grip at random to the bottom of your stack",
@@ -440,6 +467,7 @@ pub fn option(effects: &[Effect]) -> String {
             let price = match install.price {
                 Price::Full => String::new(),
                 Price::Less(less) => format!(", paying {} less", count(less as usize, "credit")),
+                Price::More(more) => format!(", paying {} more", count(more as usize, "credit")),
                 Price::LessEach(of) => format!(", paying 1 credit less for each {}", each_of(of)),
                 Price::Free | Price::NoCredits => " for free".to_owned(),
             };
@@ -461,12 +489,14 @@ pub fn option(effects: &[Effect]) -> String {
         ),
         Effect::Shuffle => "shuffle your stack".to_owned(),
         Effect::Search(like) => format!("search your stack for {}", a(like)),
+        Effect::EncounteredBecomes(kind) => format!("make it a {}", kind_of_ice(*kind)),
         Effect::BecomeKind(kind) => format!("become a {}", kind_of_ice(*kind)),
         Effect::As(Side::Runner, effects) => within(&option(effects)),
         Effect::AddToScoreArea(points) => {
             let unit = if points.abs() == 1 { "point" } else { "points" };
             format!("add it to your score area as an agenda worth {points} {unit}")
         }
+        Effect::ShuffleThisIn => "shuffle it into your stack".to_owned(),
         Effect::RemoveThis => "it is removed from the game".to_owned(),
         Effect::Trash(Which::This) => "trash it".to_owned(),
         Effect::Pay { costs, then } => {
@@ -487,6 +517,18 @@ pub fn option(effects: &[Effect]) -> String {
     }
 }
 
+/// "card of R&D", "3 cards of your stack".
+fn top_of(cards: Amount, deck: Side) -> String {
+    let deck = match deck {
+        Side::Corp => "R&D",
+        Side::Runner => "your stack",
+    };
+    match cards {
+        Amount::Fixed(1) => format!("card of {deck}"),
+        cards => format!("{} of {deck}", number(cards, "card")),
+    }
+}
+
 /// The servers a card lets the Runner run, such as "any server".
 fn servers(servers: Servers) -> &'static str {
     match servers {
@@ -499,6 +541,7 @@ fn servers(servers: Servers) -> &'static str {
         Servers::Mark => "your mark",
         Servers::HqOrRd => "HQ or R&D",
         Servers::CentralNotRunThisTurn => "a central server you have not run this turn",
+        Servers::LastRun => "the same server again",
         Servers::ProtectedByIce => "a server protected by ice",
     }
 }
@@ -700,19 +743,28 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             let after = within(&subroutine(&pick.after).0);
             (main, after)
         }
-        Effect::LookAtTop { cards, then, .. } => match &then[..] {
+        Effect::LookAtTop { cards, then, deck } => match &then[..] {
+            [Effect::RevealLookedAt] => (
+                format!("Reveal the top {}", within(&top_of(*cards, *deck))),
+                String::new(),
+            ),
             [Effect::Pick(pick)] if pick.then == Do::Arrange => (
                 "Corp arranges the top of R&D".to_owned(),
-                format!("its top {}", count(*cards, "card")),
+                format!("its top {}", number(*cards, "card")),
             ),
             _ => {
-                let top = match cards {
-                    1 => "Corp looks at the top card of R&D".to_owned(),
-                    cards => format!("Corp looks at the top {cards} cards of R&D"),
-                };
+                let top = format!("Corp looks at the top {}", top_of(*cards, *deck));
                 (top, subroutine(then).0.replacen("Corp ", "and ", 1))
             }
         },
+        Effect::SetAside {
+            cards,
+            deck: Side::Runner,
+            ..
+        } => (
+            format!("Reveal the top {}", top_of(*cards, Side::Runner)),
+            "the Corp adds 1 of them to your grip and gains its cost".to_owned(),
+        ),
         Effect::Place(kind, amount, Which::This) => (
             format!("Place {} on this ice", number(*amount, counter(*kind))),
             String::new(),
@@ -759,6 +811,10 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             let costs = costs.join(" and ").replace(" from hand", " from HQ");
             (format!("Corp {costs} to {to}"), String::new())
         }
+        Effect::BackToOutermost => (
+            "Send you back to the outermost position".to_owned(),
+            "where you may jack out".to_owned(),
+        ),
         Effect::Bypass => ("Bypass the ice".to_owned(), String::new()),
         Effect::AccessOnly(_) => (
             "You can access only this card".to_owned(),

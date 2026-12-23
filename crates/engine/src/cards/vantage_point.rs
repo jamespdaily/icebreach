@@ -68,11 +68,16 @@ pub(super) fn cards() -> Vec<CardDef> {
 
 /// Look at this many cards from the top of the deck and put them back in any
 /// order.
-fn rearrange_top(cards: usize) -> Effect {
+fn rearrange_top(cards: u8) -> Effect {
     LookAtTop {
         deck: Corp,
-        cards,
-        then: vec![pick(cards, Filter::Any, [Zone::LookedAt], Do::Arrange)],
+        cards: u32::from(cards).into(),
+        then: vec![pick(
+            cards.into(),
+            Filter::Any,
+            [Zone::LookedAt],
+            Do::Arrange,
+        )],
     }
 }
 
@@ -334,7 +339,7 @@ fn department(id: &str, server: ServerId) -> CardDef {
             [FlippedDuringRunOn(server)],
             [LookAtTop {
                 deck: Corp,
-                cards: 1,
+                cards: 1.into(),
                 then: vec![and_then(trash, [retrieve])],
             }],
         )
@@ -387,7 +392,7 @@ fn jinteki() -> Vec<CardDef> {
             )])
             .subroutine([LookAtTop {
                 deck: Corp,
-                cards: 1,
+                cards: 1.into(),
                 then: vec![pick_up_to(
                     1,
                     Filter::Any,
@@ -419,7 +424,7 @@ fn jinteki() -> Vec<CardDef> {
             .subroutine([tag(1), Effect::Trash(Which::This)]),
         card("cultivate").on_play([LookAtTop {
             deck: Corp,
-            cards: 5,
+            cards: 5.into(),
             then: vec![
                 pick(1, Filter::Any, [Zone::LookedAt], Do::Trash),
                 pick(1, Filter::Any, [Zone::LookedAt], Do::AddToHand),

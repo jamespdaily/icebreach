@@ -1095,9 +1095,21 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Revealed { side, cards } if !cards.is_empty() => Beat {
             cards: names(cards),
-            say: format!("{} revealed {}", who(*side), list(&titles(cards))),
+            say: format!(
+                "{} {} revealed",
+                list(&titles(cards)),
+                if cards.len() == 1 { "was" } else { "were" }
+            ),
             ..plain("revealed", *side, u32::try_from(cards.len()).ok()?)
         },
+        Event::Named { side, name } => {
+            let named = icebreach_engine::cards::find(name.id())?;
+            Beat {
+                cards: vec![named.id],
+                say: format!("{} named {}", who(*side), named.title),
+                ..plain("named", *side, 0)
+            }
+        }
         Event::Marked { server } => Beat {
             say: format!("Your mark is {}", named(*server)),
             server: named(*server),
@@ -1148,12 +1160,9 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 cards: name(card).into_iter().collect(),
                 say: match card.known {
                     Some(card) => {
-                        format!(
-                            "The Corp swapped the ice for {} from {from}",
-                            card.def.title
-                        )
+                        format!("The Corp swapped in {} from {from}", card.def.title)
                     }
-                    None => format!("The Corp swapped the ice for another from {from}"),
+                    None => format!("The Corp swapped in a card from {from}"),
                 },
                 ..plain("swapped_in", Side::Corp, 0)
             }

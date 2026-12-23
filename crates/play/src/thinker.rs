@@ -118,7 +118,10 @@ impl Player for Thinker {
 fn is_worth_thinking_about(game: &Game, decision: &Decision) -> bool {
     match decision.kind {
         // Nobody can think their way to what the other has in mind.
-        DecisionKind::MakeRoom | DecisionKind::Bid | DecisionKind::Trace { .. } => false,
+        DecisionKind::MakeRoom
+        | DecisionKind::Name
+        | DecisionKind::Bid
+        | DecisionKind::Trace { .. } => false,
         // The practice Runner already finds the cheapest way past ice.
         DecisionKind::Break | DecisionKind::SplitPayment => false,
         DecisionKind::Pay => decision.side == Side::Corp,

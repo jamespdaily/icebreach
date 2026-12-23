@@ -349,7 +349,7 @@ fn shaper() -> Vec<CardDef> {
                         InsteadOfBreach,
                         LookAtTop {
                             deck: Corp,
-                            cards: 4,
+                            cards: 4.into(),
                             then: vec![pick(4, Filter::Any, [Zone::LookedAt], Do::Arrange)],
                         },
                     ],
@@ -769,7 +769,7 @@ fn weyland() -> Vec<CardDef> {
                 [Finished(either([Operation, Is(Subtype::Expendable)]))],
                 [LookAtTop {
                     deck: Corp,
-                    cards: 1,
+                    cards: 1.into(),
                     then: vec![pick_up_to(1, Filter::Any, [Zone::LookedAt], Do::Trash)],
                 }],
             )
