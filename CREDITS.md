@@ -8,8 +8,9 @@ by Null Signal Games.
 From System Gateway and Elevation by Null Signal Games. They belong to Null
 Signal Games and the artists below, and are used with permission from Null
 Signal Games on the condition that this project is never monetised. The card
-fronts in `crates/desktop/assets/fronts` and the art in `web/cards` are cut from
-the print-and-play sheets and otherwise unchanged. The other pictures of cards
+fronts in `crates/desktop/assets/fronts` are the pictures on NetrunnerDB, and the
+art in `web/cards` is cut from the print-and-play sheets; both are otherwise
+unchanged. The other pictures of cards
 and ice in `crates/desktop/assets` are made from that art. Ice art is turned
 upright, the way it is seen when ice lies on its side.
 

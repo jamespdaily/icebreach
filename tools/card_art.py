@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Cuts cards out of Null Signal's print-and-play sheets: whole fronts for the
-table, and their art alone. Neither is changed, but the art of ice is turned
-upright, the way it lies on the table.
+"""Cuts card art out of Null Signal's print-and-play sheets. The art is only
+cropped, and ice is turned upright, the way it lies on the table.
 
     pdftoppm -r 300 -jpeg elevation_a4.pdf sheets/h
     python3 tools/card_art.py sheets elevation
@@ -18,7 +17,6 @@ from PIL import Image
 
 ROOT = Path(__file__).parent.parent
 ART = ROOT / "web/cards"
-FRONTS = ROOT / "crates/desktop/assets/fronts"
 
 # Where a card is at 300 dots per inch, and where on it the art is, as left,
 # top, width and height.
@@ -41,7 +39,7 @@ LOW_OPERATION = (10, 150, 640, 400)
 TALL_RUNNER = (100, 135, 560, 350)
 
 # Page, row, column and kind. The first cards' art was cut by hand: they have no
-# kind here, only a front.
+# kind here, and are left alone.
 SYSTEM_GATEWAY = {
     "rene_loup_arcemont_party_animal": (2, 0, 0, None),
     "wildcat_strike": (2, 0, 1, None),
@@ -162,7 +160,6 @@ for name in sys.argv[3:] or cards:
     top = CORNER[1] + row * CARD[1]
     sheet = Image.open(sheets / f"h-{page:02d}.jpg")
     front = sheet.crop((left, top, left + CARD[0], top + CARD[1]))
-    front.save(FRONTS / f"{name}.jpg", quality=92, optimize=True)
     if box:
         x, y, width, height = box
         art = front.crop((x, y, x + width, y + height))
