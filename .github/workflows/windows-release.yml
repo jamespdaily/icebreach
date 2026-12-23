@@ -1,0 +1,51 @@
+# Started by hand from the Actions tab: builds the Windows version of a branch
+# and posts it on the releases page as a pre-release.
+name: Build Windows release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Name for this release, such as desktop-preview-1
+        required: true
+      branch:
+        description: Branch to build
+        required: true
+        default: claude/desktop-table
+      notes:
+        description: What is new
+        required: false
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      # Found out now rather than after the long build.
+      - name: Check that the name is free
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git check-ref-format "refs/tags/$TAG"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          if grep -Fxq -- "$TAG" <<<"$tags"; then
+            echo "::error::There is already a release or tag called $TAG. Pick another name."
+            exit 1
+          fi
+      - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - run: cargo test -p icebreach-engine -p icebreach-play --locked
+      - run: bash crates/desktop/pack.sh
+      - name: Post the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" target/pack/Icebreach-windows.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
+            --title "$TAG" --notes "$NOTES" --prerelease
