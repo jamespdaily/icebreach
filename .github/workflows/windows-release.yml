@@ -5,39 +5,58 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Name for this release, such as desktop-preview-1
-        required: true
+        description: Name (leave blank for the next desktop-preview number)
+        required: false
       branch:
         description: Branch to build
         required: true
         default: claude/desktop-table
       notes:
-        description: What is new
+        description: What is new (leave blank to list the changes since the last release)
         required: false
 permissions:
   contents: write
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ inputs.tag }}
-      NOTES: ${{ inputs.notes }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.branch }}
           persist-credentials: false
-      # Found out now rather than after the long build.
-      - name: Check that the name is free
+          fetch-depth: 0
+      # Before the long build, so that a name already taken is found out now.
+      - name: Work out the name and what is new
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+          BRANCH: ${{ inputs.branch }}
         run: |
-          git check-ref-format "refs/tags/$TAG"
           tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          if [[ -z "$TAG" ]]; then
+            last=$(sed -nE 's/^desktop-preview-([0-9]+)$/\1/p' <<<"$tags" | sort -n | tail -1)
+            TAG="desktop-preview-$((10#${last:-0} + 1))"
+          fi
+          git check-ref-format "refs/tags/$TAG"
           if grep -Fxq -- "$TAG" <<<"$tags"; then
             echo "::error::There is already a release or tag called $TAG. Pick another name."
             exit 1
           fi
+
+          commit=$(git rev-parse HEAD)
+          if [[ -z "$NOTES" ]]; then
+            # Each release's notes end with the commit it was built from. Its
+            # tag may be on main instead, so the notes are what to go by.
+            since=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '[.[] | select(.draft | not) | .body // "" | capture("Built from .* at (?<commit>[0-9a-f]{40})") | .commit][0] // ""')
+            git cat-file -e "${since:-none}^{commit}" 2>/dev/null || since=origin/main
+            NOTES=$(git log --no-merges --format='- %s' "$since..HEAD" -- crates/engine crates/play crates/desktop)
+            NOTES="## What's new"$'\n\n'"${NOTES:-No changes to the game since the last release.}"
+          fi
+          printf '%s\n\nBuilt from %s at %s.\n' "$NOTES" "$BRANCH" "$commit" >"$RUNNER_TEMP/notes.md"
+          echo "TAG=$TAG" >>"$GITHUB_ENV"
+          { echo "# $TAG"; cat "$RUNNER_TEMP/notes.md"; } >>"$GITHUB_STEP_SUMMARY"
       - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu && rustup default stable
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
       - run: cargo test -p icebreach-engine -p icebreach-play --locked
@@ -45,13 +64,12 @@ jobs:
       - name: Post the release
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ inputs.branch }}
         run: |
           commit=$(git rev-parse HEAD)
           post() {
             gh release create "$TAG" target/pack/Icebreach-windows.zip \
               --repo "$GITHUB_REPOSITORY" --target "$1" --title "$TAG" --prerelease \
-              --notes "$NOTES"$'\n\n'"Built from $BRANCH at $commit."
+              --notes-file "$RUNNER_TEMP/notes.md"
           }
           # GitHub can refuse to tag a commit whose workflow files differ from
           # main's. The tag then goes on main; the notes still name the commit.
