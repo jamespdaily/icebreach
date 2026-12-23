@@ -7,6 +7,18 @@ use icebreach_engine::{
     ServerView, Side, View,
 };
 
+use crate::scoreboard::Player;
+
+/// The Corp in this file, as a player for the scoreboard.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Scripted;
+
+impl Player for Scripted {
+    fn answer(&mut self, game: &Game) -> Option<Choice> {
+        answer(game)
+    }
+}
+
 /// The Corp's answer, if it is the one being asked.
 pub fn answer(game: &Game) -> Option<Choice> {
     let decision = game.decision().filter(|d| d.side == Side::Corp)?;

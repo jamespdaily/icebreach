@@ -943,37 +943,6 @@ mod tests {
         })
     }
 
-    /// Says how a cautious Runner's games go, for tuning the Corp's rules.
-    #[test]
-    #[ignore = "a tool, not a check"]
-    fn rate_the_corp() {
-        let mut results = std::collections::BTreeMap::new();
-        for seed in 1..=40 {
-            let mut session = Session::new(seed);
-            let mut random = seed * 7_919;
-            while !session.options.is_empty() {
-                random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
-                let calm = session.options.iter().position(|o| {
-                    ["Gain 1 credit", "Jack out", "End turn"].contains(&&*o.shown.label)
-                });
-                let len = session.options.len() as u64;
-                let any = usize::try_from((random >> 33) % len).expect("small");
-                let quiet = !random.is_multiple_of(5);
-                session.choose(calm.filter(|_| quiet).unwrap_or(any));
-            }
-            let view = session.game.view(Side::Runner);
-            let outcome = session.game.outcome().expect("it ended");
-            *results
-                .entry(format!("{:?} {:?}", outcome.winner, outcome.reason))
-                .or_insert(0) += 1;
-            println!(
-                "{seed}: turn {} corp {} you {} | corp money {} | {:?}",
-                view.turn, view.opponent.points, view.own.points, view.opponent.credits, outcome
-            );
-        }
-        println!("{results:?}");
-    }
-
     #[test]
     fn a_saved_game_carries_on_from_the_same_place() {
         let mut session = Session::new(5);

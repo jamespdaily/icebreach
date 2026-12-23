@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -10,11 +12,12 @@ use crate::{
 /// A game in progress or finished.
 #[derive(Clone, Debug)]
 pub struct Game {
-    setup: Setup,
+    setup: Arc<Setup>,
     choices: Vec<Choice>,
     position: Position,
-    /// Earlier positions that may still be returned to.
-    undo: Vec<Position>,
+    /// Earlier positions that may still be returned to, unless this is only a
+    /// copy to try things on.
+    undo: Option<Vec<Position>>,
 }
 
 /// A point where the game waits for a player.
@@ -191,10 +194,10 @@ impl Game {
         let mut events = Vec::new();
         let position = Position::start(setup.seed, setup.points_to_win, corp, runner, &mut events);
         let game = Self {
-            setup,
+            setup: Arc::new(setup),
             choices: Vec::new(),
             position,
-            undo: Vec::new(),
+            undo: Some(Vec::new()),
         };
         Ok((game, events))
     }
@@ -211,12 +214,24 @@ impl Game {
         Ok(game)
     }
 
+    /// A copy to try things on. Nothing done to it can be taken back, which
+    /// makes it much quicker than a clone.
+    #[must_use]
+    pub fn fork(&self) -> Self {
+        Self {
+            setup: Arc::clone(&self.setup),
+            choices: self.choices.clone(),
+            position: self.position.clone(),
+            undo: None,
+        }
+    }
+
     /// The game so far, ready to save.
     #[must_use]
     pub fn replay(&self) -> Replay {
         Replay {
             rules: RULES_VERSION.to_owned(),
-            setup: self.setup.clone(),
+            setup: (*self.setup).clone(),
             choices: self.choices.clone(),
         }
     }
@@ -229,7 +244,7 @@ impl Game {
 
     /// How many agenda points win.
     #[must_use]
-    pub const fn points_to_win(&self) -> u32 {
+    pub fn points_to_win(&self) -> u32 {
         self.setup.points_to_win
     }
 
@@ -252,15 +267,17 @@ impl Game {
             Some(decision) if decision.options.contains(&choice) => decision.side,
             _ => return Err(IllegalChoice(choice)),
         };
-        let before = self.position.clone();
+        let before = self.undo.is_some().then(|| self.position.clone());
         let mut events = Vec::new();
         self.position.answer(side, choice, &mut events);
         self.position.run(&mut events);
         self.choices.push(choice);
-        if events.iter().any(Event::prevents_undo) {
-            self.undo.clear();
-        } else {
-            self.undo.push(before);
+        if let Some(undo) = &mut self.undo {
+            if events.iter().any(Event::prevents_undo) {
+                undo.clear();
+            } else {
+                undo.extend(before);
+            }
         }
         Ok(events)
     }
@@ -277,15 +294,18 @@ impl Game {
         let Some(index) = self.undo_index(side) else {
             return false;
         };
-        let undone = self.undo.len() - index;
+        let Some(undo) = &mut self.undo else {
+            return false;
+        };
+        let undone = undo.len() - index;
         self.choices.truncate(self.choices.len() - undone);
-        self.position = self.undo.swap_remove(index);
-        self.undo.truncate(index);
+        self.position = undo.swap_remove(index);
+        undo.truncate(index);
         true
     }
 
     fn undo_index(&self, side: Side) -> Option<usize> {
-        self.undo.iter().rposition(|position| {
+        self.undo.as_ref()?.iter().rposition(|position| {
             position
                 .decision
                 .as_ref()

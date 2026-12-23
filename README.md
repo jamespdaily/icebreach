@@ -6,7 +6,9 @@ development.
 
 - `crates/engine`: the rules engine. No graphics, no input, no clock.
 - `crates/play`: a game as a player sees it, with the scripted Corp and the
-  planner that works out ways past a piece of ice.
+  planner that works out ways past a piece of ice. To see how often the Corp
+  beats a practice Runner over many games, run
+  `cargo run --release -p icebreach-play --example scoreboard -- 1000`.
 - `crates/desktop`: the game on the desktop, in 3D, built on Bevy. Run it with
   `cargo run -p icebreach-desktop`. `crates/desktop/pack.sh` builds the Windows
   version into a zip. `src/check.rs` says how to make it play by itself and

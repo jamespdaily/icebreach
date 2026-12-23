@@ -83,3 +83,18 @@ fn undo_also_takes_back_what_the_opponent_did_since() {
     assert_eq!(game.replay(), before);
     assert_eq!(game.decision().map(|d| d.side), Some(Side::Corp));
 }
+
+#[test]
+fn a_fork_goes_its_own_way_and_takes_nothing_back() {
+    let mut game = economy_game();
+    choose(&mut game, Choice::GainCredit);
+    let before = game.replay();
+    let mut fork = game.fork();
+    choose(&mut fork, Choice::GainCredit);
+    assert_eq!(game.replay(), before);
+    assert!(!fork.undo(Side::Corp) && game.undo(Side::Corp));
+
+    choose(&mut game, Choice::GainCredit);
+    choose(&mut game, Choice::GainCredit);
+    assert_eq!(fork.replay(), game.replay());
+}

@@ -43,7 +43,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
     };
     let mut found: Vec<Plan> = Vec::new();
     let mut seen = HashSet::new();
-    let mut queue = VecDeque::from([(game.clone(), Vec::new())]);
+    let mut queue = VecDeque::from([(game.fork(), Vec::new())]);
     while let Some((game, choices)) = queue.pop_front() {
         let Some(decision) = game.decision() else {
             continue;
@@ -65,7 +65,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
             break;
         }
         for choice in worth_trying(&game, &decision.options) {
-            let mut next = game.clone();
+            let mut next = game.fork();
             let Ok(events) = next.choose(choice) else {
                 continue;
             };
@@ -148,7 +148,7 @@ fn last_plan(game: &Game, choices: Vec<Choice>, events: &[Event], start: Resourc
 /// stops at the first one that cannot be broken completely, because what
 /// happens after that is up to chance or the player.
 pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
-    let mut game = game.clone();
+    let mut game = game.fork();
     let mut tolls = Vec::new();
     if game.choose(Choice::Run(server)).is_err() {
         return tolls;
