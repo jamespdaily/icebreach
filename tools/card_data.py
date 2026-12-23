@@ -9,7 +9,9 @@ What cards do is not taken from here: that is written in crates/engine/src/cards
 """
 
 import json
+import re
 import sys
+import unicodedata
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -45,19 +47,40 @@ def fetch(path):
         return json.load(answer)
 
 
+def name_for(title):
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    return "_".join(re.findall("[a-z0-9]+", plain.replace("'", "")))
+
+
 def printed(printing):
-    card = fetch(f"cards/{printing['card_id']}")
-    facts = {ours: card.get(theirs) for ours, theirs in FACTS.items()}
-    facts["artist"] = printing["illustrator"]
-    facts["text"] = card.get("text")
-    return {name: fact for name, fact in facts.items() if fact not in (None, []) and fact is not False}
+    """The facts on each side of a card. NetrunnerDB has no name of its own for
+    the back of an identity, so that is made from its title."""
+    front = fetch(f"cards/{printing['card_id']}")
+    sides = [front] + [
+        {**front, **face, "id": name_for(face["title"]), "back": True}
+        for face in front.get("faces", [])
+    ]
+    cards = []
+    for card, other in zip(sides, reversed(sides)):
+        facts = {ours: card.get(theirs) for ours, theirs in FACTS.items()}
+        if other is not card:
+            facts["other_side"] = other["id"]
+            facts["back"] = card.get("back")
+        facts["artist"] = printing["illustrator"]
+        facts["text"] = card.get("text")
+        cards.append({
+            name: fact for name, fact in facts.items()
+            if fact not in (None, []) and fact is not False
+        })
+    return cards
 
 
 for name in sys.argv[1:]:
     # A card printed twice in a set, for the starter decks, counts once.
     printings = {p["card_id"]: p for p in reversed(fetch(f"printings/{name}"))}
     with ThreadPoolExecutor(8) as pool:
-        cards = sorted(pool.map(printed, printings.values()), key=lambda card: card["id"])
+        sides = [side for card in pool.map(printed, printings.values()) for side in card]
+    cards = sorted(sides, key=lambda card: card["id"])
     text = {card["id"]: card.pop("text", "") for card in cards}
     TEXT.mkdir(exist_ok=True)
     written = json.dumps(text, ensure_ascii=False, indent=1)

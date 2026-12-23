@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Counter, DecisionKind, Effect, Event, Game, ObjectId,
+    Ability, CardDef, Choice, Counter, DecisionKind, Effect, Event, Game, InstalledView, ObjectId,
     ServerId, Side, View,
 };
 
@@ -243,9 +243,13 @@ fn worth_trying(view: &View, options: &[Choice]) -> Vec<Choice> {
     if let Some(most) = reading::most_from_card(options) {
         return vec![most];
     }
+    // A plan is about this ice. What else a card can do now is offered beside
+    // it.
     let useful = |choice: &Choice| match choice {
         Choice::Pass => false,
-        Choice::UsePaid { card, ability } => !is_wasted(view, *card, *ability),
+        Choice::UsePaid { card, ability } => {
+            helps(view, *card, *ability) && !is_wasted(view, *card, *ability)
+        }
         _ => true,
     };
     options.iter().copied().filter(useful).collect()
@@ -289,6 +293,22 @@ const fn weakens(effect: &Effect) -> bool {
     effect.weakens_ice().is_some()
 }
 
+/// Whether an ability does something about the ice being encountered.
+pub fn helps(view: &View, card: ObjectId, ability: usize) -> bool {
+    let mut rig = view.rig.iter();
+    let Some(known) = rig.find(|i| i.card.id == card).and_then(|i| i.card.known) else {
+        // Some ice lets the Runner pay to break it.
+        return true;
+    };
+    let ability = known.def.abilities.get(ability);
+    let helps = |effect: &Effect| {
+        strengthens(effect)
+            || weakens(effect)
+            || matches!(effect, Effect::Break { .. } | Effect::BreakOnHost)
+    };
+    ability.is_some_and(|ability| ability.effects().iter().any(helps))
+}
+
 /// Whether an ability only makes an icebreaker stronger or the ice weaker, when
 /// the icebreaker is already as strong as the ice or cannot break it at all.
 fn is_wasted(view: &View, card: ObjectId, ability: usize) -> bool {
@@ -300,38 +320,29 @@ fn is_wasted(view: &View, card: ObjectId, ability: usize) -> bool {
     let Some(ice) = ices.find(|ice| Some(ice.card.id) == ice_id) else {
         return false;
     };
-    let (Some(def), Some(ice_def)) = (breaker.card.known, ice.card.known) else {
+    let Some(def) = breaker.card.known.map(|card| card.def) else {
         return false;
     };
-    let (def, ice_def) = (def.def, ice_def.def);
     let Some(Ability::Paid { effects, .. }) = def.abilities.get(ability) else {
         return false;
     };
     if effects.iter().all(weakens) {
         let mut rig = view.rig.iter();
         return !rig.any(|breaker| {
-            let breaks_it = breaker.card.known.is_some_and(|c| breaks(c.def, ice_def));
+            let breaks_it = breaker.card.known.is_some_and(|c| breaks(view, c.def, ice));
             breaks_it && breaker.strength < ice.strength
         });
     }
-    effects.iter().all(strengthens) && (!breaks(def, ice_def) || breaker.strength >= ice.strength)
+    effects.iter().all(strengthens) && (!breaks(view, def, ice) || breaker.strength >= ice.strength)
 }
 
 /// Whether an icebreaker works on this kind of ice.
-fn breaks(def: &CardDef, ice: &CardDef) -> bool {
+fn breaks(view: &View, def: &CardDef, ice: &InstalledView) -> bool {
     def.abilities.iter().any(|ability| match ability {
-        Ability::Paid { effects, .. } => {
-            effects.iter().any(|effect| match (effect, ice.card_type) {
-                (
-                    Effect::Break {
-                        kind: Some(kind), ..
-                    },
-                    CardType::Ice { kind: ice, .. },
-                ) => *kind == ice,
-                (Effect::Break { kind: None, .. }, _) => true,
-                _ => false,
-            })
-        }
+        Ability::Paid { effects, .. } => effects.iter().any(|effect| match effect {
+            Effect::Break { kind, .. } => kind.is_none_or(|kind| reading::is_kind(view, ice, kind)),
+            _ => false,
+        }),
         _ => false,
     })
 }

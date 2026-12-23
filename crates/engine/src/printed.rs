@@ -39,6 +39,11 @@ pub(crate) struct Printed {
     pub influence_limit: Option<u32>,
     pub influence: Option<u32>,
     pub deck_limit: usize,
+    /// The card printed on the other side of this one.
+    pub other_side: Option<String>,
+    /// Whether this is the side a game does not start on.
+    #[serde(default)]
+    pub back: bool,
     pub artist: String,
 }
 

@@ -97,7 +97,7 @@ pub(crate) struct Installed {
     /// When it became active, counted across the game. `None` while face down.
     pub active_since: Option<u32>,
     pub counters: Counters,
-    /// The ice it is on, for a trojan.
+    /// The installed card it is on: ice for a trojan, or an icebreaker.
     pub host: Option<ObjectId>,
 }
 

@@ -63,7 +63,7 @@ impl<'a> Scales<'a> {
     }
 
     fn is_own(self) -> bool {
-        self.view.own.identity.side == self.side
+        self.view.own.identity.def.side == self.side
     }
 
     fn credits(self) -> u32 {
@@ -208,12 +208,22 @@ impl<'a> Scales<'a> {
                     worth
                 }
             }
-            Ability::TrashAccessed { .. } => 0.9 * turns,
+            Ability::TrashAccessed { cost, then, .. } => {
+                let more = self.effects(then, on.def, None);
+                if *cost == Cost::TrashThis {
+                    // It is used once, on something that would cost about this
+                    // much to trash.
+                    3.0 + more
+                } else {
+                    (0.9 + more) * turns
+                }
+            }
             Ability::Always(Constant::FirstBasicDraw(cards)) => {
                 (cards.saturating_sub(1)) as f32 * CARD * 0.6 * turns
             }
             Ability::Always(Constant::Change(change)) => self.change(change, turns),
             Ability::Always(Constant::Recurring(credits)) => *credits as f32 * 0.6 * turns,
+            Ability::Always(Constant::HostStaysStrong) => 2.0,
             Ability::Always(
                 Constant::Advanceable
                 | Constant::PlayOnlyIf(_)
@@ -222,7 +232,10 @@ impl<'a> Scales<'a> {
                 | Constant::RezAlsoCosts(_)
                 | Constant::RezForLess(..)
                 | Constant::PaysFor(_)
-                | Constant::FaceupAgendas,
+                | Constant::FaceupAgendas
+                | Constant::HostedAsInHand
+                | Constant::HostIsEveryKind
+                | Constant::RunnerCannotTrash,
             )
             | Ability::Play(_)
             | Ability::Subroutine(_)
@@ -388,6 +401,11 @@ impl<'a> Scales<'a> {
                 self.against_the_runner(viruses as f32 * USEFUL_COUNTER)
             }
             Effect::HostFromHq => self.against_the_corp(CARD),
+            Effect::TrashFromHq(cards) => self.against_the_corp(*cards as f32 * CARD),
+            // The Corp picks the cards it will miss least.
+            Effect::Sabotage(cards) => self.against_the_corp(*cards as f32 * CARD * 0.8),
+            // It is gone at the end of the turn unless it is used by then.
+            Effect::HostFromTop => CARD * 0.6,
             Effect::AccessHq => self.against_the_corp(ACCESS),
             Effect::Bypass => self.against_the_corp(4.0),
             Effect::If {
@@ -422,6 +440,8 @@ impl<'a> Scales<'a> {
             Effect::Forbid(..) => 0.0,
             Effect::TakeCredits(_)
             | Effect::TrashThis
+            | Effect::TrashHosted
+            | Effect::Flip
             | Effect::Change(..)
             | Effect::Run(_)
             | Effect::MayJackOut
@@ -441,12 +461,24 @@ impl<'a> Scales<'a> {
                 return 0.0;
             }
         }
-        let cards = pick.at_most.min(3) as f32;
         let own_hand = pick.from[..] == [Zone::Hand];
+        let mut most = pick.at_most.min(3);
+        if own_hand && pick.then == Do::Host && self.is_own() {
+            let hand = self.view.own.hand.iter();
+            let fitting = hand.filter(|card| reading::fits(&pick.like, card.def));
+            most = most.min(fitting.count());
+        }
+        let cards = most as f32;
         cards
             * match pick.then {
                 Do::Trash if own_hand => -CARD * 0.7,
+                // There is seldom such a card.
+                Do::Trash if pick.from[..] == [Zone::CopiesOfAccessed] => 0.5,
                 Do::Trash => self.best_target(pick),
+                Do::PutOnBottom => 0.3,
+                // It saves most of the click that installing each would take.
+                Do::Host => 0.9,
+                Do::Attach => 1.0,
                 Do::Rez | Do::Derez => 3.0,
                 Do::Place(counter, amount) => counted(counter, amount as f32),
                 Do::AddToHand => CARD,
@@ -487,6 +519,8 @@ impl<'a> Scales<'a> {
                 Some(Scales::new(self.view, Side::Corp).credits() >= *least)
             }
             Condition::RunnerCreditsAtMost(most) => Some(self.runner_credits() <= *most),
+            Condition::MemoryFull => Some(self.view.memory_used >= self.view.memory_limit),
+            Condition::MemoryUnused => Some(self.view.memory_used < self.view.memory_limit),
             Condition::Counters(counter, least) => Some(on.counters(*counter) >= *least),
             _ => None,
         }
@@ -513,11 +547,14 @@ pub fn price(cost: Cost) -> f32 {
         Cost::Credits(amount) | Cost::Counters(_, amount) => amount as f32,
         Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount as f32 * CLICK,
         Cost::TakeTags(amount) => amount as f32 * TAG,
-        Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards) => cards as f32 * CARD,
+        Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards) | Cost::TrashAtRandom(cards) => {
+            cards as f32 * CARD
+        }
         // It leaves the Corp a point or two further from winning.
         Cost::Forfeit => 8.0,
         Cost::ReturnHosted(cards) => cards as f32 * 0.5,
         Cost::TrashThis | Cost::RemoveThis => 2.0,
+        Cost::TrashAnother => 3.0,
     }
 }
 
@@ -574,8 +611,14 @@ fn times(trigger: &Trigger, turns: f32) -> f32 {
         Trigger::YouInstalled(_) => 0.5,
         Trigger::RunEnded(_) | Trigger::SuccessfulRunEnded(_) => 0.5,
         Trigger::Breached(_) => 0.35,
-        Trigger::ServerApproached | Trigger::RunEndedHere => 0.3,
-        Trigger::TrashedWhileAccessing | Trigger::AdvancedUntouched => 0.4,
+        Trigger::ServerApproached
+        | Trigger::RunEndedHere
+        | Trigger::RunSucceededAfterSubroutine
+        | Trigger::DiscardedDown => 0.3,
+        Trigger::InstalledForNothing => 0.2,
+        // Whatever waits for this has to be paid for with counters.
+        Trigger::ActionPhaseEnded => 0.5,
+        Trigger::TrashedWhileAccessing | Trigger::RunnerTrashed | Trigger::AdvancedUntouched => 0.4,
         Trigger::Scored(_) | Trigger::Stolen(_) | Trigger::TagsTaken => 0.2,
         Trigger::RezzedDuringRunHere | Trigger::Encountered | Trigger::AccessedWhileInstalled => {
             0.1

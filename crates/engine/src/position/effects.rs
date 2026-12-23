@@ -2,8 +2,8 @@
 
 use super::{Frame, Pending, Position};
 use crate::ability::{
-    Ability, Alternative, Amount, Condition, Counter, Do, Filter, Install, Limit, Pick, Price,
-    Stat, Which, Zone,
+    Ability, Alternative, Amount, Condition, Constant, Counter, Do, Filter, Install, Limit, Pick,
+    Price, Stat, Which, Zone,
 };
 use crate::happening::Happening;
 use crate::ongoing::Spending;
@@ -201,18 +201,14 @@ impl Position {
                     self.ask_for(source, effect, side, DecisionKind::Search, options);
                 }
             }
-            Effect::Install(install) => {
-                let mut options = self.installs(install, context);
-                if !options.is_empty() {
-                    if install.optional {
-                        options.push(Choice::Pass);
-                    }
-                    self.frames.push(Frame::InstallOne(install.price));
-                    self.ask_for(source, effect, side, DecisionKind::Install, options);
-                }
-            }
+            Effect::Install(install) => self.frames.push(Frame::InstallFrom {
+                context,
+                effect,
+                install,
+                left: install.up_to,
+            }),
             Effect::MayPlayFromDiscard(like) => {
-                let cards = self.candidates(&[Zone::Discard], like, side).into_iter();
+                let cards = self.candidates(&[Zone::Discard], like, context).into_iter();
                 let playable = cards.filter(|card| self.can_play(*card, 0));
                 let mut options: Vec<Choice> = playable.map(|card| Choice::Play(card.id)).collect();
                 if !options.is_empty() {
@@ -222,6 +218,22 @@ impl Position {
                 }
             }
             Effect::HostFromHq => self.state.host_from_hq(source.id, events),
+            Effect::HostFromTop => self.state.host_from_top(side, source.id, events),
+            Effect::TrashHosted => self.state.trash_hosted(source.id, events),
+            Effect::Flip => self.state.flip(side, events),
+            Effect::TrashFromHq(cards) => {
+                let cards = (*cards).min(self.state.players[Side::Corp].hand.len());
+                if cards > 0 {
+                    let cost = Cost::TrashFromHand(cards);
+                    self.pay(cost, Context::new(Side::Corp, source), events);
+                }
+            }
+            Effect::Sabotage(cards) => self.frames.push(Frame::Sabotage {
+                context,
+                effect,
+                cards: *cards,
+                chosen: Vec::new(),
+            }),
             Effect::If {
                 condition,
                 then,
@@ -284,7 +296,10 @@ impl Position {
             }
             Effect::AccessHq => self.access_hq(events),
             Effect::Bypass => self.bypass(events),
-            Effect::EndRun => self.end_the_run(),
+            Effect::EndRun => match side {
+                Side::Corp => self.corp_ends_the_run(events),
+                Side::Runner => self.end_the_run(),
+            },
             Effect::MayJackOut => self.ask_to_jack_out(),
             Effect::Break { up_to, .. } => self.frames.push(Frame::Break {
                 left: *up_to,
@@ -429,13 +444,24 @@ impl Position {
         events: &mut Vec<Event>,
     ) {
         let mut options = if chosen.len() < pick.at_most {
-            self.candidates(&pick.from, &pick.like, context.side)
+            self.candidates(&pick.from, &pick.like, context)
         } else {
             Vec::new()
         };
         options.retain(|card| !chosen.contains(&card.id));
+        match pick.then {
+            Do::Trash if context.side == Side::Runner => options.retain(|card| {
+                let mut constants = card.def.constants();
+                constants.all(|constant| *constant != Constant::RunnerCannotTrash)
+            }),
+            Do::Attach => {
+                let host = self.state.host_of(context.source.id);
+                options.retain(|card| Some(card.id) != host);
+            }
+            _ => {}
+        }
         if options.is_empty() {
-            self.do_to(pick.then, &chosen, context.side, events);
+            self.do_to(pick.then, &chosen, context, events);
             return;
         }
         let stop = (chosen.len() >= pick.at_least).then_some(if chosen.is_empty() {
@@ -461,9 +487,10 @@ impl Position {
     }
 
     /// The cards in these places that are like this.
-    fn candidates(&self, from: &[Zone], like: &Filter, side: Side) -> Vec<Card> {
+    pub(super) fn candidates(&self, from: &[Zone], like: &Filter, context: Context) -> Vec<Card> {
         let state = &self.state;
-        let player = &state.players[side];
+        let player = &state.players[context.side];
+        let discard = || player.discard.iter().map(|discarded| discarded.card);
         let mut cards = Vec::new();
         for zone in from {
             match zone {
@@ -474,7 +501,17 @@ impl Position {
                         .map(|installed| installed.card),
                 ),
                 Zone::Hand => cards.extend(&player.hand),
-                Zone::Discard => cards.extend(player.discard.iter().map(|d| d.card)),
+                Zone::Discard => cards.extend(discard()),
+                Zone::JustDiscarded => {
+                    cards.extend(discard().filter(|card| state.just_discarded.contains(card)));
+                }
+                Zone::OnThis => cards.extend(state.hosted_on(context.source.id)),
+                Zone::CopiesOfAccessed => {
+                    let accessed = &state.accessed_in_archives;
+                    let rezzed = state.installed(Side::Corp).filter(|card| card.is_faceup());
+                    let rezzed = rezzed.map(|installed| installed.card);
+                    cards.extend(rezzed.filter(|card| accessed.contains(&card.def.id)));
+                }
             }
         }
         cards.retain(|card| {
@@ -487,9 +524,10 @@ impl Position {
         &mut self,
         what: Do,
         cards: &[ObjectId],
-        side: Side,
+        context: Context,
         events: &mut Vec<Event>,
     ) {
+        let Context { side, source, .. } = context;
         if cards.is_empty() {
             return;
         }
@@ -498,11 +536,16 @@ impl Position {
                 let installed = |id: &ObjectId| self.state.find_installed(*id).is_some();
                 let (installed, in_hand): (Vec<_>, Vec<_>) =
                     cards.iter().copied().partition(installed);
+                let is_corps = |id: &ObjectId| self.state.whereabouts(*id).is_some();
+                let robbed = side == Side::Runner && installed.iter().any(is_corps);
                 for id in installed {
                     self.state.trash_installed(id, events);
                 }
                 if !in_hand.is_empty() {
                     self.state.trash_from_hand(side, &in_hand, false, events);
+                }
+                if robbed {
+                    self.announce(Happening::RunnerTrashed { accessing: false });
                 }
             }
             Do::Rez => {
@@ -531,6 +574,17 @@ impl Position {
                 }
                 self.state.shuffle(side, events);
             }
+            Do::PutOnBottom => {
+                for id in cards {
+                    self.state.put_on_bottom(side, *id, events);
+                }
+            }
+            Do::Host => {
+                for id in cards {
+                    self.state.host_from_hand(side, *id, source.id, events);
+                }
+            }
+            Do::Attach => self.state.attach(source.id, cards[0], events),
             Do::InstallInward => {
                 let server = self.state.run_mut().server;
                 let at = Destination::Server(server);
@@ -546,9 +600,75 @@ impl Position {
         }
     }
 
+    /// Asks for one more card to install, if the player wants to and can.
+    pub(super) fn install_from_step(
+        &mut self,
+        context: Context,
+        effect: &'static Effect,
+        install: &'static Install,
+        left: usize,
+    ) {
+        if left == 0 {
+            return;
+        }
+        let mut options = self.installs(install, context);
+        if options.is_empty() {
+            return;
+        }
+        if install.optional {
+            options.push(Choice::Pass);
+        }
+        self.frames.push(Frame::InstallFrom {
+            context,
+            effect,
+            install,
+            left,
+        });
+        let Context { side, source, .. } = context;
+        self.ask_for(source, effect, side, DecisionKind::Install, options);
+    }
+
+    /// Asks the Corp for one more card from HQ, and for at least as many as
+    /// R&D is short of. Then everything is trashed at once.
+    pub(super) fn sabotage_step(
+        &mut self,
+        context: Context,
+        effect: &'static Effect,
+        cards: usize,
+        chosen: Vec<ObjectId>,
+        events: &mut Vec<Event>,
+    ) {
+        let corp = &self.state.players[Side::Corp];
+        let hand = corp.hand.iter().map(|card| card.id);
+        let left: Vec<ObjectId> = hand.filter(|id| !chosen.contains(id)).collect();
+        let from_deck = cards - chosen.len();
+        if from_deck == 0 || left.is_empty() {
+            self.state.sabotage(&chosen, from_deck, events);
+            return;
+        }
+        let stop = (from_deck <= corp.deck.len()).then_some(if chosen.is_empty() {
+            Choice::Pass
+        } else {
+            Choice::Done
+        });
+        let options = left.into_iter().map(Choice::Target).chain(stop).collect();
+        self.frames.push(Frame::Sabotage {
+            context,
+            effect,
+            cards,
+            chosen,
+        });
+        let kind = DecisionKind::Target;
+        self.ask_for(context.source, effect, Side::Corp, kind, options);
+    }
+
     /// Every way to install a card that this allows.
-    fn installs(&self, install: &Install, context: Context) -> Vec<Choice> {
-        let cards = self.candidates(&install.from, &install.like, context.side);
+    pub(super) fn installs(&self, install: &Install, context: Context) -> Vec<Choice> {
+        let mut cards = self.candidates(&install.from, &install.like, context);
+        if install.from.contains(&Zone::Hand) {
+            let lent = self.state.as_in_hand(context.side).into_iter();
+            cards.extend(lent.filter(|card| install.like.fits(*card, None, self.state.turn)));
+        }
         cards
             .into_iter()
             .filter(|card| !install.only_it || context.it == Some(card.id))
@@ -592,6 +712,8 @@ impl Position {
                 self.state
                     .spend_counters(source.id, counter, amount, events);
             }
+            (Cost::TrashAnother, _) => self.frames.push(Frame::TrashAnother(side, source.id)),
+            (Cost::TrashAtRandom(cards), _) => self.state.trash_at_random(side, cards, events),
             (Cost::TrashThis, _) => self.state.trash_installed(source.id, events),
             (Cost::RemoveThis, _) => self.state.remove_from_game(source.id, events),
             (Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards), _) => {
@@ -634,6 +756,7 @@ impl Position {
                 self.comes_to_nothing(if holds { then } else { otherwise }, context)
             }
             [Effect::HostFromHq] => self.state.players[Side::Corp].hand.is_empty(),
+            [Effect::HostFromTop] => self.state.players[context.side].deck.is_empty(),
             _ => false,
         }
     }
@@ -650,10 +773,14 @@ impl Position {
                     cost,
                     cheaper,
                     timing,
+                    once_per_turn,
                     effects,
                 } = ability
                     && self.is_time_for(*timing, card, side)
-                    && effects.iter().all(|effect| self.has_target(effect, card))
+                    && !(*once_per_turn && state.used.contains(&(card.id, index)))
+                    && effects
+                        .iter()
+                        .all(|effect| self.has_target(effect, Context::new(side, card)))
                     && state.can_pay(
                         side,
                         state.discounted(*cost, cheaper.as_ref(), card.id),
@@ -681,6 +808,7 @@ impl Position {
         let Ability::Paid {
             cost,
             cheaper,
+            once_per_turn,
             effects,
             ..
         } = &source.def.abilities[index]
@@ -688,6 +816,9 @@ impl Position {
             unreachable!("only paid abilities are offered");
         };
         let cost = self.state.discounted(*cost, cheaper.as_ref(), id);
+        if *once_per_turn {
+            self.state.used.push((id, index));
+        }
         let context = Context::new(side, source);
         self.use_ability(context, effects, events);
         self.pay(cost, context, events);

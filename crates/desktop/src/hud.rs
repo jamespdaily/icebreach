@@ -22,6 +22,7 @@ const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
 const RED: Color = Color::srgb(1.0, 0.27, 0.22);
 /// The colour of a printed virus counter.
 const VIRUS: Color = Color::srgb(1.0, 0.55, 0.22);
+const POWER: Color = Color::srgb(0.45, 0.85, 1.0);
 const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
 const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 
@@ -191,6 +192,7 @@ fn pinned(spot: Vec3) -> impl Bundle {
             position_type: PositionType::Absolute,
             align_items: AlignItems::Center,
             column_gap: px(6),
+            padding: UiRect::horizontal(px(5)),
             ..default()
         },
         UiTransform::from_translation(Val2::percent(-50.0, -50.0)),
@@ -369,28 +371,34 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     };
     let servers = || scene.board.servers.iter().filter(in_sight);
     let roots = servers().flat_map(|server| &server.root);
-    let roots = roots.map(|card| (&card.id, card.credits, card.advancement, 0));
+    let roots = roots.map(|card| (&card.id, card.credits, card.advancement, 0, 0));
     let ice = servers().flat_map(|server| &server.ice);
-    let ice = ice.map(|piece| (&piece.id, 0, piece.advancement, 0));
+    let ice = ice.map(|piece| (&piece.id, 0, piece.advancement, 0, 0));
     let in_reach = |card: &&CardShown| {
-        let here = |id: &String| servers().any(|s| s.ice.iter().any(|piece| piece.id == *id));
-        card.host.as_ref().is_none_or(here)
+        let protected = |server: &ServerShown| {
+            let mut ice = server.ice.iter();
+            ice.any(|piece| card.host.as_ref() == Some(&piece.id))
+        };
+        let mut servers = scene.board.servers.iter();
+        !servers.any(|server| protected(server) && !in_sight(&server))
     };
     let rig = scene.rig.iter().filter(in_reach);
-    let rig = rig.map(|card| (&card.id, card.credits, 0, card.virus));
+    let rig = rig.map(|card| (&card.id, card.credits, 0, card.virus, card.power));
     let counts = roots.chain(ice).chain(rig);
-    let counts = counts.map(|(id, credits, advancement, virus)| {
+    let counts = counts.map(|(id, credits, advancement, virus, power)| {
         let amber = Color::srgb(1.0, 0.72, 0.2);
         let on = [
-            (credits, &l.credit, INK),
-            (advancement, &l.advancement, amber),
-            (virus, &l.virus, VIRUS),
+            (credits, Some(&l.credit), INK),
+            (advancement, Some(&l.advancement), amber),
+            (virus, Some(&l.virus), VIRUS),
+            // The game has no symbol for these.
+            (power, None, POWER),
         ];
         (id.clone(), on.to_vec())
     });
     let scored = scene.board.on_scored.iter().enumerate();
     let scored = scored.map(|(i, &agenda)| {
-        let on = vec![(agenda, &l.agenda, INK)];
+        let on = vec![(agenda, Some(&l.agenda), INK)];
         (format!("scored {i}"), on)
     });
     let counts: Vec<_> = counts
@@ -422,8 +430,13 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
             .with_children(|row| {
                 for (count, symbol, colour) in on {
                     if count > 0 {
-                        row.spawn(l.symbol(symbol, 20.0, colour));
+                        if let Some(symbol) = symbol {
+                            row.spawn(l.symbol(symbol, 20.0, colour));
+                        }
                         row.spawn(l.text(&count.to_string(), 22.0, colour));
+                        if symbol.is_none() {
+                            row.spawn(l.text("power", 15.0, colour));
+                        }
                     }
                 }
             });

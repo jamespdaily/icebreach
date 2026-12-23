@@ -7,12 +7,13 @@
 use std::collections::HashMap;
 
 use icebreach_engine::ability::{
-    Amount, Change, Constant, Count, Do, Filter, Limit, Stat, Trigger,
+    Amount, Change, Constant, Count, Do, Filter, Install, Limit, Price, Purpose, Stat, Trigger,
+    Zone,
 };
 use icebreach_engine::{
-    Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Counter, DamageKind,
-    Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView, ObjectId,
-    RunPlan, ServerId, ServerView, Side, Subtype, View,
+    Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Cost, Counter,
+    DamageKind, Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView,
+    ObjectId, RunPlan, ServerId, ServerView, Side, Subtype, View,
 };
 
 use crate::reading;
@@ -276,7 +277,11 @@ impl Thinking<'_> {
             DecisionKind::MakeRoom => self.make_room(),
             DecisionKind::Install => self.best(|choice| match choice {
                 Choice::Install { card: id, at } => {
-                    let card = self.view.own.hand.iter().find(|card| card.id == id);
+                    let own = &self.view.own;
+                    let card = self.at_hand().chain(own.discard.iter().copied());
+                    let card = card
+                        .chain(own.hand.iter().copied())
+                        .find(|card| card.id == id);
                     card.map_or(0.0, |card| self.worth_of_installing(card.def, at))
                 }
                 _ => 0.5,
@@ -291,8 +296,8 @@ impl Thinking<'_> {
             }
             DecisionKind::Target => self.target(),
             DecisionKind::Option => self.option(),
+            DecisionKind::Window => Some(self.window()),
             DecisionKind::EndTurn
-            | DecisionKind::Window
             | DecisionKind::Break
             | DecisionKind::SplitPayment
             | DecisionKind::Play
@@ -309,6 +314,103 @@ impl Thinking<'_> {
                 })
             }),
         }
+    }
+
+    /// Installs what waits on another card if it is worth having.
+    fn window(&self) -> Choice {
+        let installs = self.options.iter().find(|choice| {
+            let Choice::UsePaid { card, ability } = choice else {
+                return false;
+            };
+            let mut rig = self.view.rig.iter().filter_map(|card| card.card.known);
+            let ability = rig
+                .find(|known| known.id == *card)
+                .and_then(|known| known.def.abilities.get(*ability));
+            let effects = ability.map_or(&[][..], Ability::effects);
+            effects.iter().any(|effect| match effect {
+                Effect::Install(install) => self.best_install(install) > 0.0,
+                _ => false,
+            })
+        });
+        installs.copied().unwrap_or(Choice::Pass)
+    }
+
+    /// Cards that can be played and installed: the grip, and any on a card that
+    /// treats them as if they were there.
+    fn at_hand(&self) -> impl Iterator<Item = Card> + Clone {
+        let hosted = self.view.hosted.iter().map(|hosted| hosted.card);
+        let own = hosted.filter(|card| card.def.side == Side::Runner);
+        self.view.own.hand.iter().copied().chain(own)
+    }
+
+    /// What installing the best card that this allows is worth, with whatever
+    /// else comes of it.
+    fn best_install(&self, install: &Install) -> f32 {
+        let own = &self.view.own;
+        let mut worth: Vec<f32> = Vec::new();
+        for zone in &install.from {
+            let cards: Vec<Card> = match zone {
+                Zone::Hand => own.hand.clone(),
+                Zone::Discard | Zone::JustDiscarded => own.discard.clone(),
+                Zone::OnThis => self.at_hand().skip(own.hand.len()).collect(),
+                _ => Vec::new(),
+            };
+            let fitting = cards.iter().filter(|c| reading::fits(&install.like, c.def));
+            worth.extend(fitting.map(|card| {
+                let less = match install.price {
+                    Price::Full => 0,
+                    Price::Less(less) => less.min(card.def.cost),
+                    Price::Free => card.def.cost,
+                };
+                let at = Destination::Rig;
+                self.worth_of_installing(card.def, at) + less as f32
+            }));
+        }
+        worth.sort_by(|a, b| b.total_cmp(a));
+        let each = worth
+            .iter()
+            .take(install.up_to)
+            .filter(|worth| **worth > 0.0);
+        let worth: f32 = each.sum();
+        // Damage takes a card at random, and the grip must not run out.
+        let damage = install.then.iter().map(|effect| match effect {
+            Effect::Damage(_, amount) => amount.least(),
+            _ => 0,
+        });
+        let damage = damage.sum::<u32>();
+        if damage as usize + 2 > self.grip() && damage > 0 {
+            return 0.0;
+        }
+        (worth - damage as f32 * CARD).max(0.0)
+    }
+
+    /// What is gained from the cards that these instructions install.
+    fn installs(&self, effects: &[Effect]) -> f32 {
+        let installs = effects.iter().map(|effect| match effect {
+            // The scales have already given it 1.
+            Effect::Install(install) => self.best_install(install) - 1.0,
+            _ => 0.0,
+        });
+        installs.sum()
+    }
+
+    /// The installed card that is best turned into money, and what that is
+    /// worth more than keeping it.
+    fn best_to_sell(&self, options: impl Fn(ObjectId) -> bool) -> Option<(ObjectId, f32)> {
+        let sold = self.view.rig.iter().filter_map(|installed| {
+            let card = installed.card.known.filter(|card| options(card.id))?;
+            let kinds = broken_kinds(card.def);
+            let same = |def: &&CardDef| broken_kinds(def) == kinds;
+            let keep = if kinds.is_empty() {
+                self.scales().having(card.def, Some(installed)).max(1.0)
+            } else if self.rig().filter(same).count() > 1 {
+                0.0
+            } else {
+                12.0
+            };
+            Some((card.id, card.def.cost as f32 + CARD - keep))
+        });
+        sold.max_by(|(_, a), (_, b)| a.total_cmp(b))
     }
 
     /// Whether an ability does enough now to be worth using. Only those that
@@ -328,6 +430,9 @@ impl Thinking<'_> {
             Effect::Pick(pick) if pick.then == Do::Derez => {
                 self.rezzed(&pick.like).any(|(_, cost)| cost >= 3)
             }
+            Effect::Pay { costs, .. } if costs.contains(&Cost::TrashAnother) => self
+                .best_to_sell(|other| other != id)
+                .is_some_and(|(_, gain)| gain > 0.5),
             _ => true,
         })
     }
@@ -345,7 +450,12 @@ impl Thinking<'_> {
 
     /// Derezzes whatever costs the Corp most.
     fn target(&self) -> Option<Choice> {
-        let Effect::Pick(pick) = self.game.decision()?.asked_by?.effect else {
+        let Some(asked) = self.game.decision()?.asked_by else {
+            // It is what a card costs to use.
+            let offered = |id| self.options.contains(&Choice::Target(id));
+            return self.best_to_sell(offered).map(|(id, _)| Choice::Target(id));
+        };
+        let Effect::Pick(pick) = asked.effect else {
             return None;
         };
         if pick.then != Do::Derez {
@@ -396,7 +506,7 @@ impl Thinking<'_> {
     /// Every ability on the Runner's side of the table.
     fn abilities(&self) -> impl Iterator<Item = &'static Ability> {
         let identity = self.view.own.identity;
-        let cards = self.rig().chain([identity]);
+        let cards = self.rig().chain([identity.def]);
         cards.flat_map(|def| &def.abilities)
     }
 
@@ -440,7 +550,7 @@ impl Thinking<'_> {
 
     /// What an action that is not a run is worth.
     fn worth(&self, choice: Choice) -> f32 {
-        let in_grip = |id| self.view.own.hand.iter().find(|card| card.id == id);
+        let in_grip = |id| self.at_hand().find(|card| card.id == id);
         // Cards that start a run are weighed along with the other runs.
         let is_run = |card: &Card| run_plan(card).is_some();
         match choice {
@@ -449,10 +559,23 @@ impl Thinking<'_> {
             Choice::RemoveTag => 3.5,
             Choice::Play(id) => in_grip(id)
                 .filter(|card| !is_run(card))
-                .map_or(0.0, |card| self.scales().playing(card.def)),
+                .map_or(0.0, |card| {
+                    let installs = self.installs(reading::played(card.def));
+                    self.scales().playing(card.def) + installs
+                }),
             Choice::Install { card, at } => in_grip(card).map_or(0.0, |card| {
                 self.worth_of_installing(card.def, at) * self.memory.habits.building
             }),
+            Choice::Use(id) if id == self.view.own.identity.id => {
+                let abilities = self.view.own.identity.def.abilities.iter();
+                let actions = abilities.filter_map(|ability| match ability {
+                    Ability::Action { effects, .. } => Some(self.installs(effects) + 1.0),
+                    _ => None,
+                });
+                // Installing it the usual way takes a click as well, so what
+                // counts is what this adds.
+                actions.sum::<f32>() + 0.1
+            }
             Choice::Use(id) => {
                 let mut rig = self.view.rig.iter();
                 rig.find(|installed| installed.card.id == id)
@@ -502,7 +625,7 @@ impl Thinking<'_> {
             return self.worth_of_a_breaker(def);
         }
         if def.is(Subtype::Trojan) {
-            return self.worth_of_a_trojan(at);
+            return self.worth_of_a_trojan(def, at);
         }
         self.scales().installing(def)
     }
@@ -525,16 +648,12 @@ impl Thinking<'_> {
             return 0.0;
         }
         let ice = self.view.servers.iter().flat_map(|server| &server.ice);
-        let met = ice.filter(|ice| {
-            ice.card
-                .known
-                .is_some_and(|card| ice_kind(card.def) == kind)
-        });
+        let met = ice.filter(|ice| reading::is_kind(&self.view, ice, kind));
         3.0 + 2.0 * met.count().min(3) as f32
     }
 
     /// A trojan belongs on ice that nothing else can break.
-    fn worth_of_a_trojan(&self, at: Destination) -> f32 {
+    fn worth_of_a_trojan(&self, def: &CardDef, at: Destination) -> f32 {
         let Destination::On(id) = at else {
             return 0.0;
         };
@@ -550,6 +669,11 @@ impl Thinking<'_> {
             return 0.0;
         }
         let unbreakable = self.stuck_at() == Some(id);
+        if reading::makes_every_kind(def) {
+            // It needs an icebreaker to go with it.
+            let able = self.rig().any(|def| broken_kinds(def).len() == 1);
+            return if unbreakable && able { 4.0 } else { 0.0 };
+        }
         let remote = server.id.is_remote() && !server.root.is_empty();
         let strength = ice.strength.unwrap_or(2) as f32;
         1.0 + 0.3 * strength + if unbreakable { 1.5 } else { 0.0 } + if remote { 0.7 } else { 0.0 }
@@ -557,11 +681,15 @@ impl Thinking<'_> {
 
     /// Rezzed ice that ends the run and that no installed icebreaker breaks.
     fn stuck_at(&self) -> Option<ObjectId> {
-        let breaks = |kind| self.rig().any(|def| broken_kinds(def) == [kind]);
-        let ice = self.view.servers.iter().flat_map(|server| &server.ice);
-        ice.filter_map(|ice| ice.card.known)
-            .find(|card| !breaks(ice_kind(card.def)))
-            .map(|card| card.id)
+        let breaks = |ice: &InstalledView| {
+            self.rig().any(|def| match broken_kinds(def)[..] {
+                [kind] => reading::is_kind(&self.view, ice, kind),
+                _ => false,
+            })
+        };
+        let mut ice = self.view.servers.iter().flat_map(|server| &server.ice);
+        ice.find(|ice| ice.card.known.is_some() && !breaks(ice))
+            .map(|ice| ice.card.id)
     }
 
     /// The run most worth making among everything that could start one, and
@@ -572,8 +700,8 @@ impl Thinking<'_> {
             let plan = match choice {
                 Choice::Run(_) => None,
                 Choice::Play(id) => {
-                    let mut hand = self.view.own.hand.iter();
-                    let Some(plan) = hand.find(|card| card.id == *id).and_then(run_plan) else {
+                    let card = self.at_hand().find(|card| card.id == *id);
+                    let Some(plan) = card.as_ref().and_then(run_plan) else {
                         continue;
                     };
                     Some(plan)
@@ -649,6 +777,7 @@ impl Thinking<'_> {
                 }
                 Effect::GainCredits(amount) => amount.least() as f32,
                 Effect::GiveTags(tags) => -(tags.least() as f32 * TAG),
+                Effect::Install(install) => self.best_install(install),
                 _ => 0.0,
             };
         }
@@ -677,7 +806,12 @@ impl Thinking<'_> {
         let dearer = during.filter(|change| change.stat == Stat::RezCost);
         let dearer = dearer.map(|change| change.by.least()).sum();
         let way = self.way_in(start, inside)?;
-        let (through, trouble) = self.unknown_ice(self.server(server)?, &way, dearer)?;
+        let (mut through, trouble) = self.unknown_ice(self.server(server)?, &way, dearer)?;
+        let guarded = !self.server(server)?.root.is_empty();
+        if guarded && plan.is_some_and(|plan| plan.holds_out) {
+            // The Corp has to pay to stop this one.
+            through = f32::midpoint(through, 1.0);
+        }
         if self.might_be_flatlined(goal, way.grip) {
             return None;
         }
@@ -691,7 +825,7 @@ impl Thinking<'_> {
     }
 
     fn is_playing_a_card(&self, plan: Option<&RunPlan>) -> bool {
-        plan.is_some_and(|plan| self.view.own.hand.iter().any(|c| run_plan(c) == Some(plan)))
+        plan.is_some_and(|plan| self.at_hand().any(|c| run_plan(&c) == Some(plan)))
     }
 
     /// What the Runner's own cards give for getting in at all.
@@ -703,7 +837,7 @@ impl Thinking<'_> {
             _ => false,
         };
         let scales = self.scales();
-        let cards = self.rig().chain([self.view.own.identity]);
+        let cards = self.rig().chain([self.view.own.identity.def]);
         let mut worth: f32 = cards
             .flat_map(|def| def.abilities.iter().map(move |ability| (def, ability)))
             .filter_map(|(def, ability)| match ability {
@@ -764,7 +898,13 @@ impl Thinking<'_> {
 
     /// How many more cards the Runner's own cards let them access there.
     fn more_in(&self, server: ServerId) -> usize {
-        let abilities = self.abilities().filter_map(|ability| match ability {
+        let known = self.view.rig.iter().filter_map(|installed| {
+            let known = installed.card.known?;
+            Some((known.def, Some(installed)))
+        });
+        let cards = known.chain([(self.view.own.identity.def, None)]);
+        let abilities = cards.flat_map(|(def, on)| def.abilities.iter().map(move |a| (a, on)));
+        let abilities = abilities.filter_map(|(ability, on)| match ability {
             Ability::When {
                 triggers,
                 effects,
@@ -772,11 +912,29 @@ impl Thinking<'_> {
                 ..
             } if triggers.contains(&Trigger::Breached(server)) => {
                 let used = *limit != Limit::None && self.memory.breached.contains(&server);
-                (!used).then_some(effects)
+                (!used).then_some((effects, on))
             }
             _ => None,
         });
-        abilities.map(|effects| accesses(effects)).sum()
+        let more = abilities.flat_map(|(effects, on)| {
+            effects.iter().map(move |effect| match effect {
+                Effect::Pay { costs, then } => {
+                    let has = |cost: &Cost| match cost {
+                        Cost::Counters(counter, amount) => {
+                            on.is_some_and(|on| on.counters[*counter] >= *amount)
+                        }
+                        _ => false,
+                    };
+                    if costs.iter().all(has) {
+                        accesses(then)
+                    } else {
+                        0
+                    }
+                }
+                effect => accesses(std::slice::from_ref(effect)),
+            })
+        });
+        more.sum()
     }
 
     fn worth_in_remote(&self, card: &InstalledView, guarded: bool) -> f32 {
@@ -803,15 +961,36 @@ impl Thinking<'_> {
         else {
             return 0.0;
         };
+        // Credits that are only for this are as good as free.
+        let trash_cost = trash_cost.saturating_sub(self.credits_for_trashing());
         if trash_cost > self.credits() {
             return 0.0;
         }
+        (self.worth_of_being_rid_of(def, installed) - trash_cost as f32).max(0.0)
+    }
+
+    /// Credits on the Runner's cards that can only pay to trash things.
+    fn credits_for_trashing(&self) -> u32 {
+        let pays = |ability: &Ability| {
+            matches!(
+                ability,
+                Ability::Always(Constant::PaysFor(Purpose::Trashing))
+            )
+        };
+        let rig = self.view.rig.iter().filter(|installed| {
+            let mut known = installed.card.known.into_iter();
+            known.any(|card| card.def.abilities.iter().any(pays))
+        });
+        rig.map(|card| card.counters[Counter::Credit]).sum()
+    }
+
+    /// What it is worth to be rid of an asset or upgrade, however it is done.
+    fn worth_of_being_rid_of(&self, def: &CardDef, installed: Option<&InstalledView>) -> f32 {
         let corp = Scales::new(&self.view, Side::Corp);
         let rezzed = installed.is_some_and(|card| card.faceup);
         let cost = if rezzed { 0.0 } else { def.cost as f32 };
         // Even a card that seems to do nothing was put there for a reason.
-        let gone = (corp.having(def, installed) - cost).max(2.0);
-        (gone - trash_cost as f32).max(0.0)
+        (corp.having(def, installed) - cost).max(2.0)
     }
 
     /// Whether a trap in there could do more damage than the Runner has cards.
@@ -861,7 +1040,7 @@ impl Thinking<'_> {
                     at = Some((ice, tactic));
                     next
                 }
-                (Side::Corp, DecisionKind::Window) => Choice::Pass,
+                (_, DecisionKind::Window) => Choice::Pass,
                 // Something on the ice for the Corp to decide. Take the first.
                 (Side::Corp, _) => decision.options[0],
                 (Side::Runner, DecisionKind::Trigger) => {
@@ -1017,6 +1196,23 @@ impl Thinking<'_> {
             .iter()
             .find(|choice| matches!(choice, Choice::TrashAccessedWith(_)));
         if let Some(with) = with {
+            if self.is_used_up_by(*with) {
+                let rid = match card.def.card_type {
+                    CardType::Asset { .. } | CardType::Upgrade { .. } => {
+                        self.worth_of_being_rid_of(card.def, installed)
+                    }
+                    _ if is_economy(card.def) => 3.0,
+                    _ => 2.0,
+                };
+                // It is worth something to have it ready for the next one.
+                return if rid >= 3.0 && rid - worth >= 2.0 {
+                    *with
+                } else if worth > 0.5 && self.options.contains(&Choice::TrashAccessed) {
+                    Choice::TrashAccessed
+                } else {
+                    Choice::Pass
+                };
+            }
             // Two cards nobody will miss are cheaper than most credits.
             let trouble = card.def.is_ice() || worth > 0.0 || is_economy(card.def);
             if trouble && self.grip() >= 5 {
@@ -1028,6 +1224,26 @@ impl Thinking<'_> {
         } else {
             Choice::Pass
         }
+    }
+
+    /// Whether trashing the card being accessed with this trashes this too.
+    fn is_used_up_by(&self, choice: Choice) -> bool {
+        let Choice::TrashAccessedWith(id) = choice else {
+            return false;
+        };
+        let mut rig = self.view.rig.iter().filter_map(|card| card.card.known);
+        rig.find(|card| card.id == id).is_some_and(|card| {
+            let mut abilities = card.def.abilities.iter();
+            abilities.any(|ability| {
+                matches!(
+                    ability,
+                    Ability::TrashAccessed {
+                        cost: Cost::TrashThis,
+                        ..
+                    }
+                )
+            })
+        })
     }
 
     /// Lets go of whatever is worth least, and only when it has to.
@@ -1244,13 +1460,6 @@ fn broken_kinds(def: &CardDef) -> Vec<IceKind> {
         }
     }
     kinds
-}
-
-fn ice_kind(def: &CardDef) -> IceKind {
-    match def.card_type {
-        CardType::Ice { kind, .. } => kind,
-        _ => unreachable!("only ice protects a server"),
-    }
 }
 
 const fn points(def: &CardDef) -> Option<u32> {

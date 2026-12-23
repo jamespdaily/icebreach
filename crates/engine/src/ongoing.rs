@@ -7,7 +7,7 @@ use crate::ability::{
 use crate::happening::Happening;
 use crate::server::Counters;
 use crate::state::State;
-use crate::{Card, CardDef, CardType, Event, ObjectId, ServerId, Servers, Side, Subtype};
+use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
 
 const MAXIMUM_HAND_SIZE: u32 = 5;
 const MEMORY_LIMIT: u32 = 4;
@@ -26,6 +26,8 @@ pub(crate) struct Lasting {
 pub(crate) enum Spending {
     Installing(Card),
     Rezzing(Card),
+    /// Trashing a card while accessing it.
+    Trashing,
     Other,
 }
 
@@ -78,9 +80,11 @@ impl State {
                 archives.iter().any(|discarded| !discarded.faceup)
             }
             Condition::StoleThisRun => self.last_run.stole,
+            Condition::MemoryFull => self.memory_used() >= self.memory_limit(),
+            Condition::MemoryUnused => self.memory_used() < self.memory_limit(),
             Condition::NoneInstalledThisTurn(filter) => {
                 !self.history.iter().any(|happening| match happening {
-                    Happening::Installed(card) => filter.fits(*card, None, self.turn),
+                    Happening::Installed { card, .. } => filter.fits(*card, None, self.turn),
                     _ => false,
                 })
             }
@@ -89,7 +93,7 @@ impl State {
 
     pub fn has_run_successfully(&self) -> bool {
         let mut history = self.history.iter();
-        history.any(|happening| matches!(happening, Happening::RunSucceeded(_)))
+        history.any(|happening| matches!(happening, Happening::RunSucceeded { .. }))
     }
 
     /// How many there are of something, for an ability of `source`.
@@ -107,6 +111,13 @@ impl State {
                 let icebreakers = self.rig.iter().filter(|card| card.card.def.is_icebreaker());
                 u32::try_from(icebreakers.count()).expect("a rig never has that many cards")
             }
+            Count::InHeap(subtype) => {
+                let heap = self.players[Side::Runner].discard.iter();
+                let like = heap.filter(|discarded| discarded.card.def.is(subtype));
+                u32::try_from(like.count()).expect("a heap never has that many cards")
+            }
+            Count::ClicksLeft => self.players[self.active].clicks,
+            Count::CostOfTrashed => self.cost_of_trashed,
             Count::PointsScoredThisTurn => self.points_scored_this_turn(),
             Count::AccessedThisRun => self.last_run.accessed,
             Count::ExcessAdvancements => {
@@ -177,6 +188,7 @@ impl State {
                         && self.whereabouts(source.id) == self.whereabouts(card.id)
                         && filter.fits(card, installed, self.turn)
                 }
+                Scope::Host => self.host_of(source.id) == Some(card.id),
                 _ => false,
             })
             .map(|(source, change)| self.by(change, source.id))
@@ -243,6 +255,7 @@ impl State {
             (Purpose::Installing(filter), Spending::Installing(card)) => {
                 filter.fits(card, None, self.turn)
             }
+            (Purpose::Trashing, Spending::Trashing) => true,
             (Purpose::RezzingHere, Spending::Rezzing(card)) => {
                 (card.def.is_ice() || Filter::Asset.fits(card, None, self.turn))
                     && self.whereabouts(card.id) == self.whereabouts(source.id)
@@ -312,11 +325,17 @@ impl State {
     ) -> Option<(ObjectId, u32)> {
         let to = match &change.of {
             Scope::This => Changed::One(source),
+            Scope::Host => Changed::One(self.host_of(source)?),
             Scope::EncounteredIce => Changed::One(self.encountered()?.id),
             Scope::Every(filter) => Changed::Every(filter),
             Scope::Here(_) => unreachable!("nothing changes a server for a while"),
         };
         let amount = self.amount(change.by, source);
+        let stays = until == Duration::Encounter
+            && change.stat == Stat::Strength
+            && !change.less
+            && matches!(to, Changed::One(id) if self.stays_strong(id));
+        let until = if stays { Duration::Run } else { until };
         self.lasting.push(Lasting {
             until,
             stat: change.stat,
@@ -327,6 +346,25 @@ impl State {
             Changed::One(id) => Some((id, amount)),
             Changed::Every(_) => None,
         }
+    }
+
+    /// Whether something on this card keeps it strong for the whole run.
+    fn stays_strong(&self, id: ObjectId) -> bool {
+        let keeps = |constant: &Constant| *constant == Constant::HostStaysStrong;
+        self.rig
+            .iter()
+            .filter(|card| card.host == Some(id))
+            .any(|card| card.card.def.constants().any(keeps))
+    }
+
+    /// Whether an installed piece of ice counts as this kind.
+    pub fn is_kind(&self, ice: Card, wanted: IceKind) -> bool {
+        let every = |constant: &Constant| *constant == Constant::HostIsEveryKind;
+        let disguised = || {
+            let mut on_it = self.rig.iter().filter(|card| card.host == Some(ice.id));
+            on_it.any(|card| card.card.def.constants().any(every))
+        };
+        matches!(ice.def.card_type, CardType::Ice { kind, .. } if kind == wanted) || disguised()
     }
 
     /// Ends everything that lasts only this long.
@@ -373,7 +411,10 @@ impl State {
                 .counters(source)
                 .is_some_and(|counters| amount <= counters[counter]),
             Cost::TrashThis | Cost::RemoveThis => self.find_installed(source).is_some(),
-            Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards) => cards <= player.hand.len(),
+            Cost::TrashAnother => self.installed(side).any(|card| card.card.id != source),
+            Cost::TrashFromHand(cards)
+            | Cost::RevealAndTrash(cards)
+            | Cost::TrashAtRandom(cards) => cards <= player.hand.len(),
             Cost::TakeTags(_) => true,
             Cost::Forfeit => !player.score_area.is_empty(),
             Cost::ReturnHosted(cards) => cards <= self.hosted_on(source).count(),
@@ -441,7 +482,12 @@ impl State {
         agendas.find(|(card, _)| *card == id).map(|(_, on)| on)
     }
 
-    /// The Corp's cards on a card of the Runner's.
+    /// The installed card that an installed card is on.
+    pub fn host_of(&self, id: ObjectId) -> Option<ObjectId> {
+        self.find_installed(id)?.host
+    }
+
+    /// Cards on another that are not installed themselves.
     pub fn hosted_on(&self, host: ObjectId) -> impl Iterator<Item = Card> {
         let hosted = self.hosted.iter();
         hosted

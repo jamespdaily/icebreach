@@ -25,16 +25,21 @@ upright.
 | Anoetic Void | BalanceSheet |
 | Ansel 1.0 | Galen Dara |
 | Anthill Excavation Contract | Olie Boldador |
+| Azimat | Elwin "Jakuza" Rumplmair |
 | Ballista | Owen Sinodov |
 | BANGUN: When Disaster Strikes | Vitalii Ostaschenko |
 | Barry “Baz” Wong: Tri-Maf Veteran | Zefanya Langkan Maega |
 | Biawak | Anthony Hutchings |
+| Bling | Martin de Diego Sádaba |
 | Botulus | Cat Shen |
 | Brân 1.0 | Galen Dara |
 | Bumi 1.0 | Ferenc Patkós |
 | Buzzsaw | Cat Shen |
+| Cacophony | Adam S. Doyle |
 | Carmen | Jack Reeves |
 | Carnivore | Martin de Diego Sádaba |
+| Charm Offensive | Matheus Calza |
+| Chromatophores | Adam S. Doyle |
 | Clean Getaway | Amirul Hhf |
 | Clearinghouse | David Lei |
 | Cleaver | Cat Shen |
@@ -42,6 +47,9 @@ upright.
 | Cookbook | Cat Shen |
 | Creative Commission | Benjamin Giletti |
 | Detente | Oliver Morit |
+| Devadatta Drone | Bruno Balixa |
+| Dewi Subrotoputri: Pedagogical Dhalang | Zefanya Langkan Maega |
+| Dewi Subrotoputri: Shadow Guide | Zefanya Langkan Maega |
 | Diviner | BalanceSheet |
 | Docklands Pass | David Lei |
 | DZMZ Optimizer | David Lei |
@@ -50,11 +58,15 @@ upright.
 | Flyswatter | Ed Mattinian |
 | Fransofia Ward | Oliver Morit |
 | Funhouse | Bruno Balixa |
+| GAMEDRAGON™ Pro | Elizaveta Sokolova |
+| Gourmand | Cat Shen |
 | Government Subsidy | David Lei |
 | Greenmail | Mauricio Herrera |
 | Haas-Bioroid: Precision Design | Emilio Rodríguez |
 | Hansei Review | David Lei |
+| Hantu | Júlio Rocha |
 | Hedge Fund | Kira L. Nguyen |
+| Illumination | Ismatulloh (Polar Engine) |
 | Jailbreak | David Lei |
 | Jinteki: Restoring Humanity | Emilio Rodríguez |
 | Karunā | BalanceSheet |
@@ -65,6 +77,8 @@ upright.
 | Lie Low | Dimik |
 | Longevity Serum | N. Hopkins |
 | Luminal Transubstantiation | Zoe Cohen |
+| Madani | Amirul Hhf |
+| Magdalene Keino-Chemutai: Cryptarchitect | Marlon Ruiz |
 | Maglectric Rapid (748 Mod) | Matheus Calza |
 | Mahkota Langit Grid | Marlon Ruiz |
 | Maintenance Access | Mauricio Herrera |
@@ -91,14 +105,21 @@ upright.
 | Ping | Bruno Balixa |
 | Plutus | Adam S. Doyle |
 | Predictive Planogram | Bruno Balixa |
+| Principia | Bruno Balixa |
 | Public Trail | Bruno Balixa |
 | Red Team | David Lei |
 | Regolith Mining License | Benjamin Giletti |
+| Rent Rioters | Oliver Morit |
 | René “Loup” Arcemont: Party Animal | Benjamin Giletti |
 | Retribution | David Lei |
+| Rising Tide | Scott Uminga |
+| Ritual | Alecia Doyley |
+| Ryō “Phoenix” Ōno: Out of the Ashes | Marlon Ruiz |
 | Sang Kancil | Anthony Hutchings |
+| Scrounge | Amirul Hhf |
 | Seamless Launch | David Lei |
 | Send a Message | David Lei |
+| Shred | Wilson Nugraha (Polar Engine) |
 | Side Hustle | Elizaveta Sokolova |
 | Smartware Distributor | Benjamin Giletti |
 | Spin Doctor | David Lei |
@@ -113,6 +134,7 @@ upright.
 | The Zwicky Group: Invisible Hands | Marlon Ruiz |
 | Tithe | Scott Uminga |
 | Tomorrow’s Headline | NtscapeNavigator |
+| Topan: Ormas Leader | Zefanya Langkan Maega |
 | Touch-ups | Amirul Hhf |
 | Tranquilizer | Jack Reeves |
 | Transfer of Wealth | Oliver Morit |
@@ -126,6 +148,7 @@ upright.
 | Whitespace | Scott Uminga |
 | Wildcat Strike | David Lei |
 | Zahya Sadeghi: Versatile Smuggler | Benjamin Giletti |
+| “Knickknack” O’Brian | Alecia Doyley |
 
 ## Symbols
 

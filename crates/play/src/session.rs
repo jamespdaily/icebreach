@@ -1,4 +1,4 @@
-use icebreach_engine::ability::{Do, Filter};
+use icebreach_engine::ability::{Do, Filter, Price};
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
     DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side,
@@ -21,8 +21,23 @@ pub struct Session {
     options: Vec<Offer>,
     /// The Corp, if it is one that thinks ahead.
     corp: Option<Thinker>,
+    /// The window the player was last let pass by, for as long as nothing has
+    /// happened since. What could be used there is offered along with whatever
+    /// the player is asked next, so that nobody is stopped at every window.
+    window: Option<Game>,
+    /// The Corp's last turn in which the player was asked what to do before it
+    /// ends.
+    asked_in: u32,
     /// Positions that may still be returned to, and what the Corp knew then.
-    undo: Vec<(Game, Option<Thinker>)>,
+    undo: Vec<Before>,
+}
+
+/// A position that may be returned to.
+#[derive(Clone, Debug)]
+struct Before {
+    game: Game,
+    corp: Option<Thinker>,
+    window: Option<Game>,
 }
 
 /// What the player can pick, and the engine choices it stands for.
@@ -30,6 +45,8 @@ pub struct Session {
 struct Offer {
     shown: Shown,
     choices: Vec<Choice>,
+    /// Whether it goes back to the window that was passed by.
+    in_window: bool,
 }
 
 impl Session {
@@ -89,10 +106,12 @@ impl Session {
             game,
             options: Vec::new(),
             corp,
+            window: None,
+            asked_in: 0,
             undo: Vec::new(),
         };
         session.play_on(&mut Step::new(&mut |_| ()));
-        session.options = offers(&session.game);
+        session.options = session.offers();
         session
     }
 
@@ -125,7 +144,8 @@ impl Session {
         let (title, detail) = question(&self.game, &view);
         Scene {
             yours: view.active == Side::Runner,
-            identity: view.own.identity.id,
+            identity: view.own.identity.def.id,
+            identity_id: show::id(view.own.identity.id),
             credits: view.own.credits,
             clicks: view.own.clicks,
             deck: view.own.deck_size,
@@ -167,7 +187,17 @@ impl Session {
         let Some(offer) = self.options.get(option).cloned() else {
             return;
         };
-        let before = (self.game.clone(), self.corp.clone());
+        let before = Before {
+            game: self.game.clone(),
+            corp: self.corp.clone(),
+            window: self.window.take(),
+        };
+        if let Some(window) = before.window.as_ref().filter(|_| offer.in_window) {
+            self.game = window.clone();
+        }
+        if ends_the_corps_turn(&self.game) {
+            self.asked_in = self.game.turn();
+        }
         let mut step = Step::new(tell);
         for choice in offer.choices {
             self.take(&mut step, choice);
@@ -178,7 +208,7 @@ impl Session {
         } else {
             self.undo.push(before);
         }
-        self.options = offers(&self.game);
+        self.options = self.offers();
     }
 
     /// Answers for the Corp, and for the player where there is nothing to
@@ -189,6 +219,16 @@ impl Session {
                 Some(thinker) => thinker.answer(&self.game),
                 None => corp::answer(&self.game),
             };
+            if corp.is_none() && is_between(&self.game) {
+                if ends_the_corps_turn(&self.game) && self.asked_in != self.game.turn() {
+                    break;
+                }
+                let window = self.game.clone();
+                if self.take(step, Choice::Pass) {
+                    self.window = Some(window);
+                }
+                continue;
+            }
             let Some(choice) = corp.or_else(|| obvious(&self.game)) else {
                 break;
             };
@@ -196,24 +236,45 @@ impl Session {
         }
     }
 
-    fn take(&mut self, step: &mut Step, choice: Choice) {
+    /// Makes a choice and returns whether nothing happened.
+    fn take(&mut self, step: &mut Step, choice: Choice) -> bool {
         let events = step.take(&mut self.game, choice);
         if let Some(corp) = &mut self.corp {
             for event in &events {
                 corp.saw(&event.seen_by(Side::Corp));
             }
         }
+        if !events.is_empty() {
+            self.window = None;
+        }
+        events.is_empty()
+    }
+
+    /// What the player can pick now.
+    fn offers(&self) -> Vec<Offer> {
+        let mut offers = offers(&self.game);
+        let window = self.window.as_ref().filter(|_| !offers.is_empty());
+        let in_window = window.into_iter().flat_map(|window| {
+            let more = self::offers(window).into_iter();
+            more.filter(|offer| matches!(offer.choices[..], [Choice::UsePaid { .. }]))
+        });
+        offers.extend(in_window.map(|offer| Offer {
+            in_window: true,
+            ..offer
+        }));
+        offers
     }
 
     /// Takes back the last choice, unless something was revealed or left to
     /// chance since. Returns whether it did.
     pub fn undo(&mut self) -> bool {
-        let Some((game, corp)) = self.undo.pop() else {
+        let Some(before) = self.undo.pop() else {
             return false;
         };
-        self.options = offers(&game);
-        self.game = game;
-        self.corp = corp;
+        self.game = before.game;
+        self.corp = before.corp;
+        self.window = before.window;
+        self.options = self.offers();
         true
     }
 }
@@ -224,6 +285,8 @@ struct Step<'a> {
     settled: bool,
     /// How the card used last breaks ice.
     style: &'static str,
+    /// Whether the card played or installed last came from the grip.
+    from_grip: bool,
 }
 
 impl<'a> Step<'a> {
@@ -232,6 +295,7 @@ impl<'a> Step<'a> {
             tell,
             settled: false,
             style: "",
+            from_grip: true,
         }
     }
 
@@ -239,6 +303,10 @@ impl<'a> Step<'a> {
         if let Choice::UsePaid { card, .. } = choice {
             let def = find(&game.view(Side::Runner), card);
             self.style = def.map(text::style).unwrap_or_default();
+        }
+        if let Choice::Play(card) | Choice::Install { card, .. } = choice {
+            let hand = game.view(Side::Runner).own.hand;
+            self.from_grip = hand.iter().any(|held| held.id == card);
         }
         let Ok(events) = game.choose(choice) else {
             unreachable!("only choices on offer are taken")
@@ -249,6 +317,9 @@ impl<'a> Step<'a> {
         for event in &events {
             if let Some(mut beat) = show::beat(&event.seen_by(Side::Runner), &view) {
                 beat.style = self.style;
+                if matches!(event, Event::Played { .. } | Event::Installed { .. }) {
+                    beat.from_grip = self.from_grip;
+                }
                 beat.maximum_hand_size = view.own.maximum_hand_size;
                 if show::changes_board(event) {
                     beat.board = Some(show::board(&view));
@@ -276,7 +347,7 @@ fn obvious(game: &Game) -> Option<Choice> {
     match options.as_slice() {
         [Choice::EndTurn] => None,
         [only] => Some(*only),
-        _ if options.contains(&Choice::Done) => Some(Choice::Done),
+        _ if options.contains(&Choice::Done) && !fills_a_card(game) => Some(Choice::Done),
         [first, ..] if copies_of_one_card(game, options) => Some(*first),
         [first @ Choice::Trigger(_), ..] if in_any_order(game, options) => Some(*first),
         [Choice::Trigger(card), Choice::Pass] if comes_to_nothing(game, *card) => {
@@ -284,6 +355,33 @@ fn obvious(game: &Game) -> Option<Choice> {
         }
         _ => None,
     }
+}
+
+/// Whether this is a window for the Runner to use abilities in, other than when
+/// they encounter ice.
+fn is_between(game: &Game) -> bool {
+    let asked = game.decision().is_some_and(|decision| {
+        decision.side == Side::Runner && decision.kind == DecisionKind::Window
+    });
+    asked && {
+        let run = game.view(Side::Runner).run;
+        run.is_none_or(|run| run.encounter.is_none())
+    }
+}
+
+/// Whether this is such a window once the Corp has no clicks left.
+fn ends_the_corps_turn(game: &Game) -> bool {
+    is_between(game) && {
+        let view = game.view(Side::Runner);
+        view.active == Side::Corp && view.opponent.clicks == 0
+    }
+}
+
+/// Whether the Runner is picking cards to put on another. They may well want to
+/// add more.
+fn fills_a_card(game: &Game) -> bool {
+    let decision = game.decision();
+    decision.is_some_and(|decision| picks_to(decision, Do::Host))
 }
 
 /// Whether the only question is which copy of the same card acts first.
@@ -331,10 +429,17 @@ fn offers(game: &Game) -> Vec<Offer> {
     let view = game.view(Side::Runner);
     let plans = plan::plans(game);
     if !plans.is_empty() {
-        return plans
-            .into_iter()
-            .map(|plan| offer_plan(game, &view, plan))
-            .collect();
+        let about_ice = plans.into_iter().map(|plan| offer_plan(game, &view, plan));
+        let others = decision.options.iter().filter(|choice| {
+            matches!(choice, Choice::UsePaid { card, ability }
+                if !plan::helps(&view, *card, *ability))
+        });
+        let others = others.map(|choice| Offer {
+            shown: describe(&view, decision, *choice),
+            choices: vec![*choice],
+            in_window: false,
+        });
+        return about_ice.chain(others).collect();
     }
     // The price of the card being installed is not the price of making room.
     let priced = decision.kind != DecisionKind::MakeRoom;
@@ -348,6 +453,7 @@ fn offers(game: &Game) -> Vec<Offer> {
             ..describe(&view, decision, *choice)
         },
         choices: vec![*choice],
+        in_window: false,
     };
     decision.options.iter().map(offer).collect()
 }
@@ -408,6 +514,7 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
             ..Shown::default()
         },
         choices: plan.choices,
+        in_window: false,
     }
 }
 
@@ -561,10 +668,9 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             .map_or("a hidden card", |def| def.title)
             .to_owned()
     };
-    // An identity is the one card of a player's own that a view lists without
-    // its number. Its first name is enough.
+    // Of an identity, the name before the epithet is enough.
     let own = |card| {
-        let title = def(card).unwrap_or(view.own.identity).title;
+        let title = def(card).map_or("a hidden card", |def| def.title);
         title.split(':').next().unwrap_or(title)
     };
     let shown = |group, label: &str, detail: &str| Shown {
@@ -600,7 +706,19 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             ..about("hand", card, format!("Install {}", title(card)))
         },
         Choice::Install { card, .. } => about("hand", card, format!("Install {}", title(card))),
-        Choice::Use(card) => about("rig", card, format!("Use {}", title(card))),
+        Choice::Use(card) if def(card).is_some_and(holds_cards) => {
+            about("rig", card, format!("Host programs on {}", title(card)))
+        }
+        Choice::Use(card) => about("rig", card, format!("Use {}", own(card))),
+        Choice::UsePaid { card, .. } if def(card).is_some_and(holds_cards) => Shown {
+            detail: "You pay its install cost.".to_owned(),
+            ..about(
+                "rig",
+                card,
+                format!("Install a program from {}", title(card)),
+            )
+        },
+        Choice::UsePaid { card, .. } => about("rig", card, format!("Use {}", title(card))),
         Choice::Run(server) => Shown {
             server: Some(text::server(server)),
             detail: defences(view, server),
@@ -647,7 +765,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::TrashAccessedWith(card) => shown(
             "step",
             &format!("Trash it with {}", title(card)),
-            "Trash 2 cards from your grip.",
+            &price_of_trashing(def(card)),
         ),
         Choice::Discard(card) if kind == DecisionKind::TrashFromHand => {
             about("hand", card, format!("Trash {}", title(card)))
@@ -683,12 +801,44 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 &format!("{}.", text::sentence(&otherwise)),
             )
         }
+        Choice::Pass if kind == DecisionKind::Window => shown("step", "Not now", ""),
+        Choice::Pass if picks_to(decision, Do::Attach) => shown("step", "Leave it where it is", ""),
+        Choice::Pass if kind == DecisionKind::Target => shown("step", "None of them", ""),
+        Choice::Done if kind == DecisionKind::Target => shown("step", "That's all", ""),
         Choice::Pass if kind == DecisionKind::Trigger => shown("step", "Don't use it", ""),
         Choice::Pass if kind == DecisionKind::Install => shown("step", "Don't install", ""),
         Choice::Pass if looks_at_top(decision) => shown("step", "Leave it there", ""),
         Choice::Pass if kind == DecisionKind::Search => shown("step", "Find nothing", ""),
         _ => shown("step", "Carry on", ""),
     }
+}
+
+/// Whether the Runner can put cards of their own on this one to install later.
+fn holds_cards(def: &CardDef) -> bool {
+    let mut effects = def.abilities.iter().flat_map(Ability::effects);
+    effects.any(|effect| matches!(effect, Effect::Pick(pick) if pick.then == Do::Host))
+}
+
+/// What it takes to trash the card being accessed with this one.
+fn price_of_trashing(def: Option<&CardDef>) -> String {
+    let mut abilities = def.into_iter().flat_map(|def| &def.abilities);
+    let found = abilities.find_map(|ability| match ability {
+        Ability::TrashAccessed { cost, then, .. } => Some((cost, then)),
+        _ => None,
+    });
+    let Some((cost, then)) = found else {
+        return String::new();
+    };
+    let cost = match cost {
+        Cost::TrashThis => "It is trashed as well.".to_owned(),
+        Cost::TrashFromHand(cards) => format!("Trash {} from your grip.", count(*cards, "card")),
+        other => format!("{}.", text::sentence(&text::cost(*other))),
+    };
+    let then = then.iter().map(|effect| match effect {
+        Effect::Draw(cards) => format!(" You draw {}.", count(cards.least() as usize, "card")),
+        _ => String::new(),
+    });
+    cost + &then.collect::<String>()
 }
 
 fn is_ice(view: &View, id: ObjectId) -> bool {
@@ -824,6 +974,10 @@ fn question(game: &Game, view: &View) -> (String, String) {
             ask("Use an ability?", String::new())
         }
         DecisionKind::Trigger => ask("Which ability resolves first?", String::new()),
+        DecisionKind::Window if is_between(game) => ask(
+            "The Corp's turn is about to end",
+            "You can still use an ability.".to_owned(),
+        ),
         DecisionKind::Window => {
             let damage = plan::encountered(game)
                 .iter()
@@ -884,9 +1038,14 @@ fn question(game: &Game, view: &View) -> (String, String) {
             ask(&format!("{pay}, or {}", otherwise(decision)), String::new())
         }
         DecisionKind::Install => ask(
-            "Install a card?",
+            if decision.options.contains(&Choice::Pass) {
+                "Install a card?"
+            } else {
+                "Install which card?"
+            },
             asker.map_or_else(String::new, |card| {
-                format!("{card} lets you. You pay its cost.")
+                let card = card.split(':').next().unwrap_or(card);
+                format!("{card} lets you. {}", price_of_installing(decision))
             }),
         ),
         DecisionKind::Search if looks_at_top(decision) => ask(
@@ -900,6 +1059,26 @@ fn question(game: &Game, view: &View) -> (String, String) {
         DecisionKind::Target if picks_to(decision, Do::Swap) => {
             ask("Swap two pieces of ice", "Choose both of them.".to_owned())
         }
+        DecisionKind::Target if picks_to(decision, Do::Host) => ask(
+            "Host which programs?",
+            "They stay faceup there until you install them.".to_owned(),
+        ),
+        DecisionKind::Target if picks_to(decision, Do::Attach) => ask(
+            asker.map_or("Host it", |_| "Host it on which icebreaker?"),
+            asker.map_or_else(String::new, |card| format!("{card} makes it stronger.")),
+        ),
+        DecisionKind::Target if picks_to(decision, Do::PutOnBottom) => ask(
+            "Add a program to the bottom of your stack?",
+            "Choose one from your heap.".to_owned(),
+        ),
+        DecisionKind::Target if picks_to(decision, Do::Trash) => ask(
+            "Trash one of the Corp's cards?",
+            "You accessed a copy of it in Archives.".to_owned(),
+        ),
+        DecisionKind::Target if decision.asked_by.is_none() && trashes_own(decision, view) => ask(
+            "Trash which of your cards?",
+            "You gain what it cost and draw a card.".to_owned(),
+        ),
         DecisionKind::Target if decision.asked_by.is_none() => ask(
             "Return which card to HQ?",
             "The Corp takes back what it costs to use this.".to_owned(),
@@ -909,6 +1088,24 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "The Corp has to pay for it again.".to_owned(),
         ),
         _ => ask("Choose one", String::new()),
+    }
+}
+
+/// Whether what is asked for is one of the Runner's installed cards.
+fn trashes_own(decision: &Decision, view: &View) -> bool {
+    let mut rig = view.rig.iter();
+    rig.any(|card| decision.options.contains(&Choice::Target(card.card.id)))
+}
+
+/// What a card allows the Runner to pay for the one they install.
+fn price_of_installing(decision: &Decision) -> String {
+    match decision.asked_by.map(|asked| asked.effect) {
+        Some(Effect::Install(install)) => match install.price {
+            Price::Full => "You pay its cost.".to_owned(),
+            Price::Less(less) => format!("You pay {} less.", count(less as usize, "credit")),
+            Price::Free => "You pay nothing.".to_owned(),
+        },
+        _ => String::new(),
     }
 }
 
@@ -959,6 +1156,9 @@ fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
     let known = installed.chain(&view.rig).filter_map(|i| i.card.known);
     known
         .chain(view.own.hand.iter().chain(&view.own.searching).copied())
+        .chain(view.own.discard.iter().copied())
+        .chain([view.own.identity, view.opponent.identity])
+        .chain(view.play_area.iter().map(|played| played.card))
         .chain(view.opponent.discard.iter().copied())
         .chain(view.opponent.score_area.iter().copied())
         .chain(view.hosted.iter().map(|hosted| hosted.card))

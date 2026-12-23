@@ -13,10 +13,17 @@ use crate::{Card, CardType, ObjectId, ServerId, Side};
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Happening {
     TurnBegan(Side),
+    ActionPhaseEnded(Side),
     DiscardPhaseEnded(Side),
+    /// This player discarded cards for being over their maximum hand size.
+    DiscardedDown(Side),
     BasicDraw,
     /// The Runner installed this card.
-    Installed(Card),
+    Installed {
+        card: Card,
+        /// Whether they spent no credits on it.
+        for_nothing: bool,
+    },
     /// The Corp rezzed this card, perhaps during a run on its server.
     Rezzed {
         card: Card,
@@ -41,10 +48,18 @@ pub(crate) enum Happening {
     RunBegan(ServerId),
     Encountered(Card),
     ServerApproached(ServerId),
-    RunSucceeded(ServerId),
+    RunSucceeded {
+        server: ServerId,
+        /// Whether a subroutine resolved during the run.
+        after_subroutine: bool,
+    },
     Breached(ServerId),
     AccessedInstalled(ObjectId),
-    TrashedWhileAccessing,
+    /// The Runner trashed a card of the Corp's.
+    RunnerTrashed {
+        /// Whether they were accessing it.
+        accessing: bool,
+    },
     RunEnded {
         server: ServerId,
         successful: bool,
@@ -55,7 +70,7 @@ impl Happening {
     /// The card it happened to, if abilities may need to know.
     pub const fn subject(self) -> Option<ObjectId> {
         match self {
-            Self::Installed(card)
+            Self::Installed { card, .. }
             | Self::Rezzed { card, .. }
             | Self::Emptied(card)
             | Self::Scored { card, .. }
@@ -79,7 +94,7 @@ impl State {
             Agendas::Any => true,
         };
         match (trigger, happening) {
-            (Trigger::Installed, Happening::Installed(card))
+            (Trigger::Installed, Happening::Installed { card, .. })
             | (Trigger::Rezzed, Happening::Rezzed { card, .. })
             | (
                 Trigger::RezzedDuringRunHere,
@@ -112,15 +127,24 @@ impl State {
                 from(*agendas, card, server)
             }
             (Trigger::TurnBegan, Happening::TurnBegan(side))
+            | (Trigger::ActionPhaseEnded, Happening::ActionPhaseEnded(side))
+            | (Trigger::DiscardedDown, Happening::DiscardedDown(side))
             | (Trigger::DiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
                 side == source.def.side
             }
-            (Trigger::YouInstalled(filter), Happening::Installed(card)) => {
+            (Trigger::YouInstalled(filter), Happening::Installed { card, .. }) => {
                 card.def.side == source.def.side && filter.fits(card, None, self.turn)
             }
+            (
+                Trigger::InstalledForNothing,
+                Happening::Installed {
+                    card,
+                    for_nothing: true,
+                },
+            ) => card.def.side == source.def.side,
             (Trigger::ServerApproached, Happening::ServerApproached(server))
             | (Trigger::RunEndedHere, Happening::RunEnded { server, .. }) => here(server),
-            (Trigger::RunSucceeded(servers), Happening::RunSucceeded(server))
+            (Trigger::RunSucceeded(servers), Happening::RunSucceeded { server, .. })
             | (Trigger::RunEnded(servers), Happening::RunEnded { server, .. })
             | (
                 Trigger::SuccessfulRunEnded(servers),
@@ -134,7 +158,15 @@ impl State {
             | (Trigger::TagsTaken, Happening::TagsTaken)
             | (Trigger::RunBegan, Happening::RunBegan(_))
             | (Trigger::AnyIceEncountered, Happening::Encountered(_))
-            | (Trigger::TrashedWhileAccessing, Happening::TrashedWhileAccessing) => true,
+            | (
+                Trigger::RunSucceededAfterSubroutine,
+                Happening::RunSucceeded {
+                    after_subroutine: true,
+                    ..
+                },
+            )
+            | (Trigger::TrashedWhileAccessing, Happening::RunnerTrashed { accessing: true })
+            | (Trigger::RunnerTrashed, Happening::RunnerTrashed { .. }) => true,
             _ => false,
         }
     }

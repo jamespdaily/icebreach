@@ -97,6 +97,7 @@ pub(super) fn run(servers: Servers, if_successful: impl Into<Vec<Effect>>) -> Ef
         during: Vec::new(),
         instead: None,
         if_successful: if_successful.into(),
+        holds_out: false,
     })
 }
 
@@ -127,29 +128,49 @@ pub(super) fn pick_up_to(
     })
 }
 
+/// Pick as many cards as you like, but not none.
+pub(super) fn pick_any(like: Filter, from: impl Into<Vec<Zone>>, then: Do) -> Effect {
+    Effect::Pick(Pick {
+        from: from.into(),
+        like,
+        at_least: 1,
+        at_most: usize::MAX,
+        then,
+    })
+}
+
 /// You trash an installed card of the Runner's.
 pub(super) fn trash_from_rig(like: Filter) -> Effect {
     pick(1, like, [Zone::Installed(Side::Runner)], Do::Trash)
 }
 
-pub(super) fn may_install(from: impl Into<Vec<Zone>>, like: Filter) -> Effect {
-    Effect::Install(Install {
+/// Install a card like this from one of these places.
+pub(super) fn install(from: impl Into<Vec<Zone>>, like: Filter) -> Install {
+    Install {
         from: from.into(),
         like,
         only_it: false,
         price: Price::Full,
+        optional: false,
+        up_to: 1,
+        then: Vec::new(),
+    }
+}
+
+pub(super) fn may_install(from: impl Into<Vec<Zone>>, like: Filter) -> Effect {
+    Effect::Install(Install {
         optional: true,
+        ..install(from, like)
     })
 }
 
 /// You may install the card just found.
 pub(super) fn may_install_it(price: Price) -> Effect {
     Effect::Install(Install {
-        from: vec![Zone::Hand],
-        like: Filter::Any,
         only_it: true,
         price,
         optional: true,
+        ..install([Zone::Hand], Filter::Any)
     })
 }
 
@@ -190,6 +211,14 @@ impl Change {
     pub(super) fn only_if(self, condition: Condition) -> Self {
         Self {
             only_if: Some(condition),
+            ..self
+        }
+    }
+
+    /// For the card this one is on.
+    pub(super) fn host(self) -> Self {
+        Self {
+            of: Scope::Host,
             ..self
         }
     }

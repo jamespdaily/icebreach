@@ -1,7 +1,7 @@
 use crate::run::Accessed;
 use crate::server::Installed;
 use crate::state::{HostedCard, State};
-use crate::{Card, CardDef, Counters, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
+use crate::{Card, Counters, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -88,7 +88,7 @@ pub struct InstalledView {
     pub faceup: bool,
     /// What is on it.
     pub counters: Counters,
-    /// The ice it is installed on, for a trojan.
+    /// The installed card it is on: ice for a trojan, or an icebreaker.
     pub host: Option<ObjectId>,
     /// Its strength now, if it is known ice or an icebreaker.
     pub strength: Option<u32>,
@@ -109,7 +109,7 @@ pub struct InstallingView {
 #[derive(Clone, Debug)]
 #[allow(missing_docs, reason = "the fields say what they are")]
 pub struct OwnView {
-    pub identity: &'static CardDef,
+    pub identity: Card,
     pub credits: u32,
     pub clicks: u32,
     pub hand: Vec<Card>,
@@ -128,7 +128,7 @@ pub struct OwnView {
 #[derive(Clone, Debug)]
 pub struct OpponentView {
     /// Their identity.
-    pub identity: &'static CardDef,
+    pub identity: Card,
     /// Credits in their pool.
     pub credits: u32,
     /// Clicks they have left.
@@ -163,7 +163,7 @@ impl View {
             active: state.active,
             turn: state.turn,
             own: OwnView {
-                identity: own.identity.def,
+                identity: own.identity,
                 credits: own.credits,
                 clicks: own.clicks,
                 hand: own.hand.clone(),
@@ -184,7 +184,7 @@ impl View {
                 points: own.points(),
             },
             opponent: OpponentView {
-                identity: opponent.identity.def,
+                identity: opponent.identity,
                 credits: opponent.credits,
                 clicks: opponent.clicks,
                 hand_size: opponent.hand.len(),

@@ -252,14 +252,16 @@ impl Table {
                 0.7
             }
             ("played", runner) => {
-                if runner {
+                if runner && beat.from_grip {
                     self.leave_hand(first);
                 }
                 self.show = first;
                 if runner { 0.95 } else { 1.7 }
             }
             ("installed", true) => {
-                self.leave_hand(first);
+                if beat.from_grip {
+                    self.leave_hand(first);
+                }
                 self.show = first;
                 0.75
             }
@@ -346,6 +348,26 @@ impl Table {
                     run.ice.clone_from(&beat.ice);
                 }
                 0.3
+            }
+            ("loaded", _) => {
+                if beat.from_grip {
+                    self.leave_hand(first);
+                } else {
+                    scene.deck = scene.deck.saturating_sub(1);
+                }
+                self.show = first;
+                0.9
+            }
+            ("attached", _) => 0.6,
+            ("flipped", true) => {
+                scene.identity = first.unwrap_or(scene.identity);
+                self.show = first;
+                1.4
+            }
+            ("trashed_from_deck", _) => 1.2,
+            ("put_on_bottom", true) => {
+                scene.deck += 1;
+                0.8
             }
             ("virus_placed", _) => 0.3,
             ("virus_spent", _) => 0.1,
@@ -455,6 +477,7 @@ impl Table {
                 cost: 0,
                 credits: 0,
                 virus: 0,
+                power: 0,
                 host: None,
                 hosted: Vec::new(),
                 strength: None,
@@ -619,6 +642,7 @@ mod tests {
                 assert_eq!(harm(shown), harm(&real), "harm, {about}");
                 assert_eq!(shown.points, real.points, "points, {about}");
                 assert_eq!(names(shown), names(&real), "grip, {about}");
+                assert_eq!(shown.identity, real.identity, "identity, {about}");
                 // A card held up as it is installed joins the rig at the end.
                 if !beats
                     .iter()
@@ -626,7 +650,9 @@ mod tests {
                 {
                     let rig = |scene: &Scene| -> Vec<_> {
                         let cards = scene.rig.iter();
-                        cards.map(|card| (card.id.clone(), card.virus)).collect()
+                        cards
+                            .map(|card| (card.id.clone(), card.virus, card.power))
+                            .collect()
                     };
                     assert_eq!(rig(shown), rig(&real), "rig, {about}");
                 }

@@ -41,7 +41,7 @@ const SHOW: Vec2 = Vec2::new(0.0, -0.1);
 pub enum Zone {
     Hand,
     Rig,
-    /// On another card: a trojan on its ice, or the Corp's cards on hardware.
+    /// On another card: a trojan on its ice, or anything on a card in the rig.
     Hosted,
     Identity,
     Stolen,
@@ -122,11 +122,11 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     let on_ice = hosted(&scene.rig, &places);
     places.extend(on_ice);
     let rig = rig(&scene.rig);
-    places.extend(taken(&scene.rig, &rig));
+    places.extend(on_rig(&scene.rig, &rig));
     places.extend(rig);
     places.extend(hand(&scene.hand, hand_is_low(scene)));
     places.push(Place {
-        key: "runner".to_owned(),
+        key: scene.identity_id.clone(),
         name: Some(scene.identity),
         zone: Zone::Identity,
         at: Vec2::new(5.35, -0.92),
@@ -204,21 +204,25 @@ fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
         .collect()
 }
 
-/// The Corp's cards lie across the foot of the card that took them, clear of
-/// its name and art, and closer together the more there are.
-fn taken(cards: &[CardShown], rig: &[Place]) -> Vec<Place> {
+/// What is on a card in the rig, installed there or not, lies across its foot,
+/// clear of its name and art, and closer together the more there are.
+fn on_rig(cards: &[CardShown], rig: &[Place]) -> Vec<Place> {
     let on = |place: &Place| cards.iter().find(|card| card.id == place.key);
     rig.iter()
         .filter_map(|host| Some((host, on(host)?)))
         .flat_map(|(host, card)| {
             let width = host.width * 0.42;
-            let count = card.hosted.len() as f32;
+            let attached = cards
+                .iter()
+                .filter(|other| other.host.as_ref() == Some(&card.id));
+            let on_it: Vec<&CardShown> = attached.chain(&card.hosted).collect();
+            let count = on_it.len() as f32;
             let step = (0.94 * host.width - width) / (count - 1.0).max(2.0);
-            card.hosted.iter().enumerate().map(move |(i, &name)| {
+            on_it.into_iter().enumerate().map(move |(i, card)| {
                 let off = (i as f32 - (count - 1.0) / 2.0) * step;
                 Place {
-                    key: format!("{} took {i}", host.key),
-                    name: Some(name),
+                    key: card.id.clone(),
+                    name: Some(card.name),
                     zone: Zone::Hosted,
                     at: host.at + Vec2::new(off, -0.38 * host.width),
                     height: host.height + 0.05 + 0.02 * i as f32,
@@ -406,6 +410,7 @@ mod tests {
             cost: 0,
             credits: 0,
             virus: 0,
+            power: 0,
             host: None,
             hosted: Vec::new(),
             strength: None,
@@ -481,13 +486,13 @@ mod tests {
             let cards = [
                 card(0, "Program"),
                 CardShown {
-                    hosted: vec!["ice_wall"; count],
+                    hosted: (2..count + 2).map(|id| card(id, "Ice")).collect(),
                     ..card(1, "Hardware")
                 },
             ];
             let rig = rig(&cards);
             let host = &rig[1];
-            let taken = taken(&cards, &rig);
+            let taken = on_rig(&cards, &rig);
             assert_eq!(taken.len(), count);
             for place in taken {
                 let off = (place.at - host.at).abs();
@@ -495,6 +500,22 @@ mod tests {
                 assert!(off.y + place.width * CARD / 2.0 <= host.width * CARD / 2.0);
             }
         }
+    }
+
+    #[test]
+    fn hardware_can_go_on_an_icebreaker() {
+        let cards = [
+            card(0, "Program"),
+            CardShown {
+                host: Some("0".to_owned()),
+                ..card(1, "Hardware")
+            },
+        ];
+        let rig = rig(&cards);
+        assert_eq!(rig.len(), 1);
+        let on_it = on_rig(&cards, &rig);
+        assert_eq!(on_it.len(), 1);
+        assert_eq!(on_it[0].key, "1");
     }
 
     #[test]

@@ -90,12 +90,19 @@ pub fn cost(cost: Cost) -> String {
             format!("spend {}", count(counters as usize, "counter"))
         }
         Cost::TrashThis => "trash it".to_owned(),
+        Cost::TrashAnother => "trash another of your cards".to_owned(),
         Cost::RemoveThis => "remove it from the game".to_owned(),
         Cost::TrashFromHand(cards) => format!("trash {} from hand", count(cards, "card")),
         Cost::TakeTags(tags) => format!("take {}", count(tags as usize, "tag")),
         Cost::Forfeit => "forfeit an agenda".to_owned(),
         Cost::RevealAndTrash(cards) => {
             format!("reveal and trash {} from HQ", count(cards, "card"))
+        }
+        Cost::TrashAtRandom(cards) => {
+            format!(
+                "reveal and trash {} from HQ at random",
+                count(cards, "card")
+            )
         }
         Cost::ReturnHosted(cards) => format!("return {} to HQ", count(cards, "card")),
     }

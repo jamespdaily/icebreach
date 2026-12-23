@@ -1,9 +1,11 @@
 //! Reading what a card does from its definition.
 
 use icebreach_engine::ability::{
-    Amount, Condition, Count, Counter, Do, Filter, Pick, Trigger, Zone,
+    Amount, Condition, Constant, Count, Counter, Do, Filter, Pick, Trigger, Zone,
 };
-use icebreach_engine::{Ability, CardDef, CardType, Choice, Effect, InstalledView, Side, View};
+use icebreach_engine::{
+    Ability, CardDef, CardType, Choice, Effect, IceKind, InstalledView, Side, View,
+};
 
 /// What an amount on this card comes to now, as far as a player can tell. A
 /// card that is not installed has no counters.
@@ -15,10 +17,50 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
             let icebreakers = known.filter(|card| card.def.is_icebreaker()).count();
             u32::try_from(icebreakers).unwrap_or(0)
         }
+        Count::InHeap(subtype) => {
+            let heap = match view.own.identity.def.side {
+                Side::Runner => &view.own.discard,
+                Side::Corp => &view.opponent.discard,
+            };
+            let like_it = heap.iter().filter(|card| card.def.is(subtype)).count();
+            u32::try_from(like_it).unwrap_or(0)
+        }
+        // The card that counts them has yet to be played, which takes one.
+        Count::ClicksLeft => {
+            let own = view.active == view.own.identity.def.side;
+            let clicks = if own {
+                view.own.clicks
+            } else {
+                view.opponent.clicks
+            };
+            clicks.saturating_sub(1)
+        }
         Count::PointsScoredThisTurn => view.scored_this_turn,
-        // Only counted once the run is over, when nobody has to guess.
-        Count::AccessedThisRun | Count::ExcessAdvancements | Count::CreditsJustLost => 0,
+        // Only counted once it has happened, when nobody has to guess.
+        Count::AccessedThisRun
+        | Count::ExcessAdvancements
+        | Count::CreditsJustLost
+        | Count::CostOfTrashed => 0,
     })
+}
+
+/// Whether this ice is of this kind, as printed or because of what is on it.
+pub fn is_kind(view: &View, ice: &InstalledView, kind: IceKind) -> bool {
+    let printed = ice.card.known.is_some_and(|card| match card.def.card_type {
+        CardType::Ice { kind: printed, .. } => printed == kind,
+        _ => false,
+    });
+    let every = |card: &InstalledView| {
+        let mut known = card.card.known.into_iter();
+        card.host == Some(ice.card.id) && known.any(|card| makes_every_kind(card.def))
+    };
+    printed || view.rig.iter().any(every)
+}
+
+/// Whether the ice this is on becomes every kind of ice.
+pub fn makes_every_kind(def: &CardDef) -> bool {
+    let every = |ability: &Ability| matches!(ability, Ability::Always(Constant::HostIsEveryKind));
+    def.abilities.iter().any(every)
 }
 
 /// The kind of card this has the Corp trash from the Runner's rig, if it does.

@@ -1,9 +1,13 @@
 mod effects;
 mod run;
 
+use std::cmp::Reverse;
+
 use self::effects::Context;
 use self::run::{AccessStep, RunStep};
-use crate::ability::{Constant, Cost, Counter, Duration, Forbidden, Pick, Price};
+use crate::ability::{
+    Amount, Change, Constant, Cost, Count, Counter, Duration, Forbidden, Install, Pick, Price, Stat,
+};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
 use crate::run::RunPlan;
@@ -86,8 +90,25 @@ enum Frame {
     Search,
     /// Someone may take a card they are looking at from the top of their deck.
     TakeFromTop,
-    /// A card has its controller install one at this price.
-    InstallOne(Price),
+    /// A card has its controller install up to this many, one at a time.
+    InstallFrom {
+        context: Context,
+        effect: &'static Effect,
+        install: &'static Install,
+        left: usize,
+    },
+    /// Cards the Corp has picked from HQ, of this many it has to trash there or
+    /// from the top of R&D.
+    Sabotage {
+        context: Context,
+        effect: &'static Effect,
+        cards: usize,
+        chosen: Vec<ObjectId>,
+    },
+    /// A player has to trash an installed card other than this one.
+    TrashAnother(Side, ObjectId),
+    /// The Corp may trash this many cards to end the run after all.
+    HoldOut,
     /// A card allows its controller to play one.
     MayPlay,
     /// The next step of the run in progress. Everything above it belongs to
@@ -156,6 +177,18 @@ struct Pending {
     effects: &'static [Effect],
 }
 
+impl Pending {
+    /// What a card said would happen.
+    const fn promised(source: Card, effects: &'static [Effect]) -> Self {
+        Self {
+            context: Context::new(source.def.side, source),
+            once: None,
+            optional: false,
+            effects,
+        }
+    }
+}
+
 /// The steps of a turn [5.6, 5.7].
 #[derive(Clone, Copy, Debug)]
 enum TurnStep {
@@ -166,6 +199,7 @@ enum TurnStep {
     BeforeAction,
     Action,
     AfterAction,
+    ActionPhaseEnds,
     Discard,
     AfterDiscard,
     DiscardPhaseEnds,
@@ -251,6 +285,7 @@ impl Position {
                 let hand = &self.state.players[side].hand;
                 if hand.len() - chosen.len() <= limit {
                     self.state.discard(side, &chosen, events);
+                    self.announce(Happening::DiscardedDown(side));
                 } else {
                     let options = hand
                         .iter()
@@ -306,9 +341,30 @@ impl Position {
             | Frame::Unless { .. }
             | Frame::Search
             | Frame::TakeFromTop
-            | Frame::InstallOne(_)
+            | Frame::HoldOut
             | Frame::MayPlay => {
                 unreachable!("{frame:?} is answered before the game goes on")
+            }
+            Frame::InstallFrom {
+                context,
+                effect,
+                install,
+                left,
+            } => self.install_from_step(context, effect, install, left),
+            Frame::Sabotage {
+                context,
+                effect,
+                cards,
+                chosen,
+            } => self.sabotage_step(context, effect, cards, chosen, events),
+            Frame::TrashAnother(side, but) => {
+                let cards = self
+                    .state
+                    .installed(side)
+                    .map(|installed| installed.card.id);
+                let options = cards.filter(|id| *id != but).map(Choice::Target).collect();
+                self.frames.push(Frame::TrashAnother(side, but));
+                self.ask(side, DecisionKind::Target, options);
             }
             Frame::Install => self.install_step(),
             Frame::Installed => self.finish_install(events),
@@ -365,7 +421,11 @@ impl Position {
             // it ends the opponent may act, and nothing can be taken back.
             TurnStep::Action => {
                 self.ask(side, DecisionKind::EndTurn, vec![Choice::EndTurn]);
-                (TurnStep::Discard, None)
+                (TurnStep::ActionPhaseEnds, None)
+            }
+            TurnStep::ActionPhaseEnds => {
+                let pending = self.hear(Happening::ActionPhaseEnded(side));
+                (TurnStep::Discard, Some(Frame::Reaction(pending)))
             }
             TurnStep::Discard => {
                 let Ok(limit) = usize::try_from(self.state.maximum_hand_size(side)) else {
@@ -423,14 +483,17 @@ impl Position {
                 }
             }
         }
-        for card in &player.hand {
+        for card in player.hand.iter().copied().chain(state.as_in_hand(side)) {
             if card.def.is_playable() {
-                if self.can_play(*card, 1) {
+                if self.can_play(card, 1) {
                     actions.push(Choice::Play(card.id));
                 }
             } else {
-                actions.extend(self.ways_to_install(*card, Price::Full));
+                actions.extend(self.ways_to_install(card, Price::Full));
             }
+        }
+        if self.can_act_with(player.identity, side) {
+            actions.push(Choice::Use(player.identity.id));
         }
         let again = player.discard.iter().map(|discarded| discarded.card);
         let again = again.filter(|card| {
@@ -444,27 +507,7 @@ impl Position {
         {
             let own = installed.card.def.side == side;
             let id = installed.card.id;
-            let mut abilities = installed.card.def.abilities.iter().enumerate();
-            let usable = abilities.any(|(index, ability)| {
-                let Ability::Action {
-                    costs,
-                    once_per_turn,
-                    anyone,
-                    effects,
-                } = ability
-                else {
-                    return false;
-                };
-                let has_server = effects.iter().all(|effect| match effect {
-                    Effect::Run(plan) => !state.servers_to_run(plan.servers).is_empty(),
-                    _ => true,
-                });
-                (own || *anyone)
-                    && has_server
-                    && self.can_pay_all(costs, Context::new(side, installed.card))
-                    && !(*once_per_turn && state.used.contains(&(id, index)))
-            });
-            if usable && installed.is_faceup() {
+            if installed.is_faceup() && self.can_act_with(installed.card, side) {
                 actions.push(Choice::Use(id));
             }
             if own
@@ -476,6 +519,35 @@ impl Position {
             }
         }
         actions
+    }
+
+    /// Whether a player can use the action on an active card, with a click to
+    /// spend on it.
+    fn can_act_with(&self, card: Card, side: Side) -> bool {
+        let context = Context::new(side, card);
+        let mut abilities = card.def.abilities.iter().enumerate();
+        abilities.any(|(index, ability)| {
+            let Ability::Action {
+                costs,
+                once_per_turn,
+                anyone,
+                effects,
+            } = ability
+            else {
+                return false;
+            };
+            let more = costs.iter().map(|cost| match cost {
+                Cost::Clicks(clicks) => *clicks,
+                _ => 0,
+            });
+            (card.def.side == side || *anyone)
+                && effects
+                    .iter()
+                    .all(|effect| self.has_target(effect, context))
+                && self.can_pay_all(costs, context)
+                && more.sum::<u32>() < self.state.players[side].clicks
+                && !(*once_per_turn && self.state.used.contains(&(card.id, index)))
+        })
     }
 
     /// Whether a card can be played now, by spending this many clicks on top of
@@ -514,9 +586,9 @@ impl Position {
             CardType::Identity { .. } | CardType::Event | CardType::Operation { .. } => Vec::new(),
             CardType::Hardware { .. } | CardType::Program { .. } | CardType::Resource => {
                 let funds = state.funds(Side::Runner, Spending::Installing(card));
-                let affordable = price == Price::Free || state.rig_cost(card) <= funds;
+                let affordable = self.rig_price(state, card, price) <= funds;
                 let fits = card.def.memory() <= state.memory_limit();
-                if !(affordable && fits) {
+                if !(affordable && fits && self.can_make_room(card, price, None)) {
                     Vec::new()
                 } else if card.def.is(Subtype::Trojan) {
                     let ice = state.servers.iter().flat_map(|server| &server.ice);
@@ -542,10 +614,12 @@ impl Position {
 
     fn install_step(&mut self) {
         let installing = self.state.installing.expect("a card is on its way");
+        let Installing { card, price, .. } = installing;
         let mut options: Vec<Choice> = self
             .replaceable(installing)
             .into_iter()
-            .map(|card| Choice::Trash(card.id))
+            .filter(|old| self.can_make_room(card, price, Some(old.id)))
+            .map(|old| Choice::Trash(old.id))
             .collect();
         if options.is_empty() {
             self.pay_to_install();
@@ -597,12 +671,59 @@ impl Position {
             && self.state.memory_used() + def.memory() <= self.state.memory_limit()
     }
 
+    /// What a card of the Runner's costs to install at this price.
+    #[allow(clippy::unused_self, reason = "reads better with the others")]
+    fn rig_price(&self, state: &State, card: Card, price: Price) -> u32 {
+        match price {
+            Price::Full => state.rig_cost(card),
+            Price::Less(less) => state.rig_cost(card).saturating_sub(less),
+            Price::Free => 0,
+        }
+    }
+
+    /// Whether the Runner can still pay for a card once they have trashed this
+    /// one and whatever else has to go to make room. Only cards that cost less
+    /// for each icebreaker can go up in price on the way.
+    fn can_make_room(&self, card: Card, price: Price, trashed: Option<ObjectId>) -> bool {
+        let by_icebreakers = |constant: &Constant| {
+            matches!(
+                constant,
+                Constant::Change(Change {
+                    stat: Stat::InstallCost,
+                    by: Amount::Each(_, Count::Icebreakers),
+                    ..
+                })
+            )
+        };
+        if !card.def.constants().any(by_icebreakers) {
+            return true;
+        }
+        let mut state = self.state.clone();
+        state
+            .rig
+            .retain(|installed| Some(installed.card.id) != trashed);
+        while state.memory_used() + card.def.memory() > state.memory_limit() {
+            let programs = state.rig.iter().map(|installed| installed.card);
+            let least_missed = programs
+                .filter(|program| program.def.memory() > 0)
+                .min_by_key(|program| (program.def.is_icebreaker(), Reverse(program.def.memory())));
+            let Some(least_missed) = least_missed else {
+                return false;
+            };
+            state
+                .rig
+                .retain(|installed| installed.card.id != least_missed.id);
+        }
+        let funds = state.funds(Side::Runner, Spending::Installing(card));
+        self.rig_price(&state, card, price) <= funds
+    }
+
     /// Ice costs 1 credit for each piece already there. Other Corp cards are
     /// free to install [8.5.11a].
     fn install_cost(&self, installing: Installing) -> u32 {
         match (installing.side, installing.at) {
             _ if installing.price == Price::Free => 0,
-            (Side::Runner, _) => self.state.rig_cost(installing.card),
+            (Side::Runner, _) => self.rig_price(&self.state, installing.card, installing.price),
             (Side::Corp, Destination::Server(id)) if installing.card.def.is_ice() => {
                 let ice = self.state.server(id).ice.len();
                 u32::try_from(ice).expect("a server never has that much ice")
@@ -614,17 +735,31 @@ impl Position {
     fn pay_to_install(&mut self) {
         let installing = self.state.installing.expect("a card is on its way");
         let cost = self.install_cost(installing);
+        self.state.installing = Some(Installing {
+            for_nothing: cost == 0,
+            ..installing
+        });
         self.frames.push(Frame::Installed);
         self.owe(installing.side, cost, Spending::Installing(installing.card));
     }
 
     fn finish_install(&mut self, events: &mut Vec<Event>) {
-        let card = self.state.finish_install(events);
+        let Installing {
+            card,
+            for_nothing,
+            then,
+            ..
+        } = self.state.finish_install(events);
+        let mut pending = Vec::new();
         // Nothing reacts to the Corp's cards going in. Most are face down.
         if card.def.side == Side::Runner {
             self.state.refill(card, events);
-            self.announce(Happening::Installed(card));
+            pending = self.hear(Happening::Installed { card, for_nothing });
         }
+        if let Some((source, effects)) = then {
+            pending.push(Pending::promised(source, effects));
+        }
+        self.frames.push(Frame::Reaction(pending));
     }
 
     /// Offers the player with priority what they can do, or passes for them if
@@ -815,6 +950,16 @@ impl Position {
             .expect("choices name only cards that are installed")
     }
 
+    /// An installed card or an identity, which are what can be used.
+    fn usable(&self, id: ObjectId) -> Card {
+        let identities = [Side::Corp, Side::Runner].map(|side| self.state.players[side].identity);
+        let mut identities = identities.into_iter();
+        identities
+            .find(|card| card.id == id)
+            .or_else(|| Some(self.state.find_installed(id)?.card))
+            .expect("only active cards are offered")
+    }
+
     fn ask(&mut self, side: Side, kind: DecisionKind, options: Vec<Choice>) {
         self.decision = Some(Decision {
             side,
@@ -897,7 +1042,7 @@ impl Position {
             }
             Choice::Use(id) => {
                 self.state.spend_click(side, events);
-                let card = self.installed_mut(id).card;
+                let card = self.usable(id);
                 let mut abilities = card.def.abilities.iter().enumerate();
                 let action = abilities.find_map(|(index, ability)| match ability {
                     Ability::Action { costs, effects, .. } => Some((index, costs, effects)),
@@ -922,8 +1067,14 @@ impl Position {
             }
             Choice::Done => match self.frames.pop() {
                 Some(Frame::Install) => self.pay_to_install(),
-                Some(Frame::Pick { pick, chosen, .. }) => {
-                    self.do_to(pick.then, &chosen, side, events);
+                Some(Frame::Pick {
+                    context,
+                    pick,
+                    chosen,
+                    ..
+                }) => self.do_to(pick.then, &chosen, context, events),
+                Some(Frame::Sabotage { cards, chosen, .. }) => {
+                    self.state.sabotage(&chosen, cards - chosen.len(), events);
                 }
                 _ => {}
             },
@@ -938,7 +1089,14 @@ impl Position {
             }
             Choice::Trigger(id) => self.resolve_pending(id, events),
             Choice::Target(id) => match self.frames.last_mut() {
-                Some(Frame::Pick { chosen, .. }) => chosen.push(id),
+                Some(Frame::Pick { chosen, .. } | Frame::Sabotage { chosen, .. }) => {
+                    chosen.push(id);
+                }
+                Some(Frame::TrashAnother(..)) => {
+                    self.frames.pop();
+                    self.state.cost_of_trashed = self.installed_mut(id).card.def.cost;
+                    self.state.trash_installed(id, events);
+                }
                 Some(Frame::Search) => {
                     self.frames.pop();
                     self.found(side, Some(id), events);
@@ -988,6 +1146,11 @@ impl Position {
             }
             Choice::JackOut => self.jack_out(events),
             Choice::Continue => {}
+            Choice::Pay(Cost::TrashAtRandom(cards)) => {
+                self.frames.pop();
+                self.state.trash_at_random(side, cards, events);
+                self.end_the_run();
+            }
             Choice::Pay(cost) => {
                 let Some(Frame::Unless { context, .. }) = self.frames.pop() else {
                     unreachable!("only a threat asks for one of several costs");
@@ -1012,7 +1175,17 @@ impl Position {
                     self.frames.pop();
                     self.state.looking = None;
                 }
-                Some(Frame::Pick { .. } | Frame::InstallOne(_) | Frame::MayPlay) => {
+                Some(Frame::Sabotage { cards, .. }) => {
+                    let cards = *cards;
+                    self.frames.pop();
+                    self.state.sabotage(&[], cards, events);
+                }
+                Some(
+                    Frame::Pick { .. }
+                    | Frame::InstallFrom { .. }
+                    | Frame::MayPlay
+                    | Frame::HoldOut,
+                ) => {
                     self.frames.pop();
                 }
                 Some(Frame::Unless { context, effects }) => {
@@ -1056,15 +1229,26 @@ impl Position {
         faceup: bool,
         events: &mut Vec<Event>,
     ) {
-        let price = if let Some(Frame::InstallOne(price)) = self.frames.last() {
-            let price = *price;
-            self.frames.pop();
-            price
+        let mut price = Price::Full;
+        let mut then = None;
+        if let Some(Frame::InstallFrom {
+            context,
+            install,
+            left,
+            ..
+        }) = self.frames.last_mut()
+        {
+            *left -= 1;
+            price = install.price;
+            if !install.then.is_empty() {
+                then = Some((context.source, install.then.as_slice()));
+            }
         } else {
             self.state.spend_click(side, events);
-            Price::Full
-        };
-        self.state.begin_install(side, card, at, price).faceup = faceup;
+        }
+        let installing = self.state.begin_install(side, card, at, price);
+        installing.faceup = faceup;
+        installing.then = then;
         self.frames.push(Frame::Install);
     }
 

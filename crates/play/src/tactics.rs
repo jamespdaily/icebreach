@@ -5,8 +5,8 @@
 //! about thousands of encounters.
 
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Cost, Counter, Decision, DecisionKind, Effect, ObjectId,
-    View,
+    Ability, CardDef, Choice, Cost, Counter, Decision, DecisionKind, Effect, InstalledView,
+    ObjectId, View,
 };
 
 use crate::reading;
@@ -41,8 +41,18 @@ struct Breaker {
     price: u32,
     up_to: u32,
     trashes: bool,
-    /// The ability that makes it stronger, by how much, and its price.
-    stronger: Option<(usize, u32, u32)>,
+    stronger: Option<Stronger>,
+}
+
+/// An ability that makes an icebreaker stronger.
+struct Stronger {
+    ability: usize,
+    by: u32,
+    price: u32,
+    /// Virus counters it takes each time.
+    virus: u32,
+    /// How many times it can be used.
+    most: u32,
 }
 
 /// What there is to break ice with.
@@ -64,7 +74,7 @@ impl Tactic {
         let mut ice = view.servers.iter().flat_map(|server| &server.ice);
         let ice = ice.find(|ice| Some(ice.card.id) == run.ice)?;
         let broken = &run.encounter.as_ref()?.broken;
-        let tools = Tools::of(view, ice.card.id, ice.card.known?.def);
+        let tools = Tools::of(view, ice, ice.card.known?.def);
         let hosted: u32 = view.play_area.iter().map(|played| played.credits).sum();
         let credits = view.own.credits + hosted;
         let mut best = Self::default();
@@ -177,7 +187,7 @@ impl Tactic {
 }
 
 impl Tools {
-    fn of(view: &View, ice: ObjectId, def: &CardDef) -> Self {
+    fn of(view: &View, ice: &InstalledView, def: &CardDef) -> Self {
         let rig = || {
             let known = view.rig.iter();
             known.filter_map(|installed| Some((installed, installed.card.known?.def)))
@@ -204,17 +214,30 @@ impl Tools {
                 };
                 for effect in effects {
                     if let Some(by) = effect.strengthens() {
-                        stronger = Some((index, reading::amount(view, by, Some(installed)), price));
+                        let virus = match cost {
+                            Cost::Counters(Counter::Virus, virus) => *virus,
+                            _ => 0,
+                        };
+                        let counters = installed.counters[Counter::Virus];
+                        stronger = Some(Stronger {
+                            ability: index,
+                            by: reading::amount(view, by, Some(installed)),
+                            price,
+                            virus,
+                            most: counters.checked_div(virus).unwrap_or(u32::MAX),
+                        });
                     }
                     if let Some(by) = effect.weakens_ice() {
                         let counters = tools.weaken.1 + installed.counters[Counter::Virus];
                         tools.weaken = (reading::amount(view, by, Some(installed)), counters);
                     }
                     match effect {
-                        Effect::Break { up_to, kind } if suits(def, *kind) => {
+                        Effect::Break { up_to, kind }
+                            if kind.is_none_or(|kind| reading::is_kind(view, ice, kind)) =>
+                        {
                             breaks = Some((index, price, *up_to));
                         }
-                        Effect::BreakOnHost if installed.host == Some(ice) => {
+                        Effect::BreakOnHost if installed.host == Some(ice.card.id) => {
                             tools.on_host += installed.counters[Counter::Virus];
                         }
                         _ => {}
@@ -256,14 +279,20 @@ impl Tools {
             let short = strength
                 .saturating_sub(weaken * by)
                 .saturating_sub(breaker.strength);
-            let (ability, times, price) = match breaker.stronger {
-                _ if short == 0 => (breaker.breaks, 0, 0),
-                Some((ability, by, price)) => (ability, short.div_ceil(by), price),
+            let (ability, times, price, virus) = match &breaker.stronger {
+                _ if short == 0 => (breaker.breaks, 0, 0, 0),
+                Some(stronger) => {
+                    let times = short.div_ceil(stronger.by);
+                    if times > stronger.most {
+                        continue;
+                    }
+                    (stronger.ability, times, stronger.price, stronger.virus)
+                }
                 None => continue,
             };
             consider(Tactic {
                 credits: times * price + left.div_ceil(breaker.up_to) * breaker.price,
-                virus: tactic.virus + weaken,
+                virus: tactic.virus + weaken + times * virus,
                 trashes: breaker.trashes,
                 weaken,
                 breaker: Some((breaker.card, breaker.breaks, ability, times)),
@@ -273,14 +302,6 @@ impl Tools {
                 break;
             }
         }
-    }
-}
-
-/// Whether an ability that breaks only this kind of ice works on this one.
-fn suits(ice: &CardDef, kind: Option<icebreach_engine::IceKind>) -> bool {
-    match ice.card_type {
-        CardType::Ice { kind: ice, .. } => kind.is_none_or(|kind| kind == ice),
-        _ => false,
     }
 }
 

@@ -105,17 +105,21 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
     let files = [
         ("bangun", include_str!("../decks/bangun.txt")),
         ("baz", include_str!("../decks/baz.txt")),
+        ("dewi", include_str!("../decks/dewi.txt")),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
         ("loup", include_str!("../decks/loup.txt")),
+        ("magdalene", include_str!("../decks/magdalene.txt")),
         ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
+        ("ryo", include_str!("../decks/ryo.txt")),
         ("starter-corp", include_str!("../decks/starter-corp.txt")),
         (
             "starter-runner",
             include_str!("../decks/starter-runner.txt"),
         ),
         ("tao", include_str!("../decks/tao.txt")),
+        ("topan", include_str!("../decks/topan.txt")),
         ("weyland", include_str!("../decks/weyland.txt")),
         ("zahya", include_str!("../decks/zahya.txt")),
         ("zwicky", include_str!("../decks/zwicky.txt")),
@@ -170,8 +174,28 @@ impl Matchup {
         corp: "zwicky",
         runner: "muslihat",
     };
+    /// Ryō against Weyland.
+    pub const RYO_AGAINST_WEYLAND: Self = Self {
+        corp: "weyland",
+        runner: "ryo",
+    };
+    /// Topan against Haas-Bioroid.
+    pub const TOPAN_AGAINST_HAAS_BIOROID: Self = Self {
+        corp: "haas-bioroid",
+        runner: "topan",
+    };
+    /// Dewi against NBN.
+    pub const DEWI_AGAINST_NBN: Self = Self {
+        corp: "nbn",
+        runner: "dewi",
+    };
+    /// Magdalene against BANGUN.
+    pub const MAGDALENE_AGAINST_BANGUN: Self = Self {
+        corp: "bangun",
+        runner: "magdalene",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -179,6 +203,10 @@ impl Matchup {
         Self::ANARCH_AGAINST_JINTEKI,
         Self::BAZ_AGAINST_BANGUN,
         Self::MUSLIHAT_AGAINST_ZWICKY,
+        Self::RYO_AGAINST_WEYLAND,
+        Self::TOPAN_AGAINST_HAAS_BIOROID,
+        Self::DEWI_AGAINST_NBN,
+        Self::MAGDALENE_AGAINST_BANGUN,
     ];
 
     /// The Corp's deck.
@@ -218,7 +246,12 @@ impl Matchup {
             let cards = deck.cards.iter().map(|(card, _)| card);
             cards.chain([&deck.identity])
         });
-        names.filter_map(|name| cards::find(name)).collect()
+        let found = names.filter_map(|name| cards::find(name));
+        let with_backs = found.flat_map(|def| {
+            let back = def.other_side.and_then(cards::find);
+            [Some(def), back].into_iter().flatten()
+        });
+        with_backs.collect()
     }
 
     /// The decks, and the points that win a game between them: 6 for the

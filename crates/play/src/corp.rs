@@ -43,6 +43,7 @@ pub fn answer(game: &Game) -> Option<Choice> {
         DecisionKind::Search => corp.search(),
         DecisionKind::Play => corp.play(|corp, def| Some(corp.scales().playing(def))),
         DecisionKind::Forfeit => corp.forfeit(),
+        DecisionKind::Pay => corp.pay(),
         _ => corp.first(|choice| choice != Choice::Pass),
     };
     choice.or_else(|| decision.options.first().copied())
@@ -179,7 +180,7 @@ impl Corp<'_> {
     /// Strengthens ice that gains from it. An identity may make the first
     /// counter on each piece pay for itself.
     fn advance_ice(&self) -> Option<Choice> {
-        let mut triggers = reading::triggers(self.view.own.identity);
+        let mut triggers = reading::triggers(self.view.own.identity.def);
         let pays = triggers.any(|trigger| *trigger == Trigger::AdvancedUntouched);
         let mut ice = self.view.servers.iter().flat_map(|server| &server.ice);
         ice.find_map(|ice| {
@@ -214,6 +215,14 @@ impl Corp<'_> {
         };
         let options = self.options.iter().copied();
         options.min_by(|a, b| loss(a).total_cmp(&loss(b)))
+    }
+
+    /// Pays to end the run after all if what is in there matters more.
+    fn pay(&self) -> Option<Choice> {
+        self.first(
+            |choice| matches!(choice, Choice::Pay(cost) if price(cost) < self.worth_of_ending_the_run()),
+        )
+        .or_else(|| self.offered(Choice::Pass))
     }
 
     /// Plays whichever operation is worth most, if any is worth anything.
@@ -669,7 +678,8 @@ impl Corp<'_> {
         let asked = self.asked_by.map(|asked| asked.effect);
         let trashes = matches!(asked, Some(Effect::Pick(pick))
             if pick.from[..] == [Zone::Hand]
-                && matches!(pick.then, Do::Trash | Do::ShuffleIntoDeck));
+                && matches!(pick.then, Do::Trash | Do::ShuffleIntoDeck))
+            || matches!(asked, Some(Effect::Sabotage(_)));
         if trashes {
             return self.offered(Choice::Done).or_else(|| self.discard());
         }

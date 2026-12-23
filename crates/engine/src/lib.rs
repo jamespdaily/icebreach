@@ -30,7 +30,7 @@ mod view;
 pub use ability::{Ability, Condition, Cost, Counter, Effect};
 pub use card::{Card, CardDef, CardType, Faction, IceKind, ObjectId, SeenCard, Subtype};
 pub use deck_building::DeckProblem;
-pub use event::{Cards, DamageKind, Event};
+pub use event::{Cards, DamageKind, Event, Origin};
 pub use game::{
     Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError,
 };

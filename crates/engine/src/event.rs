@@ -1,4 +1,4 @@
-use crate::{Card, Counter, ObjectId, Outcome, SeenCard, ServerId, Side};
+use crate::{Card, CardDef, Counter, ObjectId, Outcome, SeenCard, ServerId, Side};
 
 /// Something that happened, in the order it happened. Animation, sound and the
 /// game log are built from these.
@@ -89,7 +89,19 @@ pub enum Event {
     /// A player forfeited an agenda.
     Forfeited { side: Side, card: Card },
     /// A card was put on another, face up, without being installed.
-    Hosted { card: Card, on: ObjectId },
+    Hosted {
+        card: Card,
+        on: ObjectId,
+        from: Origin,
+    },
+    /// An installed card was moved onto another.
+    Attached { card: ObjectId, on: ObjectId },
+    /// An identity was turned over. This is its other side.
+    Flipped { side: Side, card: Card },
+    /// Cards were trashed from the top of a player's deck, face down.
+    TrashedFromDeck { side: Side, cards: Cards },
+    /// A card went from a discard pile to the bottom of its owner's deck.
+    PutOnBottom { side: Side, card: Card },
     /// A card was removed from the game.
     Removed { side: Side, card: Card },
     /// A card went from a discard pile or hand to its owner's hand, or to
@@ -168,6 +180,15 @@ pub enum Event {
     GameEnded(Outcome),
 }
 
+/// Where a card came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Its owner's hand.
+    Hand,
+    /// The top of its owner's deck.
+    Deck,
+}
+
 /// The kinds of damage [10.4.2].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DamageKind {
@@ -215,6 +236,10 @@ impl Event {
                 side: Side::Corp,
                 cards: cards.hidden(),
                 revealed: false,
+            },
+            Self::TrashedFromDeck { side, cards } if *side != viewer => Self::TrashedFromDeck {
+                side: *side,
+                cards: cards.hidden(),
             },
             Self::LookedAt { side, cards } if *side != viewer => Self::LookedAt {
                 side: *side,
@@ -289,7 +314,26 @@ impl Event {
                 | Self::ArchivesTurnedUp { .. }
                 | Self::Accessed { .. }
                 | Self::LookedAt { .. }
-                | Self::Hosted { .. }
+                | Self::Hosted {
+                    card: Card {
+                        def: CardDef {
+                            side: Side::Corp,
+                            ..
+                        },
+                        ..
+                    },
+                    ..
+                }
+                | Self::Hosted {
+                    from: Origin::Deck,
+                    ..
+                }
+                | Self::TrashedFromDeck { .. }
+                | Self::TrashedFromHand {
+                    side: Side::Corp,
+                    revealed: true,
+                    ..
+                }
                 | Self::Damaged { .. }
                 // The Corp has shown it will not rez that ice.
                 | Self::IcePassed { rezzed: false }

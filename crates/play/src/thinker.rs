@@ -118,7 +118,8 @@ fn is_worth_thinking_about(game: &Game, decision: &Decision) -> bool {
     match decision.kind {
         DecisionKind::MakeRoom => false,
         // The practice Runner already finds the cheapest way past ice.
-        DecisionKind::Break | DecisionKind::SplitPayment | DecisionKind::Pay => false,
+        DecisionKind::Break | DecisionKind::SplitPayment => false,
+        DecisionKind::Pay => decision.side == Side::Corp,
         DecisionKind::Window if decision.side == Side::Runner => {
             let run = game.view(Side::Runner).run;
             run.is_none_or(|run| run.encounter.is_none())

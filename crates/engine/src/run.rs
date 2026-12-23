@@ -15,6 +15,10 @@ pub struct RunPlan {
     pub instead: Option<ServerId>,
     /// What happens if the run is successful.
     pub if_successful: Vec<Effect>,
+    /// Whether the first time the Corp would end the run it does not, unless
+    /// the Corp trashes a random card from HQ for each card in the root of the
+    /// server.
+    pub holds_out: bool,
 }
 
 /// What came of a run, which abilities may ask about once it is over.
@@ -86,6 +90,10 @@ pub(crate) struct Run {
     /// The card that started the run, and what it does if successful.
     pub if_successful: Option<(Card, &'static [Effect])>,
     pub successful: bool,
+    /// Whether any subroutine has resolved.
+    pub subroutine_resolved: bool,
+    /// The card that will keep the run going once, if one still will.
+    pub holds_out: Option<Card>,
     pub extra_access: usize,
     /// What cards said to do when the run ends.
     pub after: Vec<(Card, &'static [Effect])>,
@@ -156,6 +164,7 @@ impl State {
         events: &mut Vec<Event>,
     ) {
         self.last_run = LastRun::default();
+        self.accessed_in_archives.clear();
         self.run = Some(Run {
             server,
             inward: self.server(server).ice.len(),
@@ -164,6 +173,8 @@ impl State {
             instead: plan.and_then(|(_, plan)| plan.instead),
             if_successful: plan.map(|(card, plan)| (card, plan.if_successful.as_slice())),
             successful: false,
+            subroutine_resolved: false,
+            holds_out: plan.and_then(|(card, plan)| plan.holds_out.then_some(card)),
             extra_access: 0,
             after: Vec::new(),
             breach: None,
@@ -242,6 +253,7 @@ impl State {
         let index =
             (encounter.next..encounter.broken.len()).find(|index| !encounter.broken[*index])?;
         encounter.next = index + 1;
+        self.run_mut().subroutine_resolved = true;
         events.push(Event::SubroutineResolved { card: ice, index });
         Some((ice, ice.def.subroutines().nth(index)?))
     }
@@ -369,6 +381,9 @@ impl State {
             },
         };
         self.last_run.accessed += 1;
+        if accessed.from == AccessedFrom::Discard {
+            self.accessed_in_archives.push(accessed.card.def.id);
+        }
         let breach = self.breach_mut();
         if matches!(candidate, Candidate::FromHand | Candidate::FromDeck) {
             breach.random_left -= 1;

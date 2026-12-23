@@ -2,13 +2,13 @@
 
 use super::effects::Context;
 use super::{Frame, Owed, Pending, Position, WindowKind};
-use crate::ability::Timing;
+use crate::ability::{Do, Timing};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
 use crate::run::{AccessedFrom, RunPlan};
 use crate::{
-    Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, IceKind,
-    ObjectId, ServerId, Side,
+    Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
+    ServerId, Side,
 };
 
 /// The steps of a run. Paid ability windows where the Corp cannot rez and
@@ -143,11 +143,15 @@ impl Position {
                 self.state.succeed(events);
                 let run = self.state.run_mut();
                 let (server, if_successful) = (run.server, run.if_successful);
-                let mut pending = self.hear(Happening::RunSucceeded(server));
+                let after_subroutine = run.subroutine_resolved;
+                let mut pending = self.hear(Happening::RunSucceeded {
+                    server,
+                    after_subroutine,
+                });
                 if let Some((source, effects)) = if_successful
                     && !effects.is_empty()
                 {
-                    pending.push(promised(source, effects));
+                    pending.push(Pending::promised(source, effects));
                 }
                 (RunStep::Breach, Some(Frame::Reaction(pending)))
             }
@@ -176,7 +180,7 @@ impl Position {
                 let run = self.state.end_run(events);
                 let after = run.after.into_iter();
                 let mut pending: Vec<_> = after
-                    .map(|(source, effects)| promised(source, effects))
+                    .map(|(source, effects)| Pending::promised(source, effects))
                     .collect();
                 pending.extend(self.hear(Happening::RunEnded {
                     server: run.server,
@@ -202,6 +206,33 @@ impl Position {
     pub(super) fn jack_out(&mut self, events: &mut Vec<Event>) {
         events.push(Event::JackedOut);
         self.end_the_run();
+    }
+
+    /// The Corp ends the run, unless a card keeps it going this once.
+    pub(super) fn corp_ends_the_run(&mut self, events: &mut Vec<Event>) {
+        let held = self.state.run.as_mut();
+        let Some(card) = held.and_then(|run| run.holds_out.take()) else {
+            self.end_the_run();
+            return;
+        };
+        let server = self.state.run_mut().server;
+        let mut servers = self.state.servers.iter();
+        let attacked = servers.find(|other| other.id == server);
+        let cards = attacked.map_or(0, |server| server.root.len());
+        if cards == 0 {
+            self.end_the_run();
+            return;
+        }
+        events.push(Event::AbilityUsed {
+            side: Side::Runner,
+            card,
+        });
+        let cost = Cost::TrashAtRandom(cards);
+        if self.state.can_pay(Side::Corp, cost, card.id) {
+            self.frames.push(Frame::HoldOut);
+            let options = vec![Choice::Pay(cost), Choice::Pass];
+            self.ask(Side::Corp, DecisionKind::Pay, options);
+        }
     }
 
     /// Drops everything the run was in the middle of, including any breach or
@@ -245,12 +276,10 @@ impl Position {
                 if accessed.from == AccessedFrom::Discard || !self.state.may_take_corp_cards() {
                     return;
                 }
-                let id = accessed.card.id;
-                let affordable = self
-                    .state
-                    .trash_cost(accessed.card)
-                    .is_some_and(|cost| self.state.can_pay(Side::Runner, Cost::Credits(cost), id));
-                let mut options = self.cards_that_trash_accessed();
+                let funds = self.state.funds(Side::Runner, Spending::Trashing);
+                let cost = self.state.trash_cost(accessed.card);
+                let affordable = cost.is_some_and(|cost| cost <= funds);
+                let mut options = self.cards_that_trash(accessed.card);
                 if affordable {
                     options.insert(0, Choice::TrashAccessed);
                 }
@@ -261,7 +290,7 @@ impl Position {
             }
             AccessStep::Trash => {
                 self.state.trash_accessed(events);
-                self.announce(Happening::TrashedWhileAccessing);
+                self.announce(Happening::RunnerTrashed { accessing: true });
             }
             AccessStep::Steal => {
                 if matches!(def.card_type, CardType::Agenda { .. })
@@ -278,34 +307,43 @@ impl Position {
     }
 
     /// Cards the Runner can use now to trash the one they are accessing.
-    fn cards_that_trash_accessed(&self) -> Vec<Choice> {
-        let grip = self.state.players[Side::Runner].hand.len();
-        let cards = self.state.rig.iter().map(|installed| installed.card);
+    fn cards_that_trash(&self, accessed: Card) -> Vec<Choice> {
+        let state = &self.state;
+        let usable = |card: &Card| {
+            let Some((index, ability)) = trashes_accessed(*card) else {
+                return false;
+            };
+            let Ability::TrashAccessed {
+                cost,
+                like,
+                once_per_turn,
+                ..
+            } = ability
+            else {
+                return false;
+            };
+            like.fits(accessed, None, state.turn)
+                && state.can_pay(Side::Runner, *cost, card.id)
+                && !(*once_per_turn && state.used.contains(&(card.id, index)))
+        };
+        let cards = state.rig.iter().map(|installed| installed.card);
         cards
-            .filter(|card| {
-                from_grip(*card).is_some_and(|(index, cards)| {
-                    cards <= grip && !self.state.used.contains(&(card.id, index))
-                })
-            })
+            .filter(usable)
             .map(|card| Choice::TrashAccessedWith(card.id))
             .collect()
     }
 
     pub(super) fn trash_accessed_with(&mut self, id: ObjectId, events: &mut Vec<Event>) {
         let card = self.installed_mut(id).card;
-        let (index, cards) = from_grip(card).expect("only cards with the ability are offered");
+        let Some((index, Ability::TrashAccessed { cost, then, .. })) = trashes_accessed(card)
+        else {
+            unreachable!("only cards with the ability are offered");
+        };
         self.state.used.push((id, index));
-        events.push(Event::AbilityUsed {
-            side: Side::Runner,
-            card,
-        });
+        let context = Context::new(Side::Runner, card);
+        self.use_ability(context, then, events);
         self.frames.push(Frame::Access(AccessStep::Trash));
-        self.frames.push(Frame::TrashFromHand {
-            side: Side::Runner,
-            cards,
-            revealed: false,
-            chosen: Vec::new(),
-        });
+        self.pay(*cost, context, events);
     }
 
     /// Asks for one card at a time, then trashes them all.
@@ -340,7 +378,7 @@ impl Position {
         let cost = self.state.trash_cost(accessed.card);
         let cost = cost.expect("only cards with a trash cost are offered");
         self.frames.push(Frame::Access(AccessStep::Trash));
-        self.owe(Side::Runner, cost, Spending::Other);
+        self.owe(Side::Runner, cost, Spending::Trashing);
     }
 
     /// Whether a paid ability of `card` can be used now, as far as when goes.
@@ -355,24 +393,27 @@ impl Position {
         }
     }
 
-    /// Whether an effect that breaks subroutines has any it could break.
-    pub(super) fn has_target(&self, effect: &Effect, card: Card) -> bool {
+    /// Whether there is anything an effect could be about: subroutines to
+    /// break, cards to install or put on this one, or a server to run.
+    pub(super) fn has_target(&self, effect: &Effect, context: Context) -> bool {
         let state = &self.state;
+        let card = context.source;
         let on = match effect {
             Effect::Break { kind, .. } => *kind,
             Effect::BreakOnHost => None,
+            Effect::Run(plan) => return !state.servers_to_run(plan.servers).is_empty(),
+            Effect::Install(install) => return !self.installs(install, context).is_empty(),
+            Effect::Pick(pick) if pick.then == Do::Host => {
+                return !self.candidates(&pick.from, &pick.like, context).is_empty();
+            }
             _ => return true,
         };
         let Some(ice) = state.encountered() else {
             return false;
         };
-        let CardType::Ice { kind, .. } = ice.def.card_type else {
-            unreachable!("only ice is encountered");
-        };
-        let host = || state.find_installed(card.id).and_then(|card| card.host);
         !state.unbroken().is_empty()
-            && on.is_none_or(|only: IceKind| only == kind)
-            && (*effect != Effect::BreakOnHost || host() == Some(ice.id))
+            && on.is_none_or(|only| state.is_kind(ice, only))
+            && (*effect != Effect::BreakOnHost || state.host_of(card.id) == Some(ice.id))
     }
 
     /// Lets a player split a cost between their pool and cards with credits for
@@ -443,22 +484,8 @@ impl Position {
     }
 }
 
-/// What the card behind a run said would happen.
-const fn promised(source: Card, effects: &'static [Effect]) -> Pending {
-    Pending {
-        context: Context::new(Side::Runner, source),
-        once: None,
-        optional: false,
-        effects,
-    }
-}
-
-/// Which ability of this card trashes a card being accessed, if any does, and
-/// how many cards from the grip it takes.
-fn from_grip(card: Card) -> Option<(usize, usize)> {
+/// Which ability of this card trashes a card being accessed, if any does.
+fn trashes_accessed(card: Card) -> Option<(usize, &'static Ability)> {
     let mut abilities = card.def.abilities.iter().enumerate();
-    abilities.find_map(|(index, ability)| match ability {
-        Ability::TrashAccessed { from_grip } => Some((index, *from_grip)),
-        _ => None,
-    })
+    abilities.find(|(_, ability)| matches!(ability, Ability::TrashAccessed { .. }))
 }

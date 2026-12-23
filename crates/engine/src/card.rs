@@ -3,7 +3,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::Side;
-use crate::ability::{Ability, Change, Condition, Constant, Cost, Effect, Limit, Timing, Trigger};
+use crate::ability::{
+    Ability, Change, Condition, Constant, Cost, Effect, Filter, Limit, Timing, Trigger,
+};
 use crate::printed::Printed;
 
 /// What a card is and does. Definitions are plain data: the engine carries
@@ -34,6 +36,10 @@ pub struct CardDef {
     pub influence_limit: Option<u32>,
     /// The most copies a deck may have.
     pub deck_limit: usize,
+    /// The id of what is printed on the other side, if that is not a card back.
+    pub other_side: Option<&'static str>,
+    /// Whether this is the side of an identity that no game starts on.
+    pub back: bool,
     /// Who made the picture.
     pub artist: &'static str,
     /// Everything the card does.
@@ -194,6 +200,8 @@ impl CardDef {
             influence: printed.influence,
             influence_limit: printed.influence_limit,
             deck_limit: printed.deck_limit,
+            other_side: printed.other_side.as_deref(),
+            back: printed.back,
             artist: &printed.artist,
             abilities: Vec::new(),
         }
@@ -274,7 +282,11 @@ impl CardDef {
     pub(crate) fn once_per_turn(mut self) -> Self {
         match self.abilities.last_mut() {
             Some(Ability::When { limit, .. }) => *limit = Limit::OncePerTurn,
-            Some(Ability::Action { once_per_turn, .. }) => *once_per_turn = true,
+            Some(
+                Ability::Action { once_per_turn, .. }
+                | Ability::Paid { once_per_turn, .. }
+                | Ability::TrashAccessed { once_per_turn, .. },
+            ) => *once_per_turn = true,
             other => unreachable!("{other:?} has no such limit"),
         }
         self
@@ -310,6 +322,7 @@ impl CardDef {
             cost,
             cheaper: None,
             timing,
+            once_per_turn: false,
             effects: effects.into(),
         })
     }
@@ -327,8 +340,19 @@ impl CardDef {
         self.paid_when(Timing::Anytime, cost, effects)
     }
 
-    pub(crate) fn trashes_accessed(self, from_grip: usize) -> Self {
-        self.with(Ability::TrashAccessed { from_grip })
+    /// Trashes a card like this while the Runner is accessing it.
+    pub(crate) fn trashes_accessed(
+        self,
+        cost: Cost,
+        like: Filter,
+        then: impl Into<Vec<Effect>>,
+    ) -> Self {
+        self.with(Ability::TrashAccessed {
+            cost,
+            like,
+            once_per_turn: false,
+            then: then.into(),
+        })
     }
 
     pub(crate) fn always(self, constant: impl Into<Constant>) -> Self {

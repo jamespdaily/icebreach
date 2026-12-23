@@ -6,8 +6,8 @@
 )]
 
 use icebreach_engine::{
-    Card, CardType, Cards, Counter, DamageKind, Event, InstalledView, ObjectId, SeenCard, ServerId,
-    ServerView, Side, View,
+    Card, CardType, Cards, Counter, DamageKind, Event, InstalledView, ObjectId, Origin, SeenCard,
+    ServerId, ServerView, Side, View,
 };
 use serde::Serialize;
 
@@ -23,6 +23,8 @@ pub struct Scene {
     pub yours: bool,
     /// Who the Runner is.
     pub identity: Name,
+    /// The id of that card, which keeps it when it is turned over.
+    pub identity_id: String,
     pub credits: u32,
     pub clicks: u32,
     pub deck: usize,
@@ -76,10 +78,12 @@ pub struct CardShown {
     pub credits: u32,
     /// Virus counters on it.
     pub virus: u32,
-    /// The piece of ice it is installed on.
+    /// Power counters on it.
+    pub power: u32,
+    /// The ice or icebreaker it is installed on.
     pub host: Option<String>,
-    /// The Corp's cards on it.
-    pub hosted: Vec<Name>,
+    /// Cards on it that are not installed, the Corp's or the Runner's own.
+    pub hosted: Vec<Self>,
     pub strength: Option<u32>,
     pub style: &'static str,
 }
@@ -195,6 +199,8 @@ pub struct Beat {
     /// How the Runner's rig stood just after, when something other than
     /// installing changed it.
     pub rig: Option<Vec<CardShown>>,
+    /// Whether a card the Runner played or installed came from their grip.
+    pub from_grip: bool,
     /// The Runner's maximum hand size, which cards and core damage change.
     pub maximum_hand_size: i32,
 }
@@ -238,6 +244,7 @@ pub fn card(card: Card) -> CardShown {
         cost: card.def.cost,
         credits: 0,
         virus: 0,
+        power: 0,
         host: None,
         hosted: Vec::new(),
         strength: card.def.strength(),
@@ -250,6 +257,7 @@ pub fn installed(installed: &InstalledView) -> Option<CardShown> {
     Some(CardShown {
         credits: installed.counters[Counter::Credit],
         virus: installed.counters[Counter::Virus],
+        power: installed.counters[Counter::Power],
         host: installed.host.map(id),
         strength: installed.strength,
         ..shown
@@ -260,12 +268,12 @@ pub fn installed(installed: &InstalledView) -> Option<CardShown> {
 pub fn rig(view: &View) -> Vec<CardShown> {
     let on = |host: ObjectId| {
         let hosted = view.hosted.iter().filter(move |hosted| hosted.on == host);
-        hosted.map(|hosted| hosted.card.def.id).collect()
+        hosted.map(|hosted| card(hosted.card)).collect()
     };
-    let cards = view.rig.iter().filter_map(|card| {
+    let cards = view.rig.iter().filter_map(|on_table| {
         Some(CardShown {
-            hosted: on(card.card.id),
-            ..installed(card)?
+            hosted: on(on_table.card.id),
+            ..installed(on_table)?
         })
     });
     cards.collect()
@@ -315,7 +323,7 @@ pub fn board(view: &View) -> Board {
     };
     let corp = &view.opponent;
     Board {
-        identity: corp.identity.id,
+        identity: corp.identity.def.id,
         credits: corp.credits,
         clicks: corp.clicks,
         hand: corp.hand_size,
@@ -380,6 +388,8 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::Found { .. }
             | Event::Forfeited { .. }
             | Event::Hosted { .. }
+            | Event::TrashedFromHand { .. }
+            | Event::TrashedFromDeck { .. }
             | Event::CountersPlaced {
                 counter: Counter::Agenda,
                 ..
@@ -410,13 +420,14 @@ pub const fn changes_rig(event: &Event) -> bool {
     matches!(
         event,
         Event::CountersPlaced {
-            counter: Counter::Virus,
+            counter: Counter::Virus | Counter::Power,
             ..
         } | Event::CountersSpent {
-            counter: Counter::Virus,
+            counter: Counter::Virus | Counter::Power,
             ..
         } | Event::Purged { .. }
             | Event::Hosted { .. }
+            | Event::Attached { .. }
             | Event::Trashed {
                 side: Side::Runner,
                 ..
@@ -690,7 +701,54 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             say: format!("{} forfeited {}", who(*side), card.def.title),
             ..plain("forfeited", *side, 0)
         },
-        Event::Hosted { card, on } => Beat {
+        Event::Hosted { card, on, from } if card.def.side == Side::Runner => Beat {
+            cards: vec![card.def.id],
+            say: match in_rig(view, *on)[..] {
+                [host] => format!("{} went onto {}", card.def.title, title(host)),
+                _ => String::new(),
+            },
+            from_grip: *from == Origin::Hand,
+            ..plain("loaded", Side::Runner, 0)
+        },
+        Event::Attached { card, on } => Beat {
+            cards: in_rig(view, *card),
+            say: match (&in_rig(view, *card)[..], &in_rig(view, *on)[..]) {
+                ([card], [host]) => format!("{} is on {}", title(card), title(host)),
+                _ => String::new(),
+            },
+            ..plain("attached", Side::Runner, 0)
+        },
+        Event::Flipped { side, card } => Beat {
+            cards: vec![card.def.id],
+            say: match card.def.title.split_once(": ") {
+                Some((name, epithet)) => format!("{name} is now {epithet}"),
+                None => format!("{} flipped", card.def.title),
+            },
+            ..plain("flipped", *side, 0)
+        },
+        Event::TrashedFromDeck { side, cards } => {
+            let count = u32::try_from(amount_of(cards)).ok()?;
+            Beat {
+                cards: names_of(cards),
+                say: format!(
+                    "{} trashed {} from the top of {}",
+                    who(*side),
+                    text::count(count as usize, "card"),
+                    if *side == Side::Corp {
+                        "R&D"
+                    } else {
+                        "your stack"
+                    },
+                ),
+                ..plain("trashed_from_deck", *side, count)
+            }
+        }
+        Event::PutOnBottom { side, card } => Beat {
+            cards: vec![card.def.id],
+            say: format!("{} went to the bottom of your stack", card.def.title),
+            ..plain("put_on_bottom", *side, 0)
+        },
+        Event::Hosted { card, on, .. } => Beat {
             cards: vec![card.def.id],
             say: match in_rig(view, *on)[..] {
                 [host] => format!("{} went from HQ onto {}", card.def.title, title(host)),

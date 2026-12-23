@@ -52,7 +52,8 @@ fn runner() -> Vec<CardDef> {
         card("wildcat_strike").on_play([one_of(Corp, [vec![gain(6)], vec![draw(4)]])]),
         card("carnivore")
             .always(more(Memory, 1))
-            .trashes_accessed(2),
+            .trashes_accessed(Cost::TrashFromHand(2), Filter::Any, [])
+            .once_per_turn(),
         card("botulus")
             .when([Installed, TurnBegan], [virus()])
             .encounter(Cost::Counters(Virus, 1), [BreakOnHost]),
@@ -88,6 +89,7 @@ fn runner() -> Vec<CardDef> {
             during: vec![more(RezCost, 3).every(Ice)],
             instead: None,
             if_successful: Vec::new(),
+            holds_out: false,
         })]),
         card("vrcation").on_play([draw(4), LoseClicks(1)]),
         card("docklands_pass")

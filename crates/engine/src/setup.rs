@@ -48,6 +48,9 @@ impl Deck {
         let CardType::Identity { minimum_deck_size } = identity.card_type else {
             return Err(SetupError::NotAnIdentity(self.identity.clone()));
         };
+        if identity.back {
+            return Err(SetupError::BackOfIdentity(self.identity.clone()));
+        }
         let mut deck = Vec::new();
         for (id, copies) in &self.cards {
             let card = find(id, side)?;
@@ -104,6 +107,9 @@ pub enum SetupError {
     /// The deck's identity is some other kind of card.
     #[error("`{0}` is not an identity")]
     NotAnIdentity(String),
+    /// The deck's identity is the side that no game starts on.
+    #[error("`{0}` is the back of an identity")]
+    BackOfIdentity(String),
     /// An identity is listed among the deck's cards.
     #[error("identity `{0}` cannot be a card in a deck")]
     IdentityInDeck(String),
