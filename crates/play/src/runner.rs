@@ -15,8 +15,8 @@ use icebreach_engine::{
 use crate::scoreboard::Player;
 use crate::tactics::Tactic;
 
-/// What an agenda point is worth.
-const POINT: f32 = 6.0;
+/// What being stopped by ice costs beyond what is behind it.
+const STOPPED: f32 = 6.0;
 /// Agenda points on an average Corp card. Decks must hold about this many
 /// [1.4.6a].
 const POINTS_PER_CARD: f32 = 0.42;
@@ -29,9 +29,56 @@ const TAG: f32 = 3.5;
 /// What an installed program is worth.
 const PROGRAM: f32 = 5.0;
 
+/// What kind of Runner this is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Habits {
+    /// What an agenda point is worth.
+    point: f32,
+    /// How much a card the Corp hid in a remote looks like an agenda, where 1
+    /// is a fair guess.
+    suspicion: f32,
+    /// How much it fears ice it has not seen, where 1 is a fair guess.
+    fear: f32,
+    /// The fewest cards it wants in the grip to face such ice.
+    grip: usize,
+    /// How much it likes to build its board, where 1 is what that is worth.
+    building: f32,
+}
+
+impl Habits {
+    const BALANCED: Self = Self {
+        point: 6.0,
+        suspicion: 1.0,
+        fear: 1.0,
+        grip: 3,
+        building: 1.0,
+    };
+    const BOLD: Self = Self {
+        point: 8.0,
+        suspicion: 1.25,
+        fear: 0.5,
+        grip: 2,
+        building: 0.85,
+    };
+    const CAREFUL: Self = Self {
+        point: 5.0,
+        suspicion: 0.8,
+        fear: 1.5,
+        grip: 4,
+        building: 1.4,
+    };
+}
+
+impl Default for Habits {
+    fn default() -> Self {
+        Self::BALANCED
+    }
+}
+
 /// The practice Runner, and what it remembers from earlier accesses.
 #[derive(Clone, Debug, Default)]
 pub struct Runner {
+    habits: Habits,
     /// Cards seen in remotes, which may be face down again.
     known: HashMap<ObjectId, &'static CardDef>,
     /// How many cards on top of R&D it has already seen and left there.
@@ -133,6 +180,39 @@ impl Player for Runner {
 }
 
 impl Runner {
+    /// One of each kind.
+    #[must_use]
+    pub fn kinds() -> [Self; 3] {
+        [Self::default(), Self::bold(), Self::careful()]
+    }
+
+    /// The same memories, but another kind of Runner.
+    pub(crate) fn as_kind(&self, kind: usize) -> Self {
+        let kinds = [Habits::BALANCED, Habits::BOLD, Habits::CAREFUL];
+        Self {
+            habits: kinds[kind % kinds.len()],
+            ..self.clone()
+        }
+    }
+
+    /// Runs early and often, and believes that everything is an agenda.
+    #[must_use]
+    pub fn bold() -> Self {
+        Self {
+            habits: Habits::BOLD,
+            ..Self::default()
+        }
+    }
+
+    /// Builds its board first, and is slow to run into the unknown.
+    #[must_use]
+    pub fn careful() -> Self {
+        Self {
+            habits: Habits::CAREFUL,
+            ..Self::default()
+        }
+    }
+
     const fn thinking<'a>(
         &'a self,
         game: &'a Game,
@@ -284,9 +364,9 @@ impl Thinking<'_> {
             Choice::Draw => self.worth_of_drawing(),
             Choice::RemoveTag => 3.5,
             Choice::Play(id) => in_grip(id).map_or(0.0, |card| self.worth_of_playing(card.def)),
-            Choice::Install { card, at } => {
-                in_grip(card).map_or(0.0, |card| self.worth_of_installing(card.def, at))
-            }
+            Choice::Install { card, at } => in_grip(card).map_or(0.0, |card| {
+                self.worth_of_installing(card.def, at) * self.memory.habits.building
+            }),
             Choice::Use(id) => {
                 let mut rig = self.view.rig.iter();
                 rig.find(|installed| installed.card.id == id)
@@ -593,18 +673,18 @@ impl Thinking<'_> {
                 let cards = (1 + extra + usize::from(pass)).min(opponent.hand_size) as f32;
                 let hand = opponent.hand_size as f32;
                 let unseen = (hand - self.memory.seen_in_hq as f32).max(0.0) / hand;
-                cards * unseen * POINTS_PER_CARD * POINT
+                cards * unseen * POINTS_PER_CARD * self.memory.habits.point
             }
             ServerId::Rd => {
                 let cards = (1 + extra).min(opponent.deck_size);
                 let unseen = cards.saturating_sub(self.memory.seen_in_rd);
-                unseen as f32 * POINTS_PER_CARD * POINT
+                unseen as f32 * POINTS_PER_CARD * self.memory.habits.point
             }
             ServerId::Archives => {
                 let agendas = opponent.discard.iter().filter_map(|card| points(card.def));
                 // The Corp seldom lets an agenda go there.
                 let hidden = opponent.facedown_discards as f32 * 0.15;
-                (agendas.sum::<u32>() as f32 + hidden) * POINT
+                (agendas.sum::<u32>() as f32 + hidden) * self.memory.habits.point
             }
             ServerId::Remote(_) => self.server(server).map_or(0.0, |server| {
                 let guarded = !server.ice.is_empty();
@@ -623,10 +703,11 @@ impl Thinking<'_> {
                 (0, true) => 0.5,
                 (0, false) => 0.2,
             };
-            return agenda * 2.1 * POINT * urgent + (1.0 - agenda) * 1.5;
+            let agenda = (agenda * self.memory.habits.suspicion).min(1.0);
+            return agenda * 2.1 * self.memory.habits.point * urgent + (1.0 - agenda) * 1.5;
         };
         if let Some(points) = points(def) {
-            return points as f32 * POINT * urgent;
+            return points as f32 * self.memory.habits.point * urgent;
         }
         self.worth_of_trashing(def, card.credits, card.faceup)
     }
@@ -687,7 +768,7 @@ impl Thinking<'_> {
                         tactic
                     } else {
                         let (tactic, cost) = best_tactic(&view, inside)?;
-                        if cost >= inside + POINT || leaves_it_to_chance(&view, &tactic) {
+                        if cost >= inside + STOPPED || leaves_it_to_chance(&view, &tactic) {
                             return None;
                         }
                         tactic
@@ -746,7 +827,7 @@ impl Thinking<'_> {
         if hidden == 0 || rezzes == 0.0 {
             return Some((1.0, 0.0));
         }
-        if way.grip < 3 && !self.is_desperate() {
+        if way.grip < self.memory.habits.grip && !self.is_desperate() {
             return None;
         }
         let kinds = [IceKind::Barrier, IceKind::CodeGate, IceKind::Sentry];
@@ -755,8 +836,10 @@ impl Thinking<'_> {
         let ready = ready * (way.credits as f32 / 5.0).min(1.0);
         let through = (1.0 - rezzes * 0.8 * (1.0 - ready)).powi(hidden);
         let each = rezzes * (3.0 * ready + 1.5);
+        let fear = self.memory.habits.fear;
         // Making the Corp pay for its ice is worth something in itself.
-        Some((through, hidden as f32 * (each - rezzes * 1.5)))
+        let trouble = hidden as f32 * (each * fear - rezzes * 1.5);
+        Some((through.powf(fear), trouble))
     }
 
     /// Carries on for as long as the rest of the way is worth it.
@@ -928,7 +1011,7 @@ fn trouble<'a>(
     grip: usize,
     inside: f32,
 ) -> f32 {
-    let stopped = inside + POINT;
+    let stopped = inside + STOPPED;
     let has_program = view.rig.iter().any(|card| {
         let def = card.card.known.map(|card| card.def.card_type);
         matches!(def, Some(CardType::Program { .. }))

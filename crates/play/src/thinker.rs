@@ -61,7 +61,8 @@ impl Default for Effort {
 #[derive(Clone, Debug, Default)]
 pub struct Thinker {
     effort: Effort,
-    /// The Runner it expects, who remembers what the Corp saw them access.
+    /// What the Runner knows from the accesses the Corp saw. What kind of Runner
+    /// they are is not known, so it expects every kind in turn.
     runner: Runner,
 }
 
@@ -162,7 +163,10 @@ impl Thinker {
     ) -> Vec<Vec<f32>> {
         let play = |seed: &u64| -> Vec<f32> {
             let imagined = game.imagine(*seed);
-            let play = |choice: &Choice| self.play_on(imagined.fork(), *choice, last_turn);
+            let play = |choice: &Choice| {
+                let runner = self.runner.as_kind(*seed as usize);
+                play_on(imagined.fork(), *choice, runner, last_turn)
+            };
             choices.iter().map(play).collect()
         };
         let share = seeds.len().div_ceil(self.effort.threads.max(1)).max(1);
@@ -182,23 +186,22 @@ impl Thinker {
         let of_choice = |choice: usize| by_seed.iter().map(|results| results[choice]).collect();
         (0..choices.len()).map(of_choice).collect()
     }
+}
 
-    /// How good things look for the Corp a few turns after this choice.
-    fn play_on(&self, mut game: Game, choice: Choice, last_turn: u32) -> f32 {
-        let mut runner = self.runner.clone();
-        let mut next = Some(choice);
-        while let Some(choice) = next {
-            let events = game.choose(choice).expect("only what is on offer is tried");
-            for event in &events {
-                runner.saw(&event.seen_by(Side::Runner));
-            }
-            if game.turn() >= last_turn {
-                break;
-            }
-            next = corp::answer(&game).or_else(|| runner.answer(&game));
+/// How good things look for the Corp a few turns after this choice.
+fn play_on(mut game: Game, choice: Choice, mut runner: Runner, last_turn: u32) -> f32 {
+    let mut next = Some(choice);
+    while let Some(choice) = next {
+        let events = game.choose(choice).expect("only what is on offer is tried");
+        for event in &events {
+            runner.saw(&event.seen_by(Side::Runner));
         }
-        outlook(&game)
+        if game.turn() >= last_turn {
+            break;
+        }
+        next = corp::answer(&game).or_else(|| runner.answer(&game));
     }
+    outlook(&game)
 }
 
 /// The first of the Corp's turns that is no earlier than this one. The Corp

@@ -1,4 +1,4 @@
-//! Plays both Corps against the practice Runner and prints who won.
+//! Plays both Corps against each practice Runner and prints who won.
 //!
 //! `cargo run --release -p icebreach-play --example scoreboard -- 100`
 //!
@@ -23,13 +23,17 @@ fn main() {
         },
         _ => Effort::default(),
     };
+    let names = ["balanced", "bold", "careful"];
     for matchup in [Matchup::Starter, Matchup::AnarchAgainstWeyland] {
-        let scripted = series(matchup, games, || Scripted, Runner::default);
-        println!("{matchup:?}, scripted: {scripted}");
-        let start = Instant::now();
-        let thinker = series(matchup, games, || Thinker::new(effort), Runner::default);
-        println!("{matchup:?}, thinking: {thinker}");
-        println!("  {:.1} s", start.elapsed().as_secs_f32());
-        println!("  better by {}", thinker.better_than(&scripted));
+        for (name, runner) in names.into_iter().zip(Runner::kinds()) {
+            let runner = || runner.clone();
+            let scripted = series(matchup, games, || Scripted, runner);
+            println!("{matchup:?}, {name} Runner, scripted Corp: {scripted}");
+            let start = Instant::now();
+            let thinker = series(matchup, games, || Thinker::new(effort), runner);
+            println!("{matchup:?}, {name} Runner, thinking Corp: {thinker}");
+            println!("  {:.1} s", start.elapsed().as_secs_f32());
+            println!("  better by {}", thinker.better_than(&scripted));
+        }
     }
 }
