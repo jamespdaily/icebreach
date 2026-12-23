@@ -262,6 +262,11 @@ impl<'a> Scales<'a> {
             Ability::Always(Constant::RunningAlsoCosts(_, credits)) => {
                 self.against_the_runner(*credits as f32 * 0.4 * turns)
             }
+            // Power counters make it dearer, and it is only a deterrent.
+            Ability::Always(Constant::RunningHereAlsoCosts(_)) => {
+                let power = on.counters(Counter::Power) as f32;
+                self.against_the_runner((0.3 + power) * 0.6)
+            }
             Ability::Always(Constant::AccessesHere(_)) => 2.0 * ACCESS,
             Ability::Always(Constant::BurdensHaste | Constant::TrashingTaxed(..)) => 2.0,
             Ability::Always(Constant::HostsFromArchives) => 3.0,
@@ -300,6 +305,7 @@ impl<'a> Scales<'a> {
                 | Constant::OnlyBrokenBy(_)
                 | Constant::BreaksLimited(_)
                 | Constant::RezOnlyIf(_)
+                | Constant::ScoreOnlyIf(_)
                 | Constant::RemoteLimit(_)
                 | Constant::FreezesCredits(_)
                 | Constant::TalliesSubroutines

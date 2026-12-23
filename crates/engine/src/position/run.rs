@@ -57,12 +57,15 @@ impl Position {
         events: &mut Vec<Event>,
     ) {
         let cost = self.state.cost_to_run(server);
-        if cost == 0 {
+        for _ in 0..cost.clicks {
+            self.state.spend_click(Side::Runner, events);
+        }
+        if cost.credits == 0 {
             self.begin_run(server, plan, events);
             return;
         }
         self.frames.push(Frame::BeginRun { server, plan });
-        self.owe(Side::Runner, cost, Spending::Other);
+        self.owe(Side::Runner, cost.credits, Spending::Other);
     }
 
     pub(super) fn begin_run(
@@ -767,7 +770,8 @@ impl Position {
             }
             Effect::BreakOnHost => None,
             Effect::MoveRunner(server) => return state.can_move_runner(*server),
-            Effect::Run(plan) => return !state.affordable_runs(plan.servers).is_empty(),
+            // The click for the action is still to be spent.
+            Effect::Run(plan) => return !state.affordable_runs(plan.servers, 1).is_empty(),
             Effect::Install(install) => return !self.installs(install, context).is_empty(),
             Effect::Pick(pick)
                 if pick.from.contains(&Zone::RootHere)

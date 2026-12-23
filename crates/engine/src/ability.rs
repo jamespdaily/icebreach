@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::run::{RunPlan, Servers};
+use crate::run::{RunCost, RunPlan, Servers};
 use crate::{DamageKind, IceKind, ServerId, Side, Subtype, WinReason};
 
 /// One ability on a card [9.3.7].
@@ -605,6 +605,8 @@ pub enum Constant {
     RezOnlyIf(Condition),
     /// Rezzing this card costs one of these too [1.16.10].
     RezAlsoCosts(Vec<Cost>),
+    /// This agenda can be scored only while this is true.
+    ScoreOnlyIf(Condition),
     /// Scoring this agenda costs this too [1.16.10].
     ScoringAlsoCosts(Cost),
     /// This ice has this subroutine for each of something, before its others or
@@ -685,6 +687,9 @@ pub enum Constant {
     StolenWithCounters(u32),
     /// The Runner has to pay this many credits too to run one of these servers.
     RunningAlsoCosts(Servers, u32),
+    /// The Runner has to pay this too to run this card's server, for each power
+    /// counter on the card.
+    RunningHereAlsoCosts(RunCost),
     /// Runs on this card's server cannot be declared successful.
     NoSuccessHere,
     /// The Runner can access only this many cards besides this one in a run on
@@ -1474,6 +1479,15 @@ pub enum Condition {
     TypeNamed(RigType),
     /// The Runner did not make a successful run on HQ during their last turn.
     HqLeftAloneLastTurn,
+    /// The Runner did not make a successful run on this card's server during
+    /// their last turn.
+    LeftAloneLastTurn,
+    /// It is this player's action phase.
+    ActionPhaseOf(Side),
+    /// The grip and HQ have the same number of cards.
+    SameHandSizes,
+    /// Both players have the same number of credits in their pools.
+    SameCredits,
     /// Ice with an advancement counter protects this card's server.
     AdvancedIceHere,
     /// Another copy of this agenda is in someone's score area.

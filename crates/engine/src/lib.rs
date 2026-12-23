@@ -34,7 +34,7 @@ pub use event::{Cards, DamageKind, Event, Origin, Pile};
 pub use game::{
     Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError, Waiting,
 };
-pub use run::{Candidate, Detour, RunPlan, Servers};
+pub use run::{Candidate, Detour, RunCost, RunPlan, Servers};
 pub use server::{Counters, Destination, Kinds, ServerId};
 pub use setup::{Deck, Setup, SetupError};
 pub use side::Side;

@@ -691,7 +691,7 @@ impl Position {
             }
             Effect::Forbid(until, what) => self.state.forbidden.push((*until, *what)),
             Effect::Run(plan) => {
-                let servers = self.state.affordable_runs(plan.servers);
+                let servers = self.state.affordable_runs(plan.servers, 0);
                 match servers[..] {
                     [] => {}
                     [only] if !plan.optional => {

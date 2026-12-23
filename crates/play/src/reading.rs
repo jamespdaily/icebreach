@@ -280,6 +280,8 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
         Condition::Untagged => Some(view.tags == 0),
         Condition::TurnOf(side) => Some(view.active == *side),
         Condition::MoreInHqThanGrip => Some(corp.2 > runner.2),
+        Condition::SameHandSizes => Some(corp.2 == runner.2),
+        Condition::SameCredits => Some(corp.1 == runner.1),
         Condition::TagsAtLeast(least) => Some(view.tags >= *least),
         Condition::Threat(level) => Some(corp.0.max(runner.0) >= *level),
         Condition::CorpCreditsAtLeast(least) => Some(corp.1 >= *least),

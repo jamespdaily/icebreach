@@ -121,6 +121,15 @@ impl Servers {
     }
 }
 
+/// What it costs to run a server, on top of the click for the action [6.3.2b].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunCost {
+    /// Credits to pay.
+    pub credits: u32,
+    /// Clicks to spend.
+    pub clicks: u32,
+}
+
 /// Something the Runner can access next [7.3.3].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Candidate {

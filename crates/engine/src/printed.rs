@@ -17,6 +17,7 @@ static ALL: LazyLock<Vec<Printed>> = LazyLock::new(|| {
         include_str!("../data/parhelion.json"),
         include_str!("../data/midnight_sun.json"),
         include_str!("../data/uprising.json"),
+        include_str!("../data/downfall.json"),
     ];
     let cards = |set| -> Vec<Printed> { serde_json::from_str(set).expect("the data is sound") };
     sets.into_iter().flat_map(cards).collect()

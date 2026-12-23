@@ -1,5 +1,6 @@
 //! Every card the engine can play, grouped by set.
 
+mod downfall;
 mod elevation;
 mod midnight_sun;
 mod parhelion;
@@ -23,6 +24,7 @@ static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
     cards.extend(parhelion::cards());
     cards.extend(midnight_sun::cards());
     cards.extend(uprising::cards());
+    cards.extend(downfall::cards());
     cards
 });
 

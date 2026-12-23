@@ -1,5 +1,5 @@
 use crate::ongoing::Spending;
-use crate::run::Accessed;
+use crate::run::{Accessed, RunCost};
 use crate::server::{Installed, Kinds};
 use crate::state::State;
 use crate::{Card, Counters, Destination, Effect, ObjectId, PlayedCard, SeenCard, ServerId, Side};
@@ -96,7 +96,7 @@ pub struct ServerView {
     /// Which server.
     pub id: ServerId,
     /// What it costs the Runner to run it, on top of anything else.
-    pub run_cost: u32,
+    pub run_cost: RunCost,
     /// Ice protecting it, innermost first.
     pub ice: Vec<InstalledView>,
     /// Cards in its root, oldest first.

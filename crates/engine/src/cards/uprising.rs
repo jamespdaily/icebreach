@@ -4,7 +4,7 @@ use super::card;
 use super::words::{
     all_different, and_then, both, break_up_to, but_not, core_damage, corp_may, draw, either, gain,
     install, less, may_install_free, meat_damage, more, net_damage, not, one_of, pay, pick,
-    pick_up_to, place, plan, strengthen, tag, trash_from_rig, unless, when_true,
+    pick_up_to, place, plan, strengthen, tag, trace, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -32,7 +32,7 @@ use crate::ability::Counter::{Advancement, Agenda, Credit, Power, Virus};
 use crate::ability::Effect::{
     AccessMore, AfterRun, As, Bypass, ChooseServer, ClicksNextTurn, EncounterIce, EndRun, Flip,
     GainClicks, LookAtTop, LoseClicks, LoseCredits, NameType, Psi, Purge, RemoveCounters, Repeat,
-    RevealGrip, Search, SetAside, TakeCredits, Trace, TurnArchivesDown,
+    RevealGrip, Search, SetAside, TakeCredits, TurnArchivesDown,
 };
 use crate::ability::Filter::{
     Asset, Called, Event, Hardware, Ice, Is, NotInstalledThisTurn, Program, Resource, Rezzed,
@@ -69,14 +69,6 @@ pub(super) fn cards() -> Vec<CardDef> {
     .into_iter()
     .flatten()
     .collect()
-}
-
-/// A trace that does something if it succeeds.
-fn trace(base: u32, then: impl Into<Vec<Effect>>) -> Effect {
-    Trace {
-        base,
-        then: then.into(),
-    }
 }
 
 /// An operation that stays in play until the Corp's next turn begins, one at a

@@ -654,7 +654,10 @@ impl Position {
                 self.state.lose_clicks(side, left, events);
                 (TurnStep::ActionPhaseEnds, None)
             }
-            TurnStep::BeforeAction => (TurnStep::Action, Some(window(main))),
+            TurnStep::BeforeAction => {
+                self.state.in_action_phase = true;
+                (TurnStep::Action, Some(window(main)))
+            }
             TurnStep::Action if self.state.players[side].clicks > 0 => {
                 self.ask(side, DecisionKind::Action, self.actions(side));
                 (TurnStep::AfterAction, None)
@@ -675,6 +678,7 @@ impl Position {
                 (TurnStep::ActionPhaseEnds, None)
             }
             TurnStep::ActionPhaseEnds => {
+                self.state.in_action_phase = false;
                 let pending = self.hear(Happening::ActionPhaseEnded(side));
                 (TurnStep::Discard, Some(Frame::Reaction(pending)))
             }
@@ -722,7 +726,7 @@ impl Position {
         let player = &state.players[side];
         let mut actions = vec![Choice::GainCredit, Choice::Draw];
         if side == Side::Runner {
-            let servers = state.affordable_runs(Servers::Any);
+            let servers = state.affordable_runs(Servers::Any, 1);
             actions.extend(servers.into_iter().map(Choice::Run));
         }
         if side == Side::Corp && player.clicks >= PURGE_CLICKS {
@@ -1793,6 +1797,10 @@ impl Position {
         requirement.is_some_and(|enough| agenda.counters[Counter::Advancement] >= enough)
             && !self.state.is_forbidden(Forbidden::Scoring)
             && !self.state.unscorable.contains(&card.id)
+            && card.def.constants().all(|constant| match constant {
+                Constant::ScoreOnlyIf(condition) => self.state.holds(condition, card.id),
+                _ => true,
+            })
             && self.can_pay_all(&scoring_costs(card), Context::new(Side::Corp, card))
     }
 

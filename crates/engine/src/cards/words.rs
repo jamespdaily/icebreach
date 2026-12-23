@@ -33,6 +33,14 @@ pub(super) fn core_damage(amount: u32) -> Effect {
 
 pub(super) const BAD_PUBLICITY: Effect = Effect::TakeBadPublicity(1);
 
+/// A trace that does something if it succeeds.
+pub(super) fn trace(base: u32, then: impl Into<Vec<Effect>>) -> Effect {
+    Effect::Trace {
+        base,
+        then: then.into(),
+    }
+}
+
 /// The Corp chooses whether to do this.
 pub(super) fn corp_may(effects: impl Into<Vec<Effect>>) -> Effect {
     one_of(Side::Corp, [effects.into(), Vec::new()])

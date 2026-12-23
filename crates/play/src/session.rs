@@ -1,7 +1,7 @@
 use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
-    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, SeenCard, ServerId,
+    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, RunCost, SeenCard, ServerId,
     ServerView, Side, View, WinReason,
 };
 
@@ -1007,11 +1007,9 @@ fn run_cost(view: &View, server: ServerId) -> Vec<(u32, &'static str)> {
     let mut servers = view.servers.iter();
     let cost = servers
         .find(|it| it.id == server)
-        .map_or(0, |it| it.run_cost);
-    match cost {
-        0 => Vec::new(),
-        cost => vec![(cost, "credit")],
-    }
+        .map_or_else(RunCost::default, |it| it.run_cost);
+    let costs = [(cost.clicks, "click"), (cost.credits, "credit")];
+    costs.into_iter().filter(|(cost, _)| *cost > 0).collect()
 }
 
 /// The same, or that nothing happens.
@@ -1040,6 +1038,9 @@ fn outcome(effects: &[Effect]) -> String {
         }
         [effect] if reading::trashes_from_rig(effect) == Some(&Filter::Program) => {
             "the Corp trashes a program".to_owned()
+        }
+        [Effect::RemoveBadPublicity(amount)] => {
+            format!("the Corp removes {amount} bad publicity")
         }
         [Effect::ClicksNextTurn(Side::Corp, clicks)] => {
             let clicks = count(clicks.unsigned_abs() as usize, "more click");
@@ -1336,10 +1337,22 @@ fn question(game: &Game, view: &View) -> (String, String) {
             asker.map_or("Host it", |_| "Host it on which icebreaker?"),
             asker.map_or_else(String::new, |card| format!("{card} makes it stronger.")),
         ),
-        DecisionKind::Target if picks_to(decision, Do::PutOnBottom) => ask(
-            "Add a program to the bottom of your stack?",
-            "Choose one from your heap.".to_owned(),
-        ),
+        DecisionKind::Target if picks_to(decision, Do::PutOnBottom) => {
+            match decision.asked_by.map(|asked| asked.effect) {
+                Some(Effect::Pick(pick)) if pick.from.contains(&Zone::LookedAt) => ask(
+                    "Add one of these to the bottom of your stack?",
+                    "They are the top cards of your stack.".to_owned(),
+                ),
+                Some(Effect::Pick(pick)) if pick.like == Filter::Program => ask(
+                    "Add a program to the bottom of your stack?",
+                    "Choose one from your heap.".to_owned(),
+                ),
+                _ => ask(
+                    "Add which card to the bottom of your stack?",
+                    "Choose one from your heap.".to_owned(),
+                ),
+            }
+        }
         DecisionKind::Target if decision.asked_by.is_none() && trashes_own(decision, view) => ask(
             "Trash which of your cards?",
             "It is part of the price.".to_owned(),

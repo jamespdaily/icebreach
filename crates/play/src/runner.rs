@@ -1059,10 +1059,13 @@ impl Thinking<'_> {
         let lost = lost + self.price_of_failing(plan);
         // What it takes to start one, unless it already has.
         let to_start = match self.view.run {
-            Some(_) => 0,
-            None => self.server(server)?.run_cost,
+            Some(_) => 0.0,
+            None => {
+                let cost = self.server(server)?.run_cost;
+                cost.credits as f32 + cost.clicks as f32 * CLICK
+            }
         };
-        Some(through * (prize + lost) - lost - way.cost - trouble - to_start as f32)
+        Some(through * (prize + lost) - lost - way.cost - trouble - to_start)
     }
 
     /// What the card that starts a run does to the Runner if it fails.

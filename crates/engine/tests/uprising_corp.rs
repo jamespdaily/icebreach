@@ -304,7 +304,7 @@ fn earth_station_charges_for_runs_and_turns_over() {
     let cost = |game: &Game, server| {
         let view = game.view(Side::Runner);
         let server = view.servers.iter().find(|it| it.id == server);
-        server.expect("there is one").run_cost
+        server.expect("there is one").run_cost.credits
     };
     assert_eq!((cost(&game, FIRST), cost(&game, ServerId::Hq)), (6, 0));
     // They have only five.

@@ -5,7 +5,7 @@ by Null Signal Games.
 
 ## Card art, names and text
 
-From System Gateway, Uprising, Midnight Sun, Parhelion, The Automata Initiative,
+From System Gateway, Downfall, Uprising, Midnight Sun, Parhelion, The Automata Initiative,
 Rebellion Without Rehearsal, Elevation and Vantage Point by Null Signal Games.
 They belong to Null Signal Games and the artists below, and are used with
 permission from Null Signal Games on the condition that this project is never
@@ -27,12 +27,14 @@ upright.
 | Above the Law | Seojun Park |
 | Active Policing | Marlon Ruiz |
 | Adrian Seis | João Queiroz |
+| Afshar | Krembler |
 | Afterimage | Kevin Tame |
 | Aggressive Trendsetting | Elliott Birt |
 | AirbladeX (JSRF Ed.) | Martin de Diego Sádaba |
 | Aircheck | Mia Siergiejew |
 | Akhet | Owen Sinodov |
 | Alarm Clock | Elizaveta Sokolova |
+| Always Have a Backup Plan | Olie Boldador |
 | Amanuensis | Anna Butova |
 | AMAZE Amusements | Bruno Balixa |
 | Amelia Earhart | Anthony Hutchings |
@@ -45,6 +47,7 @@ upright.
 | Ansel 2.0 | Benjamin Giletti |
 | Anthill Excavation Contract | Olie Boldador |
 | Anvil | Scott Uminga |
+| Architect Deployment Test | Krembler |
 | Argus Crackdown | Krembler |
 | Arissana Rocha Nahu: Street Artist | Matheus Calza |
 | Armed Asset Protection | Olie Boldador |
@@ -56,6 +59,7 @@ upright.
 | AU Co.: The Gold Standard in Clones | Marlon Ruiz |
 | Audrey v2 | Júlio Rocha |
 | Avgustina Ivanovskaya | Dave Lee |
+| Az McCaffrey: Mechanical Prodigy | Luminita Pham |
 | Azef Protocol | Benjamin Giletti |
 | Azimat | Elwin "Jakuza" Rumplmair |
 | B-1001 | Mauricio Herrera |
@@ -63,6 +67,7 @@ upright.
 | Backstitching | Adam S. Doyle |
 | Bahia Bands | Anna Butova |
 | Baker | Adam S. Doyle |
+| “Baklan” Bochkin | Janet Bruesselbach |
 | Balanced Coverage | Ferenc Patkós |
 | Ballista | Owen Sinodov |
 | BANGUN: When Disaster Strikes | Vitalii Ostaschenko |
@@ -83,6 +88,7 @@ upright.
 | Bling | Martin de Diego Sádaba |
 | Blood in the Water | Scott Uminga |
 | Bloop | Jakuza |
+| Blueberry!™ Diesel | Patrick Burk |
 | Boi-tatá | Cat Shen |
 | Boomerang | Elizaveta Sokolova |
 | Borrowed Goods | Oliver Morit |
@@ -93,12 +99,14 @@ upright.
 | Bravado | Kevin Tame |
 | Bring Them Home | Olie Boldador |
 | Buffer Drive | Elizaveta Sokolova |
+| Bukhgalter | Iain Fairclough |
 | Bumi 1.0 | Ferenc Patkós |
 | Burner | Scott Uminga |
 | Business As Usual | Oliver Morit |
 | Buzzsaw | Cat Shen |
 | Byte! | Cat Shen |
 | Cacophony | Adam S. Doyle |
+| Calvin B4L3Y | Kira L. Nguyen |
 | Capacitor | Ed Mattinian |
 | Captain Padma Isbister: Intrepid Explorer | Benjamin Giletti |
 | Capybara | Anthony Hutchings |
@@ -116,22 +124,28 @@ upright.
 | Charm Offensive | Matheus Calza |
 | Chastushka | Adam S. Doyle |
 | Chekist Scion | Dimik |
+| Chisel | Krembler |
 | Chromatophores | Adam S. Doyle |
 | Chrysopoeian Skimming | Oliver Morit |
 | Clean Getaway | Amirul Hhf |
 | Clearinghouse | David Lei |
 | Cleaver | Cat Shen |
+| Climactic Showdown | Diana Simonova (Antheia Vaulor) |
 | Cloud Eater | Elwin "Jakuza" Rumplmair |
 | Coalescence | Elwin "Jakuza" Rumplmair |
 | Cohort Guidance Program | Olie Boldador |
+| Cold Site Server | Krembler |
 | Colossus | Krembler |
+| Complete Image | Krembler |
 | Concerto | Olie Boldador |
 | Conduit | Liiga Smilshkalne |
+| Congratulations! | NtscapeNavigator |
 | Cookbook | Cat Shen |
 | Cordyceps | Krembler & Zoe Cohen |
 | Corporate Hospitality | Oliver Morit |
 | Corsair | Anna Butova |
 | Creative Commission | Benjamin Giletti |
+| CSR Campaign | Elizaveta Sokolova |
 | Cultivate | Matheus Calza |
 | Cupellation | Ed Mattinian |
 | Curupira | Júlio Rocha |
@@ -140,9 +154,11 @@ upright.
 | Cybertrooper Talut | Owen Sinodov |
 | Daeg, First Net-Cat | Cat Shen |
 | Daily Casts | Olie Boldador |
+| Daily Quest | Krembler |
 | Daniela Jorge Inácio | Clara Kaufmann |
 | Debbie "Downtown" Moreira | Wyn Lacabra |
 | Deep Dive | Cat Shen |
+| Demolisher | Olie Boldador |
 | Descent | Krembler |
 | Detente | Oliver Morit |
 | Devadatta Drone | Bruno Balixa |
@@ -150,8 +166,10 @@ upright.
 | Dewi Subrotoputri: Pedagogical Dhalang | Zefanya Langkan Maega |
 | Dewi Subrotoputri: Shadow Guide | Zefanya Langkan Maega |
 | Digital Rights Management | Krembler |
+| Direct Access | Olie Boldador |
 | Disposal Grounds: Méliès U | Kira L. Nguyen |
 | Distributed Tracing | Kira L. Nguyen |
+| Divested Trust | Krembler |
 | Diviner | BalanceSheet |
 | Djupstad Grid | Kira L. Nguyen |
 | Docklands Pass | David Lei |
@@ -188,25 +206,31 @@ upright.
 | F2P | Krembler |
 | False Lead | NtscapeNavigator |
 | Federal Fundraising | Anna Butova |
+| Fencer Fueno | Izzy Pruett |
 | Fermenter | Cat Shen |
 | Finality | Ferenc Patkós |
 | Flagship | Dimik |
+| Flip Switch | Krembler |
 | Flood the Market | Dimik |
 | Flower Sermon | N. Hopkins |
 | Flux Capacitor | Ed Mattinian |
 | Flyswatter | Ed Mattinian |
 | Flywheel | Ed Mattinian |
+| Focus Group | Dimik |
 | Fransofia Ward | Oliver Morit |
 | Freedom of Information | Zefanya Langkan Maega |
 | Friend of a Friend | Mauricio Herrera |
 | Front Company | Mauricio Herrera |
 | Fujii Asset Retrieval | Emilio Rodríguez |
+| Fully Operational | Krembler |
 | Funhouse | Bruno Balixa |
 | Gachapon | Elizaveta Sokolova |
+| Game Over | Krembler |
 | GAMEDRAGON™ Pro | Elizaveta Sokolova |
 | GameNET: Where Dreams are Real | Alejandro T. Castellanos |
 | Ganked! | N. Hopkins |
 | Gaslight | Olie Boldador |
+| Gauss | Iain Fairclough |
 | Gemilang Arena: Burning Bright | Emilio Rodríguez |
 | Ghosttongue | Martin de Diego Sádaba |
 | Gold Farmer | N. Hopkins |
@@ -218,6 +242,7 @@ upright.
 | Haas-Bioroid: Precision Design | Emilio Rodríguez |
 | Hackerspace | Emilio Rodríguez |
 | Hafrún | Jack Reeves |
+| Hagen | Krembler |
 | Hákarl 1.0 | Jakuza |
 | Hammer | Scott Uminga |
 | Hannah "Wheels" Pilintra | Olie Boldador |
@@ -236,16 +261,20 @@ upright.
 | Humanoid Resources | Martin de Diego Sádaba |
 | Hush | Scott Uminga |
 | Hybrid Release | Marlon Ruiz |
+| Hyoubu Institute: Absolute Clarity | Emilio Rodríguez |
 | Hyoubu Precog Manifold | Iain Fairclough |
 | Hype Machine | Matheus Calza |
 | Hyperbaric | Cat Shen |
 | Hypoxia | Ed Mattinian |
 | Idiosyncresis | Adam S. Doyle |
 | Illumination | Ismatulloh (Polar Engine) |
+| In the Groove | Olie Boldador |
+| Increased Drop Rates | N. Hopkins & Krembler |
 | Info Bounty | Elliott Birt |
 | Into the Depths | Kira L. Nguyen |
 | IP Enforcement | Rafael Monk |
 | Isaac Liberdade | Olie Boldador |
+| Isolation | Photo Tammy Gann Unsplash. Deep Dream |
 | Issuaq Adaptics: Sustaining Diversity | Emilio Rodríguez |
 | Ivik | Jack Reeves |
 | Jaguarundi | Cat Shen |
@@ -262,6 +291,7 @@ upright.
 | Keiko | Olie Boldador |
 | Kessleroid | Krembler |
 | Key Performance Indicators | Wyn Lacabra |
+| Khusyuk | Iain Fairclough |
 | Kimberlite Field | Vitalii Ostaschenko |
 | Kingmaking | Olie Boldador |
 | Klevetnik | Bruno Balixa |
@@ -274,10 +304,12 @@ upright.
 | Lampades | Júlio Rocha |
 | Lamplighter | Ferenc Patkós |
 | Laser Pointer | BalanceSheet |
+| Lat: Ethical Freelancer | Luminita Pham |
 | Leech | Cat Shen |
 | LEO Construction: Labor Solutions | Vitalii Ostaschenko |
 | Let Them Dream | Ed Mattinian |
 | Lethe | Qistina Khalidah |
+| Letheia Nisei | Diana Simonova (Antheia Vaulor) |
 | Lie Low | Dimik |
 | Light the Fire! | Olie Boldador |
 | Lightning Laboratory | Emilio Rodríguez |
@@ -287,8 +319,10 @@ upright.
 | Lobisomem | Adam S. Doyle |
 | Logjam | Ed Mattinian |
 | Longevity Serum | N. Hopkins |
+| Loot Box | Krembler |
 | Lotus Haze | Anna Butova |
 | Luana Campos | Dimik |
+| Lucky Charm | Elizaveta Sokolova |
 | Luminal Transubstantiation | Zoe Cohen |
 | Lycian Multi-Munition | Bruno Balixa |
 | Madani | Amirul Hhf |
@@ -306,6 +340,7 @@ upright.
 | Marjanah | Jack Reeves |
 | Marrow | Martin de Diego Sádaba |
 | Maskirovka | Scott Uminga |
+| Masterwork (v37) | Olie Boldador |
 | Matryoshka | Ed Mattinian |
 | Mavirus | Jack Reeves |
 | Mayfly | Scott Uminga |
@@ -321,6 +356,7 @@ upright.
 | M.I.C. | Bruno Balixa |
 | Midnight-3 Arcology | Emilio Rodríguez |
 | Mindscaping | Ferenc Patkós |
+| MirrorMorph: Endless Iteration | Kira L. Nguyen |
 | Mitosis | Emilio Rodríguez |
 | Mitra Aman | Oliver Morit |
 | Monkeywrench | Ed Mattinian |
@@ -336,6 +372,7 @@ upright.
 | Myōshu | Adam S. Doyle |
 | Mystic Maemi | Izzy Pruett |
 | Nanisivik Grid | Emilio Rodríguez |
+| Nanoetching Matrix | Krembler |
 | Nanomanagement | Alecia Doyley |
 | Nanuq | Adam S. Doyle |
 | NAPD Cordon | Olie Boldador |
@@ -375,6 +412,7 @@ upright.
 | Paule’s Café | Matt Zeilinger |
 | Paywall | Ed Mattinian |
 | Peer Review | Matheus Calza |
+| Pelangi | Iain Fairclough |
 | Pennyshaver | Martin de Diego Sádaba |
 | Penrose | Kevin Tame |
 | Penumbral Toolkit | Kevin Tame |
@@ -403,10 +441,12 @@ upright.
 | Prognostic Q-Loop | N. Hopkins |
 | Project Ingatan | Kira L. Nguyen |
 | Project Vacheron | Patrick Burk |
+| Project Yagi-Uda | Krembler |
 | Propeller | Cat Shen |
 | Proprionegation | Cat Shen |
 | PT Untaian: Life's Building Blocks | Kira L. Nguyen |
 | Public Access Plaza | Anna Butova |
+| Public Health Portal | Krembler & Iain Fairclough |
 | Public Trail | Bruno Balixa |
 | Pulse | Jakuza |
 | Raindrops Cut Stone | Scott Uminga |
@@ -414,11 +454,15 @@ upright.
 | realloc() | Mia Siergiejew |
 | Reanimation Protocol | Ferenc Patkós |
 | Reaper Function | Adam S. Doyle |
+| Red Level Clearance | Krembler |
 | Red Team | David Lei |
+| Reduced Service | Krembler |
 | Refuge Campaign | Kira L. Nguyen |
 | Regenesis | Anthony Hutchings |
 | Regolith Mining License | Benjamin Giletti |
 | Regulatory Capture | Wyn Lacabra |
+| Rejig | Krembler |
+| Remastered Edition | Deivis Goetten |
 | René “Loup” Arcemont: Party Animal | Benjamin Giletti |
 | Rent Rioters | Oliver Morit |
 | Reprise | Ferenc Patkós |
@@ -426,23 +470,30 @@ upright.
 | Retribution | David Lei |
 | Reverb | Elwin "Jakuza" Rumplmair |
 | Revolver | Bruno Balixa |
+| Rezeki | Elwin "Jakuza" Rumplmair |
 | Rigging Up | Benjamin Giletti |
+| Rime | N. Hopkins |
 | Rising Tide | Scott Uminga |
 | Ritual | Alecia Doyley |
 | Rotary | Martin de Diego Sádaba |
+| Roughneck Repair Squad | Olie Boldador |
 | Running Hot | Elizaveta Sokolova |
 | Ryō “Phoenix” Ōno: Out of the Ashes | Marlon Ruiz |
 | Saci | Anthony Hutchings |
 | Sacrifice Zone Expansion | Si F Sweetman |
+| Saisentan | Krembler |
 | Salvo Testing | Kira L. Nguyen |
+| Sandstone | Krembler |
 | Sang Kancil | Anthony Hutchings |
 | Scapegoat | Olie Boldador |
 | Scapenet | Zoe Cohen |
 | Scatter Field | Bruno Balixa |
 | Scrounge | Amirul Hhf |
 | S-Dobrado | Scott Uminga |
+| SDS Drone Deployment | Olie Boldador |
 | Seamless Launch | David Lei |
 | Sebastião Souza Pessoa: Activist Organizer | Matheus Calza |
+| Secure and Protect | Krembler |
 | See How They Run | Benjamin Giletti |
 | Self-modifying Code | Chiara Biancheri |
 | Sell Out | Alecia Doyley |
@@ -466,21 +517,26 @@ upright.
 | Solidarity Badge | Anna Butova |
 | Sorocaban Blade | Ed Mattinian |
 | Spark of Inspiration | Oliver Morit |
+| Spec Work | Krembler |
 | Spin Doctor | David Lei |
 | Spree | Ferenc Patkós |
 | Sprint | Galen Dara |
+| Stargate | Iain Fairclough |
 | Starlit Knight | Jakuza |
 | Stavka | Scott Uminga |
 | Steelskin Scarring | Elliott Birt |
 | Stegodon MK IV | Vitalii Ostaschenko |
 | Stick and Poke | Cat Shen |
+| Sting! | Krembler |
 | Stoke the Embers | Olie Boldador |
 | Stoneship Chart Room | Elizaveta Sokolova |
+| Storgotic Resonator | Krembler |
 | Stowaway | Elwin "Jakuza" Rumplmair |
 | Strike Fund | Phill Simpson |
 | Subsurface Labs: Méliès U | Kira L. Nguyen |
 | Sudden Commandment | Oliver Morit |
 | Superconducting Hub | Scott Uminga |
+| Supercorridor | Elizaveta Sokolova |
 | Superdeep Borehole | Vitalii Ostaschenko |
 | Sure Gamble | Kira L. Nguyen |
 | Svyatogor Excavator | Vitalii Ostaschenko |
@@ -496,10 +552,13 @@ upright.
 | Tatu-Bola | Cat Shen |
 | Telework Contract | Benjamin Giletti |
 | Tenure Floors: Méliès U | Kira L. Nguyen |
+| The Artist | Wyn Lacabra |
 | The Back | Izzy Pruett |
 | The Basalt Spire | Emilio Rodríguez |
 | The Catalyst: Convention Breaker | Benjamin Giletti |
+| The Class Act | Wyn Lacabra |
 | The Holo Man | Liiga Smilshkalne |
+| The Nihilist | Wyn Lacabra |
 | The Powers That Be | Zefanya Maega |
 | The Price | Phill Simpson |
 | The Red Room | Benjamin Giletti |
@@ -510,6 +569,7 @@ upright.
 | The Zwicky Group: Invisible Hands | Marlon Ruiz |
 | Thule Subsea: Safety Below | Kira L. Nguyen |
 | Thunderbolt Armaments: Peace Through Power | Emilio Rodríguez |
+| Tiered Subscription | N. Hopkins |
 | Time Bomb | Anna Butova |
 | Tithe | Scott Uminga |
 | Tocsin | Scott Uminga |
@@ -523,10 +583,12 @@ upright.
 | Transfer of Wealth | Oliver Morit |
 | Transport Monopoly | Zoe Cohen |
 | Tread Lightly | Jack Reeves |
+| Trebuchet | Iain Fairclough |
 | Tree Line | Emilio Rodríguez |
 | Tremolo | Bruno Balixa |
 | Tributary | Scott Uminga |
 | Trick Shot | Ed Mattinian |
+| Trickster Taka | Izzy Pruett |
 | Trieste Model Bioroids | Dimik |
 | Trust Operation | Olie Boldador |
 | Tsakhia "Bankhar" Gantulga | Dimik |
@@ -541,6 +603,7 @@ upright.
 | Unsmiling Tsarevna | BalanceSheet |
 | Urban Art Vernissage | Oliver Morit |
 | Urtica Cipher | David Lei |
+| Utae | McGregor T. Crowley |
 | Valentão | Scott Uminga |
 | Valentina Ferreira Carvalho | Arthur Miglionni |
 | Vampyronassa | Ed Mattinian |
@@ -556,6 +619,7 @@ upright.
 | Vladisibirsk City Grid | Kira L. Nguyen |
 | Vovô Ozetti | João Queiroz |
 | VRcation | Benjamin Giletti |
+| Vulnerability Audit | Iain Fairclough |
 | Vulture Fund | Oliver Morit |
 | Wage Workers | Oliver Morit |
 | WAKE Implant v2A-JRJ | Zefanya Langkan Maega |
@@ -563,6 +627,7 @@ upright.
 | Warm Reception | Matheus Calza |
 | Wave | Jakuza |
 | Weyland Consortium: Built to Last | Emilio Rodríguez |
+| Whistleblower | Olie Boldador |
 | Whitespace | Scott Uminga |
 | Wildcat Strike | David Lei |
 | Winchester | NtscapeNavigator |

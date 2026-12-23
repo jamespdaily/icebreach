@@ -7,7 +7,7 @@ use crate::ability::{
     Forbidden, Price, Purpose, Scope, Stat, Trigger,
 };
 use crate::happening::Happening;
-use crate::run::{Accessed, AccessedFrom, Run};
+use crate::run::{Accessed, AccessedFrom, Run, RunCost};
 use crate::server::{Counters, Installed, Server};
 use crate::state::{State, Whence};
 use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
@@ -153,7 +153,13 @@ impl State {
                 let encounter = self.encounter.as_ref();
                 encounter.is_some_and(|encounter| encounter.named == Some(*named))
             }
-            Condition::HqLeftAloneLastTurn => !self.hq_run_last_turn,
+            Condition::HqLeftAloneLastTurn => !self.run_last_turn.contains(&ServerId::Hq),
+            Condition::LeftAloneLastTurn => self
+                .whereabouts(source)
+                .is_some_and(|here| !self.run_last_turn.contains(&here)),
+            Condition::ActionPhaseOf(side) => self.in_action_phase && self.active == *side,
+            Condition::SameHandSizes => self.players[Side::Corp].hand.len() == runner.hand.len(),
+            Condition::SameCredits => self.players[Side::Corp].credits == runner.credits,
             Condition::AdvancedIceHere => self.advanced_ice_around(source) > 0,
             Condition::AnotherCopyScored => {
                 let sides = [Side::Corp, Side::Runner].into_iter();
@@ -1136,21 +1142,38 @@ impl State {
     }
 
     /// What the Runner has to pay to run this server, on top of anything else.
-    pub fn cost_to_run(&self, server: ServerId) -> u32 {
-        let active = self.active_cards(Side::Corp);
-        let costs = active.flat_map(|card| card.def.constants());
-        let costs = costs.filter_map(|constant| match constant {
-            Constant::RunningAlsoCosts(servers, cost) if servers.include(server) => Some(*cost),
-            _ => None,
-        });
-        costs.sum()
+    pub fn cost_to_run(&self, server: ServerId) -> RunCost {
+        let mut total = RunCost::default();
+        for card in self.active_cards(Side::Corp) {
+            for constant in card.def.constants() {
+                match constant {
+                    Constant::RunningAlsoCosts(servers, cost) if servers.include(server) => {
+                        total.credits += cost;
+                    }
+                    Constant::RunningHereAlsoCosts(each)
+                        if self.whereabouts(card.id) == Some(server) =>
+                    {
+                        let counters = self.count(Count::Counters(Counter::Power), card.id);
+                        total.credits += each.credits * counters;
+                        total.clicks += each.clicks * counters;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        total
     }
 
-    /// The same, but only those the Runner can pay to run.
-    pub fn affordable_runs(&self, servers: Servers) -> Vec<ServerId> {
+    /// The same, but only those the Runner can pay to run once they have spent
+    /// this many clicks to get to do so.
+    pub fn affordable_runs(&self, servers: Servers, spent: u32) -> Vec<ServerId> {
         let funds = self.funds(Side::Runner, Spending::Other);
+        let clicks = self.players[Side::Runner].clicks;
         let mut servers = self.servers_to_run(servers);
-        servers.retain(|server| self.cost_to_run(*server) <= funds);
+        servers.retain(|server| {
+            let cost = self.cost_to_run(*server);
+            cost.credits <= funds && (cost.clicks == 0 || cost.clicks + spent <= clicks)
+        });
         servers
     }
 

@@ -230,6 +230,8 @@ pub(crate) struct State {
     pub finished_action: bool,
     /// Whether a terminal operation has ended the action phase [5.4.3].
     pub action_phase_over: bool,
+    /// Whether the action phase is going on.
+    pub in_action_phase: bool,
     /// Cards that cannot be scored for the rest of the turn.
     pub unscorable: Vec<ObjectId>,
     /// Cards that cannot be rezzed for the rest of the turn.
@@ -292,8 +294,8 @@ pub(crate) struct State {
     pub set_aside_from: Option<ObjectId>,
     /// Whether the Runner made a successful run during their last turn.
     pub successful_last_turn: bool,
-    /// The same, for HQ alone.
-    pub hq_run_last_turn: bool,
+    /// The servers they made one on then.
+    pub run_last_turn: Vec<ServerId>,
     /// Whether the Runner stole an agenda then.
     pub stole_last_turn: bool,
     /// Whether the Runner stole or trashed a card of the Corp's then.
@@ -378,6 +380,7 @@ impl State {
             actions: Vec::new(),
             finished_action: false,
             action_phase_over: false,
+            in_action_phase: false,
             unscorable: Vec::new(),
             unrezzable: Vec::new(),
             skips_discard: false,
@@ -406,7 +409,7 @@ impl State {
             spare: 0,
             set_aside_from: None,
             successful_last_turn: false,
-            hq_run_last_turn: false,
+            run_last_turn: Vec::new(),
             stole_last_turn: false,
             robbed_last_turn: false,
             departed: Vec::new(),
@@ -444,7 +447,11 @@ impl State {
     pub fn begin_turn(&mut self, side: Side) {
         if self.active == Side::Runner && self.turn > 0 {
             self.successful_last_turn = self.has_run_successfully();
-            self.hq_run_last_turn = self.has_succeeded_on(ServerId::Hq);
+            let run = |happening: &Happening| match happening {
+                Happening::RunSucceeded { server, .. } => Some(*server),
+                _ => None,
+            };
+            self.run_last_turn = self.history.iter().filter_map(run).collect();
             let stole = |happening: &Happening| matches!(happening, Happening::Stolen { .. });
             self.stole_last_turn = self.history.iter().any(stole);
             self.robbed_last_turn = self.history.iter().any(|happening| {
@@ -462,6 +469,7 @@ impl State {
         self.departed.clear();
         self.finished_action = false;
         self.action_phase_over = false;
+        self.in_action_phase = false;
         self.unscorable.clear();
         self.unrezzable.clear();
         self.skips_discard = false;
@@ -941,9 +949,15 @@ impl State {
             return installed.card.def.side;
         }
         let runner = &self.players[Side::Runner];
-        let mut hand = runner.hand.iter();
-        let mut heap = runner.discard.iter();
-        if hand.any(|card| card.id == id) || heap.any(|discarded| discarded.card.id == id) {
+        let heap = runner.discard.iter().map(|discarded| &discarded.card);
+        let played = self.play_area.iter().map(|played| &played.card);
+        let mut cards = [&runner.identity]
+            .into_iter()
+            .chain(&runner.hand)
+            .chain(&runner.deck)
+            .chain(heap)
+            .chain(played.filter(|card| card.def.side == Side::Runner));
+        if cards.any(|card| card.id == id) {
             Side::Runner
         } else {
             Side::Corp
