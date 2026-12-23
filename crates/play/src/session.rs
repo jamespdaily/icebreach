@@ -34,6 +34,22 @@ impl Session {
         Self::from_game(game)
     }
 
+    /// As [`Session::new`], but the Corp has ice that tags the Runner and does
+    /// core damage. The starter decks have neither.
+    #[must_use]
+    pub fn punishing(seed: u64) -> Self {
+        let mut setup = starter_setup(seed, POINTS_TO_WIN);
+        for (card, _) in &mut setup.corp.cards {
+            match card.as_str() {
+                "palisade" => *card = "ping".to_owned(),
+                "tithe" => *card = "bumi_1_0".to_owned(),
+                _ => {}
+            }
+        }
+        let (game, _) = Game::new(setup).expect("only ice was swapped for ice");
+        Self::from_game(game)
+    }
+
     /// Picks up a saved game, unless it was played under other rules.
     #[must_use]
     pub fn resume(replay: Replay) -> Option<Self> {
@@ -183,7 +199,7 @@ impl Step {
                 self.beats.push(beat);
             }
         }
-        show::count_credits_back(&mut self.beats[first..]);
+        show::count_back(&mut self.beats[first..]);
     }
 }
 

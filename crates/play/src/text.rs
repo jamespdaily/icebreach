@@ -1,3 +1,5 @@
+//! What things are called, and how amounts are written.
+
 use icebreach_engine::{CardDef, CardType, Condition, Effect, IceKind, ServerId};
 
 /// The kind of card, as printed on it.
@@ -45,6 +47,7 @@ pub fn place(def: &CardDef) -> &'static str {
     }
 }
 
+/// What the server is called.
 pub fn server(server: ServerId) -> String {
     match server {
         ServerId::Hq => "HQ".to_owned(),

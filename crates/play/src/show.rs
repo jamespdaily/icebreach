@@ -51,6 +51,7 @@ pub struct Scene {
 #[derive(Clone, Debug, Serialize)]
 pub struct Board {
     pub credits: u32,
+    pub clicks: u32,
     pub hand: usize,
     pub deck: usize,
     /// Cards in Archives, face up and face down.
@@ -264,6 +265,7 @@ pub fn board(view: &View) -> Board {
     let corp = &view.opponent;
     Board {
         credits: corp.credits,
+        clicks: corp.clicks,
         hand: corp.hand_size,
         deck: corp.deck_size,
         archives: (names(&corp.discard), corp.facedown_discards),
@@ -310,17 +312,21 @@ pub const fn changes_board(event: &Event) -> bool {
 }
 
 /// The view behind these beats was taken after the last of them. This takes the
-/// credits the Corp gains and spends later back out of each earlier board, so
-/// that none are counted twice.
-pub fn count_credits_back(beats: &mut [Beat]) {
+/// credits and clicks the Corp gains and spends later back out of each earlier
+/// board, so that none are counted twice.
+pub fn count_back(beats: &mut [Beat]) {
     let (mut gained, mut spent) = (0, 0);
+    let (mut more_clicks, mut fewer_clicks) = (0, 0);
     for beat in beats.iter_mut().rev() {
         if let Some(board) = &mut beat.board {
             board.credits = (board.credits + spent).saturating_sub(gained);
+            board.clicks = (board.clicks + fewer_clicks).saturating_sub(more_clicks);
         }
         match beat.kind {
             "credits_gained" if !beat.runner => gained += beat.amount,
             "credits_spent" if !beat.runner => spent += beat.amount,
+            "clicks_gained" if !beat.runner => more_clicks += beat.amount,
+            "clicks_spent" if !beat.runner => fewer_clicks += beat.amount,
             _ => {}
         }
     }

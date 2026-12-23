@@ -2,7 +2,8 @@
 //!
 //! `--seed 3` deals the same game every time. `--size 1920x1080` sets the
 //! window, and `--trace` starts with ray tracing on. `--played 40` starts that
-//! many choices into the game, made without much thought. `--script` takes steps
+//! many choices into the game, made without much thought. `--punishing` gives
+//! the Corp ice that tags and does core damage. `--script` takes steps
 //! separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
@@ -31,6 +32,7 @@ pub struct Check {
     pub size: (u32, u32),
     pub trace: bool,
     pub played: usize,
+    pub punishing: bool,
     script: Option<VecDeque<String>>,
     wait: f32,
 }
@@ -42,12 +44,17 @@ impl Check {
             size: (1600, 900),
             trace: false,
             played: 0,
+            punishing: false,
             script: None,
             wait: 0.0,
         };
         while let Some(name) = args.next() {
             if name == "--trace" {
                 check.trace = true;
+                continue;
+            }
+            if name == "--punishing" {
+                check.punishing = true;
                 continue;
             }
             let Some(value) = args.next() else { break };

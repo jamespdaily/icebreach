@@ -2,11 +2,13 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_play::show::{Shown, title};
+use icebreach_play::show::{Scene, Shown, title};
+use icebreach_play::text::count;
 
 use crate::cards::{Card, CardArt, Hovered};
+use crate::counters::{Control, click_spots, hidden_tags};
 use crate::game::{Happened, Pick, Playback, Preview, Table};
-use crate::layout::{HEAP, STACK, Zone, ice_y, lanes};
+use crate::layout::{CORP_SCREEN, DIAL, HEAP, MEMORY, STACK, Zone, ice_y, lanes, places};
 use crate::run::{Bar, Hologram, WIDTH};
 use crate::table::{ServerPad, at};
 
@@ -16,6 +18,11 @@ const INK: Color = Color::srgb(0.93, 0.96, 1.0);
 const SOFT: Color = Color::srgb(0.62, 0.80, 0.90);
 const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
 const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
+const RED: Color = Color::srgb(1.0, 0.27, 0.22);
+/// The Corp's own numbers.
+const CORP: Color = Color::srgb(0.35, 0.85, 1.0);
+const CLICK: Color = Color::srgb(0.62, 0.56, 1.0);
+const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
 const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 
 #[derive(Resource)]
@@ -27,6 +34,10 @@ pub struct Letters {
     memory: Handle<Image>,
     agenda: Handle<Image>,
     advancement: Handle<Image>,
+    core: Handle<Image>,
+    hq: Handle<Image>,
+    rd: Handle<Image>,
+    archives: Handle<Image>,
 }
 
 impl FromWorld for Letters {
@@ -41,6 +52,10 @@ impl FromWorld for Letters {
             memory: symbol("mu"),
             agenda: symbol("agenda"),
             advancement: symbol("advancement"),
+            core: symbol("core"),
+            hq: symbol("hq"),
+            rd: symbol("rd"),
+            archives: symbol("archives"),
         }
     }
 }
@@ -186,20 +201,30 @@ pub fn draw(
     playback: Res<Playback>,
     letters: Res<Letters>,
     old: Query<Entity, With<Redrawn>>,
-    mut was_busy: Local<bool>,
+    pads: Query<(&ServerPad, &Hovered)>,
+    cards: Query<(&Card, &Hovered)>,
+    mut before: Local<(bool, Option<String>, bool)>,
 ) {
     let busy = playback.busy();
-    if !table.is_changed() && *was_busy == busy {
+    let pointed = pads.iter().find(|(_, hovered)| hovered.0);
+    let pointed = pointed.map(|(pad, _)| pad.0.clone());
+    let reading = cards
+        .iter()
+        .any(|(card, hovered)| hovered.0 && card.place.zone == Zone::Hand);
+    let now = (busy, pointed, reading);
+    if !table.is_changed() && *before == now {
         return;
     }
-    *was_busy = busy;
+    before.clone_from(&now);
+    let pointed = now.1;
     for entity in &old {
         commands.entity(entity).despawn();
     }
     let scene = &table.scene;
     let l = &*letters;
-    corp(&mut commands, &table, l);
-    runner(&mut commands, &table, l, busy);
+    corp(&mut commands, &table, l, pointed.as_deref());
+    runner(&mut commands, &table, l, busy, reading);
+    on_cards(&mut commands, &table, l);
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
         commands.spawn((
             Redrawn,
@@ -247,55 +272,79 @@ pub fn draw(
     }
 }
 
-fn corp(commands: &mut Commands, table: &Table, l: &Letters) {
+fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
     let board = &table.scene.board;
     let strips = lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(&strips) {
-        let count = match server.name.as_str() {
-            "HQ" => Some(board.hand),
-            "R&D" => Some(board.deck),
-            "Archives" => Some(board.archives.0.len() + board.archives.1),
+        let central = match server.name.as_str() {
+            "HQ" => Some((&l.hq, board.hand)),
+            "R&D" => Some((&l.rd, board.deck)),
+            "Archives" => Some((&l.archives, board.archives.0.len() + board.archives.1)),
             _ => None,
         };
+        let here = pointed == Some(server.name.as_str());
+        let colour = if here { INK } else { SOFT };
         commands
             .spawn(pinned(at(lane.x, 4.50, 0.0)))
             .with_children(|row| {
-                row.spawn(l.text(&server.name, 19.0, SOFT));
-                if let Some(count) = count {
-                    row.spawn(l.text(&count.to_string(), 22.0, INK));
+                if let Some((symbol, _)) = central {
+                    row.spawn(l.symbol(symbol, 23.0, colour));
+                }
+                row.spawn(l.text(&server.name, 20.0, colour));
+                if let Some((_, count)) = central
+                    && here
+                {
+                    row.spawn(l.text(&count.to_string(), 26.0, INK));
                 }
             });
-        for card in &server.root {
-            for (count, symbol, colour) in [
-                (card.credits, &l.credit, INK),
-                (
-                    card.advancement,
-                    &l.advancement,
-                    Color::srgb(1.0, 0.72, 0.2),
-                ),
-            ] {
-                if count > 0 {
-                    commands
-                        .spawn(pinned(at(lane.x, 2.98, 0.1)))
-                        .insert(chip())
-                        .with_children(|row| {
-                            row.spawn(l.symbol(symbol, 20.0, colour));
-                            row.spawn(l.text(&count.to_string(), 22.0, colour));
-                        });
-                }
-            }
-        }
     }
+    let screen = at(CORP_SCREEN.x, CORP_SCREEN.y, 0.01);
+    let scored = at(5.30, 1.72, 0.0);
     commands
-        .spawn(pinned(at(5.28, 2.52, 0.0)))
-        .with_children(|row| {
-            row.spawn(l.symbol(&l.credit, 24.0, INK));
-            row.spawn(l.text(&board.credits.to_string(), 30.0, INK));
+        .spawn(pinned(screen))
+        .insert(Node {
+            position_type: PositionType::Absolute,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(2),
+            ..default()
+        })
+        .with_children(|screen| {
+            screen
+                .spawn((side_by_side(8.0), Pickable::IGNORE))
+                .with_children(|row| {
+                    row.spawn(l.symbol(&l.credit, 25.0, CORP));
+                    row.spawn(l.text(&board.credits.to_string(), 33.0, INK));
+                });
+            screen
+                .spawn((side_by_side(9.0), Pickable::IGNORE))
+                .with_children(|row| {
+                    for i in 0..board.clicks.max(3) {
+                        let colour = if i < board.clicks { CLICK } else { SPENT };
+                        row.spawn(l.symbol(&l.click, 20.0, colour));
+                    }
+                });
         });
-    let points = format!("{} of {} points", board.points, table.scene.points_to_win);
-    commands
-        .spawn(pinned(at(5.28, 2.10, 0.0)))
-        .with_child(l.text(&points, 18.0, SOFT));
+    score(commands, scored, l, "Scored", board.points, table, CORP);
+}
+
+/// How close someone is to winning.
+fn score(
+    commands: &mut Commands,
+    spot: Vec3,
+    l: &Letters,
+    word: &str,
+    points: u32,
+    table: &Table,
+    colour: Color,
+) {
+    commands.spawn(pinned(spot)).with_children(|row| {
+        row.spawn(l.text(word, 18.0, SOFT));
+        row.spawn(l.symbol(&l.agenda, 27.0, colour));
+        row.spawn(l.text(&points.to_string(), 28.0, INK));
+        let of = format!("/ {}", table.scene.points_to_win);
+        row.spawn(l.text(&of, 20.0, SOFT));
+    });
 }
 
 /// The look of a small count lying on a card.
@@ -303,44 +352,92 @@ fn chip() -> impl Bundle {
     BackgroundColor(Color::srgba(0.0, 0.0, 0.02, 0.82))
 }
 
-fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool) {
+/// What is lying on installed cards, over their art so that no printed number
+/// is covered.
+fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
+    let scene = &table.scene;
+    let roots = scene.board.servers.iter().flat_map(|server| &server.root);
+    let roots = roots.map(|card| (&card.id, card.credits, card.advancement));
+    let rig = scene.rig.iter().map(|card| (&card.id, card.credits, 0));
+    let counts: Vec<_> = roots
+        .chain(rig)
+        .filter(|(_, credits, advancement)| credits + advancement > 0)
+        .collect();
+    if counts.is_empty() {
+        return;
+    }
+    let places = places(scene, None);
+    for (id, credits, advancement) in counts {
+        let Some(place) = places.iter().find(|place| place.key == *id) else {
+            continue;
+        };
+        let art = at(
+            place.at.x + place.width * 0.12,
+            place.at.y + place.width * 0.12,
+            place.height + 0.05,
+        );
+        let amber = Color::srgb(1.0, 0.72, 0.2);
+        commands
+            .spawn(pinned(art))
+            .insert(chip())
+            .with_children(|row| {
+                for (count, symbol, colour) in [
+                    (credits, &l.credit, INK),
+                    (advancement, &l.advancement, amber),
+                ] {
+                    if count > 0 {
+                        row.spawn(l.symbol(symbol, 20.0, colour));
+                        row.spawn(l.text(&count.to_string(), 22.0, colour));
+                    }
+                }
+            });
+    }
+}
+
+fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, reading: bool) {
     let scene = &table.scene;
     commands
-        .spawn(pinned(at(-5.24, -2.82, 0.1)))
+        .spawn(pinned(at(DIAL.x, DIAL.y + 0.04, 0.12)))
         .with_children(|row| {
-            row.spawn(l.symbol(&l.credit, 34.0, INK));
-            row.spawn(l.text(&scene.credits.to_string(), 42.0, INK));
+            let size = if scene.credits < 10 { 58.0 } else { 50.0 };
+            row.spawn(l.symbol(&l.credit, size * 0.62, INK));
+            row.spawn(l.text(&scene.credits.to_string(), size, INK));
             if scene.run_credits > 0 {
                 row.spawn(l.text(&format!("+{}", scene.run_credits), 28.0, LIME));
             }
         });
+    for (left, spot) in click_spots(scene.clicks) {
+        let colour = if left { Color::WHITE } else { SPENT };
+        commands
+            .spawn(pinned(spot))
+            .with_child(l.symbol(&l.click, 25.0, colour));
+    }
+    let can_end = !busy && Control::EndTurn.option(table).is_some();
+    let (label, colour) = match (scene.yours, can_end) {
+        (_, true) => ("End turn", Color::WHITE),
+        (true, false) => ("End turn", Color::srgba(1.0, 0.78, 0.87, 0.6)),
+        (false, false) => ("Corp's turn", Color::srgba(1.0, 0.78, 0.87, 0.6)),
+    };
     commands
-        .spawn(pinned(at(-4.22, -2.82, 0.1)))
-        .with_children(|row| {
-            for i in 0..scene.clicks.max(4) {
-                let left = i < scene.clicks;
-                let colour = if left {
-                    INK
-                } else {
-                    Color::srgba(0.6, 0.8, 0.9, 0.22)
-                };
-                row.spawn(l.symbol(&l.click, 27.0, colour));
-            }
-        });
+        .spawn(pinned(at(DIAL.x, DIAL.y - 0.64, 0.19)))
+        .with_child(l.text(label, if can_end { 21.0 } else { 17.0 }, colour));
+    if let Some((spot, more)) = hidden_tags(scene.tags) {
+        let dark = Color::srgb(0.16, 0.10, 0.0);
+        commands
+            .spawn(pinned(spot))
+            .with_child(l.text(&format!("+{more}"), 20.0, dark));
+    }
+
+    commands
+        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.74, 0.03)))
+        .with_child(l.symbol(&l.memory, 27.0, Color::srgb(0.2, 0.94, 0.86)));
     let (used, limit) = scene.memory;
     commands
-        .spawn(pinned(at(-4.22, -3.16, 0.1)))
-        .with_children(|row| {
-            row.spawn(l.symbol(&l.memory, 24.0, SOFT));
-            row.spawn(l.text(&format!("{used} of {limit}"), 20.0, SOFT));
-        });
-    let points = format!("{} of {}", scene.points, scene.points_to_win);
-    commands
-        .spawn(pinned(at(5.35, -1.60, 0.0)))
-        .with_children(|row| {
-            row.spawn(l.symbol(&l.agenda, 22.0, INK));
-            row.spawn(l.text(&points, 20.0, INK));
-        });
+        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.49, 0.03)))
+        .with_child(l.text(&format!("{used}/{limit}"), 20.0, INK));
+
+    let stolen = at(5.36, -1.62, 0.0);
+    score(commands, stolen, l, "Stolen", scene.points, table, INK);
     for (spot, name, count) in [
         (STACK, "Stack", scene.deck),
         (HEAP, "Heap", scene.heap.len()),
@@ -352,20 +449,65 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool) {
                 row.spawn(l.text(&count.to_string(), 20.0, INK));
             });
     }
-    let label = if scene.yours {
-        "End turn"
-    } else {
-        "Corp's turn"
-    };
-    let can_end = !busy && table.options().iter().any(|option| option.group == "turn");
-    let colour = if can_end {
-        INK
-    } else {
-        Color::srgba(1.0, 1.0, 1.0, 0.35)
-    };
-    commands
-        .spawn(pinned(at(5.3, -3.02, 0.26)))
-        .with_child(l.text(label, 23.0, colour));
+    // Out of the way of a card held up to be read.
+    if scene.core_damage > 0 && !reading {
+        commands
+            .spawn((pinned(at(-0.5, -2.24, 0.0)), CoreDamage))
+            .with_children(|row| {
+                // Past a handful, a number is easier to read.
+                let symbols = scene.core_damage.min(6);
+                row.spawn((side_by_side(0.0), Pickable::IGNORE))
+                    .with_children(|row| {
+                        for _ in 0..symbols {
+                            row.spawn(l.symbol(&l.core, 36.0, RED));
+                        }
+                    });
+                let words = format!("{} core damage", scene.core_damage);
+                row.spawn(l.text(&words, 19.0, RED));
+                let keep = format!("Max hand size {}", scene.maximum_hand_size);
+                row.spawn((
+                    Node {
+                        margin: UiRect::left(px(12)),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_child(l.text(&keep, 19.0, INK));
+            });
+    }
+}
+
+fn side_by_side(gap: f32) -> Node {
+    Node {
+        align_items: AlignItems::Center,
+        column_gap: px(gap),
+        ..default()
+    }
+}
+
+/// The line that says what core damage has done.
+#[derive(Component)]
+pub struct CoreDamage;
+
+/// Makes that line jump when more is taken.
+pub fn pop(
+    time: Res<Time>,
+    mut happened: MessageReader<Happened>,
+    mut lines: Query<&mut UiTransform, With<CoreDamage>>,
+    mut left: Local<f32>,
+) {
+    if happened
+        .read()
+        .any(|Happened(beat)| beat.kind == "core_damage")
+    {
+        *left = 1.0;
+    }
+    if *left > 0.0 {
+        *left = (*left - time.delta_secs().min(0.05) * 1.6).max(0.0);
+        for mut line in &mut lines {
+            line.scale = Vec2::splat(1.0 + 0.9 * *left * *left);
+        }
+    }
 }
 
 /// The name and strength of the ice being faced, and what it does.
@@ -474,21 +616,6 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
                 Pickable::IGNORE,
             ))
             .with_child(l.text(&prompt.title, 28.0, LIME));
-    }
-    for (number, option) in numbered {
-        let spot = match (option.group, option.label.as_str()) {
-            ("basic", "Draw a card") => at(STACK.x, STACK.y, 0.4),
-            ("basic", _) => at(-5.24, -3.22, 0.1),
-            _ => continue,
-        };
-        commands.spawn(pinned(spot)).with_children(|row| {
-            let label = if option.label == "Draw a card" {
-                "Draw"
-            } else {
-                &option.label
-            };
-            button(row, l, label, "", &[], Pick::Option(number), Some(number));
-        });
     }
     if table.scene.can_undo {
         commands
@@ -718,7 +845,10 @@ pub fn forecast(
     let l = &*letters;
     commands
         .spawn((pinned(at(lane.x, 0.36, 0.2)), Forecast, chip()))
-        .with_child(l.text(&format!("Run {}", server.name), 22.0, INK));
+        .with_children(|row| {
+            row.spawn(l.text(&format!("Run {}", server.name), 22.0, INK));
+            row.spawn(l.symbol(&l.click, 21.0, CLICK));
+        });
     let tolls = table.forecast(&server.name);
     for (i, piece) in server.ice.iter().enumerate() {
         let spot = at(lane.x, ice_y(lane, i, server.ice.len()), 0.2);
@@ -749,6 +879,172 @@ pub fn forecast(
     }
 }
 
+/// What the number being pointed at means, or what clicking it would do.
+#[derive(Component)]
+pub struct Explanation;
+
+struct Explained {
+    title: String,
+    /// What it costs, and whether the Runner is short of it.
+    costs: Vec<(u32, &'static str, bool)>,
+    note: String,
+}
+
+fn explained(control: Control, table: &Table) -> Explained {
+    let scene = &table.scene;
+    let option = control.option(table).map(|number| &table.options()[number]);
+    let costs = option.map(|option| {
+        let costs = option.costs.iter();
+        costs.map(|&(count, unit)| (count, unit, false)).collect()
+    });
+    let costs: Vec<_> = costs.unwrap_or_default();
+    let can = option.is_some();
+    let plain = |title: String, note: String| Explained {
+        title,
+        costs: costs.clone(),
+        note,
+    };
+    match control {
+        Control::Credits if can => plain("Gain 1 credit".to_owned(), String::new()),
+        Control::Credits if scene.run_credits > 0 => plain(
+            count(scene.credits as usize, "credit"),
+            format!("and {} more for this run only", scene.run_credits),
+        ),
+        Control::Credits => plain(count(scene.credits as usize, "credit"), String::new()),
+        Control::EndTurn => plain(
+            if scene.yours {
+                "End turn"
+            } else {
+                "The Corp's turn"
+            }
+            .to_owned(),
+            ending_note(scene, can),
+        ),
+        Control::Tag if can => plain("Remove 1 tag".to_owned(), String::new()),
+        Control::Tag if scene.yours && table.asking() == "Action" => Explained {
+            title: "Remove 1 tag".to_owned(),
+            costs: vec![(1, "click", false), (2, "credit", true)],
+            note: format!("You have {}", count(scene.credits as usize, "credit")),
+        },
+        Control::Tag => plain(
+            count(scene.tags as usize, "tag"),
+            "While you are tagged, the Corp can trash your resources".to_owned(),
+        ),
+        Control::Stack => plain(
+            if can { "Draw a card" } else { "Your stack" }.to_owned(),
+            format!("{} left", count(scene.deck, "card")),
+        ),
+        Control::Memory => plain(
+            "Memory".to_owned(),
+            format!("Your programs use {} of {}", scene.memory.0, scene.memory.1),
+        ),
+    }
+}
+
+/// What ending the turn would do, or why it can't end yet.
+fn ending_note(scene: &Scene, can: bool) -> String {
+    if !scene.yours {
+        return String::new();
+    }
+    if !can {
+        return match scene.clicks {
+            0 => String::new(),
+            clicks => format!(
+                "You still have {} to spend",
+                count(clicks as usize, "click")
+            ),
+        };
+    }
+    let Ok(keep) = usize::try_from(scene.maximum_hand_size) else {
+        return "Your max hand size is below 0, so this will flatline you".to_owned();
+    };
+    match scene.hand.len().saturating_sub(keep) {
+        0 => String::new(),
+        over => format!(
+            "You will discard {} (max hand size {keep})",
+            count(over, "card")
+        ),
+    }
+}
+
+/// Explains the number being pointed at.
+pub fn explain(
+    mut commands: Commands,
+    table: Res<Table>,
+    playback: Res<Playback>,
+    letters: Res<Letters>,
+    controls: Query<(&Control, &Hovered)>,
+    old: Query<Entity, With<Explanation>>,
+    mut shown: Local<Option<Control>>,
+) {
+    let pointed = controls.iter().find(|(_, hovered)| hovered.0);
+    let pointed = pointed.map(|(control, _)| *control);
+    let pointed = pointed.filter(|_| !playback.busy());
+    if pointed == *shown && !table.is_changed() {
+        return;
+    }
+    *shown = pointed;
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let Some(control) = pointed else {
+        return;
+    };
+    let l = &*letters;
+    let Explained { title, costs, note } = explained(control, &table);
+    let (spot, edge) = match control {
+        Control::Credits | Control::EndTurn => (at(3.72, -1.86, 0.0), LIME),
+        Control::Tag => (at(3.55, -1.62, 0.0), Color::srgb(1.0, 0.77, 0.19)),
+        Control::Stack => (at(STACK.x, -1.96, 0.0), LIME),
+        Control::Memory => (at(MEMORY.x + 0.5, -2.62, 0.0), SOFT),
+    };
+    commands
+        .spawn((pinned(spot), Explanation))
+        .insert((
+            Node {
+                position_type: PositionType::Absolute,
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(px(16), px(10)),
+                row_gap: px(4),
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(px(10)),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            BorderColor::all(edge),
+            GlobalZIndex(9),
+        ))
+        .with_children(|tip| {
+            tip.spawn((side_by_side(7.0), Pickable::IGNORE))
+                .with_children(|row| {
+                    row.spawn(l.text(&title, 22.0, INK));
+                    for (count, unit, short) in costs {
+                        let colour = match (short, unit) {
+                            (true, _) => RED,
+                            (false, "click") => CLICK,
+                            _ => INK,
+                        };
+                        row.spawn((
+                            Node {
+                                margin: UiRect::left(px(8)),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ))
+                        .with_child(l.text(
+                            &count.to_string(),
+                            22.0,
+                            colour,
+                        ));
+                        row.spawn(l.symbol(l.unit(unit), 22.0, colour));
+                    }
+                });
+            if !note.is_empty() {
+                tip.spawn(l.text(&note, 17.0, SOFT));
+            }
+        });
+}
+
 /// Flashes the edges of the screen when damage is done.
 pub fn hurt(
     time: Res<Time>,
@@ -758,7 +1054,7 @@ pub fn hurt(
 ) {
     if happened
         .read()
-        .any(|Happened(beat)| beat.kind == "damage" && beat.amount > 0)
+        .any(|Happened(beat)| matches!(beat.kind, "damage" | "core_damage") && beat.amount > 0)
     {
         *left = 1.0;
     }

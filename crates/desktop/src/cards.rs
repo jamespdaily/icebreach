@@ -30,8 +30,9 @@ pub struct CardArt {
     ice: CardMeshes,
     /// A pile 1 unit tall.
     pub pile: Handle<Mesh>,
-    ready: Handle<StandardMaterial>,
-    pointed: Handle<StandardMaterial>,
+    /// Outlines what can be clicked, and what is being pointed at.
+    pub ready: Handle<StandardMaterial>,
+    pub pointed: Handle<StandardMaterial>,
 }
 
 #[derive(Default)]
@@ -112,11 +113,7 @@ impl FromWorld for CardArt {
         for name in CARDS {
             let big = picture(format!("{name}-big"));
             let close = printed(big.clone(), 0.3);
-            let small = if is_ice(name) {
-                close.clone()
-            } else {
-                printed(picture(format!("{name}-small")), 0.3)
-            };
+            let small = printed(picture(format!("{name}-small")), 0.3);
             art.pictures.insert(name, big);
             art.close.insert(name, close);
             art.table.insert(name, small);
@@ -239,6 +236,18 @@ pub struct Card {
 /// Whether the player is pointing at something.
 #[derive(Component)]
 pub struct Hovered(pub bool);
+
+pub fn pointed_at(over: On<PointerOver>, mut things: Query<&mut Hovered>) {
+    if let Ok(mut thing) = things.get_mut(over.entity) {
+        thing.0 = true;
+    }
+}
+
+pub fn left_alone(out: On<PointerOut>, mut things: Query<&mut Hovered>) {
+    if let Ok(mut thing) = things.get_mut(out.entity) {
+        thing.0 = false;
+    }
+}
 
 /// Where something is heading, and where it would be without its hop.
 #[derive(Component)]
@@ -400,16 +409,8 @@ pub fn deal(
                 Visibility::default(),
             ))
             .add_children(&[face, back, outline])
-            .observe(|over: On<PointerOver>, mut cards: Query<&mut Hovered>| {
-                if let Ok(mut card) = cards.get_mut(over.entity) {
-                    card.0 = true;
-                }
-            })
-            .observe(|out: On<PointerOut>, mut cards: Query<&mut Hovered>| {
-                if let Ok(mut card) = cards.get_mut(out.entity) {
-                    card.0 = false;
-                }
-            })
+            .observe(pointed_at)
+            .observe(left_alone)
             .observe(use_card);
     }
 }
@@ -508,12 +509,7 @@ mod tests {
         let cards = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/cards");
         for name in CARDS {
             assert!(!title(name).is_empty(), "{name} is not a card");
-            let sizes: &[&str] = if is_ice(name) {
-                &["big"]
-            } else {
-                &["big", "small"]
-            };
-            for size in sizes {
+            for size in ["big", "small"] {
                 let file = format!("{cards}/{name}-{size}.jpg");
                 assert!(std::path::Path::new(&file).exists(), "{file} is missing");
             }

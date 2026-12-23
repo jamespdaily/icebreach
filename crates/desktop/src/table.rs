@@ -4,7 +4,6 @@
 use std::f32::consts::{PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::GeneratedEnvironmentMapLight;
 use bevy::math::Affine2;
 use bevy::prelude::*;
@@ -12,9 +11,10 @@ use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
 
-use crate::cards::Hovered;
+use crate::cards::{Hovered, left_alone, pointed_at};
+use crate::counters::{Control, control_with};
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{PORT_Y, STACK, lanes};
+use crate::layout::{PILE, PORT_Y, STACK, lanes};
 use crate::mesh::{Shape, curve};
 use crate::tracing::Tracing;
 
@@ -22,7 +22,7 @@ pub const MAGENTA: LinearRgba = LinearRgba::rgb(1.0, 0.015, 0.30);
 pub const TEAL: LinearRgba = LinearRgba::rgb(0.0, 0.80, 0.74);
 pub const ACID: LinearRgba = LinearRgba::rgb(0.72, 1.0, 0.02);
 pub const VIOLET: LinearRgba = LinearRgba::rgb(0.36, 0.08, 1.0);
-const CYAN: LinearRgba = LinearRgba::rgb(0.05, 0.75, 1.0);
+pub const CYAN: LinearRgba = LinearRgba::rgb(0.05, 0.75, 1.0);
 
 /// A light and how bright it is outside a run.
 #[derive(Component)]
@@ -45,9 +45,6 @@ pub struct InLane;
 /// A server the player can point at.
 #[derive(Component)]
 pub struct ServerPad(pub String);
-
-#[derive(Component)]
-pub struct EndTurnKey;
 
 /// The pile of cards the Runner draws from, or one of the Corp's.
 #[derive(Component)]
@@ -72,7 +69,7 @@ pub fn glow(color: LinearRgba, power: f32) -> StandardMaterial {
 }
 
 /// A plain surface.
-fn surface(color: LinearRgba, roughness: f32, metallic: f32) -> StandardMaterial {
+pub fn surface(color: LinearRgba, roughness: f32, metallic: f32) -> StandardMaterial {
     StandardMaterial {
         base_color: color.into(),
         perceptual_roughness: roughness,
@@ -82,14 +79,14 @@ fn surface(color: LinearRgba, roughness: f32, metallic: f32) -> StandardMaterial
 }
 
 /// Puts meshes on the table.
-struct Builder<'a, 'w, 's> {
-    commands: Commands<'w, 's>,
-    meshes: &'a mut Assets<Mesh>,
-    materials: &'a mut Assets<StandardMaterial>,
+pub struct Builder<'a, 'w, 's> {
+    pub commands: Commands<'w, 's>,
+    pub meshes: &'a mut Assets<Mesh>,
+    pub materials: &'a mut Assets<StandardMaterial>,
 }
 
 impl Builder<'_, '_, '_> {
-    fn put(
+    pub fn put(
         &mut self,
         shape: Shape,
         material: &Handle<StandardMaterial>,
@@ -112,7 +109,7 @@ impl Builder<'_, '_, '_> {
         self.put(shape, material, Transform::default());
     }
 
-    fn sheet(
+    pub fn sheet(
         &mut self,
         size: (f32, f32),
         depth: f32,
@@ -219,24 +216,6 @@ pub fn build(
     b.sheet((12.5, 1.5), 0.12, &front, flat(0.0, -3.28, -0.02));
     b.sheet((12.5, 0.18), 0.12, &alu, flat(0.0, PORT_Y, 0.03));
 
-    // The Runner's screen and the key that ends the turn.
-    let screen = b.materials.add(StandardMaterial {
-        emissive: LinearRgba::rgb(0.0, 0.10, 0.10) * 0.5,
-        ..surface(LinearRgba::rgb(0.004, 0.012, 0.018), 0.14, 0.0)
-    });
-    b.sheet((2.5, 0.94), 0.10, &black, flat(-4.75, -2.98, 0.06));
-    b.sheet((2.34, 0.78), 0.02, &screen, flat(-4.75, -2.98, 0.075));
-    b.sheet((1.6, 0.94), 0.10, &black, flat(5.3, -3.02, 0.06));
-    let key = b.materials.add(StandardMaterial {
-        emissive: MAGENTA * 0.35,
-        ..surface(LinearRgba::rgb(0.9, 0.02, 0.26), 0.35, 0.0)
-    });
-    let key = b.sheet((1.34, 0.7), 0.2, &key, flat(5.3, -3.02, 0.24));
-    b.commands
-        .entity(key)
-        .insert((EndTurnKey, Pickable::default()))
-        .observe(end_turn);
-
     // Cables, and the things that end up on a desk.
     b.cable(
         &[
@@ -310,16 +289,10 @@ pub fn build(
             .map(|turn| Vec3::new(turn.cos() * radius, 0.0, turn.sin() * radius))
             .collect()
     };
-    let teal = b.materials.add(glow(TEAL, 5.0));
     b.put(
         Shape::default().tube(&ring(0.46), 0.06),
         &black,
         flat(7.05, 2.9, -0.3),
-    );
-    b.put(
-        Shape::default().tube(&ring(0.40), 0.014),
-        &teal,
-        flat(7.05, 2.9, -0.24),
     );
     let blade = b
         .materials
@@ -365,9 +338,9 @@ pub fn build(
     b.cable(&[(-7.35, 0.7, -0.35), (-7.0, 0.84, -0.35)], 0.05, &orange);
     b.cable(&[(-7.0, 0.84, -0.35), (-6.6, 1.0, -0.35)], 0.016, &alu);
     for (name, x, y, width, height, turn) in [
-        ("s1.png", -2.35, -2.68, 1.0, 0.0, -0.05),
-        ("s5.png", 2.52, -2.72, 0.42, 0.0, -0.2),
-        ("s6.png", 1.55, -2.66, 0.8, 0.0, 0.03),
+        ("s1.png", -4.35, -2.98, 1.1, 0.0, -0.05),
+        ("s5.png", -5.5, -2.95, 0.46, 0.0, 0.2),
+        ("s6.png", -3.1, -2.78, 0.8, 0.0, 0.03),
     ] {
         let sticker = b.materials.add(StandardMaterial {
             base_color_texture: Some(picture(name)),
@@ -593,16 +566,8 @@ pub fn draw_lanes(
                 MeshMaterial3d(pad),
                 Transform::from_translation(at(lane.x, 2.15, -0.006)),
             ))
-            .observe(|over: On<PointerOver>, mut pads: Query<&mut Hovered>| {
-                if let Ok(mut pad) = pads.get_mut(over.entity) {
-                    pad.0 = true;
-                }
-            })
-            .observe(|out: On<PointerOut>, mut pads: Query<&mut Hovered>| {
-                if let Ok(mut pad) = pads.get_mut(out.entity) {
-                    pad.0 = false;
-                }
-            })
+            .observe(pointed_at)
+            .observe(left_alone)
             .observe(run_on);
         let port = [
             (0.0, 0.06),
@@ -711,26 +676,9 @@ fn run_on(
     }
 }
 
-fn end_turn(_: On<PointerClick>, table: Res<Table>, mut picks: MessageWriter<Pick>) {
-    if let Some(number) = table
-        .options()
-        .iter()
-        .position(|option| option.group == "turn")
-    {
-        picks.write(Pick::Option(number));
-    }
-}
-
-/// Presses the key down when the turn can't end.
-pub fn move_key(
-    time: Res<Time>,
-    table: Res<Table>,
-    playback: Res<Playback>,
-    mut key: Single<&mut Transform, With<EndTurnKey>>,
-) {
-    let ready = !playback.busy() && table.options().iter().any(|option| option.group == "turn");
-    let to = if ready { 0.24 } else { 0.10 };
-    key.translation.y += (to - key.translation.y) * (1.0 - (-time.delta_secs() * 14.0).exp());
+/// How tall a pile of this many cards is.
+pub fn pile_height(cards: usize) -> f32 {
+    0.016 * cards as f32
 }
 
 /// Keeps each pile as tall as the number of cards in it.
@@ -751,13 +699,17 @@ pub fn draw_piles(
             } else {
                 &assets.corp_back
             };
-            commands.spawn((
+            let stack = matches!(pile, Pile::Stack);
+            let entity = commands.spawn((
                 pile,
                 Mesh3d(assets.pile.clone()),
                 MeshMaterial3d(back.clone()),
                 Transform::default(),
-                NoFrustumCulling,
             ));
+            let entity = entity.id();
+            if stack {
+                control_with(&mut commands, entity, Control::Stack);
+            }
         }
         return;
     }
@@ -770,11 +722,11 @@ pub fn draw_piles(
     };
     for (pile, mut place, mut seen) in &mut piles {
         let (count, x, y, width) = match pile {
-            Pile::Stack => (table.scene.deck, STACK.x, STACK.y, 0.7),
+            Pile::Stack => (table.scene.deck, STACK.x, STACK.y, PILE),
             Pile::Rd => (board.deck, lane("R&D"), 3.36, 0.78),
             Pile::Hq => (board.hand, lane("HQ"), 3.36, 0.78),
         };
-        let tall = 0.016 * count as f32;
+        let tall = pile_height(count);
         *place = Transform::from_translation(at(x, y, tall)).with_scale(Vec3::new(
             width,
             tall.max(0.001),

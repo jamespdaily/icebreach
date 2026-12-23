@@ -92,6 +92,25 @@ impl Shape {
         self
     }
 
+    /// Part of a flat ring facing up, between two distances from the centre.
+    /// It runs clockwise from one angle to another, in radians from the far
+    /// side of the table.
+    pub fn arc(mut self, inner: f32, outer: f32, from: f32, to: f32) -> Self {
+        const STEPS: usize = 24;
+        let mut row = |radius: f32| -> Vec<u32> {
+            (0..=STEPS)
+                .map(|step| {
+                    let turn = from + (to - from) * step as f32 / STEPS as f32;
+                    let spot = Vec3::new(turn.sin() * radius, 0.0, -turn.cos() * radius);
+                    self.point(spot, Vec3::Y, Vec2::splat(0.5))
+                })
+                .collect()
+        };
+        let (near, far) = (row(inner), row(outer));
+        self.join(&near, &far);
+        self
+    }
+
     /// A round tube along a path.
     pub fn tube(mut self, path: &[Vec3], radius: f32) -> Self {
         const SIDES: usize = 10;
@@ -230,6 +249,7 @@ mod tests {
         assert_faces_out(Shape::default().sheet(size, 0.05, 0.02));
         assert_faces_out(Shape::default().underside(size, 0.05, -0.02));
         assert_faces_out(Shape::default().band(size, 0.05, 0.03));
+        assert_faces_out(Shape::default().arc(0.5, 1.0, -1.0, 2.0));
         assert_faces_out(
             Shape::default().tube(&curve(&[Vec3::ZERO, Vec3::X, Vec3::new(2., 1., 1.)]), 0.1),
         );

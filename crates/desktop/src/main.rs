@@ -10,6 +10,7 @@
 
 mod cards;
 mod check;
+mod counters;
 mod game;
 mod hud;
 mod layout;
@@ -28,10 +29,16 @@ use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
 use game::{Happened, Pick, Playback, Preview, Table};
+use icebreach_play::Session;
 
 fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
-    let mut table = Table::new(check.seed.unwrap_or_else(game::seed_from_clock));
+    let seed = check.seed.unwrap_or_else(game::seed_from_clock);
+    let mut table = if check.punishing {
+        Table::playing(Session::punishing(seed))
+    } else {
+        Table::new(seed)
+    };
     table.skip(check.played);
     let mut app = App::new();
     app.add_plugins(
@@ -65,7 +72,15 @@ fn main() -> AppExit {
     .init_resource::<hud::Letters>()
     .add_message::<Happened>()
     .add_message::<Pick>()
-    .add_systems(Startup, (look, table::build, run::set_up, hud::set_up))
+    .add_systems(
+        Startup,
+        (
+            look,
+            (table::build, counters::build).chain(),
+            run::set_up,
+            hud::set_up,
+        ),
+    )
     .add_systems(
         Update,
         (
@@ -75,10 +90,19 @@ fn main() -> AppExit {
                 table::draw_lanes,
                 table::light_lanes,
                 table::draw_piles,
-                table::move_key,
                 table::spin,
                 table::dim,
             ),
+            (
+                counters::show_clicks,
+                counters::show_memory,
+                counters::light,
+                counters::deal_tags,
+                counters::slide_tags,
+                counters::throw_coins,
+                counters::fly_coins,
+            )
+                .chain(),
             (cards::deal, cards::glide, cards::outline).chain(),
             (
                 run::power,
@@ -89,7 +113,15 @@ fn main() -> AppExit {
                 run::colour_bars,
             )
                 .chain(),
-            (hud::draw, hud::forecast, hud::look_closer, hud::hurt).chain(),
+            (
+                hud::draw,
+                hud::forecast,
+                hud::explain,
+                hud::look_closer,
+                hud::hurt,
+                hud::pop,
+            )
+                .chain(),
         )
             .chain(),
     )

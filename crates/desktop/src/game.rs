@@ -58,7 +58,10 @@ impl Playback {
 
 impl Table {
     pub fn new(seed: u64) -> Self {
-        let session = Session::new(seed);
+        Self::playing(Session::new(seed))
+    }
+
+    pub fn playing(session: Session) -> Self {
         Self {
             scene: session.scene(),
             session,
@@ -116,6 +119,12 @@ impl Table {
             .position(|option| option.server.as_deref() == Some(name))
     }
 
+    /// The number of the only option of its kind, such as ending the turn.
+    pub fn only(&self, group: &str, label: &str) -> Option<usize> {
+        let mut options = self.options().iter();
+        options.position(|option| option.group == group && option.label == label)
+    }
+
     /// What it would take to break everything on the way into a server.
     pub fn forecast(&self, server: &str) -> Vec<TollShown> {
         self.session.forecast(server)
@@ -163,6 +172,14 @@ impl Table {
             ("clicks_spent", true) => {
                 scene.clicks = scene.clicks.saturating_sub(beat.amount);
                 0.08
+            }
+            ("clicks_gained", false) => {
+                scene.board.clicks += beat.amount;
+                0.0
+            }
+            ("clicks_spent", false) => {
+                scene.board.clicks = scene.board.clicks.saturating_sub(beat.amount);
+                0.0
             }
             ("mulliganed", true) => {
                 scene.hand.clear();
@@ -424,7 +441,11 @@ mod tests {
     #[test]
     fn playing_out_every_beat_ends_where_the_rules_engine_is() {
         for seed in 0..60 {
-            let mut table = Table::new(seed);
+            let mut table = if seed % 2 == 0 {
+                Table::new(seed)
+            } else {
+                Table::playing(Session::punishing(seed))
+            };
             for turn in 0..160 {
                 let count = table.options().len();
                 if count == 0 {
@@ -442,6 +463,13 @@ mod tests {
                     shown.board.credits, real.board.credits,
                     "Corp credits, {about}"
                 );
+                assert_eq!(shown.clicks, real.clicks, "clicks, {about}");
+                assert_eq!(
+                    shown.board.clicks, real.board.clicks,
+                    "Corp clicks, {about}"
+                );
+                let harm = |scene: &Scene| (scene.tags, scene.core_damage, scene.maximum_hand_size);
+                assert_eq!(harm(shown), harm(&real), "harm, {about}");
                 assert_eq!(shown.points, real.points, "points, {about}");
                 assert_eq!(names(shown), names(&real), "grip, {about}");
                 table.catch_up();

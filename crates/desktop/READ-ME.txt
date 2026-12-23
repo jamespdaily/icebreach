@@ -7,10 +7,12 @@ Windows may say it protected your PC, because the game isn't signed.
 Choose "More info", then "Run anyway".
 
 PLAYING
-  Click an outlined card in your grip to play or install it.
-  Click a card in your rig to use it.
+  Anything outlined in teal can be clicked. Point at it to see what it does.
+  Click a card in your grip to play or install it, or one in your rig to use it.
+  Click your credits to gain 1 credit. Click your stack to draw a card.
+  Click a tag to remove it.
   Point at a server to see what it would cost to get in. Click it to run.
-  Click End turn when you have no clicks left.
+  Click End turn, at the bottom of the dial, when you have no clicks left.
   Point at any face-up card to read it.
 
 KEYS

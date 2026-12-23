@@ -66,4 +66,5 @@ drawings saved as small pictures. So are those in
 
 The desktop version uses Inter by the Inter Project Authors, under the
 [SIL Open Font License](crates/desktop/assets/fonts/Inter-LICENSE.txt). Its
-pictures of cards are set in Instrument Sans and Jost, under the same license.
+pictures of cards are set in Saira Condensed by the Saira Project Authors and
+Barlow by the Barlow Project Authors, under the same license.

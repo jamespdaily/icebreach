@@ -8,6 +8,6 @@ mod plan;
 mod scenario;
 mod session;
 pub mod show;
-mod text;
+pub mod text;
 
 pub use session::Session;

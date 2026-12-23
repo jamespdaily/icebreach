@@ -1,9 +1,9 @@
 """Turns the pictures made by the other scripts here into the game's textures.
 
 Only needed when a card or the table is redrawn. From an empty folder, with
-Playwright, Pillow and numpy installed:
+Playwright, two fonts that cards.mjs names, Pillow and numpy installed:
 
-    node  <here>/cards.js     every card's face, from the web page's design
+    node  <here>/cards.mjs    every card's face, and the table's symbols
     python <here>/backs.py    the card backs, from pictures it names
     python <here>/table.py    the surfaces of the table
     python <here>/pack.py     all of them into ../assets
@@ -33,8 +33,11 @@ def save(picture, name, quality):
 for path in glob.glob("tex/*.png"):
     name = os.path.basename(path)[:-4]
     back = name.startswith("back-")
-    card = flat(Image.open(path), (6, 8, 14) if back else (240, 232, 220))
-    save(card, f"cards/{name}.jpg", 90 if back else 88)
+    card = flat(Image.open(path), (6, 8, 14) if back else (20, 26, 38))
+    save(card, f"cards/{name}.jpg", 90)
+for name in ("hq", "rd", "archives", "core"):
+    Image.open(f"symbols/{name}.png").save(os.path.join(ASSETS, f"symbols/{name}.png"))
+save(Image.open("symbols/tag.png").convert("RGB"), "table/tag.jpg", 92)
 for name in ("pcb", "pcb-glow", "hex", "emblem", "steel", "bench"):
     save(Image.open(f"dtex/{name}.png").convert("RGB"), f"table/{name}.jpg", 86)
 # How rough the steel is goes in the green channel, and how bare in the blue.

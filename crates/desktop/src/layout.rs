@@ -12,15 +12,23 @@ pub const CARD: f32 = 1.397;
 pub const ICE: f32 = 0.529;
 
 /// Where the Runner's cards may go.
-const RIG: (f32, f32) = (-5.9, 3.55);
+const RIG: (f32, f32) = (-5.42, 3.55);
 const RIG_Y: f32 = -1.33;
 /// Where the servers go. The Corp's identity and agendas are to the right.
 const SERVERS: (f32, f32) = (-6.0, 4.36);
 const ROOT_Y: f32 = 3.36;
 /// Where cables plug in to reach the servers.
 pub const PORT_Y: f32 = -0.02;
-pub const STACK: Vec2 = Vec2::new(3.42, -3.02);
-pub const HEAP: Vec2 = Vec2::new(4.28, -3.02);
+pub const STACK: Vec2 = Vec2::new(2.9, -3.02);
+pub const HEAP: Vec2 = Vec2::new(3.72, -3.02);
+/// How wide cards in the stack and heap are.
+pub const PILE: f32 = 0.7;
+/// The Runner's credits and clicks, and the end of the turn.
+pub const DIAL: Vec2 = Vec2::new(5.25, -2.78);
+/// The Runner's memory, at the end of the rig where the programs are.
+pub const MEMORY: Vec2 = Vec2::new(-5.8, -1.33);
+/// The Corp's credits and clicks.
+pub const CORP_SCREEN: Vec2 = Vec2::new(5.28, 2.36);
 /// Where a card is held up for everyone to see.
 const SHOW: Vec2 = Vec2::new(0.0, -0.1);
 
@@ -123,7 +131,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
                 zone: Zone::Heap,
                 at: HEAP,
                 height: 0.02 * i as f32,
-                width: 0.7,
+                width: PILE,
                 turn: ((i * 37 % 11) as f32 - 5.0) * 0.018,
             }),
     );
@@ -228,7 +236,7 @@ fn corp(board: &Board) -> Vec<Place> {
         key: format!("scored {i}"),
         name: Some(name),
         zone: Zone::Scored,
-        at: Vec2::new(5.05 + 0.32 * i as f32, 0.88 - 0.03 * i as f32),
+        at: Vec2::new(5.05 + 0.32 * i as f32, 0.94 - 0.03 * i as f32),
         height: 0.03 * i as f32,
         width: 0.72,
         turn: 0.0,
