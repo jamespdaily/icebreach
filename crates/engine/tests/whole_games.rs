@@ -4,7 +4,8 @@ mod common;
 
 use common::{choose, starter_setup};
 use icebreach_engine::{
-    Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Side, WinReason,
+    DecisionKind, Deck, Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Setup,
+    Side, WinReason,
 };
 
 /// A small generator, so the tests choose independently of the game's own.
@@ -32,13 +33,166 @@ fn cards_owned(game: &Game, side: Side) -> usize {
         .iter()
         .filter(|played| played.card.def.side == side);
     let installing = view.installing.iter().filter(|card| card.side == side);
+    let hosted = view.hosted.iter().filter(|card| card.card.def.side == side);
     own.deck_size
+        + hosted.count()
         + own.hand.len()
         + own.discard.len()
+        + own.removed.len()
         + scored.filter(|card| card.def.side == side).count()
         + installed
         + in_play.count()
         + installing.count()
+}
+
+/// Every other card in System Gateway, with each identity in turn.
+fn other_factions(seed: u64) -> Setup {
+    let corp = [
+        "luminal_transubstantiation",
+        "longevity_serum",
+        "tomorrows_headline",
+        "orbital_superiority",
+        "ansel_1_0",
+        "sprint",
+        "hansei_review",
+        "neurospike",
+        "anoetic_void",
+        "spin_doctor",
+        "funhouse",
+        "predictive_planogram",
+        "public_trail",
+        "amaze_amusements",
+    ];
+    let runner = [
+        "mutual_favor",
+        "marjanah",
+        "tranquilizer",
+        "dzmz_optimizer",
+        "pantograph",
+        "conduit",
+        "echelon",
+        "t400_memory_diamond",
+    ];
+    let corps = [
+        "haas_bioroid_precision_design",
+        "jinteki_restoring_humanity",
+        "nbn_reality_plus",
+    ];
+    let runners = [
+        "zahya_sadeghi_versatile_smuggler",
+        "tao_salonga_telepresence_magician",
+    ];
+    let turn = seed as usize / 4;
+    let corp_deck = Deck::new(corps[turn % 3])
+        .with("hedge_fund", 6)
+        .with("palisade", 6);
+    let runner_deck = Deck::new(runners[turn % 2])
+        .with("sure_gamble", 8)
+        .with("cleaver", 8);
+    Setup {
+        seed,
+        points_to_win: 6,
+        corp: corp
+            .iter()
+            .fold(corp_deck, |deck, card| deck.with(*card, 2)),
+        runner: runner
+            .iter()
+            .fold(runner_deck, |deck, card| deck.with(*card, 3)),
+    }
+}
+
+/// The cards of Elevation, with each identity in turn.
+fn elevation(seed: u64) -> Setup {
+    let corp = [
+        "greenmail",
+        "off_the_books",
+        "anthill_excavation_contract",
+        "plutus",
+        "biawak",
+        "kessleroid",
+        "syailendra",
+        "bumi_1_0",
+        "key_performance_indicators",
+        "measured_response",
+        "flyswatter",
+        "lamplighter",
+        "petty_cash",
+        "mahkota_langit_grid",
+    ];
+    let runner = [
+        "clean_getaway",
+        "lie_low",
+        "maintenance_access",
+        "transfer_of_wealth",
+        "detente",
+        "maglectric_rapid_748_mod",
+        "sang_kancil",
+        "fransofia_ward",
+        "open_market",
+        "side_hustle",
+    ];
+    let corps = [
+        "bangun_when_disaster_strikes",
+        "the_zwicky_group_invisible_hands",
+    ];
+    let runners = [
+        "barry_baz_wong_tri_maf_veteran",
+        "muslihat_multifarious_marketeer",
+    ];
+    let turn = seed as usize / 4;
+    let corp_deck = Deck::new(corps[turn % 2]).with("hedge_fund", 6);
+    let runner_deck = Deck::new(runners[turn / 2 % 2])
+        .with("sure_gamble", 8)
+        .with("cleaver", 4)
+        .with("carmen", 4);
+    Setup {
+        seed,
+        points_to_win: 6,
+        corp: corp
+            .iter()
+            .fold(corp_deck, |deck, card| deck.with(*card, 3)),
+        runner: runner
+            .iter()
+            .fold(runner_deck, |deck, card| deck.with(*card, 3)),
+    }
+}
+
+/// The starter decks, then the same with some of their cards making way for
+/// the Anarch and Weyland ones and ice that tags and does core damage, then
+/// the other factions, then Elevation.
+fn setup(seed: u64) -> Setup {
+    match seed % 4 {
+        2 => return other_factions(seed),
+        3 => return elevation(seed),
+        _ => {}
+    }
+    let mut setup = starter_setup(seed);
+    if seed % 4 == 1 {
+        let swaps = [
+            ("palisade", "ping"),
+            ("tithe", "bumi_1_0"),
+            ("karuna", "ballista"),
+            ("whitespace", "pharos"),
+            ("superconducting_hub", "above_the_law"),
+            ("regolith_mining_license", "clearinghouse"),
+            ("seamless_launch", "retribution"),
+            ("manegarm_skunkworks", "malapert_data_vault"),
+            ("overclock", "wildcat_strike"),
+            ("pennyshaver", "carnivore"),
+            ("mayfly", "botulus"),
+            ("unity", "buzzsaw"),
+            ("telework_contract", "fermenter"),
+            ("smartware_distributor", "leech"),
+            ("verbal_plasticity", "cookbook"),
+        ];
+        let cards = setup.corp.cards.iter_mut().chain(&mut setup.runner.cards);
+        for (card, _) in cards {
+            if let Some((_, new)) = swaps.iter().find(|(old, _)| old == card) {
+                *card = (*new).to_owned();
+            }
+        }
+    }
+    setup
 }
 
 /// What must be true of the table at every decision.
@@ -52,7 +206,12 @@ fn check_view(game: &Game) {
         let from_deck = |card: &SeenCard| card.known.is_none();
         assert!(run.server == ServerId::Rd || !run.accessed.iter().any(from_deck));
     }
-    assert!(view.memory_used <= view.memory_limit);
+    let making_room = game.decision().map(|d| d.kind) == Some(DecisionKind::MakeRoom);
+    assert!(view.memory_used <= view.memory_limit || making_room);
+    let ice = || view.servers.iter().flat_map(|server| &server.ice);
+    for host in view.rig.iter().filter_map(|card| card.host) {
+        assert!(ice().any(|ice| ice.card.id == host));
+    }
     for server in &view.servers {
         let remote = matches!(server.id, ServerId::Remote(_));
         let being_filled = view
@@ -70,7 +229,10 @@ fn check_view(game: &Game) {
 }
 
 fn play_randomly(seed: u64) -> Game {
-    let (mut game, _) = Game::new(starter_setup(seed)).expect("the decks are legal");
+    let setup = setup(seed);
+    let sizes: [usize; 2] =
+        [&setup.corp, &setup.runner].map(|deck| deck.cards.iter().map(|(_, copies)| copies).sum());
+    let (mut game, _) = Game::new(setup).expect("the decks are legal");
     let mut random = seed;
     for _ in 0..5_000 {
         let Some(decision) = game.decision() else {
@@ -78,8 +240,8 @@ fn play_randomly(seed: u64) -> Game {
         };
         let choice = decision.options[next(&mut random) % decision.options.len()];
         choose(&mut game, choice);
-        assert_eq!(cards_owned(&game, Side::Corp), 34, "seed {seed}");
-        assert_eq!(cards_owned(&game, Side::Runner), 30, "seed {seed}");
+        let owned = [Side::Corp, Side::Runner].map(|side| cards_owned(&game, side));
+        assert_eq!(owned, sizes, "seed {seed}");
         check_view(&game);
     }
     panic!("seed {seed} did not finish");
@@ -88,9 +250,15 @@ fn play_randomly(seed: u64) -> Game {
 #[test]
 fn random_games_finish_and_never_lose_a_card() {
     let mut outcomes = Vec::new();
+    let (mut tagged, mut hurt) = (0, 0);
     for seed in 0..500 {
-        outcomes.push(play_randomly(seed).outcome().expect("the game is over"));
+        let game = play_randomly(seed);
+        outcomes.push(game.outcome().expect("the game is over"));
+        let view = game.view(Side::Runner);
+        tagged += u32::from(view.tags > 0);
+        hurt += u32::from(view.core_damage > 0);
     }
+    assert!(tagged > 10 && hurt > 10, "{tagged} tagged, {hurt} hurt");
     // A random Corp is robbed long before it scores enough to win, so that
     // ending is tested in `scoring.rs`.
     for (winner, reason) in [

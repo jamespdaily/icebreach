@@ -1,0 +1,1305 @@
+use icebreach_engine::ability::{Do, Filter};
+use icebreach_engine::{
+    Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
+    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side,
+    View, WinReason,
+};
+
+use crate::corp;
+use crate::decks::Matchup;
+use crate::plan::{self, Plan};
+use crate::reading;
+use crate::scoreboard::Player;
+use crate::show::{self, Beat, Ending, Prompt, Scene, Shown, TollShown};
+use crate::text::{self, count};
+use crate::thinker::{Effort, Thinker};
+
+/// A game as the Runner.
+#[derive(Clone, Debug)]
+pub struct Session {
+    game: Game,
+    options: Vec<Offer>,
+    /// The Corp, if it is one that thinks ahead.
+    corp: Option<Thinker>,
+    /// Positions that may still be returned to, and what the Corp knew then.
+    undo: Vec<(Game, Option<Thinker>)>,
+}
+
+/// What the player can pick, and the engine choices it stands for.
+#[derive(Clone, Debug)]
+struct Offer {
+    shown: Shown,
+    choices: Vec<Choice>,
+}
+
+impl Session {
+    /// Deals a new game and plays up to the Runner's first choice.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self::between(Matchup::STARTER, seed)
+    }
+
+    /// As [`Session::new`], with these decks.
+    #[must_use]
+    pub fn between(matchup: Matchup, seed: u64) -> Self {
+        let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+        Self::from_game(game, None)
+    }
+
+    /// As [`Session::between`], against a Corp that thinks ahead. It can take a
+    /// second over a choice, so [`Session::choose_and_tell`] belongs on a thread
+    /// of its own.
+    #[must_use]
+    pub fn thinking(matchup: Matchup, seed: u64, effort: Effort) -> Self {
+        let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+        Self::from_game(game, Some(Thinker::corp(effort)))
+    }
+
+    /// As [`Session::between`], but the Corp has ice that tags the Runner and does
+    /// core damage. The starter decks have neither.
+    #[must_use]
+    pub fn punishing(matchup: Matchup, seed: u64) -> Self {
+        let mut setup = matchup.setup(seed);
+        for (card, _) in &mut setup.corp.cards {
+            match card.as_str() {
+                "palisade" => *card = "ping".to_owned(),
+                "tithe" => *card = "bumi_1_0".to_owned(),
+                _ => {}
+            }
+        }
+        let (game, _) = Game::new(setup).expect("only ice was swapped for ice");
+        Self::from_game(game, None)
+    }
+
+    /// Picks up a saved game, unless it was played under other rules.
+    #[must_use]
+    pub fn resume(replay: Replay) -> Option<Self> {
+        let game = Game::from_replay(replay).ok()?;
+        Some(Self::from_game(game, None))
+    }
+
+    /// The game so far.
+    #[must_use]
+    pub fn replay(&self) -> Replay {
+        self.game.replay()
+    }
+
+    fn from_game(game: Game, corp: Option<Thinker>) -> Self {
+        let mut session = Self {
+            game,
+            options: Vec::new(),
+            corp,
+            undo: Vec::new(),
+        };
+        session.play_on(&mut Step::new(&mut |_| ()));
+        session.options = offers(&session.game);
+        session
+    }
+
+    /// What it would take to break everything on the way into a server now.
+    /// Ice the Runner cannot see is left out.
+    #[must_use]
+    pub fn forecast(&self, server: &str) -> Vec<TollShown> {
+        let view = self.game.view(Side::Runner);
+        let mut servers = view.servers.iter().map(|server| server.id);
+        let Some(id) = servers.find(|id| text::server(*id) == server) else {
+            return Vec::new();
+        };
+        let shown = |(ice, plan): (ObjectId, Option<Plan>)| TollShown {
+            id: show::id(ice),
+            with: plan
+                .iter()
+                .flat_map(|plan| &plan.using)
+                .filter_map(|(card, _)| find(&view, *card))
+                .map(|def| def.id)
+                .collect(),
+            costs: plan.map(|plan| plan_costs(&plan)),
+        };
+        plan::tolls(&self.game, id).into_iter().map(shown).collect()
+    }
+
+    /// What to draw now.
+    #[must_use]
+    pub fn scene(&self) -> Scene {
+        let view = self.game.view(Side::Runner);
+        let (title, detail) = question(&self.game, &view);
+        Scene {
+            yours: view.active == Side::Runner,
+            identity: view.own.identity.id,
+            credits: view.own.credits,
+            clicks: view.own.clicks,
+            deck: view.own.deck_size,
+            heap: show::names(&view.own.discard),
+            points: view.own.points,
+            stolen: show::names(&view.own.score_area),
+            points_to_win: self.game.points_to_win(),
+            memory: (view.memory_used, view.memory_limit),
+            tags: view.tags,
+            core_damage: view.core_damage,
+            maximum_hand_size: view.own.maximum_hand_size,
+            hand: show::hand(&view),
+            rig: show::rig(&view),
+            run_credits: view.play_area.iter().map(|played| played.credits).sum(),
+            board: show::board(&view),
+            run: show::run(&view),
+            prompt: self.game.decision().map(|decision| Prompt {
+                kind: format!("{:?}", decision.kind),
+                title,
+                detail,
+                options: self.options.iter().map(|o| o.shown.clone()).collect(),
+            }),
+            can_undo: !self.undo.is_empty(),
+            ending: ending(&self.game),
+        }
+    }
+
+    /// Picks an option by its number and plays on to the player's next real
+    /// choice. A number that is not on offer does nothing.
+    pub fn choose(&mut self, option: usize) -> Vec<Beat> {
+        let mut beats = Vec::new();
+        self.choose_and_tell(option, &mut |more| beats.extend(more));
+        beats
+    }
+
+    /// As [`Session::choose`], but tells what happened as soon as it has, which
+    /// can be long before the Corp has decided what comes next.
+    pub fn choose_and_tell(&mut self, option: usize, tell: &mut dyn FnMut(Vec<Beat>)) {
+        let Some(offer) = self.options.get(option).cloned() else {
+            return;
+        };
+        let before = (self.game.clone(), self.corp.clone());
+        let mut step = Step::new(tell);
+        for choice in offer.choices {
+            self.take(&mut step, choice);
+        }
+        self.play_on(&mut step);
+        if step.settled {
+            self.undo.clear();
+        } else {
+            self.undo.push(before);
+        }
+        self.options = offers(&self.game);
+    }
+
+    /// Answers for the Corp, and for the player where there is nothing to
+    /// decide.
+    fn play_on(&mut self, step: &mut Step) {
+        loop {
+            let corp = match &mut self.corp {
+                Some(thinker) => thinker.answer(&self.game),
+                None => corp::answer(&self.game),
+            };
+            let Some(choice) = corp.or_else(|| obvious(&self.game)) else {
+                break;
+            };
+            self.take(step, choice);
+        }
+    }
+
+    fn take(&mut self, step: &mut Step, choice: Choice) {
+        let events = step.take(&mut self.game, choice);
+        if let Some(corp) = &mut self.corp {
+            for event in &events {
+                corp.saw(&event.seen_by(Side::Corp));
+            }
+        }
+    }
+
+    /// Takes back the last choice, unless something was revealed or left to
+    /// chance since. Returns whether it did.
+    pub fn undo(&mut self) -> bool {
+        let Some((game, corp)) = self.undo.pop() else {
+            return false;
+        };
+        self.options = offers(&game);
+        self.game = game;
+        self.corp = corp;
+        true
+    }
+}
+
+struct Step<'a> {
+    tell: &'a mut dyn FnMut(Vec<Beat>),
+    /// Whether anything happened that cannot be taken back.
+    settled: bool,
+    /// How the card used last breaks ice.
+    style: &'static str,
+}
+
+impl<'a> Step<'a> {
+    fn new(tell: &'a mut dyn FnMut(Vec<Beat>)) -> Self {
+        Self {
+            tell,
+            settled: false,
+            style: "",
+        }
+    }
+
+    fn take(&mut self, game: &mut Game, choice: Choice) -> Vec<Event> {
+        if let Choice::UsePaid { card, .. } = choice {
+            let def = find(&game.view(Side::Runner), card);
+            self.style = def.map(text::style).unwrap_or_default();
+        }
+        let Ok(events) = game.choose(choice) else {
+            unreachable!("only choices on offer are taken")
+        };
+        let view = game.view(Side::Runner);
+        self.settled |= events.iter().any(Event::prevents_undo);
+        let mut beats = Vec::new();
+        for event in &events {
+            if let Some(mut beat) = show::beat(&event.seen_by(Side::Runner), &view) {
+                beat.style = self.style;
+                beat.maximum_hand_size = view.own.maximum_hand_size;
+                if show::changes_board(event) {
+                    beat.board = Some(show::board(&view));
+                }
+                if show::changes_rig(event) {
+                    beat.rig = Some(show::rig(&view));
+                }
+                beats.push(beat);
+            }
+        }
+        show::count_back(&mut beats);
+        (self.tell)(beats);
+        events
+    }
+}
+
+/// The answer when the player has nothing to decide. Ending the turn is
+/// always left to them, because nothing can be taken back afterwards.
+fn obvious(game: &Game) -> Option<Choice> {
+    let options = &game.decision()?.options;
+    // Credits on a card are gone after the run, so they are spent first.
+    if let Some(most) = reading::most_from_card(options) {
+        return Some(most);
+    }
+    match options.as_slice() {
+        [Choice::EndTurn] => None,
+        [only] => Some(*only),
+        _ if options.contains(&Choice::Done) => Some(Choice::Done),
+        [first, ..] if copies_of_one_card(game, options) => Some(*first),
+        [first @ Choice::Trigger(_), ..] if in_any_order(game, options) => Some(*first),
+        [Choice::Trigger(card), Choice::Pass] if comes_to_nothing(game, *card) => {
+            Some(Choice::Pass)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the only question is which copy of the same card acts first.
+fn copies_of_one_card(game: &Game, options: &[Choice]) -> bool {
+    let view = game.view(Side::Runner);
+    let name = |choice: &Choice| match choice {
+        Choice::Trigger(card) => find(&view, *card).map(|def| def.id),
+        _ => None,
+    };
+    let first = options.first().and_then(name);
+    first.is_some() && options.iter().all(|choice| name(choice) == first)
+}
+
+/// Whether using this card's ability now would do nothing at all.
+fn comes_to_nothing(game: &Game, card: ObjectId) -> bool {
+    let mut game = game.clone();
+    let events = game.choose(Choice::Trigger(card)).unwrap_or_default();
+    let asked = game.decision().and_then(|decision| decision.asked_by);
+    let nothing = |event: &Event| matches!(event, Event::AbilityUsed { .. });
+    events.iter().all(nothing) && asked.is_none_or(|asked| asked.card.id != card)
+}
+
+/// Whether every ability waiting only puts something on a card or takes it
+/// off. They come to the same in any order, and the Runner has no reason to
+/// decline one.
+fn in_any_order(game: &Game, options: &[Choice]) -> bool {
+    let view = game.view(Side::Runner);
+    let small = |effect: &Effect| matches!(effect, Effect::Place(..) | Effect::TakeCredits(_));
+    let only_small = |def: &CardDef| {
+        def.abilities.iter().all(|ability| match ability {
+            Ability::When { effects, .. } => effects.iter().all(small),
+            _ => true,
+        })
+    };
+    options.iter().all(|choice| match choice {
+        Choice::Trigger(card) => find(&view, *card).is_some_and(only_small),
+        choice => *choice == Choice::Pass,
+    })
+}
+
+fn offers(game: &Game) -> Vec<Offer> {
+    let Some(decision) = game.decision() else {
+        return Vec::new();
+    };
+    let view = game.view(Side::Runner);
+    let plans = plan::plans(game);
+    if !plans.is_empty() {
+        return plans
+            .into_iter()
+            .map(|plan| offer_plan(game, &view, plan))
+            .collect();
+    }
+    // The price of the card being installed is not the price of making room.
+    let priced = decision.kind != DecisionKind::MakeRoom;
+    let offer = |choice: &Choice| Offer {
+        shown: Shown {
+            costs: if priced {
+                costs(game, *choice)
+            } else {
+                Vec::new()
+            },
+            ..describe(&view, decision, *choice)
+        },
+        choices: vec![*choice],
+    };
+    decision.options.iter().map(offer).collect()
+}
+
+fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
+    let left = plan.broken.iter().filter(|broken| !**broken).count();
+    let label = if plan.using.is_empty() {
+        "Let the subroutines fire".to_owned()
+    } else if left == 0 {
+        match plan.broken.len() {
+            1 => "Break the subroutine".to_owned(),
+            2 => "Break both subroutines".to_owned(),
+            3 => "Break all three subroutines".to_owned(),
+            _ => "Break every subroutine".to_owned(),
+        }
+    } else if breaks_every_end(game, &plan.broken) {
+        "Break only \"End the run\"".to_owned()
+    } else {
+        let broken = plan
+            .broken
+            .iter()
+            .enumerate()
+            .filter(|(_, broken)| **broken);
+        let numbers: Vec<_> = broken.map(|(i, _)| ORDINALS[i.min(3)]).collect();
+        let word = if numbers.len() == 1 {
+            "subroutine"
+        } else {
+            "subroutines"
+        };
+        format!("Break the {} {word}", show::list(&numbers))
+    };
+    let tools: Vec<String> = plan
+        .using
+        .iter()
+        .map(|(card, strength)| match (find(view, *card), strength) {
+            (Some(def), Some(strength)) => format!("{} at strength {strength}.", def.title),
+            (Some(def), None) => {
+                let uses = plan.choices.iter().filter(
+                    |choice| matches!(choice, Choice::UsePaid { card: used, .. } if used == card),
+                );
+                let counters = count(uses.count(), "virus counter");
+                format!("{counters} from {}.", def.title)
+            }
+            _ => "Lose clicks to break.".to_owned(),
+        })
+        .collect();
+    let costs = plan_costs(&plan);
+    Offer {
+        shown: Shown {
+            label,
+            detail: [tools.join(" "), consequence(game, view, &plan.broken)]
+                .join(" ")
+                .trim()
+                .to_owned(),
+            costs,
+            group: "break",
+            breaks: Some(plan.broken),
+            ..Shown::default()
+        },
+        choices: plan.choices,
+    }
+}
+
+fn plan_costs(plan: &Plan) -> Vec<(u32, &'static str)> {
+    let mut costs = Vec::new();
+    if plan.credits > 0 || plan.clicks + plan.virus == 0 {
+        costs.push((plan.credits, "credit"));
+    }
+    if plan.clicks > 0 {
+        costs.push((plan.clicks, "click"));
+    }
+    if plan.virus > 0 {
+        costs.push((plan.virus, "virus"));
+    }
+    costs
+}
+
+/// Whether these are exactly the subroutines that end the run.
+fn breaks_every_end(game: &Game, broken: &[bool]) -> bool {
+    let subroutines = plan::encountered(game);
+    let ends = subroutines
+        .iter()
+        .map(|effects| effects.contains(&Effect::EndRun));
+    ends.eq(broken.iter().copied())
+}
+
+const ORDINALS: [&str; 4] = ["first", "second", "third", "rest"];
+
+/// What the subroutines left unbroken will do.
+fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
+    let subroutines = plan::encountered(game);
+    let fires = subroutines
+        .iter()
+        .zip(broken)
+        .filter(|(_, broken)| !**broken);
+    let effects: Vec<&Effect> = fires.flat_map(|(effects, _)| effects.iter()).collect();
+    let damage_of = |wanted: DamageKind| {
+        let amounts = effects.iter().map(|effect| match effect {
+            Effect::Damage(kind, amount) if *kind == wanted => amount.least(),
+            _ => 0,
+        });
+        amounts.sum::<u32>()
+    };
+    let kinds = [
+        (damage_of(DamageKind::Net), "net"),
+        (damage_of(DamageKind::Meat), "meat"),
+        (damage_of(DamageKind::Core), "core"),
+    ];
+    let damage: u32 = kinds.iter().map(|(amount, _)| amount).sum();
+    let kinds = kinds.iter().filter(|(amount, _)| *amount > 0);
+    let kinds: Vec<String> = kinds
+        .map(|(n, kind)| format!("{n} {kind} damage"))
+        .collect();
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let mut lines = Vec::new();
+    if damage as usize > view.own.hand.len() {
+        lines.push(format!("{} would flatline you.", show::list(&kinds)));
+    } else if damage > 0 {
+        lines.push(format!("You take {}.", show::list(&kinds)));
+    }
+    let trashed = effects.iter().filter_map(|e| reading::trashes_from_rig(e));
+    if trashed.clone().any(|like| reading::in_rig(view, like)) {
+        lines.push("The Corp trashes one of your programs.".to_owned());
+    }
+    let tags = effects.iter().map(|effect| match effect {
+        Effect::GiveTags(amount) => amount.least(),
+        _ => 0,
+    });
+    let tags: u32 = tags.sum();
+    if tags > 0 {
+        lines.push(format!("You take {}.", count(tags as usize, "tag")));
+    }
+    let picks = effects.iter().filter_map(|effect| match effect {
+        Effect::OneOf { options, .. } => Some(options),
+        _ => None,
+    });
+    let mut ends = effects.contains(&&Effect::EndRun);
+    for options in picks {
+        let picked = options.iter().flat_map(|option| &option.effects);
+        let trashed = picked.filter_map(reading::trashes_from_rig);
+        match trashed.clone().find(|like| reading::in_rig(view, like)) {
+            Some(Filter::Resource) => {
+                lines.push("The Corp trashes one of your resources or ends the run.".to_owned())
+            }
+            Some(_) => {
+                lines.push("The Corp trashes one of your programs or ends the run.".to_owned());
+            }
+            None => ends = true,
+        }
+    }
+    if effects.iter().any(|e| reading::installs_inward(e)) {
+        lines.push("The Corp may install ice in your path.".to_owned());
+    }
+    if view.tags > 0 {
+        let tagged = |e: &&Effect| reading::ends_run_if(e) == Some(&Condition::Tagged);
+        ends |= effects.iter().any(tagged);
+    }
+    if ends {
+        lines.push("The run ends.".to_owned());
+    }
+    if !plan::plans(game).iter().any(|plan| !plan.using.is_empty()) {
+        lines.push("You can't break it now.".to_owned());
+    }
+    lines.join(" ")
+}
+
+/// What a choice costs the Runner now, with every discount counted.
+fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
+    let mut game = game.clone();
+    let mut events = game.choose(choice).unwrap_or_default();
+    // Installing asks about making room, and which credits to use, before it
+    // takes the money.
+    while let Some(decision) = game.decision() {
+        let next = match decision.kind {
+            DecisionKind::MakeRoom => Some(Choice::Done),
+            DecisionKind::SplitPayment => reading::most_from_card(&decision.options),
+            _ => None,
+        };
+        let Some(Ok(more)) = next.map(|next| game.choose(next)) else {
+            break;
+        };
+        events.extend(more);
+    }
+    let (mut clicks, mut credits) = (0, 0);
+    for event in &events {
+        match event {
+            Event::ClicksSpent {
+                side: Side::Runner,
+                amount,
+            } => clicks += amount,
+            Event::CreditsSpent {
+                side: Side::Runner,
+                amount,
+            }
+            | Event::HostedCreditsSpent { amount, .. } => credits += amount,
+            _ => {}
+        }
+    }
+    let costs = [(clicks, "click"), (credits, "credit")];
+    costs
+        .into_iter()
+        .filter(|(amount, _)| *amount > 0)
+        .collect()
+}
+
+fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
+    let kind = decision.kind;
+    let def = |card| find(view, card);
+    let title = |card| {
+        def(card)
+            .map_or("a hidden card", |def| def.title)
+            .to_owned()
+    };
+    // An identity is the one card of a player's own that a view lists without
+    // its number. Its first name is enough.
+    let own = |card| {
+        let title = def(card).unwrap_or(view.own.identity).title;
+        title.split(':').next().unwrap_or(title)
+    };
+    let shown = |group, label: &str, detail: &str| Shown {
+        group,
+        label: label.to_owned(),
+        detail: detail.to_owned(),
+        ..Shown::default()
+    };
+    let about = |group, card: ObjectId, label: String| Shown {
+        group,
+        label,
+        card: Some(show::id(card)),
+        ..Shown::default()
+    };
+    match choice {
+        Choice::Keep => shown("step", "Keep hand", ""),
+        Choice::Mulligan => shown(
+            "step",
+            "Mulligan",
+            "Shuffle your grip into your stack and draw 5 new cards. You must keep them.",
+        ),
+        Choice::EndTurn => shown("turn", "End turn", ""),
+        Choice::GainCredit => shown("basic", "Gain 1 credit", ""),
+        Choice::Draw => shown("basic", "Draw a card", ""),
+        Choice::RemoveTag => shown("tag", "Remove 1 tag", ""),
+        Choice::Play(card) => about("hand", card, format!("Play {}", title(card))),
+        Choice::Install {
+            card,
+            at: Destination::On(ice),
+        } => Shown {
+            onto: Some(show::id(ice)),
+            detail: ice_place(view, ice),
+            ..about("hand", card, format!("Install {}", title(card)))
+        },
+        Choice::Install { card, .. } => about("hand", card, format!("Install {}", title(card))),
+        Choice::Use(card) => about("rig", card, format!("Use {}", title(card))),
+        Choice::Run(server) => Shown {
+            server: Some(text::server(server)),
+            detail: defences(view, server),
+            ..shown("run", &format!("Run {}", text::server(server)), "")
+        },
+        Choice::Continue => match view.run.as_ref() {
+            Some(run) if run.encounter.is_some() => shown("step", "Stay in the encounter", ""),
+            Some(run) if run.ice_ahead > 0 => shown(
+                "step",
+                "Continue the run",
+                &format!(
+                    "Approach the next ice. {} left.",
+                    text::pieces(run.ice_ahead)
+                ),
+            ),
+            _ => shown(
+                "step",
+                "Continue the run",
+                "Approach the server and breach it.",
+            ),
+        },
+        Choice::JackOut => shown(
+            "step",
+            "Jack out",
+            "End the run now, before the next danger.",
+        ),
+        Choice::Pay(cost) => shown("step", &text::sentence(&text::cost(cost)), ""),
+        Choice::Access(candidate) => match candidate {
+            icebreach_engine::Candidate::Card(card) if def(card).is_none() => Shown {
+                detail: advanced(view, card),
+                ..about("step", card, "Access an unrezzed card".to_owned())
+            },
+            icebreach_engine::Candidate::Card(card) => {
+                about("step", card, format!("Access {}", title(card)))
+            }
+            icebreach_engine::Candidate::FromHand => {
+                shown("step", "Access a card in HQ", "Chosen at random.")
+            }
+            icebreach_engine::Candidate::FromDeck => {
+                shown("step", "Access the next card of R&D", "")
+            }
+        },
+        Choice::TrashAccessed => shown("step", "Trash it", ""),
+        Choice::TrashAccessedWith(card) => shown(
+            "step",
+            &format!("Trash it with {}", title(card)),
+            "Trash 2 cards from your grip.",
+        ),
+        Choice::Discard(card) if kind == DecisionKind::TrashFromHand => {
+            about("hand", card, format!("Trash {}", title(card)))
+        }
+        Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
+        Choice::Option(index) => match decision.asked_by.map(|asked| asked.effect) {
+            Some(Effect::OneOf { options, .. }) => {
+                shown("step", &text::option(&options[index].effects), "")
+            }
+            _ => shown("step", "Carry on", ""),
+        },
+        Choice::Target(card) if is_ice(view, card) => {
+            let place = ice_place(view, card);
+            let place = place.strip_prefix("On ").unwrap_or(&place);
+            about("step", card, text::sentence(place))
+        }
+        Choice::Trigger(card) if decision.options.contains(&Choice::Pass) => {
+            about("step", card, format!("Use {}", own(card)))
+        }
+        Choice::Trigger(card) => about("step", card, own(card).to_owned()),
+        Choice::Target(card) | Choice::Trash(card) => about("step", card, title(card)),
+        Choice::Pass if kind == DecisionKind::TrashAccessed && accessing_agenda(view) => {
+            shown("step", "Steal it", "")
+        }
+        Choice::Pass if kind == DecisionKind::TrashAccessed => {
+            shown("step", "Don't trash it", "It stays where it is.")
+        }
+        Choice::Pass if kind == DecisionKind::Pay => {
+            let otherwise = otherwise(decision);
+            shown(
+                "step",
+                "Don't pay",
+                &format!("{}.", text::sentence(&otherwise)),
+            )
+        }
+        Choice::Pass if kind == DecisionKind::Trigger => shown("step", "Don't use it", ""),
+        Choice::Pass if kind == DecisionKind::Install => shown("step", "Don't install", ""),
+        Choice::Pass if looks_at_top(decision) => shown("step", "Leave it there", ""),
+        Choice::Pass if kind == DecisionKind::Search => shown("step", "Find nothing", ""),
+        _ => shown("step", "Carry on", ""),
+    }
+}
+
+fn is_ice(view: &View, id: ObjectId) -> bool {
+    let mut ice = view.servers.iter().flat_map(|server| &server.ice);
+    ice.any(|ice| ice.card.id == id)
+}
+
+/// What happens to a Runner who does not pay, such as "the run ends".
+fn otherwise(decision: &Decision) -> String {
+    let effects = match decision.asked_by.map(|asked| asked.effect) {
+        Some(Effect::UnlessRunnerPays { effects, .. }) => &effects[..],
+        _ => &[],
+    };
+    match effects {
+        [Effect::GiveTags(tags)] => {
+            format!("you take {}", count(tags.least() as usize, "tag"))
+        }
+        [Effect::Damage(DamageKind::Meat, amount)] => {
+            format!("you take {} meat damage", amount.least())
+        }
+        _ => "the run ends".to_owned(),
+    }
+}
+
+/// Whether the Runner is only shown the top card of their stack.
+fn looks_at_top(decision: &Decision) -> bool {
+    let effect = decision.asked_by.map(|asked| asked.effect);
+    matches!(effect, Some(Effect::TakeFromTop(_)))
+}
+
+fn accessing_agenda(view: &View) -> bool {
+    let known = view.accessing.and_then(|card| card.known);
+    known.is_some_and(|card| matches!(card.def.card_type, CardType::Agenda { .. }))
+}
+
+/// Which piece of ice this is, such as "On Palisade, outermost on HQ".
+fn ice_place(view: &View, id: ObjectId) -> String {
+    let mut servers = view.servers.iter();
+    let place = servers.find_map(|server| {
+        let position = server.ice.iter().position(|ice| ice.card.id == id)?;
+        Some((server, position))
+    });
+    let Some((server, position)) = place else {
+        return String::new();
+    };
+    let known = server.ice[position].card.known;
+    let name = known.map_or("unrezzed ice", |card| card.def.title);
+    let which = match (position, server.ice.len()) {
+        (_, 1) => "protecting",
+        (0, _) => "innermost on",
+        (last, ice) if last + 1 == ice => "outermost on",
+        _ => "between others on",
+    };
+    format!("On {name}, {which} {}", text::server(server.id))
+}
+
+/// What stands in front of a server, as far as the Runner can tell.
+fn defences(view: &View, id: ServerId) -> String {
+    let Some(server) = view.servers.iter().find(|server| server.id == id) else {
+        return String::new();
+    };
+    let ServerView { ice, root, .. } = server;
+    let ice = text::pieces(ice.len());
+    let most = root
+        .iter()
+        .map(|card| card.counters[Counter::Advancement])
+        .max();
+    let inside = match most {
+        None => String::new(),
+        Some(0) => ", 1 card inside".to_owned(),
+        Some(1) => ", 1 card advanced once".to_owned(),
+        Some(2) => ", 1 card advanced twice".to_owned(),
+        Some(times) => format!(", 1 card advanced {times} times"),
+    };
+    format!("{ice}{inside}")
+}
+
+/// How far a card in a server has been advanced, if it has.
+fn advanced(view: &View, id: ObjectId) -> String {
+    let mut root = view.servers.iter().flat_map(|server| &server.root);
+    let counters = root
+        .find(|card| card.card.id == id)
+        .map_or(0, |card| card.counters[Counter::Advancement]);
+    match counters {
+        0 => String::new(),
+        counters => format!(
+            "It has {}.",
+            count(counters as usize, "advancement counter")
+        ),
+    }
+}
+
+fn no_ice(view: &View, id: ServerId) -> bool {
+    let mut servers = view.servers.iter();
+    servers.any(|server| server.id == id && server.ice.is_empty())
+}
+
+fn question(game: &Game, view: &View) -> (String, String) {
+    let Some(decision) = game.decision() else {
+        return Default::default();
+    };
+    let ask = |title: &str, detail: String| (title.to_owned(), detail);
+    let cards = count(view.own.hand.len(), "card");
+    let asker = decision.asked_by.map(|asked| asked.card.def.title);
+    match decision.kind {
+        DecisionKind::Action => (
+            match view.own.clicks {
+                1 => "Last click".to_owned(),
+                clicks => format!("{clicks} clicks left"),
+            },
+            String::new(),
+        ),
+        DecisionKind::Mulligan => ask(
+            "Your opening grip",
+            "Keep it, or take your one mulligan.".to_owned(),
+        ),
+        DecisionKind::EndTurn => ask(
+            "No clicks left",
+            "Once you end your turn, nothing can be taken back.".to_owned(),
+        ),
+        DecisionKind::MakeRoom if view.installing.is_none() => ask(
+            "Not enough memory",
+            "Your programs no longer fit. Trash one.".to_owned(),
+        ),
+        DecisionKind::TrashFromHand => {
+            ask("Trash 2 cards", "Choose them from your grip.".to_owned())
+        }
+        DecisionKind::MakeRoom => ask(
+            "Not enough memory",
+            "Trash a program to make room.".to_owned(),
+        ),
+        DecisionKind::Trigger if decision.options.contains(&Choice::Pass) => {
+            ask("Use an ability?", String::new())
+        }
+        DecisionKind::Trigger => ask("Which ability resolves first?", String::new()),
+        DecisionKind::Window => {
+            let damage = plan::encountered(game)
+                .iter()
+                .flat_map(|effects| effects.iter())
+                .any(|effect| matches!(effect, Effect::Damage(..)));
+            if damage {
+                ask(
+                    "Break subroutines?",
+                    format!("Your grip holds {cards}. Each point of damage trashes 1 at random."),
+                )
+            } else {
+                ask("Break subroutines?", String::new())
+            }
+        }
+        DecisionKind::JackOut => match view.run.as_ref() {
+            Some(run) if run.encounter.is_some() => {
+                ask("Jack out?", format!("Your grip holds {cards}."))
+            }
+            Some(run) if no_ice(view, run.server) => {
+                ask("No ice on this server", format!("Your grip holds {cards}."))
+            }
+            _ => ask("Ice passed", format!("Your grip holds {cards}.")),
+        },
+        DecisionKind::Server => ask("Run which server?", String::new()),
+        DecisionKind::Access => ask("Choose a card to access", String::new()),
+        DecisionKind::TrashAccessed => {
+            let title = view
+                .accessing
+                .and_then(|card| card.known)
+                .map(|card| card.def.title);
+            ask(
+                title.unwrap_or("A card"),
+                if decision.options.contains(&Choice::TrashAccessed) {
+                    "Accessed. Pay its trash cost?".to_owned()
+                } else {
+                    "Accessed. Trash it?".to_owned()
+                },
+            )
+        }
+        DecisionKind::Discard => {
+            // A Runner who could keep fewer than none has already lost.
+            let keep = usize::try_from(view.own.maximum_hand_size).unwrap_or(0);
+            ask(
+                &format!("Discard down to {keep}"),
+                format!(
+                    "Choose {} more from your grip.",
+                    decision.options.len().saturating_sub(keep)
+                ),
+            )
+        }
+        DecisionKind::Pay => {
+            let takes = |choice: &Choice| matches!(choice, Choice::Pay(Cost::TakeTags(_)));
+            let pay = if decision.options.iter().any(takes) {
+                "Take a tag"
+            } else {
+                "Pay"
+            };
+            ask(&format!("{pay}, or {}", otherwise(decision)), String::new())
+        }
+        DecisionKind::Install => ask(
+            "Install a card?",
+            asker.map_or_else(String::new, |card| {
+                format!("{card} lets you. You pay its cost.")
+            }),
+        ),
+        DecisionKind::Search if looks_at_top(decision) => ask(
+            "The top card of your stack",
+            "You may reveal it and add it to your grip.".to_owned(),
+        ),
+        DecisionKind::Search => ask(
+            "Search your stack",
+            "Choose a card to take. Your stack is then shuffled.".to_owned(),
+        ),
+        DecisionKind::Target if picks_to(decision, Do::Swap) => {
+            ask("Swap two pieces of ice", "Choose both of them.".to_owned())
+        }
+        DecisionKind::Target if decision.asked_by.is_none() => ask(
+            "Return which card to HQ?",
+            "The Corp takes back what it costs to use this.".to_owned(),
+        ),
+        DecisionKind::Target if picks_to(decision, Do::Derez) => ask(
+            "Derez a card",
+            "The Corp has to pay for it again.".to_owned(),
+        ),
+        _ => ask("Choose one", String::new()),
+    }
+}
+
+/// Whether this is what happens to the cards being picked.
+fn picks_to(decision: &Decision, then: Do) -> bool {
+    let effect = decision.asked_by.map(|asked| asked.effect);
+    matches!(effect, Some(Effect::Pick(pick)) if pick.then == then)
+}
+
+fn ending(game: &Game) -> Option<Ending> {
+    let outcome = game.outcome()?;
+    let won = outcome.winner == Side::Runner;
+    let view = game.view(Side::Runner);
+    let taken = |cards: &[icebreach_engine::Card]| {
+        let titles: Vec<_> = cards.iter().map(|card| card.def.title).collect();
+        show::list(&titles)
+    };
+    let (title, detail) = match (won, outcome.reason) {
+        (true, WinReason::CorpDeckedOut) => (
+            "R&D is empty",
+            "The Corp had to draw a card and had none left. You win.".to_owned(),
+        ),
+        (true, _) => (
+            "You win",
+            format!("You stole {}.", taken(&view.own.score_area)),
+        ),
+        (false, WinReason::Flatlined) if view.own.maximum_hand_size < 0 => (
+            "Flatlined",
+            "You took too much core damage to go on.".to_owned(),
+        ),
+        (false, WinReason::Flatlined) => (
+            "Flatlined",
+            "You took more damage than you had cards in your grip.".to_owned(),
+        ),
+        (false, _) => (
+            "The Corp wins",
+            format!("It scored {}.", taken(&view.opponent.score_area)),
+        ),
+    };
+    Some(Ending { won, title, detail })
+}
+
+fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
+    let installed = view
+        .servers
+        .iter()
+        .flat_map(|s| s.ice.iter().chain(&s.root));
+    let known = installed.chain(&view.rig).filter_map(|i| i.card.known);
+    known
+        .chain(view.own.hand.iter().chain(&view.own.searching).copied())
+        .chain(view.opponent.discard.iter().copied())
+        .chain(view.opponent.score_area.iter().copied())
+        .chain(view.hosted.iter().map(|hosted| hosted.card))
+        .find(|card| card.id == id)
+        .map(|card| card.def)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario;
+
+    /// A turn with ice to run at: Brân 1.0 behind Karunā on Server 1.
+    fn midgame() -> Session {
+        Session::from_game(scenario::start(), None)
+    }
+
+    fn position(session: &Session, label: &str) -> usize {
+        let mut options = session.options.iter();
+        let found = options.position(|o| o.shown.label == label);
+        found.unwrap_or_else(|| panic!("{label} is not on offer"))
+    }
+
+    fn pick(session: &mut Session, label: &str) -> Vec<Beat> {
+        session.choose(position(session, label))
+    }
+
+    /// Plays to the end with random picks, and checks every option on the way.
+    fn play(session: &mut Session, mut random: u64) -> WinReason {
+        let mut picks = 0;
+        while !session.options.is_empty() {
+            for offer in &session.options {
+                let Shown { label, detail, .. } = &offer.shown;
+                let raw = |text: &str| {
+                    // One card has brackets in its title.
+                    let text = text.replace("(748 Mod)", "");
+                    text.contains(['{', '(']) || text.contains("hidden card")
+                };
+                assert!(
+                    label != "Carry on" && !raw(label) && !raw(detail),
+                    "{:?} reads as {label:?}, {detail:?} at {:?}",
+                    offer.choices,
+                    session.game.decision()
+                );
+            }
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            let option = usize::try_from(random % session.options.len() as u64).expect("small");
+            session.choose(option);
+            picks += 1;
+            assert!(picks < 2_000, "the game goes on for ever");
+        }
+        session.game.outcome().expect("nothing left to do").reason
+    }
+
+    #[test]
+    fn every_game_ends_and_every_option_reads_as_words() {
+        for seed in 1..=30 {
+            for matchup in Matchup::ALL {
+                play(&mut Session::between(matchup, seed), seed * 7_919);
+            }
+        }
+    }
+
+    #[test]
+    fn a_runner_who_never_runs_loses_to_scored_agendas() {
+        let scored = (1..=10).filter(|seed| {
+            let mut session = Session::new(*seed);
+            while !session.options.is_empty() {
+                let mut options = session.options.iter();
+                let calm = ["Gain 1 credit", "End turn"];
+                let calm = options.position(|o| calm.contains(&&*o.shown.label));
+                session.choose(calm.unwrap_or(0));
+            }
+            let outcome = session.game.outcome().expect("it ended");
+            (outcome.winner, outcome.reason) == (Side::Corp, WinReason::AgendaPoints)
+        });
+        assert!(scored.count() >= 9);
+    }
+
+    /// Plays a game with random picks and returns what each beat was about:
+    /// its kind and first card, and what it said.
+    fn random_game(matchup: Matchup, seed: u64) -> Vec<(String, String)> {
+        let mut session = Session::between(matchup, seed);
+        let mut random = seed * 7_919;
+        let mut log = Vec::new();
+        while !session.options.is_empty() {
+            random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            let option = usize::try_from((random >> 33) % session.options.len() as u64);
+            for beat in session.choose(option.expect("small")) {
+                let card = beat.cards.first().unwrap_or(&"");
+                log.push((format!("{} {card}", beat.kind), beat.say));
+            }
+        }
+        log
+    }
+
+    /// A card the Corp never gets to use is one it does not know how to play.
+    #[test]
+    fn both_sides_get_to_use_all_their_cards() {
+        let mut unused = Vec::new();
+        for matchup in Matchup::ALL {
+            let log: Vec<_> = (1..=60)
+                .flat_map(|seed| random_game(matchup, seed))
+                .collect();
+            for def in matchup.cards() {
+                let kinds: &[&str] = match def.card_type {
+                    CardType::Identity { .. } => continue,
+                    // It does its work face down.
+                    _ if reading::is_trap(def) => continue,
+                    CardType::Agenda { .. } => &["scored"],
+                    CardType::Asset { .. } | CardType::Upgrade { .. } | CardType::Ice { .. } => {
+                        &["rezzed"]
+                    }
+                    CardType::Event | CardType::Operation { .. } => &["played"],
+                    _ => &["installed"],
+                };
+                let used = |(kind, _): &&(String, String)| {
+                    kinds
+                        .iter()
+                        .any(|wanted| *kind == format!("{wanted} {}", def.id))
+                };
+                let times = log.iter().filter(used).count();
+                println!("{matchup} {} {times}", def.id);
+                if times == 0 {
+                    unused.push((matchup.to_string(), def.id));
+                }
+            }
+        }
+        assert!(unused.is_empty(), "never used: {unused:?}");
+    }
+
+    /// Counters, purges and searches reach the player too.
+    #[test]
+    fn what_cards_do_is_told() {
+        let games = |matchup| (1..=60).flat_map(move |seed| random_game(matchup, seed));
+        let log: Vec<_> = games(Matchup::ANARCH_AGAINST_WEYLAND)
+            .chain(games(Matchup::CRIMINAL_AGAINST_NBN))
+            .chain(games(Matchup::SHAPER_AGAINST_HAAS_BIOROID))
+            .collect();
+        for wanted in [
+            "found hedge_fund",
+            "purged ",
+            "virus_placed botulus",
+            "virus_spent botulus",
+            "virus_placed fermenter",
+            "virus_placed leech",
+            "virus_spent leech",
+            "virus_placed conduit",
+            "virus_placed tranquilizer",
+            "strength_lost ",
+        ] {
+            let times = log.iter().filter(|(kind, _)| kind == wanted).count();
+            assert!(times > 0, "{wanted:?} never happened");
+        }
+        assert!(log.iter().any(|(_, say)| say.contains("meat damage")));
+    }
+
+    #[test]
+    fn central_servers_lie_in_the_order_players_know() {
+        let servers = midgame().scene().board.servers;
+        let names: Vec<_> = servers.iter().map(|server| &*server.name).collect();
+        assert_eq!(names[..3], ["Archives", "R&D", "HQ"]);
+        assert!(servers[3..].iter().all(|server| server.remote));
+    }
+
+    /// Once nothing is left to spend the encounter is over at once, and that
+    /// must not hide the option.
+    #[test]
+    fn whatever_breaks_the_last_subroutine_is_offered() {
+        let mut met = 0;
+        for seed in 1..=120 {
+            let mut session = Session::between(Matchup::ANARCH_AGAINST_WEYLAND, seed);
+            let mut random = seed * 7_919;
+            while !session.options.is_empty() {
+                if breaks_all_at_once(&session.game) {
+                    let mut offers = session.options.iter();
+                    let all = |o: &Offer| {
+                        o.shown
+                            .breaks
+                            .as_ref()
+                            .is_some_and(|b| b.iter().all(|b| *b))
+                    };
+                    assert!(offers.any(all), "seed {seed}: {:?}", session.options);
+                    met += 1;
+                }
+                random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+                let len = session.options.len() as u64;
+                session.choose(usize::try_from((random >> 33) % len).expect("small"));
+            }
+        }
+        assert!(met > 20, "only met {met} times");
+    }
+
+    /// Whether using one ability now would break all that is unbroken.
+    fn breaks_all_at_once(game: &Game) -> bool {
+        let run = game.view(Side::Runner).run;
+        let Some(encounter) = run.and_then(|run| run.encounter) else {
+            return false;
+        };
+        let left = encounter.broken.iter().filter(|broken| !**broken).count();
+        let options = game.decision().map_or(&[][..], |d| &d.options);
+        let mut paid = options
+            .iter()
+            .filter(|c| matches!(c, Choice::UsePaid { .. }));
+        paid.any(|choice| {
+            let events = game.clone().choose(*choice).expect("on offer");
+            let broken = |e: &&Event| matches!(e, Event::SubroutineBroken { .. });
+            left > 0 && events.iter().filter(broken).count() == left
+        })
+    }
+
+    #[test]
+    fn a_saved_game_carries_on_from_the_same_place() {
+        let mut session = Session::new(5);
+        for _ in 0..12 {
+            session.choose(0);
+        }
+        let saved = serde_json::to_string(&session.replay()).expect("plain data");
+        let resumed = Session::resume(serde_json::from_str(&saved).expect("just saved"));
+        let scene = |session: &Session| {
+            let mut scene = session.scene();
+            // Only choices made since resuming can be taken back.
+            scene.can_undo = false;
+            serde_json::to_string(&scene).expect("plain data")
+        };
+        assert_eq!(scene(&session), scene(&resumed.expect("same rules")));
+    }
+
+    #[test]
+    fn the_turn_waits_for_the_player_to_end_it() {
+        let mut session = midgame();
+        for _ in 0..4 {
+            pick(&mut session, "Gain 1 credit");
+        }
+        assert_eq!(session.options.len(), 1);
+        assert!(session.scene().yours && session.scene().can_undo);
+        let beats = pick(&mut session, "End turn");
+        assert!(beats.iter().any(|beat| beat.kind == "turn" && !beat.runner));
+        assert!(!session.scene().can_undo);
+    }
+
+    /// [5.6.1b]: the window before the turn formally begins.
+    #[test]
+    fn the_corp_rezzes_assets_in_time_to_be_paid_that_turn() {
+        let rezzed_first = (1..200).find_map(|seed| {
+            let mut session = Session::new(seed);
+            pick(&mut session, "Keep hand");
+            for _ in 0..30 {
+                let calm = ["Gain 1 credit", "End turn"];
+                let option = session
+                    .options
+                    .iter()
+                    .position(|o| calm.contains(&&*o.shown.label))
+                    .unwrap_or(0);
+                let beats = session.choose(option);
+                let at = |wanted: &dyn Fn(&Beat) -> bool| beats.iter().position(wanted);
+                let nico = |beat: &Beat| beat.cards == ["nico_campaign"];
+                let rezzed = at(&|beat| beat.kind == "rezzed" && nico(beat));
+                if let Some(rezzed) = rezzed {
+                    let turn = at(&|beat| beat.kind == "turn" && !beat.runner);
+                    let paid = at(&|beat| beat.kind == "credits_gained" && nico(beat));
+                    return Some((rezzed, turn, paid));
+                }
+            }
+            None
+        });
+        let (rezzed, turn, paid) = rezzed_first.expect("some game has Nico Campaign");
+        assert!(Some(rezzed) < turn && turn < paid);
+    }
+
+    #[test]
+    fn the_forecast_prices_only_ice_the_runner_can_see() {
+        let mut session = midgame();
+        assert!(session.forecast("Server 1").is_empty());
+        for label in ["Run Server 1", "Let the subroutines fire", "Jack out"] {
+            pick(&mut session, label);
+        }
+        // Karunā is face up now, and nothing in the rig breaks a sentry.
+        let tolls = session.forecast("Server 1");
+        assert_eq!(tolls.len(), 1);
+        assert!(tolls[0].costs.is_none());
+    }
+
+    #[test]
+    fn ice_breaks_in_the_manner_of_the_breaker() {
+        let mut session = midgame();
+        let mut styles = Vec::new();
+        for label in [
+            "Run Server 1",
+            "Let the subroutines fire",
+            "Stay in the encounter",
+            "Continue the run",
+            "Break only \"End the run\"",
+        ] {
+            let beats = pick(&mut session, label);
+            let broken = beats.iter().filter(|b| b.kind == "subroutine_broken");
+            styles.extend(broken.map(|beat| beat.style));
+        }
+        // Cleaver is the cheapest way in clicks, so it is offered first.
+        assert_eq!(styles, ["anarch", "anarch"]);
+    }
+
+    #[test]
+    fn undo_goes_back_to_the_same_choices() {
+        let mut session = midgame();
+        let before = serde_json::to_string(&session.scene().prompt).expect("plain data");
+        pick(&mut session, "Gain 1 credit");
+        assert!(session.undo() && !session.undo());
+        let after = serde_json::to_string(&session.scene().prompt).expect("plain data");
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn cards_in_hand_show_what_they_cost_now() {
+        let session = midgame();
+        let cost = |label: &str| {
+            session.options[position(&session, label)]
+                .shown
+                .costs
+                .clone()
+        };
+        assert_eq!(cost("Install Carmen"), [(1, "click"), (5, "credit")]);
+        assert_eq!(cost("Play Overclock"), [(1, "click"), (1, "credit")]);
+        assert_eq!(cost("Run Server 1"), [(1, "click")]);
+    }
+
+    #[test]
+    fn a_successful_run_makes_carmen_cheaper() {
+        let mut session = midgame();
+        pick(&mut session, "Run Archives");
+        while !session
+            .options
+            .iter()
+            .any(|o| o.shown.label == "Install Carmen")
+        {
+            session.choose(0);
+        }
+        let carmen = position(&session, "Install Carmen");
+        let costs = &session.options[carmen].shown.costs;
+        assert_eq!(costs, &[(1, "click"), (3, "credit")]);
+    }
+}

@@ -9,7 +9,7 @@ use common::{
 };
 use icebreach_engine::Choice::{Access, Continue, JackOut, Pass, PayFromCard, TrashAccessed};
 use icebreach_engine::{
-    Candidate, Choice, DecisionKind, Destination, Event, Game, ServerId, Side, WinReason,
+    Candidate, Choice, Counter, DecisionKind, Destination, Event, Game, ServerId, Side, WinReason,
 };
 
 const HQ: Destination = Destination::Server(ServerId::Hq);
@@ -51,6 +51,27 @@ fn a_run_costs_a_click_and_steals_an_agenda_from_hq() {
     let runner = game.view(Side::Runner).own;
     assert_eq!((runner.clicks, runner.points), (3, 2));
     assert_eq!(game.view(Side::Corp).own.hand.len(), 4);
+}
+
+/// A second copy of a unique card takes the first one's place, and with it
+/// goes the server being run [4.6.8e].
+#[test]
+fn a_run_ends_when_its_server_is_gone() {
+    let corp = corp_deck("malapert_data_vault", 40);
+    let mut game = started(corp, runner_deck("sure_gamble", 40));
+    let first = install(&mut game, "malapert_data_vault", Destination::NewRemote);
+    let second = install(&mut game, "malapert_data_vault", Destination::NewRemote);
+    pass_to(&mut game, Side::Runner);
+    let mut events = run(&mut game, REMOTE);
+    for vault in [first, second] {
+        events.extend(choose(&mut game, Choice::Rez(vault)));
+    }
+    assert!(events.contains(&Event::ServerRemoved { server: REMOTE }));
+    events.extend(until(&mut game, DecisionKind::Action));
+    assert!(ended(&events, false));
+    let approached = |event: &Event| matches!(event, Event::ServerApproached { .. });
+    assert!(!events.iter().any(approached));
+    assert_eq!(accesses(&events), 0);
 }
 
 #[test]
@@ -329,10 +350,16 @@ fn overclock_credits_can_be_split_and_the_rest_are_lost() {
     choose(&mut game, Choice::Run(REMOTE));
     until(&mut game, DecisionKind::TrashAccessed);
     choose(&mut game, TrashAccessed);
-    for from_card in 0..=2 {
-        assert!(offers(&game, PayFromCard(from_card)));
-    }
-    let events = choose(&mut game, PayFromCard(1));
+    let options = game.decision().expect("there is a choice").options.clone();
+    let [
+        PayFromCard { credits: 2, .. },
+        split,
+        PayFromCard { credits: 0, .. },
+    ] = options[..]
+    else {
+        panic!("not {options:?}");
+    };
+    let events = choose(&mut game, split);
     assert!(ended(&events, true));
     // 5, less 1 for Overclock and 1 for half the trash cost.
     assert_eq!(game.view(Side::Runner).own.credits, 3);
@@ -349,10 +376,10 @@ fn red_team_pays_for_each_central_server_once_a_turn() {
         go_on(&mut game, &[Continue]);
         assert_eq!(game.view(Side::Runner).own.credits, credits);
     }
+    // Only one server is left, so there is nothing to choose.
     choose(&mut game, Choice::Use(card));
-    // Only one server is left to choose.
-    let options = &game.decision().expect("a server is chosen").options;
-    assert_eq!(options, &[Choice::Run(ServerId::Archives)]);
+    let run = game.view(Side::Runner).run.expect("it began");
+    assert_eq!(run.server, ServerId::Archives);
 }
 
 #[test]
@@ -374,7 +401,10 @@ fn a_successful_run_pays_pennyshaver_and_discounts_carmen() {
     assert!(!offers(&game, install_carmen));
     run(&mut game, ServerId::Archives);
     go_on(&mut game, &[Continue]);
-    assert_eq!(installed(&game, console).expect("installed").credits, 1);
+    assert_eq!(
+        installed(&game, console).expect("installed").counters[Counter::Credit],
+        1
+    );
     assert!(offers(&game, install_carmen));
     install(&mut game, "carmen", Destination::Rig);
     assert_eq!(game.view(Side::Runner).own.credits, 0);

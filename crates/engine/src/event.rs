@@ -1,4 +1,4 @@
-use crate::{Card, ObjectId, Outcome, SeenCard, ServerId, Side};
+use crate::{Card, Counter, ObjectId, Outcome, SeenCard, ServerId, Side};
 
 /// Something that happened, in the order it happened. Animation, sound and the
 /// game log are built from these.
@@ -41,15 +41,28 @@ pub enum Event {
         card: SeenCard,
         server: Option<ServerId>,
         ice: bool,
+        faceup: bool,
     },
     /// The Corp turned an installed card face up.
     Rezzed { card: Card },
     /// The Corp advanced a card.
     Advanced { card: ObjectId },
-    /// Advancement counters were placed on a card without advancing it.
-    AdvancementPlaced { card: ObjectId, amount: u32 },
-    /// Credits were placed on a card.
-    CreditsPlaced { card: ObjectId, amount: u32 },
+    /// The Corp turned an installed card face down.
+    Derezzed { card: Card },
+    /// Counters were placed on a card without advancing it.
+    CountersPlaced {
+        card: ObjectId,
+        counter: Counter,
+        amount: u32,
+    },
+    /// Counters on a card were spent.
+    CountersSpent {
+        card: ObjectId,
+        counter: Counter,
+        amount: u32,
+    },
+    /// The Corp purged this many virus counters.
+    Purged { amount: u32 },
     /// Credits moved from a card to its controller's pool.
     CreditsTaken {
         side: Side,
@@ -66,6 +79,30 @@ pub enum Event {
         card: SeenCard,
         faceup: bool,
     },
+    /// A player trashed cards from their hand.
+    TrashedFromHand {
+        side: Side,
+        cards: Cards,
+        /// Whether both players saw them first.
+        revealed: bool,
+    },
+    /// A player forfeited an agenda.
+    Forfeited { side: Side, card: Card },
+    /// A card was put on another, face up, without being installed.
+    Hosted { card: Card, on: ObjectId },
+    /// A card was removed from the game.
+    Removed { side: Side, card: Card },
+    /// A card went from a discard pile or hand to its owner's hand, or to
+    /// their deck to be shuffled in.
+    Returned {
+        side: Side,
+        card: SeenCard,
+        /// Whether both players could see it where it was.
+        faceup: bool,
+        to_deck: bool,
+    },
+    /// Two installed pieces of ice changed places.
+    Swapped { ice: [ObjectId; 2] },
     /// Cards were discarded for being over the maximum hand size.
     Discarded { side: Side, cards: Cards },
     /// Credits were lost to an effect.
@@ -80,6 +117,17 @@ pub enum Event {
     IceEncountered { card: Card },
     /// An icebreaker gained strength for the encounter.
     StrengthGained { card: ObjectId, amount: u32 },
+    /// A piece of ice lost strength for the encounter.
+    StrengthLost { card: ObjectId, amount: u32 },
+    /// A player searched their deck for a card, revealed it and added it to
+    /// their hand.
+    Found { side: Side, card: Card },
+    /// A player looked at the top cards of their deck, topmost first.
+    LookedAt { side: Side, cards: Cards },
+    /// The Runner bypassed the ice they were encountering.
+    IceBypassed { card: ObjectId },
+    /// The Runner is running this server now, in place of another.
+    RunMoved { server: ServerId },
     /// A subroutine was broken. They count from 0.
     SubroutineBroken { card: ObjectId, index: usize },
     /// A subroutine began to resolve.
@@ -104,12 +152,31 @@ pub enum Event {
     },
     /// The Runner stole an agenda.
     Stolen { card: Card, points: u32 },
-    /// The Runner took net damage, which trashed these cards.
-    NetDamage { amount: u32, cards: Vec<Card> },
+    /// The Runner took damage, which trashed these cards.
+    Damaged {
+        kind: DamageKind,
+        amount: u32,
+        cards: Vec<Card>,
+    },
+    /// The Runner took tags.
+    TagsTaken { amount: u32 },
+    /// The Runner got rid of tags.
+    TagsRemoved { amount: u32 },
     /// The run is over.
     RunEnded { server: ServerId, successful: bool },
     /// The game is over.
     GameEnded(Outcome),
+}
+
+/// The kinds of damage [10.4.2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageKind {
+    /// Trashes cards from the grip.
+    Net,
+    /// The same, but in the flesh.
+    Meat,
+    /// As net damage, and the Runner can keep fewer cards from then on.
+    Core,
 }
 
 /// Cards in an event, which one player may not be allowed to see.
@@ -139,6 +206,31 @@ impl Event {
                 side: *side,
                 cards: cards.hidden(),
             },
+            // The Corp trashes cards from HQ face down too [4.4.6b].
+            Self::TrashedFromHand {
+                side: Side::Corp,
+                cards,
+                revealed: false,
+            } if viewer == Side::Runner => Self::TrashedFromHand {
+                side: Side::Corp,
+                cards: cards.hidden(),
+                revealed: false,
+            },
+            Self::LookedAt { side, cards } if *side != viewer => Self::LookedAt {
+                side: *side,
+                cards: cards.hidden(),
+            },
+            Self::Returned {
+                side,
+                card,
+                faceup: false,
+                to_deck,
+            } if *side != viewer => Self::Returned {
+                side: *side,
+                card: card.hidden(),
+                faceup: false,
+                to_deck: *to_deck,
+            },
             // The Corp discards face down; the heap is open [5.5.2a, 4.4.7b].
             Self::Discarded { side, cards } if *side == Side::Corp && viewer == Side::Runner => {
                 Self::Discarded {
@@ -153,11 +245,13 @@ impl Event {
                 card,
                 server,
                 ice,
+                faceup: false,
             } if viewer == Side::Runner => Self::Installed {
                 side: Side::Corp,
                 card: card.hidden(),
                 server: *server,
                 ice: *ice,
+                faceup: false,
             },
             Self::Trashed {
                 side,
@@ -194,7 +288,9 @@ impl Event {
                 | Self::Scored { .. }
                 | Self::ArchivesTurnedUp { .. }
                 | Self::Accessed { .. }
-                | Self::NetDamage { .. }
+                | Self::LookedAt { .. }
+                | Self::Hosted { .. }
+                | Self::Damaged { .. }
                 // The Corp has shown it will not rez that ice.
                 | Self::IcePassed { rezzed: false }
         )

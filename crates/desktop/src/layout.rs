@@ -1,0 +1,527 @@
+//! Where every card on the table goes. It knows nothing about drawing.
+//!
+//! Places are in table units, seen from above: x to the right, y away from the
+//! player.
+
+use bevy::math::Vec2;
+use icebreach_play::show::{Board, CardShown, Name, Prompt, Scene};
+
+/// Height of an upright card for a width of 1.
+pub const CARD: f32 = 1.397;
+/// Height of a piece of ice, which lies sideways, for a width of 1.
+pub const ICE: f32 = 1.0 / CARD;
+
+/// Where the Runner's cards may go.
+const RIG: (f32, f32) = (-5.42, 3.55);
+const RIG_Y: f32 = -1.33;
+/// Where the servers go. The Corp's identity and agendas are to the right.
+pub const SERVERS: (f32, f32) = (-6.0, 4.36);
+/// How wide a strip is while there is room.
+pub const WIDEST: f32 = 1.80;
+/// Where the cards in servers are, and how wide.
+pub const ROOT_Y: f32 = 3.40;
+pub const ROOT: f32 = 0.84;
+/// Where cables plug in to reach the servers.
+pub const PORT_Y: f32 = -0.02;
+pub const STACK: Vec2 = Vec2::new(2.9, -3.02);
+pub const HEAP: Vec2 = Vec2::new(3.72, -3.02);
+/// How wide cards in the stack and heap are.
+pub const PILE: f32 = 0.7;
+/// The Runner's credits and clicks, and the end of the turn.
+pub const DIAL: Vec2 = Vec2::new(5.25, -2.78);
+/// The Runner's memory, at the end of the rig where the programs are.
+pub const MEMORY: Vec2 = Vec2::new(-5.8, -1.33);
+/// The Corp's credits and clicks.
+pub const CORP_SCREEN: Vec2 = Vec2::new(5.28, 2.36);
+/// Where a card is held up for everyone to see.
+const SHOW: Vec2 = Vec2::new(0.0, -0.1);
+
+/// The part of the table a card is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Hand,
+    Rig,
+    /// On another card: a trojan on its ice, or the Corp's cards on hardware.
+    Hosted,
+    Identity,
+    Stolen,
+    Heap,
+    Ice,
+    Root,
+    Archives,
+    Scored,
+    /// Held up for everyone to see.
+    Show,
+}
+
+/// One card's place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    /// Names the card for as long as it stays where it is.
+    pub key: String,
+    /// Which card it is, or `None` if it is face down.
+    pub name: Option<Name>,
+    pub zone: Zone,
+    pub at: Vec2,
+    /// How far above the table.
+    pub height: f32,
+    pub width: f32,
+    /// Turned anticlockwise, in radians.
+    pub turn: f32,
+}
+
+/// One server's strip of the table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lane {
+    pub x: f32,
+    pub width: f32,
+}
+
+/// Shares the Corp's side out between its servers, so there is always room for
+/// one more.
+pub fn lanes(servers: usize) -> Vec<Lane> {
+    let width = ((SERVERS.1 - SERVERS.0) / servers.max(1) as f32).min(WIDEST);
+    (0..servers)
+        .map(|i| Lane {
+            x: SERVERS.0 + width * (i as f32 + 0.5),
+            width,
+        })
+        .collect()
+}
+
+/// How wide ice is in a lane this wide.
+fn ice_width(lane: Lane) -> f32 {
+    (lane.width - 0.14).min(1.24)
+}
+
+/// How far from the player a piece of ice lies. The innermost is number 0.
+pub fn ice_y(lane: Lane, number: usize, of: usize) -> f32 {
+    let height = ice_width(lane) * ICE;
+    let room = (2.52 - 0.35) / of.max(1) as f32;
+    // With room to spare, the shaft shows between one piece and the next.
+    2.36 - (height + 0.2).min(room) * number as f32
+}
+
+/// The edge of a piece of ice that a run comes up against.
+pub fn ice_front(lane: Lane, number: usize, of: usize) -> f32 {
+    ice_y(lane, number, of) - ice_width(lane) * ICE / 2.0
+}
+
+/// Where a server's shaft begins, seen from the player. It opens only as far as
+/// its ice reaches, so a server grows as the Corp protects it.
+pub fn shaft_front(lane: Lane, ice: usize) -> f32 {
+    match ice {
+        0 => ROOT_Y - ROOT * CARD / 2.0 - 0.12,
+        ice => ice_front(lane, ice - 1, ice) - 0.12,
+    }
+}
+
+/// Where everything goes. `show` is a card being held up.
+pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
+    let mut places = corp(&scene.board);
+    let on_ice = hosted(&scene.rig, &places);
+    places.extend(on_ice);
+    let rig = rig(&scene.rig);
+    places.extend(taken(&scene.rig, &rig));
+    places.extend(rig);
+    places.extend(hand(&scene.hand, hand_is_low(scene)));
+    places.push(Place {
+        key: "runner".to_owned(),
+        name: Some(scene.identity),
+        zone: Zone::Identity,
+        at: Vec2::new(5.35, -0.92),
+        height: 0.0,
+        width: 0.74,
+        turn: 0.0,
+    });
+    places.extend(scene.stolen.iter().enumerate().map(|(i, &name)| Place {
+        key: format!("stolen {i}"),
+        name: Some(name),
+        zone: Zone::Stolen,
+        at: Vec2::new(4.16 + 0.2 * i as f32, -0.98 + 0.03 * i as f32),
+        height: 0.03 * i as f32,
+        width: 0.62,
+        turn: 0.0,
+    }));
+    let fresh = scene.heap.len().saturating_sub(3);
+    places.extend(
+        scene
+            .heap
+            .iter()
+            .enumerate()
+            .skip(fresh)
+            .map(|(i, &name)| Place {
+                key: format!("heap {i}"),
+                name: Some(name),
+                zone: Zone::Heap,
+                at: HEAP,
+                height: 0.02 * i as f32,
+                width: PILE,
+                turn: ((i * 37 % 11) as f32 - 5.0) * 0.018,
+            }),
+    );
+    places.extend(show.map(|name| Place {
+        key: format!("show {name}"),
+        name: Some(name),
+        zone: Zone::Show,
+        at: SHOW,
+        height: 4.4,
+        width: 1.95,
+        turn: 0.0,
+    }));
+    places
+}
+
+/// Whether the grip is out of the way: during a run, unless cards are to be
+/// picked from it.
+pub fn hand_is_low(scene: &Scene) -> bool {
+    let picking = |prompt: &Prompt| prompt.kind == "TrashFromHand";
+    scene.run.is_some() && !scene.prompt.as_ref().is_some_and(picking)
+}
+
+/// Trojans lie across the text of their ice, clear of its art and strength and of
+/// its name, which runs down the right side.
+fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
+    on.iter()
+        .filter(|place| place.zone == Zone::Ice)
+        .flat_map(|ice| {
+            let here = cards
+                .iter()
+                .filter(|card| card.host.as_ref() == Some(&ice.key));
+            here.enumerate().map(|(i, card)| {
+                let width = ice.width * 0.34;
+                Place {
+                    key: card.id.clone(),
+                    name: Some(card.name),
+                    zone: Zone::Hosted,
+                    at: ice.at + Vec2::new(0.38 * ice.width - width / 2.0 - 0.26 * i as f32, 0.0),
+                    height: ice.height + 0.05 + 0.02 * i as f32,
+                    width,
+                    turn: 0.0,
+                }
+            })
+        })
+        .collect()
+}
+
+/// The Corp's cards lie across the foot of the card that took them, clear of
+/// its name and art, and closer together the more there are.
+fn taken(cards: &[CardShown], rig: &[Place]) -> Vec<Place> {
+    let on = |place: &Place| cards.iter().find(|card| card.id == place.key);
+    rig.iter()
+        .filter_map(|host| Some((host, on(host)?)))
+        .flat_map(|(host, card)| {
+            let width = host.width * 0.42;
+            let count = card.hosted.len() as f32;
+            let step = (0.94 * host.width - width) / (count - 1.0).max(2.0);
+            card.hosted.iter().enumerate().map(move |(i, &name)| {
+                let off = (i as f32 - (count - 1.0) / 2.0) * step;
+                Place {
+                    key: format!("{} took {i}", host.key),
+                    name: Some(name),
+                    zone: Zone::Hosted,
+                    at: host.at + Vec2::new(off, -0.38 * host.width),
+                    height: host.height + 0.05 + 0.02 * i as f32,
+                    width,
+                    turn: 0.0,
+                }
+            })
+        })
+        .collect()
+}
+
+/// Cards by what they are, each kind starting where the last one ended. With
+/// few cards they are large; they shrink to make room.
+fn rig(cards: &[CardShown]) -> Vec<Place> {
+    const GAP: f32 = 0.10;
+    const BETWEEN_KINDS: f32 = 0.34;
+    let (resources, tools): (Vec<_>, Vec<_>) = cards
+        .iter()
+        .filter(|card| card.host.is_none())
+        .partition(|card| card.kind == "Resource");
+    let (hardware, programs): (Vec<_>, Vec<_>) =
+        tools.into_iter().partition(|card| card.kind == "Hardware");
+    let rows = [vec![programs, hardware], vec![resources]];
+    let rows: Vec<Vec<Vec<&CardShown>>> = rows
+        .into_iter()
+        .map(|row| row.into_iter().filter(|kind| !kind.is_empty()).collect())
+        .filter(|row: &Vec<_>| !row.is_empty())
+        .collect();
+    let tallest: f32 = if rows.len() > 1 { 0.76 } else { 1.12 };
+    rows.iter()
+        .enumerate()
+        .flat_map(|(r, row)| {
+            let count = row.iter().map(Vec::len).sum::<usize>() as f32;
+            let breaks = BETWEEN_KINDS * (row.len() - 1) as f32;
+            let fits = (RIG.1 - RIG.0 - breaks) / count - GAP;
+            let width = fits.min(tallest);
+            let y = match rows.len() {
+                1 => RIG_Y,
+                _ => RIG_Y + if r == 0 { 0.56 } else { -0.56 },
+            };
+            let mut x = RIG.0;
+            let mut places = Vec::new();
+            for kind in row {
+                for card in kind {
+                    places.push(Place {
+                        key: card.id.clone(),
+                        name: Some(card.name),
+                        zone: Zone::Rig,
+                        at: Vec2::new(x + width / 2.0, y),
+                        height: 0.0,
+                        width,
+                        turn: 0.0,
+                    });
+                    x += width + GAP;
+                }
+                x += BETWEEN_KINDS;
+            }
+            places
+        })
+        .collect()
+}
+
+/// A fan at the player's edge of the table, lower while a run is on.
+fn hand(cards: &[CardShown], running: bool) -> Vec<Place> {
+    let middle = (cards.len() as f32 - 1.0) / 2.0;
+    let step = (4.6 / cards.len().max(1) as f32).min(0.86);
+    cards
+        .iter()
+        .enumerate()
+        .map(|(i, card)| {
+            let off = i as f32 - middle;
+            let y = if running { -3.95 } else { -3.33 };
+            Place {
+                key: card.id.clone(),
+                name: Some(card.name),
+                zone: Zone::Hand,
+                at: Vec2::new(-0.5 + off * step, y - 0.018 * off * off),
+                height: 1.0 + 0.02 * i as f32,
+                width: 0.98,
+                turn: -0.035 * off,
+            }
+        })
+        .collect()
+}
+
+fn corp(board: &Board) -> Vec<Place> {
+    let mut places = vec![Place {
+        key: "corp".to_owned(),
+        name: Some(board.identity),
+        zone: Zone::Identity,
+        at: Vec2::new(5.28, 3.3),
+        height: 0.0,
+        width: 0.78,
+        turn: 0.0,
+    }];
+    places.extend(board.scored.iter().enumerate().map(|(i, &name)| Place {
+        key: format!("scored {i}"),
+        name: Some(name),
+        zone: Zone::Scored,
+        at: Vec2::new(5.05 + 0.32 * i as f32, 0.94 - 0.03 * i as f32),
+        height: 0.03 * i as f32,
+        width: 0.72,
+        turn: 0.0,
+    }));
+    for (server, lane) in board.servers.iter().zip(lanes(board.servers.len())) {
+        places.extend(server.ice.iter().enumerate().map(|(i, piece)| Place {
+            key: piece.id.clone(),
+            name: piece.ice.as_ref().map(|ice| ice.name),
+            zone: Zone::Ice,
+            at: Vec2::new(lane.x, ice_y(lane, i, server.ice.len())),
+            height: 0.012 * i as f32,
+            width: ice_width(lane),
+            turn: 0.0,
+        }));
+        let middle = (server.root.len() as f32 - 1.0) / 2.0;
+        let step = ((lane.width - ROOT) / server.root.len().max(1) as f32).min(0.5);
+        places.extend(server.root.iter().enumerate().map(|(i, card)| {
+            // Upgrades in the root of a central server sit beside its cards.
+            let aside = if server.remote { 0.0 } else { 0.42 };
+            Place {
+                key: card.id.clone(),
+                name: card.name,
+                zone: Zone::Root,
+                at: Vec2::new(lane.x + aside + (i as f32 - middle) * step, ROOT_Y),
+                height: 0.05 * i as f32,
+                width: ROOT,
+                turn: 0.0,
+            }
+        }));
+        if server.name == "Archives" {
+            let (known, hidden) = &board.archives;
+            let first = known.len().saturating_sub(3);
+            // Side by side once there are cards of both kinds.
+            let (left, right) = if known.is_empty() || *hidden == 0 {
+                (0.0, 0.0)
+            } else {
+                (-0.4, 0.4)
+            };
+            places.extend((0..*hidden).map(|i| Place {
+                key: format!("archives hidden {i}"),
+                name: None,
+                zone: Zone::Archives,
+                at: Vec2::new(lane.x + left, ROOT_Y - 0.02 * i as f32),
+                height: 0.02 * i as f32,
+                width: 0.74,
+                turn: 0.05,
+            }));
+            places.extend(
+                known
+                    .iter()
+                    .enumerate()
+                    .skip(first)
+                    .map(|(i, &name)| Place {
+                        key: format!("archives {i}"),
+                        name: Some(name),
+                        zone: Zone::Archives,
+                        at: Vec2::new(lane.x + right, ROOT_Y),
+                        height: 0.02 * i as f32 + 0.02,
+                        width: 0.74,
+                        turn: ((i * 37 % 11) as f32 - 5.0) * 0.015,
+                    }),
+            );
+        }
+    }
+    places
+}
+
+#[cfg(test)]
+mod tests {
+    use icebreach_play::Session;
+
+    use super::*;
+
+    fn overlap(a: &Place, b: &Place, tall: f32) -> bool {
+        let apart = (a.at - b.at).abs();
+        apart.x < (a.width + b.width) / 2.0 - 0.001
+            && apart.y < (a.width + b.width) / 2.0 * tall - 0.001
+    }
+
+    fn card(id: usize, kind: &'static str) -> CardShown {
+        CardShown {
+            id: id.to_string(),
+            name: "cleaver",
+            kind,
+            cost: 0,
+            credits: 0,
+            virus: 0,
+            host: None,
+            hosted: Vec::new(),
+            strength: None,
+            style: "",
+        }
+    }
+
+    /// The most the starter deck can have out at once: 5 programs, 2 pieces
+    /// of hardware and 6 resources.
+    #[test]
+    fn installed_cards_never_cover_each_other() {
+        for (programs, hardware, resources) in
+            [(5, 2, 6), (1, 0, 0), (0, 0, 9), (3, 1, 0), (9, 4, 1)]
+        {
+            let kinds = [
+                ("Program", programs),
+                ("Hardware", hardware),
+                ("Resource", resources),
+            ];
+            let cards: Vec<CardShown> = kinds
+                .into_iter()
+                .flat_map(|(kind, count)| std::iter::repeat_n(kind, count))
+                .enumerate()
+                .map(|(id, kind)| card(id, kind))
+                .collect();
+            let places = rig(&cards);
+            assert_eq!(places.len(), cards.len());
+            for (i, a) in places.iter().enumerate() {
+                assert!(a.at.x - a.width / 2.0 >= RIG.0 - 0.001 && a.at.x + a.width / 2.0 <= RIG.1);
+                assert!(
+                    places[i + 1..].iter().all(|b| !overlap(a, b, CARD)),
+                    "{places:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_alone_is_larger_than_one_among_many() {
+        let few = rig(&[card(0, "Program")]);
+        let many: Vec<CardShown> = (0..12).map(|i| card(i, "Program")).collect();
+        assert!(few[0].width > rig(&many)[0].width);
+    }
+
+    #[test]
+    fn trojans_stay_on_their_ice() {
+        let ice = Place {
+            key: "ice".to_owned(),
+            name: None,
+            zone: Zone::Ice,
+            at: Vec2::new(1.0, 2.0),
+            height: 0.0,
+            width: 1.6,
+            turn: 0.0,
+        };
+        let trojan = |id| CardShown {
+            host: Some("ice".to_owned()),
+            ..card(id, "Program")
+        };
+        let cards = [trojan(0), card(1, "Program"), trojan(2)];
+        let on_ice = hosted(&cards, std::slice::from_ref(&ice));
+        assert_eq!(on_ice.len(), 2);
+        for place in &on_ice {
+            assert!((place.at.x - ice.at.x).abs() + place.width / 2.0 <= ice.width / 2.0 + 0.001);
+            assert!(place.width * CARD <= ice.width * ICE);
+        }
+        assert_eq!(rig(&cards).len(), 1);
+    }
+
+    #[test]
+    fn cards_taken_from_the_corp_stay_on_what_took_them() {
+        for count in 1..8 {
+            let cards = [
+                card(0, "Program"),
+                CardShown {
+                    hosted: vec!["ice_wall"; count],
+                    ..card(1, "Hardware")
+                },
+            ];
+            let rig = rig(&cards);
+            let host = &rig[1];
+            let taken = taken(&cards, &rig);
+            assert_eq!(taken.len(), count);
+            for place in taken {
+                let off = (place.at - host.at).abs();
+                assert!(off.x + place.width / 2.0 <= host.width / 2.0);
+                assert!(off.y + place.width * CARD / 2.0 <= host.width * CARD / 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn every_server_stays_on_the_corps_side() {
+        for count in 3..12 {
+            for (number, lane) in lanes(count).into_iter().enumerate() {
+                assert!(
+                    lane.x + lane.width / 2.0 <= SERVERS.1 + 0.001,
+                    "{number} of {count}"
+                );
+                assert!((0..=5).all(|ice| shaft_front(lane, ice) > PORT_Y));
+            }
+        }
+    }
+
+    #[test]
+    fn no_two_cards_share_a_name_through_a_whole_game() {
+        let mut session = Session::new(3);
+        for turn in 0..400 {
+            let scene = session.scene();
+            let mut keys: Vec<String> = places(&scene, None).into_iter().map(|p| p.key).collect();
+            let count = keys.len();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), count);
+            let Some(prompt) = scene.prompt else { break };
+            session.choose(turn * 7 % prompt.options.len());
+        }
+    }
+}

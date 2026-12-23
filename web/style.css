@@ -17,7 +17,7 @@ b { font-weight: inherit; }
 /* The official symbols, in the colour of the words around them. */
 .s { display: inline-block; flex: none; width: 1em; height: 1em; margin: 0 .12em; vertical-align: -.14em; background: currentColor; mask: var(--symbol) center / contain no-repeat; }
 .s.credit { width: .56em; mask-size: 1.06em; --symbol: url(symbols/credit.svg); } .s.click { --symbol: url(symbols/click.svg); } .s.mu { --symbol: url(symbols/mu.svg); } .s.subroutine { --symbol: url(symbols/subroutine.svg); }
-.s.trash { --symbol: url(symbols/trash.svg); } .s.agenda { --symbol: url(symbols/agenda.svg); } .s.advancement { --symbol: url(symbols/advancement.svg); } .s.hq { --symbol: url(symbols/hq.svg); } .s.rd { --symbol: url(symbols/rd.svg); } .s.archives { --symbol: url(symbols/archives.svg); }
+.s.trash_ability { --symbol: url(symbols/trash_ability.svg); } .s.trash { --symbol: url(symbols/trash.svg); } .s.agenda { --symbol: url(symbols/agenda.svg); } .s.advancement { --symbol: url(symbols/advancement.svg); } .s.hq { --symbol: url(symbols/hq.svg); } .s.rd { --symbol: url(symbols/rd.svg); } .s.archives { --symbol: url(symbols/archives.svg); }
 
 #game { position: fixed; inset: 0; pointer-events: none; transition: opacity .5s; } #game > *, #labels > * { pointer-events: auto; } #labels, #caption, #inspect, #show, #subroutines, #where { pointer-events: none !important; }
 #game.away { opacity: 0; visibility: hidden; transition: opacity .5s, visibility 0s .5s; }
@@ -72,7 +72,7 @@ footer { position: absolute; inset: auto 0 0; height: var(--foot); padding: 42px
 #hand { display: flex; justify-content: center; gap: 0; } .slot { flex: 0 1 142px; display: flex; } .slot:last-child { flex-shrink: 0; } .slot:hover { z-index: 1; } .slot.new { animation: deal .35s cubic-bezier(.2, .8, .3, 1); } @keyframes deal { from { transform: translate(120px, 60px); opacity: 0; } }
 
 .card { flex: none; display: flex; flex-direction: column; overflow: hidden; background: #f6e9da; color: var(--ink); --faction: #6b5848; text-align: left; } .card > * { display: block; flex: none; }
-.card.anarch { --faction: #a83e14; } .card.criminal { --faction: #3259a6; } .card.shaper { --faction: #3f7a2c; } .card.hb { --faction: #6a3578; } .card.jinteki { --faction: #a42a38; } .card.weyland { --faction: #35603f; }
+.card.anarch { --faction: #a83e14; } .card.criminal { --faction: #3259a6; } .card.shaper { --faction: #3f7a2c; } .card.hb { --faction: #6a3578; } .card.jinteki { --faction: #a42a38; } .card.nbn { --faction: #a8780f; } .card.weyland { --faction: #35603f; }
 .card .title { min-height: 30px; padding: 2px 7px 2px 41px; display: flex; align-items: center; font-size: 13px; line-height: 13px; font-weight: 600; } .card.agenda .title { padding: 2px 34px 2px 7px; }
 .card .art { position: relative; } .art img { width: 100%; height: auto; aspect-ratio: 1.6; }
 .badge { position: absolute; left: 0; display: flex; align-items: center; justify-content: center; background: var(--ink); color: var(--cream); font: 400 26px/1 Jost, sans-serif; } .badge.cost { top: -30px; width: 35px; height: 46px; } .badge.less { background: #2f6b2a; } .badge.need { left: auto; right: 0; top: -30px; width: 30px; height: 42px; }

@@ -1,0 +1,30 @@
+ICEBREACH, early desktop version
+
+Unzip the whole folder first, then open Icebreach.exe. It needs the assets
+folder beside it.
+
+Windows may say it protected your PC, because the game isn't signed.
+Choose "More info", then "Run anyway".
+
+PLAYING
+  Anything outlined in teal can be clicked. Point at it to see what it does.
+  Click a card in your grip to play or install it, or one in your rig to use it.
+  Click your credits to gain 1 credit. Click your stack to draw a card.
+  Click a tag to remove it.
+  Point at a server to see what it would cost to get in. Click it to run.
+  Click End turn, at the bottom of the dial, when you have no clicks left.
+  Point at any face-up card to read it.
+
+  You play Loup, an Anarch, against Weyland. The Corp thinks ahead: it knows
+  which cards are in your deck, but never looks at your grip.
+
+KEYS
+  F2   New game with the other decks: the plain starter decks, or back again
+  F11  Full screen
+  R    Ray tracing on or off (needs a card that can do it)
+  U    Take back the last choice, if nothing was revealed since
+
+The window's title shows how many frames a second it is drawing.
+
+This is an unofficial, non-commercial fan project. It is not made or endorsed
+by Null Signal Games. CREDITS.md lists the artists whose work it uses.

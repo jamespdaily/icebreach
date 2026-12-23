@@ -7,8 +7,8 @@ use common::{
     runner_deck, started_with,
 };
 use icebreach_engine::{
-    Choice, DecisionKind, Deck, Destination, Event, Game, ObjectId, Outcome, ServerId, Side,
-    WinReason,
+    Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, Outcome, ServerId,
+    Side, WinReason,
 };
 
 const NEW: Destination = Destination::NewRemote;
@@ -24,7 +24,7 @@ fn credits(game: &Game, side: Side) -> u32 {
 /// Advances a card until it has this many counters, over as many turns as it
 /// takes, and stops at the window that follows.
 fn advance_to(game: &mut Game, card: ObjectId, counters: u32) {
-    while installed(game, card).expect("installed").advancement < counters {
+    while installed(game, card).expect("installed").counters[Counter::Advancement] < counters {
         next_action(game, Side::Corp);
         let affordable = credits(game, Side::Corp) > 0;
         choose(
@@ -56,7 +56,7 @@ fn an_asset_is_rezzed_for_its_cost_and_shown_to_the_runner() {
     assert_eq!(credits(&game, Side::Corp), 3);
     let shown = game.view(Side::Runner).servers[3].root[0];
     assert!(shown.faceup && shown.card.known.is_some());
-    assert_eq!(shown.credits, 9);
+    assert_eq!(shown.counters[Counter::Credit], 9);
     assert!(!game.can_undo(Side::Corp));
 }
 
@@ -94,7 +94,10 @@ fn advancing_costs_a_click_and_a_credit() {
     let own = game.view(Side::Corp).own;
     assert_eq!((own.clicks, own.credits), (1, 4));
     let seen = game.view(Side::Runner).servers[3].root[0];
-    assert_eq!((seen.advancement, seen.card.known), (1, None));
+    assert_eq!(
+        (seen.counters[Counter::Advancement], seen.card.known),
+        (1, None)
+    );
 }
 
 #[test]
@@ -219,7 +222,10 @@ fn seamless_launch_needs_a_card_from_an_earlier_turn() {
     assert!(offers(&game, Choice::Target(old)));
     assert!(!offers(&game, Choice::Target(new)));
     choose(&mut game, Choice::Target(old));
-    assert_eq!(installed(&game, old).map(|c| c.advancement), Some(2));
+    assert_eq!(
+        installed(&game, old).map(|c| c.counters[Counter::Advancement]),
+        Some(2)
+    );
 }
 
 /// The windows either side of the turn change: after the Runner discards
@@ -272,7 +278,10 @@ fn nico_campaign_pays_3_a_turn_then_draws_before_the_mandatory_draw() {
             events = choose(&mut game, Choice::Pass);
         }
         assert_eq!(credits(&game, Side::Corp), before + 3);
-        assert_eq!(installed(&game, asset).map_or(0, |c| c.credits), left);
+        assert_eq!(
+            installed(&game, asset).map_or(0, |c| c.counters[Counter::Credit]),
+            left
+        );
     }
     let taken = |e: &Event| matches!(e, Event::CreditsTaken { .. });
     let trashed = |e: &Event| matches!(e, Event::Trashed { .. });
@@ -302,7 +311,7 @@ fn the_corp_orders_abilities_that_happen_together() {
     assert_eq!(options, assets.map(Choice::Trigger));
     choose(&mut game, Choice::Trigger(assets[1]));
     assert_eq!(
-        assets.map(|a| installed(&game, a).map(|c| c.credits)),
+        assets.map(|a| installed(&game, a).map(|c| c.counters[Counter::Credit])),
         [Some(6); 2]
     );
 }
@@ -350,12 +359,18 @@ fn smartware_distributor_pays_1_each_turn() {
     let mut game = runner_game("smartware_distributor");
     let card = install(&mut game, "smartware_distributor", Destination::Rig);
     choose(&mut game, Choice::Use(card));
-    assert_eq!(installed(&game, card).map(|c| c.credits), Some(3));
+    assert_eq!(
+        installed(&game, card).map(|c| c.counters[Counter::Credit]),
+        Some(3)
+    );
     pass_to(&mut game, Side::Corp);
     let before = credits(&game, Side::Runner);
     pass_to(&mut game, Side::Runner);
     assert_eq!(credits(&game, Side::Runner), before + 1);
-    assert_eq!(installed(&game, card).map(|c| c.credits), Some(2));
+    assert_eq!(
+        installed(&game, card).map(|c| c.counters[Counter::Credit]),
+        Some(2)
+    );
 }
 
 #[test]
@@ -365,7 +380,10 @@ fn pennyshaver_places_a_credit_then_takes_them_all() {
     let before = credits(&game, Side::Runner);
     choose(&mut game, Choice::Use(console));
     assert_eq!(credits(&game, Side::Runner), before + 1);
-    assert_eq!(installed(&game, console).map(|c| c.credits), Some(0));
+    assert_eq!(
+        installed(&game, console).map(|c| c.counters[Counter::Credit]),
+        Some(0)
+    );
 }
 
 #[test]

@@ -1,17 +1,6 @@
-//! The engine, wrapped for a web page: a whole game as the Runner against a
-//! scripted Corp, with everything the page draws as JSON.
+//! A [`Session`], wrapped for a web page, with everything the page draws as JSON.
 
-mod corp;
-mod decks;
-mod plan;
-#[cfg(test)]
-mod scenario;
-mod session;
-mod show;
-mod text;
-
-pub use session::Session;
-
+use icebreach_play::Session;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// A [`Session`] for JavaScript.

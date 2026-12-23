@@ -1,0 +1,385 @@
+//! The cheapest way past a piece of ice, worked out without trying it.
+//!
+//! [`crate::plan`] finds every way by playing them all, which is what a player
+//! wants to choose from but far too slow for a computer player that thinks
+//! about thousands of encounters.
+
+use icebreach_engine::{
+    Ability, CardDef, CardType, Choice, Cost, Counter, Decision, DecisionKind, Effect, ObjectId,
+    View,
+};
+
+use crate::reading;
+
+/// What to do about one piece of ice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tactic {
+    /// Which subroutines to break, one bit each.
+    pub breaks: u32,
+    /// Credits it spends.
+    pub credits: u32,
+    /// Clicks it loses.
+    pub clicks: u32,
+    /// Virus counters it spends.
+    pub virus: u32,
+    /// Whether it uses an icebreaker that is trashed afterwards.
+    pub trashes: bool,
+    /// How many times to weaken the ice.
+    weaken: u32,
+    /// How many subroutines to break with a card on the ice.
+    on_host: u32,
+    /// The icebreaker, its abilities to break and get stronger, and how many
+    /// times to do the second.
+    breaker: Option<(ObjectId, usize, usize, u32)>,
+}
+
+/// An icebreaker that works on the ice.
+struct Breaker {
+    card: ObjectId,
+    strength: u32,
+    breaks: usize,
+    price: u32,
+    up_to: u32,
+    trashes: bool,
+    /// The ability that makes it stronger, by how much, and its price.
+    stronger: Option<(usize, u32, u32)>,
+}
+
+/// What there is to break ice with.
+struct Tools {
+    breakers: Vec<Breaker>,
+    /// How much each virus counter weakens the ice, and how many there are.
+    weaken: (u32, u32),
+    /// Counters on cards the ice hosts.
+    on_host: u32,
+    /// Whether the ice itself lets a click break a subroutine.
+    clicks: bool,
+}
+
+impl Tactic {
+    /// The way to deal with the ice being encountered that weighs least, and
+    /// what it weighs. Breaking nothing is always possible.
+    pub fn lightest(view: &View, weigh: impl Fn(&Self) -> f32) -> Option<(Self, f32)> {
+        let run = view.run.as_ref()?;
+        let mut ice = view.servers.iter().flat_map(|server| &server.ice);
+        let ice = ice.find(|ice| Some(ice.card.id) == run.ice)?;
+        let broken = &run.encounter.as_ref()?.broken;
+        let tools = Tools::of(view, ice.card.id, ice.card.known?.def);
+        let hosted: u32 = view.play_area.iter().map(|played| played.credits).sum();
+        let credits = view.own.credits + hosted;
+        let mut best = Self::default();
+        let mut least = weigh(&best);
+        let mut consider = |tactic: Self| {
+            if tactic.credits <= credits {
+                let weight = weigh(&tactic);
+                if weight < least {
+                    (best, least) = (tactic, weight);
+                }
+            }
+        };
+        let unbroken = broken.iter().enumerate().filter(|(_, broken)| !**broken);
+        let unbroken: u32 = unbroken.map(|(index, _)| 1 << index).sum();
+        for breaks in (1..=unbroken).filter(|breaks| breaks & !unbroken == 0) {
+            let count = breaks.count_ones();
+            for on_host in 0..=count.min(tools.on_host) {
+                let clicks = if tools.clicks { view.own.clicks } else { 0 };
+                for clicks in 0..=clicks.min(count - on_host) {
+                    let tactic = Self {
+                        breaks,
+                        clicks,
+                        on_host,
+                        virus: on_host,
+                        ..Self::default()
+                    };
+                    let left = count - on_host - clicks;
+                    if left == 0 {
+                        consider(tactic);
+                        continue;
+                    }
+                    for breaker in &tools.breakers {
+                        let strength = ice.strength.unwrap_or(0);
+                        tools.with(breaker, strength, left, tactic, &mut consider);
+                    }
+                }
+            }
+        }
+        Some((best, least))
+    }
+
+    /// The next choice that carries this out.
+    pub fn next(&mut self, view: &View, decision: &Decision) -> Choice {
+        let offered = |choice: &Choice| decision.options.contains(choice);
+        let first = decision.options[0];
+        let encounter = view.run.as_ref().and_then(|run| run.encounter.as_ref());
+        let broken = encounter.map_or(&[][..], |encounter| &encounter.broken);
+        match decision.kind {
+            DecisionKind::Break => {
+                let mut wanted = (0..broken.len()).filter(|index| self.breaks & (1 << index) != 0);
+                let next = wanted.find(|index| offered(&Choice::Break(*index)));
+                let next = next.map(Choice::Break);
+                next.or(Some(Choice::Done).filter(offered)).unwrap_or(first)
+            }
+            DecisionKind::SplitPayment => {
+                reading::most_from_card(&decision.options).unwrap_or(first)
+            }
+            _ => {
+                let done =
+                    |(index, broken): (usize, &bool)| *broken || self.breaks & (1 << index) == 0;
+                let wanted = if broken.iter().enumerate().all(done) {
+                    None
+                } else {
+                    self.next_ability(view, &decision.options)
+                };
+                wanted.filter(offered).unwrap_or(Choice::Pass)
+            }
+        }
+    }
+
+    fn next_ability(&mut self, view: &View, options: &[Choice]) -> Option<Choice> {
+        let using = |wanted: fn(&Effect) -> bool| {
+            options.iter().copied().find(|choice| {
+                let Choice::UsePaid { card, ability } = choice else {
+                    return false;
+                };
+                let mut rig = view.rig.iter().filter_map(|card| card.card.known);
+                let card = rig.find(|known| known.id == *card);
+                let ability = card.and_then(|card| card.def.abilities.get(*ability));
+                matches!(ability, Some(Ability::Paid { effects, .. }) if effects.iter().any(wanted))
+            })
+        };
+        if self.weaken > 0 {
+            self.weaken -= 1;
+            return using(|effect| effect.weakens_ice().is_some());
+        }
+        if self.on_host > 0 {
+            self.on_host -= 1;
+            return using(|effect| matches!(effect, Effect::BreakOnHost));
+        }
+        if self.clicks > 0 {
+            self.clicks -= 1;
+            let ice = view.run.as_ref()?.ice?;
+            let on_ice =
+                |choice: &&Choice| matches!(choice, Choice::UsePaid { card, .. } if *card == ice);
+            return options.iter().find(on_ice).copied();
+        }
+        let (card, breaks, stronger, times) = self.breaker.as_mut()?;
+        let ability = if *times > 0 {
+            *times -= 1;
+            *stronger
+        } else {
+            *breaks
+        };
+        Some(Choice::UsePaid {
+            card: *card,
+            ability,
+        })
+    }
+}
+
+impl Tools {
+    fn of(view: &View, ice: ObjectId, def: &CardDef) -> Self {
+        let rig = || {
+            let known = view.rig.iter();
+            known.filter_map(|installed| Some((installed, installed.card.known?.def)))
+        };
+        let mut tools = Self {
+            breakers: Vec::new(),
+            weaken: (1, 0),
+            on_host: 0,
+            clicks: def.abilities.iter().any(|ability| {
+                let cost = |cost: &Cost| *cost == Cost::LoseClicks(1);
+                matches!(ability, Ability::Paid { cost: price, .. } if cost(price))
+            }),
+        };
+        for (installed, card) in rig() {
+            let mut breaks = None;
+            let mut stronger = None;
+            for (index, ability) in card.abilities.iter().enumerate() {
+                let Ability::Paid { cost, effects, .. } = ability else {
+                    continue;
+                };
+                let price = match cost {
+                    Cost::Credits(price) => *price,
+                    _ => 0,
+                };
+                for effect in effects {
+                    if let Some(by) = effect.strengthens() {
+                        stronger = Some((index, reading::amount(view, by, Some(installed)), price));
+                    }
+                    if let Some(by) = effect.weakens_ice() {
+                        let counters = tools.weaken.1 + installed.counters[Counter::Virus];
+                        tools.weaken = (reading::amount(view, by, Some(installed)), counters);
+                    }
+                    match effect {
+                        Effect::Break { up_to, kind } if suits(def, *kind) => {
+                            breaks = Some((index, price, *up_to));
+                        }
+                        Effect::BreakOnHost if installed.host == Some(ice) => {
+                            tools.on_host += installed.counters[Counter::Virus];
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if let (Some((index, price, up_to)), Some(strength)) = (breaks, installed.strength) {
+                let trashes_after = |effect: &Effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::TrashThis));
+                let trashes = |ability: &Ability| {
+                    matches!(ability, Ability::Paid { effects, .. }
+                        if effects.iter().any(trashes_after))
+                };
+                tools.breakers.push(Breaker {
+                    card: installed.card.id,
+                    strength,
+                    breaks: index,
+                    price,
+                    up_to: u32::try_from(up_to).unwrap_or(1),
+                    trashes: card.abilities.iter().any(trashes),
+                    stronger,
+                });
+            }
+        }
+        tools
+    }
+
+    /// Breaks what is `left` with one icebreaker, for every number of virus
+    /// counters that might be spent to help it.
+    fn with(
+        &self,
+        breaker: &Breaker,
+        strength: u32,
+        left: u32,
+        tactic: Tactic,
+        consider: &mut impl FnMut(Tactic),
+    ) {
+        let (by, counters) = self.weaken;
+        for weaken in 0..=counters {
+            let short = strength
+                .saturating_sub(weaken * by)
+                .saturating_sub(breaker.strength);
+            let (ability, times, price) = match breaker.stronger {
+                _ if short == 0 => (breaker.breaks, 0, 0),
+                Some((ability, by, price)) => (ability, short.div_ceil(by), price),
+                None => continue,
+            };
+            consider(Tactic {
+                credits: times * price + left.div_ceil(breaker.up_to) * breaker.price,
+                virus: tactic.virus + weaken,
+                trashes: breaker.trashes,
+                weaken,
+                breaker: Some((breaker.card, breaker.breaks, ability, times)),
+                ..tactic
+            });
+            if short == 0 {
+                break;
+            }
+        }
+    }
+}
+
+/// Whether an ability that breaks only this kind of ice works on this one.
+fn suits(ice: &CardDef, kind: Option<icebreach_engine::IceKind>) -> bool {
+    match ice.card_type {
+        CardType::Ice { kind: ice, .. } => kind.is_none_or(|kind| kind == ice),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use icebreach_engine::{Game, Side};
+
+    use super::*;
+    use crate::decks::Matchup;
+    use crate::plan;
+    use crate::scoreboard::Player;
+    use crate::{Runner, Scripted};
+
+    fn price(credits: u32, clicks: u32, virus: u32) -> f32 {
+        credits as f32 + clicks as f32 * 1.5 + virus as f32 * 0.7
+    }
+
+    /// Breaks everything the way `tactic` says and returns what that cost.
+    fn carry_out(game: &Game, mut tactic: Tactic) -> f32 {
+        let mut game = game.fork();
+        let money = |view: &View| {
+            let hosted: u32 = view.play_area.iter().map(|played| played.credits).sum();
+            let virus = view.rig.iter().map(|card| card.counters[Counter::Virus]);
+            let virus: u32 = virus.sum();
+            (view.own.credits + hosted, view.own.clicks, virus)
+        };
+        let before = money(&game.view(Side::Runner));
+        loop {
+            let view = game.view(Side::Runner);
+            let decision = game.decision().expect("the game goes on");
+            let next = tactic.next(&view, decision);
+            let encounter = view.run.as_ref().and_then(|run| run.encounter.as_ref());
+            let broken = encounter.is_none_or(|encounter| encounter.broken.iter().all(|b| *b));
+            if broken || next == Choice::Pass {
+                assert!(broken, "{tactic:?} left something unbroken");
+                let after = money(&view);
+                return price(before.0 - after.0, before.1 - after.1, before.2 - after.2);
+            }
+            game.choose(next).expect("a tactic makes legal choices");
+        }
+    }
+
+    #[test]
+    fn it_is_as_cheap_as_trying_everything() {
+        let (mut compared, mut dearer) = (0, 0);
+        for seed in 1..=10 {
+            let matchup = Matchup::ANARCH_AGAINST_WEYLAND;
+            let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+            let mut runner = Runner::default();
+            while let Some(decision) = game.decision() {
+                let view = game.view(Side::Runner);
+                let run = view.run.as_ref();
+                let fresh = run.and_then(|run| run.encounter.as_ref());
+                let fresh = fresh.is_some_and(|encounter| !encounter.broken.contains(&true));
+                if fresh && decision.side == Side::Runner && decision.kind == DecisionKind::Window {
+                    let plans = plan::plans(&game).into_iter();
+                    let whole = plans.filter(|plan| plan.broken.iter().all(|broken| *broken));
+                    let cost = whole.map(|plan| price(plan.credits, plan.clicks, plan.virus));
+                    let cheapest = cost.min_by(f32::total_cmp);
+                    let all = (1 << plan::encountered(&game).len()) - 1;
+                    let (tactic, weight) = Tactic::lightest(&view, |tactic| {
+                        let left = if tactic.breaks == all { 0.0 } else { 1_000.0 };
+                        left + price(tactic.credits, tactic.clicks, tactic.virus)
+                    })
+                    .expect("there is ice here");
+                    if let Some(cheapest) = cheapest {
+                        compared += 1;
+                        // Two icebreakers sharing one piece of ice are the only
+                        // thing it does not think of.
+                        dearer += usize::from(weight > cheapest + 0.01);
+                        assert!(
+                            weight >= cheapest - 0.01,
+                            "{tactic:?} is too good to be true"
+                        );
+                    }
+                    if weight < 1_000.0 && tactic != Tactic::default() {
+                        // The last thing it does may end the encounter at once.
+                        let (left, clicks) = (
+                            view.own.credits - tactic.credits.min(view.own.credits),
+                            view.own.clicks,
+                        );
+                        if left > 0 && clicks > tactic.clicks {
+                            assert!((carry_out(&game, tactic) - weight).abs() < 0.01);
+                        }
+                    }
+                }
+                let choice = match decision.side {
+                    Side::Corp => Scripted.answer(&game),
+                    Side::Runner => runner.answer(&game),
+                };
+                let choice = choice.expect("a player answers its own decisions");
+                for event in game.choose(choice).expect("players make legal choices") {
+                    runner.saw(&event.seen_by(Side::Runner));
+                }
+            }
+        }
+        assert!(
+            compared > 20 && dearer * 20 <= compared,
+            "{dearer} of {compared}"
+        );
+    }
+}

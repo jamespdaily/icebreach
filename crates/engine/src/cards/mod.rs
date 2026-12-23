@@ -1,12 +1,18 @@
 //! Every card the engine can play, grouped by set.
 
+mod elevation;
 mod system_gateway;
+mod words;
 
 use std::sync::LazyLock;
 
 use crate::CardDef;
 
-static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(system_gateway::cards);
+static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
+    let mut cards = system_gateway::cards();
+    cards.extend(elevation::cards());
+    cards
+});
 
 /// Every card.
 #[must_use]
@@ -18,4 +24,9 @@ pub fn all() -> &'static [CardDef] {
 #[must_use]
 pub fn find(id: &str) -> Option<&'static CardDef> {
     all().iter().find(|card| card.id == id)
+}
+
+/// A card with its printed facts, ready to be told what it does.
+fn card(id: &str) -> CardDef {
+    CardDef::new(id)
 }

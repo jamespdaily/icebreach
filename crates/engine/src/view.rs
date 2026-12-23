@@ -1,7 +1,7 @@
 use crate::run::Accessed;
 use crate::server::Installed;
-use crate::state::State;
-use crate::{Card, CardDef, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
+use crate::state::{HostedCard, State};
+use crate::{Card, CardDef, Counters, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -26,8 +26,20 @@ pub struct View {
     pub memory_used: u32,
     /// Memory the Runner has.
     pub memory_limit: u32,
+    /// Tags on the Runner.
+    pub tags: u32,
+    /// Core damage the Runner has taken.
+    pub core_damage: u32,
+    /// Printed points on the agendas the Corp scored this turn.
+    pub scored_this_turn: u32,
+    /// Cards on other cards that are not installed themselves.
+    pub hosted: Vec<HostedCard>,
+    /// Counters on agendas in score areas.
+    pub on_agendas: Vec<(ObjectId, Counters)>,
     /// The run in progress, if any.
     pub run: Option<RunView>,
+    /// The card being accessed.
+    pub accessing: Option<SeenCard>,
 }
 
 /// A run as a player sees it.
@@ -35,20 +47,18 @@ pub struct View {
 pub struct RunView {
     /// The server being run.
     pub server: ServerId,
+    /// The server the Runner will get to, which an event can make another.
+    pub bound_for: ServerId,
     /// The ice at the Runner's position.
     pub ice: Option<ObjectId>,
     /// How many more pieces of ice are ahead.
     pub ice_ahead: usize,
     /// How the encounter with that ice stands, if it has begun.
     pub encounter: Option<EncounterView>,
-    /// How much more it costs to rez ice during this run.
-    pub rez_cost_increase: u32,
     /// Whether the run has been successful.
     pub successful: bool,
     /// Cards accessed so far, including the current one.
     pub accessed: Vec<SeenCard>,
-    /// The card being accessed.
-    pub accessing: Option<SeenCard>,
 }
 
 /// An encounter with a piece of ice.
@@ -76,10 +86,10 @@ pub struct InstalledView {
     pub card: SeenCard,
     /// Whether both players can see it.
     pub faceup: bool,
-    /// Advancement counters on it.
-    pub advancement: u32,
-    /// Credits on it.
-    pub credits: u32,
+    /// What is on it.
+    pub counters: Counters,
+    /// The ice it is installed on, for a trojan.
+    pub host: Option<ObjectId>,
     /// Its strength now, if it is known ice or an icebreaker.
     pub strength: Option<u32>,
 }
@@ -103,8 +113,13 @@ pub struct OwnView {
     pub credits: u32,
     pub clicks: u32,
     pub hand: Vec<Card>,
+    pub maximum_hand_size: i32,
     pub deck_size: usize,
+    /// The cards they are looking at from the top of their deck, in no order
+    /// that means anything.
+    pub searching: Vec<Card>,
     pub discard: Vec<Card>,
+    pub removed: Vec<Card>,
     pub score_area: Vec<Card>,
     pub points: u32,
 }
@@ -126,6 +141,8 @@ pub struct OpponentView {
     pub discard: Vec<Card>,
     /// How many more cards in their discard pile are face down.
     pub facedown_discards: usize,
+    /// Their cards that are out of the game.
+    pub removed: Vec<Card>,
     /// Agendas they have scored or stolen.
     pub score_area: Vec<Card>,
     /// What those agendas are worth.
@@ -146,23 +163,35 @@ impl View {
             active: state.active,
             turn: state.turn,
             own: OwnView {
-                identity: own.identity,
+                identity: own.identity.def,
                 credits: own.credits,
                 clicks: own.clicks,
                 hand: own.hand.clone(),
+                maximum_hand_size: state.maximum_hand_size(viewer),
                 deck_size: own.deck.len(),
+                searching: match state.looking {
+                    Some((side, cards)) if side == viewer => {
+                        let mut cards: Vec<Card> =
+                            own.deck.iter().rev().take(cards).copied().collect();
+                        cards.sort_by_key(|card| card.def.id);
+                        cards
+                    }
+                    _ => Vec::new(),
+                },
                 discard: own.discard.iter().map(|d| d.card).collect(),
+                removed: own.removed.clone(),
                 score_area: own.score_area.clone(),
                 points: own.points(),
             },
             opponent: OpponentView {
-                identity: opponent.identity,
+                identity: opponent.identity.def,
                 credits: opponent.credits,
                 clicks: opponent.clicks,
                 hand_size: opponent.hand.len(),
                 deck_size: opponent.deck.len(),
                 facedown_discards: opponent.discard.len() - visible.len(),
                 discard: visible,
+                removed: opponent.removed.clone(),
                 score_area: opponent.score_area.clone(),
                 points: opponent.points(),
             },
@@ -187,22 +216,27 @@ impl View {
             rig: installed(state, &state.rig, viewer),
             memory_used: state.memory_used(),
             memory_limit: state.memory_limit(),
+            tags: state.tags,
+            core_damage: state.core_damage,
+            scored_this_turn: state.points_scored_this_turn(),
+            hosted: state.hosted.clone(),
+            on_agendas: state.on_agendas.clone(),
+            accessing: state.accessing.map(|accessed| accessed.seen_by(viewer)),
             run: state.run.as_ref().map(|run| {
                 let breach = run.breach.as_ref();
                 RunView {
+                    bound_for: run.instead.unwrap_or(run.server),
                     server: run.server,
                     ice: run.ice,
                     ice_ahead: run.inward,
                     encounter: run.encounter.as_ref().map(|encounter| EncounterView {
                         broken: encounter.broken.clone(),
                     }),
-                    rez_cost_increase: run.rez_cost_increase,
                     successful: run.successful,
                     accessed: breach.map_or_else(Vec::new, |breach| {
                         let seen = |accessed: &Accessed| accessed.seen_by(viewer);
                         breach.accessed.iter().map(seen).collect()
                     }),
-                    accessing: state.accessing().map(|accessed| accessed.seen_by(viewer)),
                 }
             }),
         }
@@ -225,8 +259,8 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
             InstalledView {
                 card: seen(installed.card, visible),
                 faceup: installed.is_faceup(),
-                advancement: installed.advancement,
-                credits: installed.credits,
+                counters: installed.counters,
+                host: installed.host,
                 strength: if visible { state.strength(id) } else { None },
             }
         })

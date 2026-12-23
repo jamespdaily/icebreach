@@ -1,0 +1,319 @@
+//! The decks to play with. Each is a text file in `decks`, written the way
+//! NetrunnerDB exports them, so any list from there can be dropped in.
+
+use std::fmt;
+use std::sync::LazyLock;
+
+use icebreach_engine::{CardDef, CardType, Deck, Setup, cards};
+use thiserror::Error;
+
+/// A deck and what it is called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decklist {
+    /// The first line of its file.
+    pub name: String,
+    /// The cards.
+    pub deck: Deck,
+}
+
+/// Why a list could not be read.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum DecklistError {
+    /// No line is the title of an identity.
+    #[error("it does not say which identity it is for")]
+    NoIdentity,
+    /// A line asks for a card that is not in the game.
+    #[error("there is no card called `{0}`")]
+    UnknownCard(String),
+}
+
+impl Decklist {
+    /// Reads a list such as this, where only the names and numbers matter:
+    ///
+    /// ```text
+    /// My first deck
+    ///
+    /// The Catalyst: Convention Breaker
+    ///
+    /// Event (3)
+    /// 3x Sure Gamble (System Gateway)
+    /// ```
+    pub fn read(text: &str) -> Result<Self, DecklistError> {
+        let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let name = lines.next().unwrap_or_default().to_owned();
+        let mut identity = None;
+        let mut deck = Vec::new();
+        for line in lines {
+            let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+            // Anything else without a number is a heading or a comment.
+            let Ok(copies) = line[..digits].parse::<usize>() else {
+                let title = titled(line).filter(|def| is_identity(def));
+                identity = identity.or(title);
+                continue;
+            };
+            let rest = &line[digits..];
+            let title = rest.strip_prefix('x').unwrap_or(rest).trim();
+            let card = titled(title).ok_or_else(|| DecklistError::UnknownCard(title.to_owned()))?;
+            deck.push((card.id.to_owned(), copies));
+        }
+        let identity = identity.ok_or(DecklistError::NoIdentity)?;
+        Ok(Self {
+            name,
+            deck: Deck {
+                identity: identity.id.to_owned(),
+                cards: deck,
+            },
+        })
+    }
+}
+
+const fn is_identity(def: &CardDef) -> bool {
+    matches!(def.card_type, CardType::Identity { .. })
+}
+
+/// The card with this title, however its accents and quotes are typed, and
+/// whatever set or influence is noted after it.
+fn titled(title: &str) -> Option<&'static CardDef> {
+    let set = title.rfind(" (").map_or(title, |end| &title[..end]);
+    let find = |title: &str| {
+        let plain = plain(title);
+        cards::all()
+            .iter()
+            .find(|def| self::plain(def.title) == plain)
+    };
+    find(title).or_else(|| find(set))
+}
+
+/// Only the letters and digits, without case or accents.
+fn plain(title: &str) -> String {
+    let letters = title.chars().flat_map(char::to_lowercase);
+    let letters = letters.map(|letter| match letter {
+        'à'..='å' | 'ā' => 'a',
+        'è'..='ë' | 'ē' => 'e',
+        'ì'..='ï' | 'ī' | 'ı' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' | 'ø' | 'ō' => 'o',
+        'ù'..='ü' | 'ū' => 'u',
+        'ç' => 'c',
+        other => other,
+    });
+    letters.filter(char::is_ascii_alphanumeric).collect()
+}
+
+/// Every deck that comes with the game, by the name of its file.
+static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
+    let files = [
+        ("bangun", include_str!("../decks/bangun.txt")),
+        ("baz", include_str!("../decks/baz.txt")),
+        ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
+        ("jinteki", include_str!("../decks/jinteki.txt")),
+        ("loup", include_str!("../decks/loup.txt")),
+        ("muslihat", include_str!("../decks/muslihat.txt")),
+        ("nbn", include_str!("../decks/nbn.txt")),
+        ("starter-corp", include_str!("../decks/starter-corp.txt")),
+        (
+            "starter-runner",
+            include_str!("../decks/starter-runner.txt"),
+        ),
+        ("tao", include_str!("../decks/tao.txt")),
+        ("weyland", include_str!("../decks/weyland.txt")),
+        ("zahya", include_str!("../decks/zahya.txt")),
+        ("zwicky", include_str!("../decks/zwicky.txt")),
+    ];
+    let read = |(file, text)| {
+        let deck = Decklist::read(text);
+        (file, deck.unwrap_or_else(|error| panic!("{file}: {error}")))
+    };
+    files.into_iter().map(read).collect()
+});
+
+/// Who plays whom, by the names of their decks' files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Matchup {
+    corp: &'static str,
+    runner: &'static str,
+}
+
+impl Matchup {
+    /// The two System Gateway starter decks, which belong to no faction.
+    pub const STARTER: Self = Self {
+        corp: "starter-corp",
+        runner: "starter-runner",
+    };
+    /// Loup against Weyland.
+    pub const ANARCH_AGAINST_WEYLAND: Self = Self {
+        corp: "weyland",
+        runner: "loup",
+    };
+    /// Zahya against NBN.
+    pub const CRIMINAL_AGAINST_NBN: Self = Self {
+        corp: "nbn",
+        runner: "zahya",
+    };
+    /// Tāo against Haas-Bioroid.
+    pub const SHAPER_AGAINST_HAAS_BIOROID: Self = Self {
+        corp: "haas-bioroid",
+        runner: "tao",
+    };
+    /// Loup against Jinteki.
+    pub const ANARCH_AGAINST_JINTEKI: Self = Self {
+        corp: "jinteki",
+        runner: "loup",
+    };
+    /// Baz against BANGUN.
+    pub const BAZ_AGAINST_BANGUN: Self = Self {
+        corp: "bangun",
+        runner: "baz",
+    };
+    /// MuslihaT against the Zwicky Group.
+    pub const MUSLIHAT_AGAINST_ZWICKY: Self = Self {
+        corp: "zwicky",
+        runner: "muslihat",
+    };
+    /// Every one there is, in the order they are offered.
+    pub const ALL: [Self; 7] = [
+        Self::STARTER,
+        Self::ANARCH_AGAINST_WEYLAND,
+        Self::CRIMINAL_AGAINST_NBN,
+        Self::SHAPER_AGAINST_HAAS_BIOROID,
+        Self::ANARCH_AGAINST_JINTEKI,
+        Self::BAZ_AGAINST_BANGUN,
+        Self::MUSLIHAT_AGAINST_ZWICKY,
+    ];
+
+    /// The Corp's deck.
+    #[must_use]
+    pub fn corp(self) -> &'static Decklist {
+        deck(self.corp)
+    }
+
+    /// The Runner's deck.
+    #[must_use]
+    pub fn runner(self) -> &'static Decklist {
+        deck(self.runner)
+    }
+
+    /// What to call it, such as "Loup against Weyland".
+    #[must_use]
+    pub fn title(self) -> String {
+        let short = |list: &'static Decklist| {
+            let name = list.name.split_once(':');
+            name.map_or(&*list.name, |(short, _)| short)
+        };
+        format!("{} against {}", short(self.runner()), short(self.corp()))
+    }
+
+    /// The one after this, and the first after the last.
+    #[must_use]
+    pub fn next(self) -> Self {
+        let place = Self::ALL.iter().position(|matchup| *matchup == self);
+        Self::ALL[place.map_or(0, |place| (place + 1) % Self::ALL.len())]
+    }
+
+    /// Every card that can turn up, once each.
+    #[must_use]
+    pub fn cards(self) -> Vec<&'static CardDef> {
+        let decks = [&self.corp().deck, &self.runner().deck];
+        let names = decks.into_iter().flat_map(|deck| {
+            let cards = deck.cards.iter().map(|(card, _)| card);
+            cards.chain([&deck.identity])
+        });
+        names.filter_map(|name| cards::find(name)).collect()
+    }
+
+    /// The decks, and the points that win a game between them: 6 for the
+    /// starter decks, which are smaller, and otherwise 7 [1.17.2].
+    #[must_use]
+    pub fn setup(self, seed: u64) -> Setup {
+        let is_starter = |deck: &Deck| {
+            let identity = cards::find(&deck.identity);
+            identity.is_some_and(|identity| identity.influence_limit.is_none())
+        };
+        let (corp, runner) = (&self.corp().deck, &self.runner().deck);
+        Setup {
+            seed,
+            points_to_win: if is_starter(corp) && is_starter(runner) {
+                6
+            } else {
+                7
+            },
+            corp: corp.clone(),
+            runner: runner.clone(),
+        }
+    }
+}
+
+impl Default for Matchup {
+    fn default() -> Self {
+        Self::STARTER
+    }
+}
+
+impl fmt::Display for Matchup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}-against-{}", self.runner, self.corp)
+    }
+}
+
+fn deck(file: &str) -> &'static Decklist {
+    let mut decks = DECKS.iter();
+    let found = decks.find(|(name, _)| *name == file);
+    &found.expect("every matchup has its decks").1
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use icebreach_engine::Side;
+
+    use super::*;
+
+    #[test]
+    fn every_deck_keeps_to_the_rules() {
+        for (file, Decklist { name, deck }) in DECKS.iter() {
+            assert_eq!(deck.problems(), [], "{file}");
+            assert!(!name.is_empty() && cards::find(name).is_none());
+        }
+        for matchup in Matchup::ALL {
+            let side = |deck: &Decklist| cards::find(&deck.deck.identity).map(|def| def.side);
+            assert_eq!(side(matchup.corp()), Some(Side::Corp));
+            assert_eq!(side(matchup.runner()), Some(Side::Runner));
+        }
+    }
+
+    #[test]
+    fn every_file_is_used() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("decks");
+        for file in fs::read_dir(folder).expect("there are decks") {
+            let path = file.expect("it can be read").path();
+            let name = path.file_stem().and_then(|name| name.to_str());
+            assert!(
+                DECKS.iter().any(|(deck, _)| Some(*deck) == name),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_from_netrunnerdb_can_be_read() {
+        let text = "Trash day\r\n\r\nRene \"Loup\" Arcemont: Party Animal\n\nEvent (3)\n\
+                    3x Sure Gamble (System Gateway) \n\nICE\n1 Bran 1.0 (System Gateway) \u{25cf}\u{25cf}\n";
+        let list = Decklist::read(text).expect("it is a deck");
+        let expected = Deck::new("rene_loup_arcemont_party_animal")
+            .with("sure_gamble", 3)
+            .with("bran_1_0", 1);
+        assert_eq!((list.name.as_str(), list.deck), ("Trash day", expected));
+    }
+
+    #[test]
+    fn a_list_that_makes_no_sense_says_why() {
+        assert_eq!(Decklist::read("A deck\n"), Err(DecklistError::NoIdentity));
+        let unknown = Decklist::read("A deck\n\n2x Black Lotus\n");
+        assert_eq!(
+            unknown,
+            Err(DecklistError::UnknownCard("Black Lotus".to_owned()))
+        );
+    }
+}

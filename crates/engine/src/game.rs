@@ -1,20 +1,23 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::position::Position;
 use crate::{
-    Candidate, Cost, Destination, Event, ObjectId, Outcome, RULES_VERSION, ServerId, Setup,
-    SetupError, Side, View,
+    Candidate, Card, Cost, Destination, Effect, Event, ObjectId, Outcome, RULES_VERSION, ServerId,
+    Setup, SetupError, Side, View,
 };
 
 /// A game in progress or finished.
 #[derive(Clone, Debug)]
 pub struct Game {
-    setup: Setup,
+    setup: Arc<Setup>,
     choices: Vec<Choice>,
     position: Position,
-    /// Earlier positions that may still be returned to.
-    undo: Vec<Position>,
+    /// Earlier positions that may still be returned to, unless this is only a
+    /// copy to try things on.
+    undo: Option<Vec<Position>>,
 }
 
 /// A point where the game waits for a player.
@@ -26,6 +29,17 @@ pub struct Decision {
     pub kind: DecisionKind,
     /// Every legal answer. Never empty.
     pub options: Vec<Choice>,
+    /// The instruction that asks for it, if a card does.
+    pub asked_by: Option<Instruction>,
+}
+
+/// An instruction being carried out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Instruction {
+    /// The card it is on.
+    pub card: Card,
+    /// What it says.
+    pub effect: &'static Effect,
 }
 
 /// The kinds of decision.
@@ -46,11 +60,25 @@ pub enum DecisionKind {
     /// Pick which of several abilities happens next, or whether an optional
     /// one happens at all.
     Trigger,
-    /// Pick the card an effect applies to.
+    /// Pick a card an effect applies to. Asked once per card. The player may
+    /// pass if it can apply to none, and stop once there are enough.
     Target,
+    /// Play a card because another card allows it, or pass.
+    Play,
+    /// Pick an agenda to forfeit.
+    Forfeit,
     /// Trash cards the new one would replace, or carry on. Asked until the
-    /// player carries on.
+    /// player carries on. The Runner is also asked, and cannot carry on, when
+    /// their programs no longer fit in their memory [3.9.3c].
     MakeRoom,
+    /// Pick which of an ability's options to carry out.
+    Option,
+    /// Pick a card from the player's own deck, or pass and find nothing.
+    Search,
+    /// Trash a card from hand to pay for something. Asked once per card.
+    TrashFromHand,
+    /// Install a card because another card allows it, or pass.
+    Install,
     /// Pick the server a card will run.
     Server,
     /// Break a subroutine, or stop if one is already broken. Asked once per
@@ -58,13 +86,13 @@ pub enum DecisionKind {
     Break,
     /// Jack out or carry on with the run.
     JackOut,
-    /// Pay one of the costs, or pass and let the run end.
+    /// Pay one of the costs, or pass and face what happens otherwise.
     Pay,
     /// Pick how much of a cost to pay with the credits on a card.
     SplitPayment,
     /// Pick the next card to access.
     Access,
-    /// Pay to trash the accessed card, or pass.
+    /// Trash the accessed card, by paying or with a card, or pass.
     TrashAccessed,
 }
 
@@ -79,35 +107,61 @@ pub enum Choice {
     GainCredit,
     /// Action: draw 1 card.
     Draw,
-    /// Action: play this card from hand.
+    /// Play this card. It is an action, unless a card allows it.
     Play(ObjectId),
     /// End the turn, with no clicks left.
     EndTurn,
-    /// Discard this card from hand.
+    /// Discard this card from hand, or trash it from there to pay for
+    /// something.
     Discard(ObjectId),
-    /// Action: install this card from hand.
+    /// Install this card. From hand it is an action, unless a card allows it.
     Install {
         /// The card.
         card: ObjectId,
         /// Where it goes.
         at: Destination,
     },
+    /// Install this agenda face up, in the same way.
+    InstallFaceup {
+        /// The agenda.
+        card: ObjectId,
+        /// Where it goes.
+        at: Destination,
+    },
+    /// Action: pay 2 credits to remove 1 tag.
+    RemoveTag,
+    /// Action: pay 2 credits to trash this resource of a tagged Runner.
+    TrashResource(ObjectId),
+    /// Action, for 3 clicks: remove every virus counter.
+    Purge,
     /// Action: advance this installed card for 1 credit.
     Advance(ObjectId),
     /// Action: use the action printed on this card.
     Use(ObjectId),
     /// Trash this installed card to make room.
     Trash(ObjectId),
-    /// Finish making room or breaking subroutines.
+    /// Finish making room, breaking subroutines or picking cards.
     Done,
     /// Pay to turn this installed card face up.
     Rez(ObjectId),
+    /// Turn this installed card face up, and pay this as part of what it
+    /// costs.
+    RezWith {
+        /// The card.
+        card: ObjectId,
+        /// What else is paid, or paid in place of some credits.
+        cost: Cost,
+    },
+    /// Forfeit this agenda.
+    Forfeit(ObjectId),
     /// Score this agenda.
     Score(ObjectId),
     /// Let this card's ability happen next.
     Trigger(ObjectId),
     /// Apply the effect to this card.
     Target(ObjectId),
+    /// Carry out this one of the options. They count from 0.
+    Option(usize),
     /// Run this server. As an action it costs a click.
     Run(ServerId),
     /// Use a paid ability of this card.
@@ -125,12 +179,20 @@ pub enum Choice {
     Continue,
     /// Pay this cost.
     Pay(Cost),
-    /// Pay this much with the credits on a card, and the rest from the pool.
-    PayFromCard(u32),
+    /// Pay this much with the credits on a card, and the rest from other cards
+    /// or the pool.
+    PayFromCard {
+        /// The card.
+        card: ObjectId,
+        /// How many of its credits.
+        credits: u32,
+    },
     /// Access this next.
     Access(Candidate),
     /// Pay to trash the card being accessed.
     TrashAccessed,
+    /// Trash the card being accessed with the ability of this card.
+    TrashAccessedWith(ObjectId),
     /// Do nothing more now.
     Pass,
 }
@@ -173,10 +235,10 @@ impl Game {
         let mut events = Vec::new();
         let position = Position::start(setup.seed, setup.points_to_win, corp, runner, &mut events);
         let game = Self {
-            setup,
+            setup: Arc::new(setup),
             choices: Vec::new(),
             position,
-            undo: Vec::new(),
+            undo: Some(Vec::new()),
         };
         Ok((game, events))
     }
@@ -193,12 +255,40 @@ impl Game {
         Ok(game)
     }
 
+    /// A copy to try things on. Nothing done to it can be taken back, which
+    /// makes it much quicker than a clone.
+    #[must_use]
+    pub fn fork(&self) -> Self {
+        Self {
+            setup: Arc::clone(&self.setup),
+            choices: self.choices.clone(),
+            position: self.position.clone(),
+            undo: None,
+        }
+    }
+
+    /// A fork in which everything the player to move cannot see is dealt again
+    /// at random: the order of both decks, the other side's hand and facedown
+    /// cards, and what chance does next. Every such game looks the same to that
+    /// player, so one who plans with these cannot cheat.
+    ///
+    /// The cards themselves stay the same, as if both decklists were open. The
+    /// result cannot be replayed.
+    #[must_use]
+    pub fn imagine(&self, seed: u64) -> Self {
+        let mut game = self.fork();
+        if let Some(decision) = self.decision() {
+            game.position.state.redeal(decision.side, seed);
+        }
+        game
+    }
+
     /// The game so far, ready to save.
     #[must_use]
     pub fn replay(&self) -> Replay {
         Replay {
             rules: RULES_VERSION.to_owned(),
-            setup: self.setup.clone(),
+            setup: (*self.setup).clone(),
             choices: self.choices.clone(),
         }
     }
@@ -209,9 +299,21 @@ impl Game {
         self.position.decision.as_ref()
     }
 
+    /// The turn number, counted across both players.
+    #[must_use]
+    pub const fn turn(&self) -> u32 {
+        self.position.state.turn
+    }
+
+    /// How many choices both players have made.
+    #[must_use]
+    pub const fn choices_made(&self) -> usize {
+        self.choices.len()
+    }
+
     /// How many agenda points win.
     #[must_use]
-    pub const fn points_to_win(&self) -> u32 {
+    pub fn points_to_win(&self) -> u32 {
         self.setup.points_to_win
     }
 
@@ -234,15 +336,17 @@ impl Game {
             Some(decision) if decision.options.contains(&choice) => decision.side,
             _ => return Err(IllegalChoice(choice)),
         };
-        let before = self.position.clone();
+        let before = self.undo.is_some().then(|| self.position.clone());
         let mut events = Vec::new();
         self.position.answer(side, choice, &mut events);
         self.position.run(&mut events);
         self.choices.push(choice);
-        if events.iter().any(Event::prevents_undo) {
-            self.undo.clear();
-        } else {
-            self.undo.push(before);
+        if let Some(undo) = &mut self.undo {
+            if events.iter().any(Event::prevents_undo) {
+                undo.clear();
+            } else {
+                undo.extend(before);
+            }
         }
         Ok(events)
     }
@@ -259,15 +363,18 @@ impl Game {
         let Some(index) = self.undo_index(side) else {
             return false;
         };
-        let undone = self.undo.len() - index;
+        let Some(undo) = &mut self.undo else {
+            return false;
+        };
+        let undone = undo.len() - index;
         self.choices.truncate(self.choices.len() - undone);
-        self.position = self.undo.swap_remove(index);
-        self.undo.truncate(index);
+        self.position = undo.swap_remove(index);
+        undo.truncate(index);
         true
     }
 
     fn undo_index(&self, side: Side) -> Option<usize> {
-        self.undo.iter().rposition(|position| {
+        self.undo.as_ref()?.iter().rposition(|position| {
             position
                 .decision
                 .as_ref()

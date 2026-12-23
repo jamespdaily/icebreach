@@ -1,0 +1,124 @@
+//! The rules for putting a deck together [1.4]. The game itself plays any deck
+//! that is big enough, so that starter decks and tests can break these.
+
+use thiserror::Error;
+
+use crate::setup::Deck;
+use crate::{CardDef, CardType, Faction, cards};
+
+/// Something a deck is not allowed to do.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum DeckProblem {
+    /// There is no card with this id.
+    #[error("there is no card `{0}`")]
+    UnknownCard(String),
+    /// The card belongs to the other player.
+    #[error("{0} is for the other side")]
+    WrongSide(&'static str),
+    /// The deck has fewer cards than its identity asks for [1.4.3].
+    #[error("it has {size} cards and needs {minimum}")]
+    TooSmall {
+        /// Cards in the deck.
+        size: usize,
+        /// Cards required.
+        minimum: usize,
+    },
+    /// There are more copies of a card than allowed [1.4.7].
+    #[error("it has {copies} copies of {card}, which allows {limit}")]
+    TooManyCopies {
+        /// The card's title.
+        card: &'static str,
+        /// Copies in the deck.
+        copies: usize,
+        /// Copies allowed.
+        limit: usize,
+    },
+    /// Cards from other factions cost more influence than there is [1.4.5].
+    #[error("it spends {spent} influence and has {limit}")]
+    TooMuchInfluence {
+        /// What its cards cost.
+        spent: u32,
+        /// What its identity has.
+        limit: u32,
+    },
+    /// An agenda belongs to another faction [1.4.4].
+    #[error("{0} is another faction's agenda")]
+    ForeignAgenda(&'static str),
+    /// The Corp needs an amount of agenda points that goes with the size of the
+    /// deck [1.4.6a].
+    #[error("it has {points} agenda points and needs {least} or {}", least + 1)]
+    AgendaPoints {
+        /// Points in the deck.
+        points: u32,
+        /// The fewer of the two totals allowed.
+        least: u32,
+    },
+}
+
+impl Deck {
+    /// Everything about the deck that breaks the rules for building one.
+    #[must_use]
+    pub fn problems(&self) -> Vec<DeckProblem> {
+        let Some(identity) = cards::find(&self.identity) else {
+            return vec![DeckProblem::UnknownCard(self.identity.clone())];
+        };
+        let mut problems = Vec::new();
+        let mut deck: Vec<(&CardDef, usize)> = Vec::new();
+        for (id, copies) in &self.cards {
+            let Some(card) = cards::find(id) else {
+                problems.push(DeckProblem::UnknownCard(id.clone()));
+                continue;
+            };
+            match deck.iter_mut().find(|(other, _)| other.id == card.id) {
+                Some((_, more)) => *more += copies,
+                None => deck.push((card, *copies)),
+            }
+        }
+        let is_neutral = |faction| matches!(faction, Faction::NeutralCorp | Faction::NeutralRunner);
+        let mut spent = 0;
+        let mut points = 0;
+        for (card, copies) in &deck {
+            let copies = *copies;
+            if card.side != identity.side {
+                problems.push(DeckProblem::WrongSide(card.title));
+            }
+            if copies > card.deck_limit {
+                problems.push(DeckProblem::TooManyCopies {
+                    card: card.title,
+                    copies,
+                    limit: card.deck_limit,
+                });
+            }
+            let count = u32::try_from(copies).unwrap_or(u32::MAX);
+            let foreign = card.faction != identity.faction && !is_neutral(card.faction);
+            if foreign {
+                spent += card.influence.unwrap_or(0) * count;
+            }
+            if let CardType::Agenda { points: each, .. } = card.card_type {
+                points += each * count;
+                if foreign {
+                    problems.push(DeckProblem::ForeignAgenda(card.title));
+                }
+            }
+        }
+        let size = deck.iter().map(|(_, copies)| copies).sum();
+        if let CardType::Identity { minimum_deck_size } = identity.card_type
+            && size < minimum_deck_size
+        {
+            problems.push(DeckProblem::TooSmall {
+                size,
+                minimum: minimum_deck_size,
+            });
+        }
+        // The starter identities have no limit.
+        if let Some(limit) = identity.influence_limit.filter(|limit| spent > *limit) {
+            problems.push(DeckProblem::TooMuchInfluence { spent, limit });
+        }
+        // 2 points for every 5 cards, and 2 or 3 more.
+        let least = u32::try_from(size / 5 * 2 + 2).unwrap_or(u32::MAX);
+        if identity.side == crate::Side::Corp && !(least..=least + 1).contains(&points) {
+            problems.push(DeckProblem::AgendaPoints { points, least });
+        }
+        problems
+    }
+}
