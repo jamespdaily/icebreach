@@ -319,6 +319,16 @@ fn outlook(game: &Game) -> f32 {
             })
         })
         .sum();
+    // Archives is the easiest place to steal from.
+    let thrown_away = corp
+        .own
+        .discard
+        .iter()
+        .map(|card| match card.def.card_type {
+            CardType::Agenda { points, .. } => points,
+            _ => 0,
+        });
+    let thrown_away = thrown_away.sum::<u32>() as f32 * 5.0;
     let rig: f32 = corp
         .rig
         .iter()
@@ -330,6 +340,7 @@ fn outlook(game: &Game) -> f32 {
         - 0.8 * money(corp.opponent.credits)
         + 0.8 * ice
         + root
+        - thrown_away
         + corp.own.hand.len() as f32
         - corp.opponent.hand_size as f32 * 1.5
         - rig
