@@ -2106,8 +2106,6 @@ mod tests {
         assert_eq!(before, after);
     }
 
-    /// Every way to drop every card, in random games, does what it says without
-    /// asking where, and is a single step to take back.
     #[test]
     fn a_run_shows_only_ice_still_faced_and_says_what_breaking_costs() {
         let (mut passed, mut lost) = (0, 0);
@@ -2138,6 +2136,8 @@ mod tests {
         assert!(passed > 0 && lost > 0, "{passed} passed, {lost} lost");
     }
 
+    /// Every way to drop every card, in random games, does what it says without
+    /// asking where, and is a single step to take back.
     #[test]
     fn dropping_a_card_answers_where_it_goes() {
         let (mut on_cards, mut on_servers, mut anywhere) = (0, 0, 0);

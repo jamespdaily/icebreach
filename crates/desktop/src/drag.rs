@@ -246,8 +246,10 @@ pub fn forget(
 ) {
     let Some(held) = &dragging.0 else { return };
     let given_up = keys.just_pressed(KeyCode::Escape) || buttons.just_pressed(MouseButton::Right);
-    let done = held.dropped && (table.is_changed() || !playback.busy());
-    if done || !held.dropped && given_up {
+    // Where it can go was worked out for the table as it was, so any change,
+    // such as taking back a step, puts it back as well.
+    let over = table.is_changed() || held.dropped && !playback.busy();
+    if over || !held.dropped && given_up {
         dragging.0 = None;
     }
 }
@@ -312,6 +314,31 @@ pub fn light_area(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_card_goes_back_once_the_table_changes() {
+        let mut app = App::new();
+        let table = Table::new(icebreach_play::Matchup::STARTER, 1);
+        app.insert_resource(table)
+            .init_resource::<Playback>()
+            .init_resource::<Dragging>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, forget);
+        app.update();
+        app.world_mut().resource_mut::<Dragging>().0 = Some(Held {
+            key: "card".to_owned(),
+            landings: Vec::new(),
+            over: None,
+            at: Vec3::ZERO,
+            dropped: false,
+        });
+        app.update();
+        assert!(app.world().resource::<Dragging>().holds("card"));
+        app.world_mut().resource_mut::<Table>().set_changed();
+        app.update();
+        assert!(app.world().resource::<Dragging>().0.is_none());
+    }
 
     fn place(key: &str, zone: Zone, at: Vec2, width: f32) -> Place {
         Place {
