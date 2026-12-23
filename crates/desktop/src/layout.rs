@@ -4,7 +4,7 @@
 //! player.
 
 use bevy::math::Vec2;
-use icebreach_play::show::{Board, CardShown, Name, Scene, is_ice};
+use icebreach_play::show::{Board, CardShown, Name, Prompt, Scene, is_ice};
 
 /// Height of an upright card for a width of 1.
 pub const CARD: f32 = 1.397;
@@ -39,6 +39,8 @@ const SHOW: Vec2 = Vec2::new(0.0, -0.1);
 pub enum Zone {
     Hand,
     Rig,
+    /// A trojan, on the piece of ice it was installed on.
+    Hosted,
     Identity,
     Stolen,
     Heap,
@@ -106,8 +108,10 @@ pub fn ice_front(lane: Lane, number: usize, of: usize) -> f32 {
 /// Where everything goes. `show` is a card being held up.
 pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     let mut places = corp(&scene.board);
+    let on_ice = hosted(&scene.rig, &places);
+    places.extend(on_ice);
     places.extend(rig(&scene.rig));
-    places.extend(hand(&scene.hand, scene.run.is_some()));
+    places.extend(hand(&scene.hand, hand_is_low(scene)));
     places.push(Place {
         key: "runner".to_owned(),
         name: Some(scene.identity),
@@ -158,13 +162,46 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     places
 }
 
+/// Whether the grip is out of the way: during a run, unless cards are to be
+/// picked from it.
+pub fn hand_is_low(scene: &Scene) -> bool {
+    let picking = |prompt: &Prompt| prompt.kind == "TrashFromGrip";
+    scene.run.is_some() && !scene.prompt.as_ref().is_some_and(picking)
+}
+
+/// Trojans lie across the end of their ice, clear of its name and strength.
+fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
+    on.iter()
+        .filter(|place| place.zone == Zone::Ice)
+        .flat_map(|ice| {
+            let here = cards
+                .iter()
+                .filter(|card| card.host.as_ref() == Some(&ice.key));
+            here.enumerate().map(|(i, card)| {
+                let width = ice.width * 0.34;
+                Place {
+                    key: card.id.clone(),
+                    name: Some(card.name),
+                    zone: Zone::Hosted,
+                    at: ice.at + Vec2::new((ice.width - width) / 2.0 - 0.26 * i as f32, 0.0),
+                    height: ice.height + 0.05 + 0.02 * i as f32,
+                    width,
+                    turn: 0.0,
+                }
+            })
+        })
+        .collect()
+}
+
 /// Cards by what they are, each kind starting where the last one ended. With
 /// few cards they are large; they shrink to make room.
 fn rig(cards: &[CardShown]) -> Vec<Place> {
     const GAP: f32 = 0.10;
     const BETWEEN_KINDS: f32 = 0.34;
-    let (resources, tools): (Vec<_>, Vec<_>) =
-        cards.iter().partition(|card| card.kind == "Resource");
+    let (resources, tools): (Vec<_>, Vec<_>) = cards
+        .iter()
+        .filter(|card| card.host.is_none())
+        .partition(|card| card.kind == "Resource");
     let (hardware, programs): (Vec<_>, Vec<_>) =
         tools.into_iter().partition(|card| card.kind == "Hardware");
     let rows = [vec![programs, hardware], vec![resources]];
@@ -325,6 +362,8 @@ mod tests {
             kind,
             cost: 0,
             credits: 0,
+            virus: 0,
+            host: None,
             strength: None,
             style: "",
         }
@@ -365,6 +404,31 @@ mod tests {
         let few = rig(&[card(0, "Program")]);
         let many: Vec<CardShown> = (0..12).map(|i| card(i, "Program")).collect();
         assert!(few[0].width > rig(&many)[0].width);
+    }
+
+    #[test]
+    fn trojans_stay_on_their_ice() {
+        let ice = Place {
+            key: "ice".to_owned(),
+            name: None,
+            zone: Zone::Ice,
+            at: Vec2::new(1.0, 2.0),
+            height: 0.0,
+            width: 1.6,
+            turn: 0.0,
+        };
+        let trojan = |id| CardShown {
+            host: Some("ice".to_owned()),
+            ..card(id, "Program")
+        };
+        let cards = [trojan(0), card(1, "Program"), trojan(2)];
+        let on_ice = hosted(&cards, std::slice::from_ref(&ice));
+        assert_eq!(on_ice.len(), 2);
+        for place in &on_ice {
+            assert!((place.at.x - ice.at.x).abs() + place.width / 2.0 <= ice.width / 2.0 + 0.001);
+            assert!(place.width * CARD <= ice.width * ICE);
+        }
+        assert_eq!(rig(&cards).len(), 1);
     }
 
     #[test]

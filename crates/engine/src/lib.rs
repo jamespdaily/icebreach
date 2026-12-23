@@ -23,7 +23,7 @@ mod view;
 
 pub use card::{
     Ability, Card, CardDef, CardType, Condition, Constant, Cost, Effect, IceKind, ObjectId,
-    SeenCard, Trigger,
+    SeenCard, Subtype, Trigger,
 };
 pub use event::{Cards, DamageKind, Event};
 pub use game::{Choice, Decision, DecisionKind, Game, IllegalChoice, Replay, ReplayError};

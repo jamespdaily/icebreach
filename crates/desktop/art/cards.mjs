@@ -17,9 +17,9 @@ const fontFile=(p,w,s,part)=>data(path.join(process.cwd(),`node_modules/@fontsou
 const font=(p,w,s='normal')=>['latin','latin-ext'].map(part=>`@font-face{font-family:${p.replace(/-/g,'')};font-weight:${w};font-style:${s};${part==='latin'?'':'unicode-range:U+100-17F;'}src:url(${fontFile(p,w,s,part)})}`).join('');
 const accents={anarch:'#ff6a35',criminal:'#4a9dff',shaper:'#4fd07a',weyland:'#5fb98a',hb:'#b285ff',jinteki:'#ff4a57',nbn:'#ffc93c',neutral:'#b9c7d6'};
 const symUrl=n=>data(`${W}/symbols/${n}.svg`,'image/svg+xml');
-const S=['credit','click','mu','subroutine','trash','agenda','advancement'];
+const S=['credit','click','mu','subroutine','trash','trash_ability','agenda','advancement'];
 const s=n=>`<i class="s ${n}"></i>`;
-const text=t=>t.split('\n').map(l=>`<p${l.startsWith('[subroutine]')?' class=sub':''}>${l.replaceAll('&','&amp;').replace(/\[(credit|click|mu|subroutine)\]/g,(_,n)=>s(n))}</p>`).join('');
+const text=t=>t.split('\n').map(l=>`<p${l.startsWith('[subroutine]')?' class=sub':''}>${l.replaceAll('&','&amp;').replace(/\[(credit|click|mu|subroutine|trash_ability)\]/g,(_,n)=>s(n))}</p>`).join('');
 // These marks are drawn in more than one colour and only make sense that way.
 const own={hb:'image/png',jinteki:'image/png',weyland:'image/svg+xml'};
 const glyph=f=>f==='neutral'||!f?'':`<img class="glyph ${own[f]?'own':''}" src="${own[f]?data(`${W}/symbols/${f}.${own[f].endsWith('png')?'png':'svg'}`,own[f]):symUrl(f)}">`;
@@ -61,7 +61,7 @@ body{margin:0;background:transparent;display:flex;flex-wrap:wrap;gap:12px;width:
 .small .kind{height:auto;padding-top:9px;flex-direction:column;align-items:flex-start;gap:0;line-height:32px}.small .kind span{display:block;font-size:25px}
 .small .str~.x{}.glyph.own{filter:none!important}
 .ice.small .kind{display:none}
-.ice{width:586px;height:310px}.ice.small .art{position:absolute;inset:0;width:586px;height:310px;border:0}.ice.small .head{height:58px;background:none;justify-content:space-between}.ice.small .names{flex:none;max-width:480px;background:#141b2aee;border-radius:0 0 14px 0;padding:0 20px 0 18px}.ice.small .art img{object-position:50% 0}.ice.small .title{font-size:44px;line-height:46px}.ice.small .cost{font-size:58px;min-width:84px;height:72px;line-height:72px;border-radius:0 0 0 14px}.ice.small .str{font-size:86px;line-height:92px;padding:0 26px 4px}.ice.small .glyph{position:absolute;right:20px;bottom:18px;height:52px;margin:0;filter:brightness(0) invert(1) drop-shadow(0 0 6px #000)}
+.ice{width:586px;height:310px}.ice.small .art{position:absolute;inset:0;width:586px;height:310px;border:0}.ice.small .head{height:58px;background:none;justify-content:space-between}.ice.small .names{flex:none;max-width:480px;background:#141b2aee;border-radius:0 0 14px 0;padding:0 20px 0 18px}.ice.small .art img{object-position:50% 0}.ice.small[data-n=ballista] .art img{object-position:50% 55%}.ice.small .title{font-size:44px;line-height:46px}.ice.small .cost{font-size:58px;min-width:84px;height:72px;line-height:72px;border-radius:0 0 0 14px}.ice.small .str{font-size:86px;line-height:92px;padding:0 26px 4px}.ice.small .glyph{position:absolute;right:20px;bottom:18px;height:52px;margin:0;filter:brightness(0) invert(1) drop-shadow(0 0 6px #000)}
 .ice.big .head{height:46px}.ice.big .row{display:flex;flex:1}.ice.big .art{width:300px;height:264px;border-bottom:0;border-right:2px solid var(--a)}.ice.big .side{flex:1;position:relative;border-top:2px solid var(--a)}.ice.big .str{left:0;bottom:0}.ice.big .bot{position:absolute;inset:auto 0 0 0;height:36px}.ice.big .by{bottom:8px}.ice.big .str{font-size:44px;line-height:52px;padding:0 18px 2px}`;
 fs.mkdirSync('tex',{recursive:true});
 const b=await chromium.launch(),p=await b.newPage({viewport:{width:1900,height:1200},deviceScaleFactor:3});
@@ -74,7 +74,7 @@ for(const c of await p.$$('.c')){const [n,k]=await c.evaluate(e=>[e.dataset.n,e.
 await p.setViewportSize({width:600,height:600});
 const white=n=>`<i style="display:block;width:128px;height:128px;background:#fff;-webkit-mask:url(${data(`${SYMBOLS}/${n}.svg`,'image/svg+xml')}) center/contain no-repeat"></i>`;
 fs.mkdirSync('symbols',{recursive:true});
-for(const n of ['hq','rd','archives','core']){await p.setContent(`<style>body{margin:0;background:transparent}</style>${white(n)}`);await (await p.$('i')).screenshot({path:`symbols/${n}.png`,omitBackground:true})}
+for(const n of ['hq','rd','archives','core','virus']){await p.setContent(`<style>body{margin:0;background:transparent}</style>${white(n)}`);await (await p.$('i')).screenshot({path:`symbols/${n}.png`,omitBackground:true})}
 // Faction marks, large, for the table.
 for(const n of ['anarch','weyland']){await p.setContent(`<style>body{margin:0;background:transparent}</style><img src="${symUrl(n)}" style="display:block;width:340px;height:340px">`);await p.evaluate(()=>document.querySelector('img').decode());await (await p.$('img')).screenshot({path:`symbols/${n}.png`,omitBackground:true})}
 await p.setContent(`<style>body{margin:0}</style><div style="width:108px;height:184px;background:#f3bd1f;display:flex;justify-content:center"><i style="margin-top:12px;width:88px;height:88px;background:#2a1a00;-webkit-mask:url(${data(`${SYMBOLS}/tag.svg`,'image/svg+xml')}) center/contain no-repeat"></i></div>`);

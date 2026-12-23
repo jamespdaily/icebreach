@@ -9,11 +9,11 @@ export const thumbOf = (name) => `cards/small/${name}.jpg`;
 const picture = (src) => el("img", { src, alt: "", draggable: false });
 export const art = (name) => picture(thumbOf(name));
 
-const FACTIONS = { anarch: "svg", criminal: "svg", shaper: "svg", weyland: "svg", hb: "png", jinteki: "png" };
+const FACTIONS = { anarch: "svg", criminal: "svg", shaper: "svg", weyland: "svg", nbn: "svg", hb: "png", jinteki: "png" };
 
 // Card text is our own data, so its tags can be trusted.
 function rules(text) {
-  return text.split("\n").map((line) => { const p = el("p"); p.innerHTML = line.replaceAll("&", "&amp;").replace(/\[(credit|click|mu|subroutine)\]/g, (_, name) => `<i class="s ${name}"></i>`); return p; });
+  return text.split("\n").map((line) => { const p = el("p"); p.innerHTML = line.replaceAll("&", "&amp;").replace(/\[(credit|click|mu|subroutine|trash_ability)\]/g, (_, name) => `<i class="s ${name}"></i>`); return p; });
 }
 
 // `now` holds what has changed since the card was printed: cost and strength.

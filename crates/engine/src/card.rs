@@ -21,6 +21,9 @@ pub struct CardDef {
     pub cost: u32,
     /// Whether only one copy may be active at a time.
     pub unique: bool,
+    /// The printed subtypes that some card or rule asks about. What kind of
+    /// ice or hardware it is belongs to its type.
+    pub subtypes: Vec<Subtype>,
     /// Everything the card does.
     pub abilities: Vec<Ability>,
 }
@@ -77,6 +80,15 @@ pub enum CardType {
     },
 }
 
+/// Subtypes that matter to cards or rules [2.16].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subtype {
+    /// Grows stronger with virus counters, which the Corp can purge.
+    Virus,
+    /// Installed on a piece of ice.
+    Trojan,
+}
+
 /// The kinds of ice that icebreakers care about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(missing_docs, reason = "the names say what they are")]
@@ -95,6 +107,8 @@ pub enum Cost {
     Clicks(u32),
     /// Lose this many clicks.
     LoseClicks(u32),
+    /// Remove this many virus counters from the card itself.
+    VirusCounters(u32),
 }
 
 /// One ability on a card [9.3.7].
@@ -119,6 +133,12 @@ pub enum Ability {
         interface: bool,
         /// What it does.
         effects: Vec<Effect>,
+    },
+    /// Once each turn, while accessing a card, the Runner may trash this many
+    /// cards from their grip to trash the accessed one [7.2.2].
+    TrashAccessed {
+        /// How many cards it takes.
+        from_grip: usize,
     },
     /// Resolves when the Runner encounters the ice and does not break it.
     Subroutine(Vec<Effect>),
@@ -149,12 +169,18 @@ pub enum Trigger {
     Emptied,
     /// The Corp scored this agenda.
     Scored,
+    /// The Corp scored an agenda from the root this card is in.
+    ScoredHere,
     /// The Runner stole this agenda.
     Stolen,
     /// Its controller's turn began.
     TurnBegan,
     /// The Runner made a successful run.
     SuccessfulRun,
+    /// The Runner made a successful run on a central server.
+    SuccessfulRunOnCentral,
+    /// The Runner installed a virus program.
+    VirusInstalled,
     /// The Runner approached the server this card is in the root of.
     ServerApproached,
     /// The Runner accessed the card while it was installed. This works even
@@ -180,6 +206,15 @@ pub enum Constant {
     FirstBasicDraw(usize),
     /// This ice has this much more strength while protecting a remote server.
     StrengthOnRemote(u32),
+    /// This ice has more strength while it has enough advancement counters.
+    StrengthWhenAdvanced {
+        /// How many counters are enough.
+        counters: u32,
+        /// How much more strength it has.
+        strength: u32,
+    },
+    /// This card can be played only while the Runner is tagged.
+    OnlyIfTagged,
     /// The Runner accesses this many more cards the first time they breach HQ
     /// each turn.
     FirstHqBreach(usize),
@@ -201,8 +236,23 @@ pub enum Effect {
     PlaceCredits(u32),
     /// Take this many credits from this card, or as many as it has.
     TakeCredits(u32),
+    /// Place this many virus counters on this card.
+    PlaceVirus(u32),
+    /// Place this many virus counters on the card just installed.
+    PlaceVirusOnInstalled(u32),
     /// Trash this card.
     TrashSelf,
+    /// Trash this card and gain this many credits for each virus counter that
+    /// was on it.
+    TrashSelfForCredits(u32),
+    /// Trash this card and do 1 meat damage for each advancement counter that
+    /// was on it.
+    TrashSelfForMeatDamage,
+    /// The Corp picks one of these for you to carry out.
+    CorpPicks(&'static [&'static [Effect]]),
+    /// You may take a card that is not an agenda from your deck, reveal it and
+    /// add it to your hand. The deck is shuffled either way.
+    SearchForNonAgenda,
     /// Choose an installed card you did not install this turn, and place this
     /// many advancement counters on it.
     PlaceAdvancement(u32),
@@ -237,6 +287,11 @@ pub enum Effect {
         /// The only kind it works on.
         kind: Option<IceKind>,
     },
+    /// Break a subroutine, if the ice being encountered hosts this card.
+    BreakOnHost,
+    /// The ice being encountered has this much less strength for the
+    /// encounter.
+    WeakenIce(u32),
     /// This icebreaker has this much more strength for the encounter.
     AddStrength(u32),
     /// This icebreaker has 1 more strength for the encounter for each
@@ -251,6 +306,13 @@ pub enum Effect {
     CoreDamage(u32),
     /// The Corp trashes an installed program of its choice.
     TrashProgram,
+    /// The Corp trashes an installed program or piece of hardware of its
+    /// choice.
+    TrashProgramOrHardware,
+    /// The Corp trashes an installed resource of its choice.
+    TrashResource,
+    /// The Corp trashes an installed trojan of its choice.
+    TrashTrojan,
 }
 
 /// Something an instruction checks.
@@ -277,12 +339,18 @@ impl CardDef {
             card_type,
             cost,
             unique: false,
+            subtypes: Vec::new(),
             abilities: Vec::new(),
         }
     }
 
     pub(crate) const fn unique(mut self) -> Self {
         self.unique = true;
+        self
+    }
+
+    pub(crate) fn subtypes(mut self, subtypes: impl Into<Vec<Subtype>>) -> Self {
+        self.subtypes = subtypes.into();
         self
     }
 
@@ -345,8 +413,18 @@ impl CardDef {
         })
     }
 
+    pub(crate) fn trashes_accessed(self, from_grip: usize) -> Self {
+        self.with(Ability::TrashAccessed { from_grip })
+    }
+
     pub(crate) fn always(self, constant: Constant) -> Self {
         self.with(Ability::Always(constant))
+    }
+
+    /// Whether the card has this subtype.
+    #[must_use]
+    pub fn is(&self, subtype: Subtype) -> bool {
+        self.subtypes.contains(&subtype)
     }
 
     /// Whether the card is played, not installed.

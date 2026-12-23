@@ -37,6 +37,13 @@ for path in glob.glob("tex/*.png"):
     save(card, f"cards/{name}.jpg", 90)
 for name in ("hq", "rd", "archives", "core"):
     Image.open(f"symbols/{name}.png").save(os.path.join(ASSETS, f"symbols/{name}.png"))
+# The virus counter is drawn small within its margins, so those are cut off.
+virus = Image.open("symbols/virus.png")
+left, top, right, bottom = virus.getbbox()
+side = max(right - left, bottom - top)
+left, top = (left + right - side) // 2, (top + bottom - side) // 2
+virus = virus.crop((left, top, left + side, top + side))
+virus.save(os.path.join(ASSETS, "symbols/virus.png"))
 save(Image.open("symbols/tag.png").convert("RGB"), "table/tag.jpg", 92)
 plain = ("pcb", "pcb-glow", "hex", "emblem", "steel", "bench")
 anarch = ("pcb-anarch", "pcb-anarch-glow", "steel-anarch")

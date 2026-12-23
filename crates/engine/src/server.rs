@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Card;
+use crate::{Card, ObjectId};
 
 /// Names a server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -32,6 +32,8 @@ pub enum Destination {
     NewRemote,
     /// With the Runner's other cards.
     Rig,
+    /// On this piece of ice, for a trojan.
+    On(ObjectId),
 }
 
 /// A server and the Corp's cards there.
@@ -76,10 +78,13 @@ pub(crate) struct Installed {
     pub active_since: Option<u32>,
     pub advancement: u32,
     pub credits: u32,
-    /// The last turn its action was used, or 0.
-    pub action_used_on: u32,
-    /// Extra strength until the current encounter ends.
-    pub boost: u32,
+    pub virus: u32,
+    /// The ice it is on, for a trojan.
+    pub host: Option<ObjectId>,
+    /// The last turn its action or access ability was used, or 0.
+    pub used_on: u32,
+    /// Strength gained or lost until the current encounter ends.
+    pub boost: i32,
 }
 
 impl Installed {

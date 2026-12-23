@@ -207,6 +207,12 @@ impl Reactions {
                 2.4,
                 false,
             ),
+            "purged" => (
+                Vec2::new(0.0, 0.0),
+                LinearRgba::rgb(0.7, 0.9, 1.0),
+                2.4,
+                false,
+            ),
             _ => return,
         };
         if amount > 0 {

@@ -107,11 +107,15 @@ impl Table {
         self.scene.prompt.as_ref().map_or("", |prompt| &prompt.kind)
     }
 
-    /// The numbers of the options about a card.
+    /// The numbers of the options about a card. While the player is choosing
+    /// what a card goes on, that includes picking the thing it would go on.
     pub fn about_card(&self, id: &str) -> Vec<usize> {
+        let onto = |option: &Shown| {
+            self.menu.is_some() && option.card == self.menu && option.onto.as_deref() == Some(id)
+        };
         let options = self.options().iter().enumerate();
         options
-            .filter(|(_, option)| option.card.as_deref() == Some(id))
+            .filter(|(_, option)| option.card.as_deref() == Some(id) || onto(option))
             .map(|(number, _)| number)
             .collect()
     }
@@ -136,7 +140,10 @@ impl Table {
 
     /// Whether options are picked on the table itself, not from a list.
     pub fn picked_in_place(&self) -> bool {
-        matches!(self.asking(), "Action" | "EndTurn" | "Discard" | "Server")
+        matches!(
+            self.asking(),
+            "Action" | "EndTurn" | "Discard" | "Server" | "TrashFromGrip"
+        )
     }
 
     /// Changes the table to show a beat, and returns how many seconds to leave
@@ -144,6 +151,9 @@ impl Table {
     fn play(&mut self, beat: &Beat) -> f32 {
         if let Some(board) = &beat.board {
             self.scene.board = board.clone();
+        }
+        if let Some(rig) = &beat.rig {
+            self.scene.rig.clone_from(rig);
         }
         if !beat.say.is_empty() {
             self.caption.clone_from(&beat.say);
@@ -212,6 +222,8 @@ impl Table {
                         kind: "",
                         cost: 0,
                         credits: 0,
+                        virus: 0,
+                        host: None,
                         strength: None,
                         style: "",
                     }
@@ -288,6 +300,24 @@ impl Table {
                 0.0
             }
             ("strength_gained", _) => 0.2,
+            ("strength_lost", _) => {
+                if let Some(run) = &mut scene.run
+                    && beat.ice.is_some()
+                {
+                    run.ice.clone_from(&beat.ice);
+                }
+                0.3
+            }
+            ("virus_placed", _) => 0.3,
+            ("virus_spent", _) => 0.1,
+            ("purged", _) => {
+                self.show = None;
+                1.3
+            }
+            ("found", _) => {
+                self.show = first;
+                1.7
+            }
             ("subroutine_broken", _) => {
                 if let Some(run) = &mut scene.run {
                     let broken = beat.index + 1;
@@ -495,6 +525,13 @@ mod tests {
                 assert_eq!(harm(shown), harm(&real), "harm, {about}");
                 assert_eq!(shown.points, real.points, "points, {about}");
                 assert_eq!(names(shown), names(&real), "grip, {about}");
+                if !label.starts_with("Install") {
+                    let rig = |scene: &Scene| -> Vec<_> {
+                        let cards = scene.rig.iter();
+                        cards.map(|card| (card.id.clone(), card.virus)).collect()
+                    };
+                    assert_eq!(rig(shown), rig(&real), "rig, {about}");
+                }
                 table.catch_up();
             }
         }

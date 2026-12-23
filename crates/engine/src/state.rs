@@ -117,6 +117,10 @@ pub(crate) struct State {
     pub players: Players,
     pub play_area: Vec<PlayedCard>,
     pub installing: Option<Installing>,
+    /// The last card the Runner installed.
+    pub just_installed: Option<ObjectId>,
+    /// Who is looking through their deck.
+    pub searching: Option<Side>,
     /// The three central servers, then remotes from oldest to newest.
     pub servers: Vec<Server>,
     /// The Runner's installed cards, oldest first.
@@ -171,6 +175,8 @@ impl State {
             players,
             play_area: Vec::new(),
             installing: None,
+            just_installed: None,
+            searching: None,
             servers: [ServerId::Hq, ServerId::Rd, ServerId::Archives]
                 .map(Server::new)
                 .into(),
@@ -481,8 +487,12 @@ impl State {
             at,
             inward,
         } = self.installing.take().expect("a card is on its way");
+        let host = match at {
+            Destination::On(ice) => Some(ice),
+            _ => None,
+        };
         let server = match at {
-            Destination::Rig => None,
+            Destination::Rig | Destination::On(_) => None,
             Destination::Server(id) => Some(id),
             Destination::NewRemote => {
                 let id = ServerId::Remote(self.next_remote);
@@ -500,7 +510,9 @@ impl State {
             active_since,
             advancement: 0,
             credits: 0,
-            action_used_on: 0,
+            virus: 0,
+            host,
+            used_on: 0,
             boost: 0,
         };
         let place = match server {
@@ -524,6 +536,9 @@ impl State {
             run.inward += 1;
         } else {
             place.push(installed);
+        }
+        if side == Side::Runner {
+            self.just_installed = Some(card.id);
         }
         events.push(Event::Installed {
             side,
@@ -602,8 +617,8 @@ impl State {
     /// Puts right anything the rules do not allow to stand, and ends the game
     /// if someone has won [10.3.1].
     ///
-    /// Nothing yet lowers the memory limit below what is in use, so there is
-    /// no step for it.
+    /// Programs that no longer fit in the Runner's memory go here too, but the
+    /// Runner picks which, so the caller asks them.
     pub fn checkpoint(&mut self, events: &mut Vec<Event>) {
         for side in [Side::Corp, Side::Runner] {
             if self.players[side].points() >= self.points_to_win {
@@ -613,6 +628,9 @@ impl State {
         }
         while let Some(replaced) = self.replaced_card() {
             self.trash_installed(replaced, events);
+        }
+        while let Some(stranded) = self.stranded_card() {
+            self.trash_installed(stranded, events);
         }
         let destination = self.installing.map(|installing| installing.at);
         self.servers.retain(|server| {
@@ -625,6 +643,13 @@ impl State {
             }
             stays
         });
+    }
+
+    /// A trojan whose ice is gone [1.13.13].
+    fn stranded_card(&self) -> Option<ObjectId> {
+        let gone = |host| self.find_installed(host).is_none();
+        let stranded = |card: &&Installed| card.host.is_some_and(gone);
+        self.rig.iter().find(stranded).map(|card| card.card.id)
     }
 
     /// A unique card or console that a newer one has taken over from.
@@ -643,6 +668,59 @@ impl State {
                 })
                 .map(|old| old.card.id)
         })
+    }
+
+    /// Puts virus counters on an installed card, if it is still there.
+    pub fn place_virus(&mut self, id: ObjectId, amount: u32, events: &mut Vec<Event>) {
+        if let Some(installed) = self.find_installed_mut(id) {
+            installed.virus += amount;
+            events.push(Event::VirusPlaced { card: id, amount });
+        }
+    }
+
+    pub fn spend_virus(&mut self, id: ObjectId, amount: u32, events: &mut Vec<Event>) {
+        let installed = self.find_installed_mut(id);
+        let virus = &mut installed.expect("only installed cards are used").virus;
+        *virus = virus
+            .checked_sub(amount)
+            .expect("only affordable abilities are offered");
+        events.push(Event::VirusSpent { card: id, amount });
+    }
+
+    /// Removes every virus counter [10.1.2]. Only the Runner's cards get any.
+    pub fn purge(&mut self, events: &mut Vec<Event>) {
+        let counters = self
+            .rig
+            .iter_mut()
+            .map(|card| std::mem::take(&mut card.virus));
+        let amount = counters.sum();
+        events.push(Event::Purged { amount });
+    }
+
+    /// Finishes searching a deck. The card found, if any, is revealed and
+    /// added to hand once the rest is shuffled [8.7.3].
+    pub fn finish_search(&mut self, side: Side, id: Option<ObjectId>, events: &mut Vec<Event>) {
+        self.searching = None;
+        let found = id.map(|id| take(&mut self.players[side].deck, id));
+        self.shuffle(side, events);
+        if let Some(found) = found {
+            let card = new_object(&mut self.next_object, found.def);
+            self.players[side].hand.push(card);
+            events.push(Event::Found { side, card });
+        }
+    }
+
+    /// Trashes cards from the Runner's grip.
+    pub fn trash_from_grip(&mut self, ids: &[ObjectId], events: &mut Vec<Event>) {
+        let runner = &mut self.players[Side::Runner];
+        let mut cards = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let from_grip = take(&mut runner.hand, id);
+            let card = new_object(&mut self.next_object, from_grip.def);
+            runner.discard.push(DiscardedCard { card, faceup: true });
+            cards.push(card);
+        }
+        events.push(Event::TrashedFromGrip { cards });
     }
 
     /// Discards cards from hand, all at once [5.5.4c].

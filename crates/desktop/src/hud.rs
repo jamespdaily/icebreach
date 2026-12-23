@@ -2,7 +2,7 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_play::show::{Scene, Shown, title};
+use icebreach_play::show::{CardShown, Scene, ServerShown, Shown, title};
 use icebreach_play::text::count;
 
 use crate::cards::{Card, CardArt, Hovered};
@@ -20,6 +20,8 @@ const SOFT: Color = Color::srgb(0.62, 0.80, 0.90);
 const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
 const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
 const RED: Color = Color::srgb(1.0, 0.27, 0.22);
+/// The colour of a printed virus counter.
+const VIRUS: Color = Color::srgb(1.0, 0.55, 0.22);
 const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
 const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 
@@ -32,6 +34,7 @@ pub struct Letters {
     memory: Handle<Image>,
     agenda: Handle<Image>,
     advancement: Handle<Image>,
+    virus: Handle<Image>,
     core: Handle<Image>,
     hq: Handle<Image>,
     rd: Handle<Image>,
@@ -50,6 +53,7 @@ impl FromWorld for Letters {
             memory: symbol("mu"),
             agenda: symbol("agenda"),
             advancement: symbol("advancement"),
+            virus: symbol("virus"),
             core: symbol("core"),
             hq: symbol("hq"),
             rd: symbol("rd"),
@@ -95,6 +99,7 @@ impl Letters {
     fn unit(&self, unit: &str) -> &Handle<Image> {
         match unit {
             "click" => &self.click,
+            "virus" => &self.virus,
             _ => &self.credit,
         }
     }
@@ -356,18 +361,33 @@ fn chip() -> impl Bundle {
 /// is covered.
 fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     let scene = &table.scene;
-    let roots = scene.board.servers.iter().flat_map(|server| &server.root);
-    let roots = roots.map(|card| (&card.id, card.credits, card.advancement));
-    let rig = scene.rig.iter().map(|card| (&card.id, card.credits, 0));
+    // The picture of the ice being faced stands in front of the other servers.
+    let facing = scene.run.as_ref().filter(|run| run.at_ice);
+    let in_sight = |server: &&ServerShown| {
+        // So does a card held up for everyone to see.
+        table.show.is_none() && facing.is_none_or(|run| run.server == server.name)
+    };
+    let servers = || scene.board.servers.iter().filter(in_sight);
+    let roots = servers().flat_map(|server| &server.root);
+    let roots = roots.map(|card| (&card.id, card.credits, card.advancement, 0));
+    let ice = servers().flat_map(|server| &server.ice);
+    let ice = ice.map(|piece| (&piece.id, 0, piece.advancement, 0));
+    let in_reach = |card: &&CardShown| {
+        let here = |id: &String| servers().any(|s| s.ice.iter().any(|piece| piece.id == *id));
+        card.host.as_ref().is_none_or(here)
+    };
+    let rig = scene.rig.iter().filter(in_reach);
+    let rig = rig.map(|card| (&card.id, card.credits, 0, card.virus));
     let counts: Vec<_> = roots
+        .chain(ice)
         .chain(rig)
-        .filter(|(_, credits, advancement)| credits + advancement > 0)
+        .filter(|(_, credits, advancement, virus)| credits + advancement + virus > 0)
         .collect();
     if counts.is_empty() {
         return;
     }
     let places = places(scene, None);
-    for (id, credits, advancement) in counts {
+    for (id, credits, advancement, virus) in counts {
         let Some(place) = places.iter().find(|place| place.key == *id) else {
             continue;
         };
@@ -384,6 +404,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
                 for (count, symbol, colour) in [
                     (credits, &l.credit, INK),
                     (advancement, &l.advancement, amber),
+                    (virus, &l.virus, VIRUS),
                 ] {
                     if count > 0 {
                         row.spawn(l.symbol(symbol, 20.0, colour));
@@ -592,7 +613,16 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
         let uses: Vec<_> = numbered
             .filter(|(_, option)| option.card.as_ref() == Some(card))
             .collect();
-        panel(commands, l, "Choose one", "", &uses, true, true);
+        let onto_ice = uses.iter().all(|(_, option)| option.onto.is_some());
+        let (title, detail) = if onto_ice {
+            (
+                "Install it on which ice?",
+                "You can also click the ice itself.",
+            )
+        } else {
+            ("Choose one", "")
+        };
+        panel(commands, l, title, detail, &uses, true, true);
         return;
     }
     if !table.picked_in_place() {

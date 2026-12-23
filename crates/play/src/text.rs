@@ -28,7 +28,7 @@ pub const fn kind(def: &CardDef) -> &'static str {
 /// Whose style breaks the ice.
 pub fn style(def: &CardDef) -> &'static str {
     match def.id {
-        "cleaver" => "anarch",
+        "cleaver" | "buzzsaw" | "botulus" => "anarch",
         "carmen" => "criminal",
         "unity" => "shaper",
         _ => "plain",
@@ -38,10 +38,10 @@ pub fn style(def: &CardDef) -> &'static str {
 /// Which place stands for this ice.
 pub fn place(def: &CardDef) -> &'static str {
     match def.id {
-        "bran_1_0" => "gatekeeper",
+        "bran_1_0" | "pharos" => "gatekeeper",
         "karuna" | "tithe" | "bumi_1_0" => "lotus",
         "palisade" | "ping" => "wall",
-        "diviner" => "eye",
+        "diviner" | "ballista" => "eye",
         "whitespace" => "arch",
         _ => "gate",
     }
@@ -78,6 +78,19 @@ pub fn pieces(ice: usize) -> String {
 /// A subroutine: its main point, and a second line when it has more to say.
 pub fn subroutine(effects: &[Effect]) -> (String, String) {
     let mut parts = effects.iter().map(|effect| match effect {
+        Effect::CorpPicks(options) => {
+            let options: Vec<String> = options.iter().map(|o| subroutine(o).0).collect();
+            let [first, rest @ ..] = options.as_slice() else {
+                return Default::default();
+            };
+            let rest = rest.iter().map(|option| option.to_lowercase());
+            let all: Vec<String> = [first.clone()].into_iter().chain(rest).collect();
+            (all.join(" or "), "the Corp chooses".to_owned())
+        }
+        Effect::GiveTags(amount) => (
+            format!("Take {}", count(*amount as usize, "tag")),
+            String::new(),
+        ),
         Effect::EndRun => ("End the run".to_owned(), String::new()),
         Effect::EndRunIf(condition) => (
             "End the run".to_owned(),

@@ -1,5 +1,5 @@
-//! System Gateway. So far, every card in the two starter decks, Ping, and one
-//! identity for each side.
+//! System Gateway. So far, every card in the two starter decks, Ping, and
+//! everything that belongs to Anarch or Weyland.
 
 use crate::CardType::{
     Agenda, Asset, Event, Hardware, Ice, Identity, Operation, Program, Resource, Upgrade,
@@ -7,20 +7,24 @@ use crate::CardType::{
 use crate::Condition::{DamageTrashedOddCost, RunnerCreditsAtMost};
 use crate::Constant::{
     Advanceable, CheaperAfterSuccessfulRun, FirstBasicDraw, FirstHqBreach, HandSize, Memory,
-    StrengthOnRemote,
+    OnlyIfTagged, StrengthOnRemote, StrengthWhenAdvanced,
 };
-use crate::Cost::{Clicks, Credits, LoseClicks as LosingClicks};
+use crate::Cost::{Clicks, Credits, LoseClicks as LosingClicks, VirusCounters};
 use crate::Effect::{
-    AccessMore, AddStrength, AddStrengthPerIcebreaker, Break, Draw, EndRun, EndRunIf,
-    EndRunUnlessPaid, GainCredits, GiveTags, LoseClicks, MayInstallIceInward, MayJackOut,
-    NetDamage, NetDamagePlusAdvancement, PlaceAdvancement, PlaceCredits, RezIceForFree, Run,
-    RunnerLosesCredits, TakeCredits, TrashSelf, TrashSelfAfterRun,
+    AccessMore, AddStrength, AddStrengthPerIcebreaker, Break, BreakOnHost, CorpPicks, Draw, EndRun,
+    EndRunIf, EndRunUnlessPaid, GainCredits, GiveTags, LoseClicks, MayInstallIceInward, MayJackOut,
+    NetDamage, NetDamagePlusAdvancement, PlaceAdvancement, PlaceCredits, PlaceVirus,
+    PlaceVirusOnInstalled, RezIceForFree, Run, RunnerLosesCredits, SearchForNonAgenda, TakeCredits,
+    TrashProgram, TrashProgramOrHardware, TrashResource, TrashSelf, TrashSelfAfterRun,
+    TrashSelfForCredits, TrashSelfForMeatDamage, WeakenIce,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
+use crate::Subtype::{Trojan, Virus};
 use crate::Trigger::{
     AccessedWhileInstalled, AdvancedUntouched, Emptied, FirstTrashedWhileAccessing, Installed,
-    Rezzed, RezzedDuringRunHere, Scored, ServerApproached, Stolen, SuccessfulRun, TurnBegan,
+    Rezzed, RezzedDuringRunHere, Scored, ScoredHere, ServerApproached, Stolen, SuccessfulRun,
+    SuccessfulRunOnCentral, TurnBegan, VirusInstalled,
 };
 use crate::{CardDef, CardType, RunPlan, Servers};
 
@@ -45,6 +49,10 @@ fn runner() -> Vec<CardDef> {
         memory,
         strength: Some(strength),
     };
+    let program = Program {
+        memory: 1,
+        strength: None,
+    };
     let run = |servers, if_successful| {
         Run(RunPlan {
             servers,
@@ -66,6 +74,38 @@ fn runner() -> Vec<CardDef> {
             0,
         )
         .when(FirstTrashedWhileAccessing, [GainCredits(1), Draw(1)]),
+        card("wildcat_strike", "Wildcat Strike", Event, 2)
+            .on_play([CorpPicks(&[&[GainCredits(6)], &[Draw(4)]])]),
+        card("carnivore", "Carnivore", console, 4)
+            .unique()
+            .always(Memory(1))
+            .trashes_accessed(2),
+        card("botulus", "Botulus", program, 2)
+            .subtypes([Virus, Trojan])
+            .when(Installed, [PlaceVirus(1)])
+            .when(TurnBegan, [PlaceVirus(1)])
+            .paid(VirusCounters(1), [BreakOnHost]),
+        card("buzzsaw", "Buzzsaw", icebreaker(1, 3), 4)
+            .interface(
+                Credits(1),
+                [Break {
+                    up_to: 2,
+                    kind: Some(CodeGate),
+                }],
+            )
+            .paid(Credits(3), [AddStrength(1)]),
+        card("fermenter", "Fermenter", program, 1)
+            .subtypes([Virus])
+            .when(Installed, [PlaceVirus(1)])
+            .when(TurnBegan, [PlaceVirus(1)])
+            .action([TrashSelfForCredits(2)]),
+        card("leech", "Leech", program, 1)
+            .subtypes([Virus])
+            .when(SuccessfulRunOnCentral, [PlaceVirus(1)])
+            .paid(VirusCounters(1), [WeakenIce(1)]),
+        card("cookbook", "Cookbook", Resource, 1)
+            .unique()
+            .may_when(VirusInstalled, [PlaceVirusOnInstalled(1)]),
         card("creative_commission", "Creative Commission", Event, 1)
             .on_play([GainCredits(5), LoseClicks(1)]),
         card("jailbreak", "Jailbreak", Event, 0)
@@ -180,6 +220,32 @@ fn corp() -> Vec<CardDef> {
             0,
         )
         .when(AdvancedUntouched, [GainCredits(2)]),
+        agenda("above_the_law", "Above the Law", 3, 2).may_when(Scored, [TrashResource]),
+        card("clearinghouse", "Clearinghouse", asset(3), 0)
+            .always(Advanceable)
+            .may_when(TurnBegan, [TrashSelfForMeatDamage]),
+        ice("ballista", "Ballista", 5, Sentry, 4)
+            .subroutine([CorpPicks(&[&[TrashProgram], &[EndRun]])]),
+        ice("pharos", "Pharos", 7, Barrier, 5)
+            .always(Advanceable)
+            .always(StrengthWhenAdvanced {
+                counters: 3,
+                strength: 5,
+            })
+            .subroutine([GiveTags(1)])
+            .subroutine([EndRun])
+            .subroutine([EndRun]),
+        card("retribution", "Retribution", Operation, 1)
+            .always(OnlyIfTagged)
+            .on_play([TrashProgramOrHardware]),
+        card(
+            "malapert_data_vault",
+            "Malapert Data Vault",
+            Upgrade { trash_cost: 4 },
+            1,
+        )
+        .unique()
+        .may_when(ScoredHere, [SearchForNonAgenda]),
         agenda("offworld_office", "Offworld Office", 4, 2).when(Scored, [GainCredits(7)]),
         agenda("send_a_message", "Send a Message", 5, 3)
             .may_when(Scored, [RezIceForFree])

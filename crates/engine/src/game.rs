@@ -49,8 +49,15 @@ pub enum DecisionKind {
     /// Pick the card an effect applies to.
     Target,
     /// Trash cards the new one would replace, or carry on. Asked until the
-    /// player carries on.
+    /// player carries on. The Runner is also asked, and cannot carry on, when
+    /// their programs no longer fit in their memory [3.9.3c].
     MakeRoom,
+    /// Pick which of an ability's options to carry out.
+    Option,
+    /// Pick a card from the player's own deck, or pass and find nothing.
+    Search,
+    /// Trash a card from the grip to pay for something. Asked once per card.
+    TrashFromGrip,
     /// Pick the server a card will run.
     Server,
     /// Break a subroutine, or stop if one is already broken. Asked once per
@@ -64,7 +71,7 @@ pub enum DecisionKind {
     SplitPayment,
     /// Pick the next card to access.
     Access,
-    /// Pay to trash the accessed card, or pass.
+    /// Trash the accessed card, by paying or with a card, or pass.
     TrashAccessed,
 }
 
@@ -83,7 +90,8 @@ pub enum Choice {
     Play(ObjectId),
     /// End the turn, with no clicks left.
     EndTurn,
-    /// Discard this card from hand.
+    /// Discard this card from hand, or trash it from there to pay for
+    /// something.
     Discard(ObjectId),
     /// Action: install this card from hand.
     Install {
@@ -96,6 +104,8 @@ pub enum Choice {
     RemoveTag,
     /// Action: pay 2 credits to trash this resource of a tagged Runner.
     TrashResource(ObjectId),
+    /// Action, for 3 clicks: remove every virus counter.
+    Purge,
     /// Action: advance this installed card for 1 credit.
     Advance(ObjectId),
     /// Action: use the action printed on this card.
@@ -112,6 +122,8 @@ pub enum Choice {
     Trigger(ObjectId),
     /// Apply the effect to this card.
     Target(ObjectId),
+    /// Carry out this one of the options. They count from 0.
+    Option(usize),
     /// Run this server. As an action it costs a click.
     Run(ServerId),
     /// Use a paid ability of this card.
@@ -135,6 +147,8 @@ pub enum Choice {
     Access(Candidate),
     /// Pay to trash the card being accessed.
     TrashAccessed,
+    /// Trash the card being accessed with the ability of this card.
+    TrashAccessedWith(ObjectId),
     /// Do nothing more now.
     Pass,
 }

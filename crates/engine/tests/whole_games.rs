@@ -4,7 +4,8 @@ mod common;
 
 use common::{choose, starter_setup};
 use icebreach_engine::{
-    Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Setup, Side, WinReason,
+    DecisionKind, Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Setup, Side,
+    WinReason,
 };
 
 /// A small generator, so the tests choose independently of the game's own.
@@ -41,16 +42,32 @@ fn cards_owned(game: &Game, side: Side) -> usize {
         + installing.count()
 }
 
-/// The starter decks, with ice that tags and does core damage in half of the
-/// games.
+/// The starter decks. In half of the games some of their cards make way for
+/// the Anarch and Weyland ones, and ice that tags and does core damage.
 fn setup(seed: u64) -> Setup {
     let mut setup = starter_setup(seed);
     if seed % 2 == 1 {
-        for (card, _) in &mut setup.corp.cards {
-            match card.as_str() {
-                "palisade" => *card = "ping".to_owned(),
-                "tithe" => *card = "bumi_1_0".to_owned(),
-                _ => {}
+        let swaps = [
+            ("palisade", "ping"),
+            ("tithe", "bumi_1_0"),
+            ("karuna", "ballista"),
+            ("whitespace", "pharos"),
+            ("superconducting_hub", "above_the_law"),
+            ("regolith_mining_license", "clearinghouse"),
+            ("seamless_launch", "retribution"),
+            ("manegarm_skunkworks", "malapert_data_vault"),
+            ("overclock", "wildcat_strike"),
+            ("pennyshaver", "carnivore"),
+            ("mayfly", "botulus"),
+            ("unity", "buzzsaw"),
+            ("telework_contract", "fermenter"),
+            ("smartware_distributor", "leech"),
+            ("verbal_plasticity", "cookbook"),
+        ];
+        let cards = setup.corp.cards.iter_mut().chain(&mut setup.runner.cards);
+        for (card, _) in cards {
+            if let Some((_, new)) = swaps.iter().find(|(old, _)| old == card) {
+                *card = (*new).to_owned();
             }
         }
     }
@@ -68,7 +85,12 @@ fn check_view(game: &Game) {
         let from_deck = |card: &SeenCard| card.known.is_none();
         assert!(run.server == ServerId::Rd || !run.accessed.iter().any(from_deck));
     }
-    assert!(view.memory_used <= view.memory_limit);
+    let making_room = game.decision().map(|d| d.kind) == Some(DecisionKind::MakeRoom);
+    assert!(view.memory_used <= view.memory_limit || making_room);
+    let ice = || view.servers.iter().flat_map(|server| &server.ice);
+    for host in view.rig.iter().filter_map(|card| card.host) {
+        assert!(ice().any(|ice| ice.card.id == host));
+    }
     for server in &view.servers {
         let remote = matches!(server.id, ServerId::Remote(_));
         let being_filled = view

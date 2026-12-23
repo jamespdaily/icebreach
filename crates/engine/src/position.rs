@@ -1,18 +1,21 @@
 mod run;
 
 use self::run::{AccessStep, RunStep};
-use crate::card::{Ability, CardType};
+use crate::card::{Ability, CardType, Subtype};
 use crate::run::RunPlan;
 use crate::setup::ResolvedDeck;
 use crate::state::{Installing, STARTING_HAND, State};
 use crate::{
-    Card, Choice, Constant, Decision, DecisionKind, Destination, Effect, Event, ObjectId, Side,
-    Trigger, WinReason,
+    Card, Choice, Constant, DamageKind, Decision, DecisionKind, Destination, Effect, Event,
+    ObjectId, Side, Trigger, WinReason,
 };
 
 /// What either player's basic action about tags costs, on top of a click
 /// [10.5.3, 10.5.4].
 const TAG_ACTION_COST: u32 = 2;
+
+/// Clicks the Corp spends to purge virus counters [5.2.6h].
+const PURGE_CLICKS: u32 = 3;
 
 /// Everything that changes as the game goes on.
 #[derive(Clone, Debug)]
@@ -47,6 +50,17 @@ enum Frame {
         source: ObjectId,
         effects: &'static [Effect],
     },
+    /// Options of `source` for the Corp to pick one of. `side` carries it out.
+    Options {
+        side: Side,
+        source: ObjectId,
+        options: &'static [&'static [Effect]],
+    },
+    /// Cards the Runner still has to trash from their grip to pay a cost.
+    TrashFromGrip {
+        cards: usize,
+        chosen: Vec<ObjectId>,
+    },
     /// An instruction waiting for its target.
     Target(Effect),
     /// The next step of the run in progress. Everything above it belongs to
@@ -60,8 +74,8 @@ enum Frame {
     },
     /// Credits the Runner owes during a run.
     Pay(u32),
-    /// The run ends unless the Runner pays.
-    PayOrEndRun,
+    /// The run ends unless the Runner pays for this card's ability.
+    PayOrEndRun(ObjectId),
     /// Subroutines an icebreaker may still break.
     Break {
         left: usize,
@@ -145,7 +159,7 @@ impl Position {
             if self.state.outcome.is_none() {
                 self.state.checkpoint(events);
             }
-            if self.state.outcome.is_some() {
+            if self.state.outcome.is_some() || self.ask_to_fit_memory() {
                 return;
             }
             let frame = self.frames.pop().expect("a turn is always in progress");
@@ -154,6 +168,24 @@ impl Position {
                 return;
             }
         }
+    }
+
+    /// Asks the Runner to trash a program if they have too little memory for
+    /// what is installed [3.9.3c]. Returns whether it did.
+    ///
+    /// They may not trash more than they must [10.3.1e]. Nothing takes away
+    /// more than 1 at a time, so any program that uses memory will do.
+    fn ask_to_fit_memory(&mut self) -> bool {
+        if self.state.memory_used() <= self.state.memory_limit() {
+            return false;
+        }
+        let programs = self.state.rig.iter().map(|installed| installed.card);
+        let options = programs
+            .filter(|card| card.def.memory() > 0)
+            .map(|card| Choice::Trash(card.id))
+            .collect();
+        self.ask(Side::Runner, DecisionKind::MakeRoom, options);
+        true
     }
 
     fn step(&mut self, frame: Frame, events: &mut Vec<Event>) {
@@ -213,7 +245,10 @@ impl Position {
             Frame::Access(step) => self.access_step(step, events),
             Frame::Pay(amount) => self.pay_step(amount, events),
             Frame::Break { left, broken_any } => self.break_step(left, broken_any, events),
-            Frame::ChooseServer { .. } | Frame::PayOrEndRun => {
+            Frame::TrashFromGrip { cards, chosen } => {
+                self.trash_from_grip_step(cards, chosen, events);
+            }
+            Frame::Options { .. } | Frame::ChooseServer { .. } | Frame::PayOrEndRun(_) => {
                 unreachable!("{frame:?} is answered before the game goes on")
             }
             Frame::Install => self.install_step(events),
@@ -304,6 +339,9 @@ impl Position {
         if side == Side::Runner {
             actions.extend(state.servers.iter().map(|server| Choice::Run(server.id)));
         }
+        if side == Side::Corp && player.clicks >= PURGE_CLICKS {
+            actions.push(Choice::Purge);
+        }
         if state.tags > 0 && player.credits >= TAG_ACTION_COST {
             match side {
                 Side::Runner => actions.push(Choice::RemoveTag),
@@ -316,7 +354,8 @@ impl Position {
         }
         for card in &player.hand {
             if card.def.is_playable() {
-                if card.def.cost <= player.credits {
+                let forbidden = |constant| constant == Constant::OnlyIfTagged && state.tags == 0;
+                if card.def.cost <= player.credits && !card.def.constants().any(forbidden) {
                     actions.push(Choice::Play(card.id));
                 }
             } else {
@@ -338,7 +377,7 @@ impl Position {
                     Effect::Run(plan) => !state.servers_to_run(plan.servers).is_empty(),
                     _ => true,
                 });
-                has_server && (!once_per_turn || installed.action_used_on != state.turn)
+                has_server && (!once_per_turn || installed.used_on != state.turn)
             });
             if usable && installed.is_faceup() {
                 actions.push(Choice::Use(id));
@@ -358,10 +397,14 @@ impl Position {
             CardType::Hardware { .. } | CardType::Program { .. } | CardType::Resource => {
                 let affordable = self.rig_cost(card) <= state.players[Side::Runner].credits;
                 let fits = card.def.memory() <= state.memory_limit();
-                (affordable && fits)
-                    .then_some(Destination::Rig)
-                    .into_iter()
-                    .collect()
+                if !(affordable && fits) {
+                    Vec::new()
+                } else if card.def.is(Subtype::Trojan) {
+                    let ice = state.servers.iter().flat_map(|server| &server.ice);
+                    ice.map(|ice| Destination::On(ice.card.id)).collect()
+                } else {
+                    vec![Destination::Rig]
+                }
             }
             // Ice costs credits, but trashing the ice already there brings the
             // cost down to 0, so it can go anywhere [8.5.6b].
@@ -400,7 +443,7 @@ impl Position {
     fn replaceable(&self, installing: Installing) -> Vec<Card> {
         let cards = match installing.at {
             Destination::NewRemote => &[],
-            Destination::Rig => self.state.rig.as_slice(),
+            Destination::Rig | Destination::On(_) => self.state.rig.as_slice(),
             Destination::Server(id) => {
                 let server = self.state.server(id);
                 if installing.card.def.is_ice() {
@@ -414,8 +457,7 @@ impl Position {
             .iter()
             .map(|installed| installed.card)
             .filter(|card| {
-                installing.at != Destination::Rig
-                    || (is_program(installing.card) && is_program(*card))
+                installing.side == Side::Corp || (is_program(installing.card) && is_program(*card))
             })
             .collect()
     }
@@ -464,7 +506,12 @@ impl Position {
         self.state.spend_credits(installing.side, cost, events);
         let card = self.state.finish_install(events);
         if installing.side == Side::Runner {
-            self.trigger(card, Trigger::Installed);
+            let mut abilities: Vec<Pending> = pending(card, Trigger::Installed).collect();
+            if card.def.is(Subtype::Virus) {
+                let active = self.state.active_cards(Side::Runner);
+                abilities.extend(active.flat_map(|card| pending(card, Trigger::VirusInstalled)));
+            }
+            self.frames.push(Frame::Reaction(abilities));
         }
     }
 
@@ -649,8 +696,56 @@ impl Position {
                     self.state.trash_installed(source, events);
                 }
             }
+            Effect::PlaceVirus(amount) => self.state.place_virus(source, amount, events),
+            Effect::PlaceVirusOnInstalled(amount) => {
+                if let Some(card) = self.state.just_installed {
+                    self.state.place_virus(card, amount, events);
+                }
+            }
+            Effect::TrashSelfForCredits(each) => {
+                if let Some(installed) = self.state.find_installed(source) {
+                    let credits = installed.virus * each;
+                    self.state.trash_installed(source, events);
+                    self.state.gain_credits(side, credits, events);
+                }
+            }
+            Effect::TrashSelfForMeatDamage => {
+                if let Some(installed) = self.state.find_installed(source) {
+                    let damage = installed.advancement;
+                    self.state.trash_installed(source, events);
+                    if damage > 0 {
+                        self.state.damage(DamageKind::Meat, damage, events);
+                    }
+                }
+            }
+            // Either player's options may be ones that do nothing: picking is
+            // not using an ability, so it need not change anything.
+            Effect::CorpPicks(options) => {
+                self.frames.push(Frame::Options {
+                    side,
+                    source,
+                    options,
+                });
+                let options = (0..options.len()).map(Choice::Option).collect();
+                self.ask(Side::Corp, DecisionKind::Option, options);
+            }
+            // The player may find nothing even if there is something [8.7.2e].
+            Effect::SearchForNonAgenda => {
+                self.state.searching = Some(side);
+                let deck = self.state.players[side].deck.iter();
+                let suits = |card: &&Card| !matches!(card.def.card_type, CardType::Agenda { .. });
+                let found = deck.filter(suits).map(|card| Choice::Target(card.id));
+                let options = found.chain([Choice::Pass]).collect();
+                self.frames.push(Frame::Target(effect));
+                self.ask(side, DecisionKind::Search, options);
+            }
             Effect::GiveTags(amount) => self.state.give_tags(amount, events),
-            Effect::PlaceAdvancement(_) | Effect::RezIceForFree | Effect::TrashProgram => {
+            Effect::PlaceAdvancement(_)
+            | Effect::RezIceForFree
+            | Effect::TrashProgram
+            | Effect::TrashProgramOrHardware
+            | Effect::TrashResource
+            | Effect::TrashTrojan => {
                 let targets = self.targets(effect);
                 if !targets.is_empty() {
                     self.frames.push(Frame::Target(effect));
@@ -680,8 +775,8 @@ impl Position {
     /// The cards an effect could apply to.
     fn targets(&self, effect: Effect) -> Vec<Choice> {
         let whose = match effect {
-            Effect::TrashProgram => Side::Runner,
-            _ => Side::Corp,
+            Effect::PlaceAdvancement(_) | Effect::RezIceForFree => Side::Corp,
+            _ => Side::Runner,
         };
         self.state
             .installed(whose)
@@ -691,6 +786,12 @@ impl Position {
                 Effect::PlaceAdvancement(_) => installed.installed_on != self.state.turn,
                 Effect::RezIceForFree => installed.card.def.is_ice() && !installed.is_faceup(),
                 Effect::TrashProgram => is_program(installed.card),
+                Effect::TrashProgramOrHardware => matches!(
+                    installed.card.def.card_type,
+                    CardType::Program { .. } | CardType::Hardware { .. }
+                ),
+                Effect::TrashResource => installed.card.def.card_type == CardType::Resource,
+                Effect::TrashTrojan => installed.card.def.is(Subtype::Trojan),
                 _ => false,
             })
             .map(|installed| Choice::Target(installed.card.id))
@@ -707,7 +808,14 @@ impl Position {
                 });
             }
             Effect::RezIceForFree => self.rez(target, events),
-            Effect::TrashProgram => self.state.trash_installed(target, events),
+            Effect::TrashProgram
+            | Effect::TrashProgramOrHardware
+            | Effect::TrashResource
+            | Effect::TrashTrojan => self.state.trash_installed(target, events),
+            Effect::SearchForNonAgenda => {
+                let side = self.state.searching.expect("a deck is being searched");
+                self.state.finish_search(side, Some(target), events);
+            }
             Effect::MayInstallIceInward => {
                 self.state.begin_inward_install(target);
                 self.frames.push(Frame::Install);
@@ -798,6 +906,12 @@ impl Position {
                 self.state.spend_credits(side, TAG_ACTION_COST, events);
                 self.state.trash_installed(id, events);
             }
+            Choice::Purge => {
+                for _ in 0..PURGE_CLICKS {
+                    self.state.spend_click(side, events);
+                }
+                self.state.purge(events);
+            }
             Choice::Advance(id) => {
                 self.state.spend_click(side, events);
                 self.state.spend_credits(side, 1, events);
@@ -816,7 +930,7 @@ impl Position {
                 self.state.spend_click(side, events);
                 let turn = self.state.turn;
                 let installed = self.installed_mut(id);
-                installed.action_used_on = turn;
+                installed.used_on = turn;
                 let card = installed.card;
                 let effects = card.def.abilities.iter().find_map(|ability| match ability {
                     Ability::Action { effects, .. } => Some(effects),
@@ -826,8 +940,10 @@ impl Position {
                 self.use_ability(side, card, effects, events);
             }
             Choice::Discard(id) => match self.frames.last_mut() {
-                Some(Frame::DiscardDownTo { chosen, .. }) => chosen.push(id),
-                other => unreachable!("discards are chosen for a discard step, not {other:?}"),
+                Some(Frame::DiscardDownTo { chosen, .. } | Frame::TrashFromGrip { chosen, .. }) => {
+                    chosen.push(id);
+                }
+                other => unreachable!("cards leave a hand for a reason, not {other:?}"),
             },
             Choice::Trash(id) => self.state.trash_installed(id, events),
             Choice::Done => {
@@ -844,13 +960,35 @@ impl Position {
             }
             Choice::Score(id) => {
                 self.acted();
+                let mut servers = self.state.servers.iter();
+                let scored = |card: &crate::server::Installed| card.card.id == id;
+                let server = servers.find(|server| server.root.iter().any(scored));
+                let beside = server.map_or(&[][..], |server| &server.root);
+                let here: Vec<Pending> = beside
+                    .iter()
+                    .filter(|card| card.is_faceup() && !scored(card))
+                    .flat_map(|card| pending(card.card, Trigger::ScoredHere))
+                    .collect();
                 let card = self.state.score(id, events);
-                self.trigger(card, Trigger::Scored);
+                let abilities = pending(card, Trigger::Scored).chain(here);
+                self.frames.push(Frame::Reaction(abilities.collect()));
             }
             Choice::Trigger(id) => self.resolve_pending(id, events),
             Choice::Target(id) => match self.frames.pop() {
                 Some(Frame::Target(effect)) => self.apply_to(effect, id, events),
                 other => unreachable!("targets are chosen for an effect, not {other:?}"),
+            },
+            Choice::Option(index) => match self.frames.pop() {
+                Some(Frame::Options {
+                    side,
+                    source,
+                    options,
+                }) => self.frames.push(Frame::Resolve {
+                    side,
+                    source,
+                    effects: options[index],
+                }),
+                other => unreachable!("options are picked for an effect, not {other:?}"),
             },
             Choice::Run(server) => match self.frames.pop() {
                 Some(Frame::ChooseServer { source, plan }) => {
@@ -880,8 +1018,10 @@ impl Position {
             Choice::JackOut => self.jack_out(events),
             Choice::Continue => {}
             Choice::Pay(cost) => {
-                self.frames.pop();
-                self.pay(cost, events);
+                let Some(Frame::PayOrEndRun(source)) = self.frames.pop() else {
+                    unreachable!("only a run asks for one of several costs");
+                };
+                self.pay(cost, source, events);
             }
             Choice::PayFromCard(from_card) => match self.frames.pop() {
                 Some(Frame::Pay(amount)) => self.pay_split(amount, from_card, events),
@@ -889,12 +1029,16 @@ impl Position {
             },
             Choice::Access(candidate) => self.access(candidate, events),
             Choice::TrashAccessed => self.pay_to_trash(),
+            Choice::TrashAccessedWith(id) => self.trash_accessed_with(id, events),
             Choice::Pass => match self.frames.last() {
                 Some(Frame::Reaction(_)) => self.reaction().retain(|p| p.side != side),
-                Some(Frame::Target(_)) => {
+                Some(Frame::Target(effect)) => {
+                    if *effect == Effect::SearchForNonAgenda {
+                        self.state.finish_search(side, None, events);
+                    }
                     self.frames.pop();
                 }
-                Some(Frame::PayOrEndRun) => self.end_the_run(),
+                Some(Frame::PayOrEndRun(_)) => self.end_the_run(),
                 Some(Frame::Access(_)) => {}
                 _ => self.pass_priority(),
             },

@@ -18,16 +18,26 @@ upright.
 
 | Card | Artist |
 |---|---|
+| Above the Law | Seojun Park |
+| Ballista | Owen Sinodov |
+| Botulus | Cat Shen |
 | Brân 1.0 | Galen Dara |
+| Buzzsaw | Cat Shen |
 | Carmen | Jack Reeves |
+| Carnivore | Martin de Diego Sádaba |
+| Clearinghouse | David Lei |
 | Cleaver | Cat Shen |
+| Cookbook | Cat Shen |
 | Creative Commission | Benjamin Giletti |
 | Diviner | BalanceSheet |
 | Docklands Pass | David Lei |
+| Fermenter | Cat Shen |
 | Government Subsidy | David Lei |
 | Hedge Fund | Kira L. Nguyen |
 | Jailbreak | David Lei |
 | Karunā | BalanceSheet |
+| Leech | Cat Shen |
+| Malapert Data Vault | Owen Sinodov |
 | Manegarm Skunkworks | David Lei |
 | Mayfly | Scott Uminga |
 | Nico Campaign | David Lei |
@@ -35,9 +45,12 @@ upright.
 | Overclock | Scott Uminga |
 | Palisade | Scott Uminga |
 | Pennyshaver | Martin de Diego Sádaba |
+| Pharos | Owen Sinodov |
+| Ping | Bruno Balixa |
 | Red Team | David Lei |
-| René “Loup” Arcemont: Party Animal | Benjamin Giletti |
 | Regolith Mining License | Benjamin Giletti |
+| René “Loup” Arcemont: Party Animal | Benjamin Giletti |
+| Retribution | David Lei |
 | Seamless Launch | David Lei |
 | Send a Message | David Lei |
 | Smartware Distributor | Benjamin Giletti |
@@ -54,6 +67,7 @@ upright.
 | VRcation | Benjamin Giletti |
 | Weyland Consortium: Built to Last | Emilio Rodríguez |
 | Whitespace | Scott Uminga |
+| Wildcat Strike | David Lei |
 
 ## Symbols
 

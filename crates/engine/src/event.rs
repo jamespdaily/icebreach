@@ -50,6 +50,12 @@ pub enum Event {
     AdvancementPlaced { card: ObjectId, amount: u32 },
     /// Credits were placed on a card.
     CreditsPlaced { card: ObjectId, amount: u32 },
+    /// Virus counters were placed on a card.
+    VirusPlaced { card: ObjectId, amount: u32 },
+    /// Virus counters on a card were spent.
+    VirusSpent { card: ObjectId, amount: u32 },
+    /// The Corp purged this many virus counters.
+    Purged { amount: u32 },
     /// Credits moved from a card to its controller's pool.
     CreditsTaken {
         side: Side,
@@ -66,6 +72,8 @@ pub enum Event {
         card: SeenCard,
         faceup: bool,
     },
+    /// The Runner trashed cards from their grip to pay for something.
+    TrashedFromGrip { cards: Vec<Card> },
     /// Cards were discarded for being over the maximum hand size.
     Discarded { side: Side, cards: Cards },
     /// Credits were lost to an effect.
@@ -80,6 +88,11 @@ pub enum Event {
     IceEncountered { card: Card },
     /// An icebreaker gained strength for the encounter.
     StrengthGained { card: ObjectId, amount: u32 },
+    /// A piece of ice lost strength for the encounter.
+    StrengthLost { card: ObjectId, amount: u32 },
+    /// A player searched their deck for a card, revealed it and added it to
+    /// their hand.
+    Found { side: Side, card: Card },
     /// A subroutine was broken. They count from 0.
     SubroutineBroken { card: ObjectId, index: usize },
     /// A subroutine began to resolve.
@@ -125,6 +138,8 @@ pub enum Event {
 pub enum DamageKind {
     /// Trashes cards from the grip.
     Net,
+    /// The same, but in the flesh.
+    Meat,
     /// As net damage, and the Runner can keep fewer cards from then on.
     Core,
 }

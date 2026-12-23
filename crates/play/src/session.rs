@@ -1,6 +1,6 @@
 use icebreach_engine::{
-    CardDef, CardType, Choice, Cost, DecisionKind, Effect, Event, Game, ObjectId, Replay, ServerId,
-    ServerView, Side, View, WinReason,
+    Ability, CardDef, CardType, Choice, Cost, DecisionKind, Destination, Effect, Event, Game,
+    ObjectId, Replay, ServerId, ServerView, Side, View, WinReason,
 };
 
 use crate::corp;
@@ -119,7 +119,7 @@ impl Session {
             core_damage: view.core_damage,
             maximum_hand_size: view.own.maximum_hand_size,
             hand: show::hand(&view),
-            rig: view.rig.iter().filter_map(show::installed).collect(),
+            rig: show::rig(&view),
             run_credits: view.play_area.iter().map(|played| played.credits).sum(),
             board: show::board(&view),
             run: show::run(&view),
@@ -202,6 +202,9 @@ impl Step {
                 if show::changes_board(event) {
                     beat.board = Some(show::board(&view));
                 }
+                if show::changes_rig(event) {
+                    beat.rig = Some(show::rig(&view));
+                }
                 self.beats.push(beat);
             }
         }
@@ -226,6 +229,7 @@ fn obvious(game: &Game) -> Option<Choice> {
         [only] => Some(*only),
         _ if options.contains(&Choice::Done) => Some(Choice::Done),
         [first, ..] if copies_of_one_card(game, options) => Some(*first),
+        [first @ Choice::Trigger(_), ..] if in_any_order(game, options) => Some(*first),
         _ => None,
     }
 }
@@ -239,6 +243,32 @@ fn copies_of_one_card(game: &Game, options: &[Choice]) -> bool {
     };
     let first = options.first().and_then(name);
     first.is_some() && options.iter().all(|choice| name(choice) == first)
+}
+
+/// Whether every ability waiting only puts something on a card or takes it
+/// off. They come to the same in any order, and the Runner has no reason to
+/// decline one.
+fn in_any_order(game: &Game, options: &[Choice]) -> bool {
+    let view = game.view(Side::Runner);
+    let small = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::PlaceCredits(_)
+                | Effect::TakeCredits(_)
+                | Effect::PlaceVirus(_)
+                | Effect::PlaceVirusOnInstalled(_)
+        )
+    };
+    let only_small = |def: &CardDef| {
+        def.abilities.iter().all(|ability| match ability {
+            Ability::When { effects, .. } => effects.iter().all(small),
+            _ => true,
+        })
+    };
+    options.iter().all(|choice| match choice {
+        Choice::Trigger(card) => find(&view, *card).is_some_and(only_small),
+        choice => *choice == Choice::Pass,
+    })
 }
 
 fn offers(game: &Game) -> Vec<Offer> {
@@ -301,6 +331,13 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
         .iter()
         .map(|(card, strength)| match (find(view, *card), strength) {
             (Some(def), Some(strength)) => format!("{} at strength {strength}.", def.title),
+            (Some(def), None) => {
+                let uses = plan.choices.iter().filter(
+                    |choice| matches!(choice, Choice::UsePaid { card: used, .. } if used == card),
+                );
+                let counters = count(uses.count(), "virus counter");
+                format!("{counters} from {}.", def.title)
+            }
             _ => "Lose clicks to break.".to_owned(),
         })
         .collect();
@@ -323,11 +360,14 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
 
 fn plan_costs(plan: &Plan) -> Vec<(u32, &'static str)> {
     let mut costs = Vec::new();
-    if plan.credits > 0 || plan.clicks == 0 {
+    if plan.credits > 0 || plan.clicks + plan.virus == 0 {
         costs.push((plan.credits, "credit"));
     }
     if plan.clicks > 0 {
         costs.push((plan.clicks, "click"));
+    }
+    if plan.virus > 0 {
+        costs.push((plan.virus, "virus"));
     }
     costs
 }
@@ -377,6 +417,19 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     }
     if effects.contains(&Effect::TrashProgram) && has_program(view) {
         lines.push("The Corp trashes one of your programs.".to_owned());
+    }
+    let tags = sum(|effect| match effect {
+        Effect::GiveTags(amount) => *amount,
+        _ => 0,
+    });
+    if tags > 0 {
+        lines.push(format!("You take {}.", count(tags as usize, "tag")));
+    }
+    let picks = effects.iter().any(|e| matches!(e, Effect::CorpPicks(_)));
+    if picks && has_program(view) {
+        lines.push("The Corp trashes one of your programs or ends the run.".to_owned());
+    } else if picks {
+        lines.push("The run ends.".to_owned());
     }
     if effects.contains(&Effect::MayInstallIceInward) {
         lines.push("The Corp may install ice in your path.".to_owned());
@@ -458,6 +511,14 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
         Choice::Draw => shown("basic", "Draw a card", ""),
         Choice::RemoveTag => shown("tag", "Remove 1 tag", ""),
         Choice::Play(card) => about("hand", card, format!("Play {}", title(card))),
+        Choice::Install {
+            card,
+            at: Destination::On(ice),
+        } => Shown {
+            onto: Some(show::id(ice)),
+            detail: ice_place(view, ice),
+            ..about("hand", card, format!("Install {}", title(card)))
+        },
         Choice::Install { card, .. } => about("hand", card, format!("Install {}", title(card))),
         Choice::Use(card) => about("rig", card, format!("Use {}", title(card))),
         Choice::Run(server) => Shown {
@@ -504,9 +565,20 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
             }
         },
         Choice::TrashAccessed => shown("step", "Trash it", ""),
+        Choice::TrashAccessedWith(card) => shown(
+            "step",
+            &format!("Trash it with {}", title(card)),
+            "Trash 2 cards from your grip.",
+        ),
+        Choice::Discard(card) if kind == DecisionKind::TrashFromGrip => {
+            about("hand", card, format!("Trash {}", title(card)))
+        }
         Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
         Choice::Target(card) | Choice::Trash(card) | Choice::Trigger(card) => {
             about("step", card, title(card))
+        }
+        Choice::Pass if kind == DecisionKind::TrashAccessed && accessing_agenda(view) => {
+            shown("step", "Steal it", "")
         }
         Choice::Pass if kind == DecisionKind::TrashAccessed => {
             shown("step", "Don't trash it", "It stays where it is.")
@@ -514,6 +586,33 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
         Choice::Pass if kind == DecisionKind::Pay => shown("step", "Don't pay", "The run ends."),
         _ => shown("step", "Carry on", ""),
     }
+}
+
+fn accessing_agenda(view: &View) -> bool {
+    let accessing = view.run.as_ref().and_then(|run| run.accessing);
+    let known = accessing.and_then(|card| card.known);
+    known.is_some_and(|card| matches!(card.def.card_type, CardType::Agenda { .. }))
+}
+
+/// Which piece of ice this is, such as "On Palisade, outermost on HQ".
+fn ice_place(view: &View, id: ObjectId) -> String {
+    let mut servers = view.servers.iter();
+    let place = servers.find_map(|server| {
+        let position = server.ice.iter().position(|ice| ice.card.id == id)?;
+        Some((server, position))
+    });
+    let Some((server, position)) = place else {
+        return String::new();
+    };
+    let known = server.ice[position].card.known;
+    let name = known.map_or("unrezzed ice", |card| card.def.title);
+    let which = match (position, server.ice.len()) {
+        (_, 1) => "protecting",
+        (0, _) => "innermost on",
+        (last, ice) if last + 1 == ice => "outermost on",
+        _ => "between others on",
+    };
+    format!("On {name}, {which} {}", text::server(server.id))
 }
 
 /// What stands in front of a server, as far as the Runner can tell.
@@ -561,6 +660,13 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "No clicks left",
             "Once you end your turn, nothing can be taken back.".to_owned(),
         ),
+        DecisionKind::MakeRoom if view.installing.is_none() => ask(
+            "Not enough memory",
+            "Your programs no longer fit. Trash one.".to_owned(),
+        ),
+        DecisionKind::TrashFromGrip => {
+            ask("Trash 2 cards", "Choose them from your grip.".to_owned())
+        }
         DecisionKind::MakeRoom => ask(
             "Not enough memory",
             "Trash a program to make room.".to_owned(),
@@ -598,7 +704,11 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 .map(|card| card.def.title);
             ask(
                 title.unwrap_or("A card"),
-                "Accessed. Pay its trash cost?".to_owned(),
+                if decision.options.contains(&Choice::TrashAccessed) {
+                    "Accessed. Pay its trash cost?".to_owned()
+                } else {
+                    "Accessed. Trash it?".to_owned()
+                },
             )
         }
         DecisionKind::Discard => {
@@ -731,6 +841,98 @@ mod tests {
             (outcome.winner, outcome.reason) == (Side::Corp, WinReason::AgendaPoints)
         });
         assert!(scored.count() >= 9);
+    }
+
+    /// Plays a game between the factions with random picks and returns what
+    /// each beat was about: its kind and first card, and what it said.
+    fn faction_game(seed: u64) -> Vec<(String, String)> {
+        let mut session = Session::between(Matchup::AnarchAgainstWeyland, seed);
+        let mut random = seed * 7_919;
+        let mut log = Vec::new();
+        while !session.options.is_empty() {
+            random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            let option = usize::try_from((random >> 33) % session.options.len() as u64);
+            for beat in session.choose(option.expect("small")) {
+                let card = beat.cards.first().unwrap_or(&"");
+                log.push((format!("{} {card}", beat.kind), beat.say));
+            }
+        }
+        log
+    }
+
+    /// A card the Corp never gets to use is one it does not know how to play.
+    #[test]
+    fn both_sides_get_to_use_all_their_faction_cards() {
+        let log: Vec<_> = (1..=150).flat_map(faction_game).collect();
+        for wanted in [
+            "scored above_the_law",
+            "rezzed ballista",
+            "rezzed clearinghouse",
+            "rezzed pharos",
+            "played retribution",
+            "found hedge_fund",
+            "purged ",
+            "played wildcat_strike",
+            "virus_placed botulus",
+            "virus_spent botulus",
+            "virus_placed fermenter",
+            "virus_placed leech",
+            "virus_spent leech",
+            "strength_lost ",
+            "installed carnivore",
+            "installed buzzsaw",
+            "installed cookbook",
+        ] {
+            let times = log.iter().filter(|(kind, _)| kind == wanted).count();
+            assert!(times > 0, "{wanted:?} never happened");
+        }
+        assert!(log.iter().any(|(_, say)| say.contains("meat damage")));
+    }
+
+    /// Once nothing is left to spend the encounter is over at once, and that
+    /// must not hide the option.
+    #[test]
+    fn whatever_breaks_the_last_subroutine_is_offered() {
+        let mut met = 0;
+        for seed in 1..=120 {
+            let mut session = Session::between(Matchup::AnarchAgainstWeyland, seed);
+            let mut random = seed * 7_919;
+            while !session.options.is_empty() {
+                if breaks_all_at_once(&session.game) {
+                    let mut offers = session.options.iter();
+                    let all = |o: &Offer| {
+                        o.shown
+                            .breaks
+                            .as_ref()
+                            .is_some_and(|b| b.iter().all(|b| *b))
+                    };
+                    assert!(offers.any(all), "seed {seed}: {:?}", session.options);
+                    met += 1;
+                }
+                random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+                let len = session.options.len() as u64;
+                session.choose(usize::try_from((random >> 33) % len).expect("small"));
+            }
+        }
+        assert!(met > 20, "only met {met} times");
+    }
+
+    /// Whether using one ability now would break all that is unbroken.
+    fn breaks_all_at_once(game: &Game) -> bool {
+        let run = game.view(Side::Runner).run;
+        let Some(encounter) = run.and_then(|run| run.encounter) else {
+            return false;
+        };
+        let left = encounter.broken.iter().filter(|broken| !**broken).count();
+        let options = game.decision().map_or(&[][..], |d| &d.options);
+        let mut paid = options
+            .iter()
+            .filter(|c| matches!(c, Choice::UsePaid { .. }));
+        paid.any(|choice| {
+            let events = game.clone().choose(*choice).expect("on offer");
+            let broken = |e: &&Event| matches!(e, Event::SubroutineBroken { .. });
+            left > 0 && events.iter().filter(broken).count() == left
+        })
     }
 
     /// Says how a cautious Runner's games go, for tuning the Corp's rules.

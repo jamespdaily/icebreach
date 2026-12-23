@@ -113,10 +113,15 @@ impl Position {
             }
             RunStep::Succeed => {
                 self.state.succeed(events);
+                let central = !self.state.run_mut().server.is_remote();
                 let mut pending: Vec<_> = self
                     .state
                     .active_cards(Side::Runner)
-                    .flat_map(|card| pending(card, Trigger::SuccessfulRun))
+                    .flat_map(|card| {
+                        let on_central = pending(card, Trigger::SuccessfulRunOnCentral);
+                        pending(card, Trigger::SuccessfulRun)
+                            .chain(on_central.filter(move |_| central))
+                    })
                     .collect();
                 if let Some((source, effects)) = self.state.run_mut().if_successful
                     && !effects.is_empty()
@@ -214,16 +219,20 @@ impl Position {
             AccessStep::OfferTrash => {
                 self.frames.push(Frame::Access(AccessStep::Steal));
                 // Cards in Archives cannot be trashed again [7.1.5b].
-                let affordable = def.trash_cost().is_some_and(|cost| {
-                    accessed.from != AccessedFrom::Discard
-                        && self.state.runner_can_pay(Cost::Credits(cost))
-                });
+                if accessed.from == AccessedFrom::Discard {
+                    return;
+                }
+                let id = accessed.card.id;
+                let affordable = def
+                    .trash_cost()
+                    .is_some_and(|cost| self.state.runner_can_pay(Cost::Credits(cost), id));
+                let mut options = self.cards_that_trash_accessed();
                 if affordable {
-                    self.ask(
-                        Side::Runner,
-                        DecisionKind::TrashAccessed,
-                        vec![Choice::TrashAccessed, Choice::Pass],
-                    );
+                    options.insert(0, Choice::TrashAccessed);
+                }
+                if !options.is_empty() {
+                    options.push(Choice::Pass);
+                    self.ask(Side::Runner, DecisionKind::TrashAccessed, options);
                 }
             }
             AccessStep::Trash => {
@@ -243,6 +252,57 @@ impl Position {
                 }
             }
         }
+    }
+
+    /// Cards the Runner can use now to trash the one they are accessing.
+    fn cards_that_trash_accessed(&self) -> Vec<Choice> {
+        let grip = self.state.players[Side::Runner].hand.len();
+        let unused = self
+            .state
+            .rig
+            .iter()
+            .filter(|installed| installed.used_on != self.state.turn);
+        unused
+            .map(|installed| installed.card)
+            .filter(|card| from_grip(*card).is_some_and(|cards| cards <= grip))
+            .map(|card| Choice::TrashAccessedWith(card.id))
+            .collect()
+    }
+
+    pub(super) fn trash_accessed_with(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+        let turn = self.state.turn;
+        let installed = self.installed_mut(id);
+        installed.used_on = turn;
+        let card = installed.card;
+        events.push(Event::AbilityUsed {
+            side: Side::Runner,
+            card,
+        });
+        self.frames.push(Frame::Access(AccessStep::Trash));
+        self.frames.push(Frame::TrashFromGrip {
+            cards: from_grip(card).expect("only cards with the ability are offered"),
+            chosen: Vec::new(),
+        });
+    }
+
+    /// Asks for one card at a time, then trashes them all.
+    pub(super) fn trash_from_grip_step(
+        &mut self,
+        cards: usize,
+        chosen: Vec<ObjectId>,
+        events: &mut Vec<Event>,
+    ) {
+        if chosen.len() == cards {
+            self.state.trash_from_grip(&chosen, events);
+            return;
+        }
+        let grip = self.state.players[Side::Runner].hand.iter();
+        let options = grip
+            .filter(|card| !chosen.contains(&card.id))
+            .map(|card| Choice::Discard(card.id))
+            .collect();
+        self.frames.push(Frame::TrashFromGrip { cards, chosen });
+        self.ask(Side::Runner, DecisionKind::TrashFromGrip, options);
     }
 
     pub(super) fn pay_to_trash(&mut self) {
@@ -270,10 +330,14 @@ impl Position {
                 Effect::Break { kind: only, .. } => {
                     unbroken && only.is_none_or(|only: IceKind| only == kind)
                 }
+                Effect::BreakOnHost => {
+                    let host = state.find_installed(card.id).and_then(|card| card.host);
+                    unbroken && host == Some(ice.id)
+                }
                 _ => true,
             });
             has_target
-                && state.runner_can_pay(cost)
+                && state.runner_can_pay(cost, card.id)
                 && (!interface || state.strength(card.id) >= ice_strength)
         };
         let mut options = Vec::new();
@@ -302,12 +366,13 @@ impl Position {
             unreachable!("only paid abilities are offered");
         };
         self.use_ability(Side::Runner, card, effects, events);
-        self.pay(*cost, events);
+        self.pay(*cost, id, events);
     }
 
-    /// Charges the Runner during a run. Credits are paid once anything
-    /// already on the stack above them is done, so push the result first.
-    pub(super) fn pay(&mut self, cost: Cost, events: &mut Vec<Event>) {
+    /// Charges the Runner for an ability of `source` during a run. Credits are
+    /// paid once anything already on the stack above them is done, so push the
+    /// result first.
+    pub(super) fn pay(&mut self, cost: Cost, source: ObjectId, events: &mut Vec<Event>) {
         match cost {
             Cost::Credits(amount) => self.frames.push(Frame::Pay(amount)),
             Cost::Clicks(amount) => {
@@ -316,6 +381,7 @@ impl Position {
                 }
             }
             Cost::LoseClicks(amount) => self.state.lose_clicks(Side::Runner, amount, events),
+            Cost::VirusCounters(amount) => self.state.spend_virus(source, amount, events),
         }
     }
 
@@ -398,13 +464,13 @@ impl Position {
             Effect::EndRunUnlessPaid(costs) => {
                 let options: Vec<Choice> = costs
                     .iter()
-                    .filter(|cost| self.state.runner_can_pay(**cost))
+                    .filter(|cost| self.state.runner_can_pay(**cost, source))
                     .map(|cost| Choice::Pay(*cost))
                     .collect();
                 if options.is_empty() {
                     self.end_the_run();
                 } else {
-                    self.frames.push(Frame::PayOrEndRun);
+                    self.frames.push(Frame::PayOrEndRun(source));
                     let options = options.into_iter().chain([Choice::Pass]).collect();
                     self.ask(Side::Runner, DecisionKind::Pay, options);
                 }
@@ -414,6 +480,16 @@ impl Position {
                 left: up_to,
                 broken_any: false,
             }),
+            Effect::BreakOnHost => self.frames.push(Frame::Break {
+                left: 1,
+                broken_any: false,
+            }),
+            Effect::WeakenIce(amount) => {
+                if let Some(Card { id, .. }) = self.state.encountered() {
+                    self.installed_mut(id).boost -= amount.cast_signed();
+                    events.push(Event::StrengthLost { card: id, amount });
+                }
+            }
             Effect::AddStrength(amount) => self.boost(source, amount, events),
             Effect::AddStrengthPerIcebreaker => {
                 let icebreakers = self.state.rig.iter();
@@ -445,7 +521,16 @@ impl Position {
     }
 
     fn boost(&mut self, card: ObjectId, amount: u32, events: &mut Vec<Event>) {
-        self.installed_mut(card).boost += amount;
+        self.installed_mut(card).boost += amount.cast_signed();
         events.push(Event::StrengthGained { card, amount });
     }
+}
+
+/// How many cards from the grip this card takes to trash one being accessed,
+/// if it can.
+fn from_grip(card: Card) -> Option<usize> {
+    card.def.abilities.iter().find_map(|ability| match ability {
+        Ability::TrashAccessed { from_grip } => Some(*from_grip),
+        _ => None,
+    })
 }

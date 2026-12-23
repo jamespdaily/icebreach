@@ -1,7 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use icebreach_engine::{
-    Ability, CardType, Choice, DecisionKind, Effect, Game, ObjectId, ServerId, Side, View,
+    Ability, CardDef, CardType, Choice, DecisionKind, Effect, Event, Game, ObjectId, ServerId,
+    Side, View,
 };
 
 /// One way to deal with the ice being encountered: every choice up to letting
@@ -16,6 +17,8 @@ pub struct Plan {
     pub credits: u32,
     /// Clicks it spends.
     pub clicks: u32,
+    /// Virus counters it spends.
+    pub virus: u32,
     /// Cards it breaks with, and how strong each ends up.
     pub using: Vec<(ObjectId, Option<u32>)>,
 }
@@ -35,6 +38,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
         broken: broken(game),
         credits: 0,
         clicks: 0,
+        virus: 0,
         using: Vec::new(),
     };
     let mut found: Vec<Plan> = Vec::new();
@@ -45,15 +49,16 @@ pub fn plans(game: &Game) -> Vec<Plan> {
             continue;
         };
         if decision.kind == DecisionKind::Window && !choices.is_empty() {
-            let (credits, clicks) = resources(&game);
+            let left = resources(&game);
             let mut choices: Vec<Choice> = choices.clone();
             choices.push(Choice::Pass);
             found.push(Plan {
                 using: using(&game, &choices),
                 choices,
                 broken: broken(&game),
-                credits: start.0 - credits,
-                clicks: start.1 - clicks,
+                credits: start.credits - left.credits,
+                clicks: start.clicks - left.clicks,
+                virus: start.virus - left.virus,
             });
         }
         if seen.len() > MOST_POSITIONS {
@@ -61,7 +66,16 @@ pub fn plans(game: &Game) -> Vec<Plan> {
         }
         for choice in worth_trying(&game, &decision.options) {
             let mut next = game.clone();
-            if next.choose(choice).is_err() || !deciding(&next) {
+            let Ok(events) = next.choose(choice) else {
+                continue;
+            };
+            if let Some(over) = events.iter().position(ends_encounter) {
+                let mut choices = choices.clone();
+                choices.push(choice);
+                found.push(last_plan(&game, choices, &events[..over], start));
+                continue;
+            }
+            if !deciding(&next) {
                 continue;
             }
             if seen.insert(position_key(&next)) {
@@ -81,9 +95,52 @@ pub fn plans(game: &Game) -> Vec<Plan> {
         }
     }
     let unbroken = |plan: &Plan| plan.broken.iter().filter(|b| !**b).count();
-    best.sort_by_key(|plan| (unbroken(plan), plan.clicks, plan.credits));
+    best.sort_by_key(|plan| (unbroken(plan), plan.clicks, plan.credits, plan.virus));
     best.push(nothing);
     best
+}
+
+/// Whether an event can only come once the Runner is done breaking.
+const fn ends_encounter(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::SubroutineResolved { .. } | Event::IcePassed { .. }
+    )
+}
+
+/// A plan whose last choice left the Runner nothing more to use, so that the
+/// game went straight on. `events` are what that choice did before it did.
+fn last_plan(game: &Game, choices: Vec<Choice>, events: &[Event], start: Resources) -> Plan {
+    let left = resources(game);
+    let mut plan = Plan {
+        using: using(game, &choices),
+        choices,
+        broken: broken(game),
+        credits: start.credits - left.credits,
+        clicks: start.clicks - left.clicks,
+        virus: start.virus - left.virus,
+    };
+    for event in events {
+        match event {
+            Event::SubroutineBroken { index, .. } => plan.broken[*index] = true,
+            Event::CreditsSpent {
+                side: Side::Runner,
+                amount,
+            }
+            | Event::HostedCreditsSpent { amount, .. } => plan.credits += amount,
+            Event::ClicksSpent {
+                side: Side::Runner,
+                amount,
+            }
+            | Event::ClicksLost {
+                side: Side::Runner,
+                amount,
+            } => plan.clicks += amount,
+            Event::VirusSpent { amount, .. } => plan.virus += amount,
+            _ => {}
+        }
+    }
+    plan
 }
 
 /// Plays a run on `server` in which the Corp rezzes nothing more, and returns
@@ -114,7 +171,7 @@ pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
         let plan = plans(&game)
             .into_iter()
             .filter(|plan| plan.broken.iter().all(|broken| *broken))
-            .min_by_key(|plan| (plan.clicks, plan.credits));
+            .min_by_key(|plan| (plan.clicks, plan.credits, plan.virus));
         let choices = plan.as_ref().map(|plan| plan.choices.clone());
         tolls.push((ice, plan));
         for choice in choices.unwrap_or_default() {
@@ -180,15 +237,15 @@ fn worth_trying(game: &Game, options: &[Choice]) -> Vec<Choice> {
     let view = game.view(Side::Runner);
     let useful = |choice: &Choice| match choice {
         Choice::Pass => false,
-        Choice::UsePaid { card, ability } => !strengthens_for_nothing(&view, *card, *ability),
+        Choice::UsePaid { card, ability } => !is_wasted(&view, *card, *ability),
         _ => true,
     };
     options.iter().copied().filter(useful).collect()
 }
 
-/// Whether an ability only makes an icebreaker stronger, when it is already as
-/// strong as the ice or cannot break that kind of ice at all.
-fn strengthens_for_nothing(view: &View, card: ObjectId, ability: usize) -> bool {
+/// Whether an ability only makes an icebreaker stronger or the ice weaker, when
+/// the icebreaker is already as strong as the ice or cannot break it at all.
+fn is_wasted(view: &View, card: ObjectId, ability: usize) -> bool {
     let Some(breaker) = view.rig.iter().find(|i| i.card.id == card) else {
         return false;
     };
@@ -210,29 +267,39 @@ fn strengthens_for_nothing(view: &View, card: ObjectId, ability: usize) -> bool 
             Effect::AddStrength(_) | Effect::AddStrengthPerIcebreaker
         )
     };
-    let breaks_it = def.abilities.iter().any(|ability| match ability {
+    let weakens = |effect: &Effect| matches!(effect, Effect::WeakenIce(_));
+    if effects.iter().all(weakens) {
+        let mut rig = view.rig.iter();
+        return !rig.any(|breaker| {
+            let breaks_it = breaker.card.known.is_some_and(|c| breaks(c.def, ice_def));
+            breaks_it && breaker.strength < ice.strength
+        });
+    }
+    effects.iter().all(strengthens) && (!breaks(def, ice_def) || breaker.strength >= ice.strength)
+}
+
+/// Whether an icebreaker works on this kind of ice.
+fn breaks(def: &CardDef, ice: &CardDef) -> bool {
+    def.abilities.iter().any(|ability| match ability {
         Ability::Paid { effects, .. } => {
-            effects
-                .iter()
-                .any(|effect| match (effect, ice_def.card_type) {
-                    (
-                        Effect::Break {
-                            kind: Some(kind), ..
-                        },
-                        CardType::Ice { kind: ice, .. },
-                    ) => *kind == ice,
-                    (Effect::Break { kind: None, .. }, _) => true,
-                    _ => false,
-                })
+            effects.iter().any(|effect| match (effect, ice.card_type) {
+                (
+                    Effect::Break {
+                        kind: Some(kind), ..
+                    },
+                    CardType::Ice { kind: ice, .. },
+                ) => *kind == ice,
+                (Effect::Break { kind: None, .. }, _) => true,
+                _ => false,
+            })
         }
         _ => false,
-    });
-    effects.iter().all(strengthens) && (!breaks_it || breaker.strength >= ice.strength)
+    })
 }
 
 fn beats(a: &Plan, b: &Plan) -> bool {
     let covers = a.broken.iter().zip(&b.broken).all(|(a, b)| *a || !*b);
-    covers && a.credits <= b.credits && a.clicks <= b.clicks
+    covers && a.credits <= b.credits && a.clicks <= b.clicks && a.virus <= b.virus
 }
 
 fn broken(game: &Game) -> Vec<bool> {
@@ -242,10 +309,22 @@ fn broken(game: &Game) -> Vec<bool> {
         .unwrap_or_default()
 }
 
-fn resources(game: &Game) -> (u32, u32) {
+/// What the Runner can spend on breaking ice.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Resources {
+    credits: u32,
+    clicks: u32,
+    virus: u32,
+}
+
+fn resources(game: &Game) -> Resources {
     let view = game.view(Side::Runner);
     let hosted: u32 = view.play_area.iter().map(|played| played.credits).sum();
-    (view.own.credits + hosted, view.own.clicks)
+    Resources {
+        credits: view.own.credits + hosted,
+        clicks: view.own.clicks,
+        virus: view.rig.iter().map(|installed| installed.virus).sum(),
+    }
 }
 
 fn using(game: &Game, choices: &[Choice]) -> Vec<(ObjectId, Option<u32>)> {
@@ -262,15 +341,18 @@ fn using(game: &Game, choices: &[Choice]) -> Vec<(ObjectId, Option<u32>)> {
     used
 }
 
-type PositionKey = ((u32, u32), Vec<bool>, Vec<Option<u32>>, Vec<Choice>);
+type PositionKey = (Resources, Vec<bool>, Vec<(Option<u32>, u32)>, Vec<Choice>);
 
 fn position_key(game: &Game) -> PositionKey {
-    let rig = game.view(Side::Runner).rig;
+    let view = game.view(Side::Runner);
+    let ice = view.servers.iter().flat_map(|server| &server.ice);
     let options = game.decision().map(|d| d.options.clone());
     (
         resources(game),
         broken(game),
-        rig.iter().map(|installed| installed.strength).collect(),
+        ice.chain(&view.rig)
+            .map(|installed| (installed.strength, installed.virus))
+            .collect(),
         options.unwrap_or_default(),
     )
 }

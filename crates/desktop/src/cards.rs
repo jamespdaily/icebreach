@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use icebreach_play::show::{Name, is_ice};
 
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, ICE, Place, STACK, Zone, places};
+use crate::layout::{CARD, ICE, Place, STACK, Zone, hand_is_low, places};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_TURN, TEAL, Unreflected, at, glow};
 
@@ -43,17 +43,27 @@ struct CardMeshes {
 }
 
 /// Every card in the decks.
-const CARDS: [Name; 36] = [
+const CARDS: [Name; 50] = [
+    "above_the_law",
+    "ballista",
+    "botulus",
     "bran_1_0",
+    "buzzsaw",
     "carmen",
+    "carnivore",
+    "clearinghouse",
     "cleaver",
+    "cookbook",
     "creative_commission",
     "diviner",
     "docklands_pass",
+    "fermenter",
     "government_subsidy",
     "hedge_fund",
     "jailbreak",
     "karuna",
+    "leech",
+    "malapert_data_vault",
     "manegarm_skunkworks",
     "mayfly",
     "nico_campaign",
@@ -61,9 +71,12 @@ const CARDS: [Name; 36] = [
     "overclock",
     "palisade",
     "pennyshaver",
+    "pharos",
+    "ping",
     "red_team",
-    "rene_loup_arcemont_party_animal",
     "regolith_mining_license",
+    "rene_loup_arcemont_party_animal",
+    "retribution",
     "seamless_launch",
     "send_a_message",
     "smartware_distributor",
@@ -80,6 +93,7 @@ const CARDS: [Name; 36] = [
     "vrcation",
     "weyland_consortium_built_to_last",
     "whitespace",
+    "wildcat_strike",
 ];
 
 impl FromWorld for CardArt {
@@ -120,8 +134,15 @@ impl FromWorld for CardArt {
             art.close.insert(name, close);
             art.table.insert(name, small);
         }
-        art.ready = materials.add(glow(TEAL, 2.6));
-        art.pointed = materials.add(glow(ACID, 5.0));
+        // Seen from behind around a card that is face down.
+        let mut around = |colour, power| {
+            materials.add(StandardMaterial {
+                cull_mode: None,
+                ..glow(colour, power)
+            })
+        };
+        art.ready = around(TEAL, 2.6);
+        art.pointed = around(ACID, 5.0);
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         art.upright = CardMeshes::new(&mut meshes, CARD);
         art.ice = CardMeshes::new(&mut meshes, ICE);
@@ -153,7 +174,7 @@ impl CardArt {
     fn back(&self, place: &Place) -> Handle<StandardMaterial> {
         match place.zone {
             Zone::Ice => self.ice_back.clone(),
-            Zone::Hand | Zone::Rig | Zone::Heap => self.runner_back.clone(),
+            Zone::Hand | Zone::Rig | Zone::Hosted | Zone::Heap => self.runner_back.clone(),
             _ => self.corp_back.clone(),
         }
     }
@@ -448,7 +469,7 @@ pub fn glide(
     let step = time.delta_secs().min(0.05);
     for (card, hovered, mut glide, mut shown) in &mut cards {
         let mut to = glide.to;
-        if hovered.0 && card.place.zone == Zone::Hand && table.scene.run.is_none() {
+        if hovered.0 && card.place.zone == Zone::Hand && !hand_is_low(&table.scene) {
             // Up out of the fan, straight, and large enough to read. It still
             // reaches the bottom of the screen, so that it can't slip out from
             // under the pointer and drop back.

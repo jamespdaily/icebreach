@@ -180,7 +180,9 @@ impl State {
 
     pub fn end_encounter(&mut self) {
         self.run_mut().encounter = None;
-        for card in &mut self.rig {
+        let servers = self.servers.iter_mut();
+        let ice = servers.flat_map(|server| &mut server.ice);
+        for card in ice.chain(&mut self.rig) {
             card.boost = 0;
         }
     }
@@ -216,6 +218,7 @@ impl State {
     }
 
     /// Strength with everything that changes it, for ice and icebreakers.
+    /// Anything below 0 counts as 0, which is no harder to match.
     pub fn strength(&self, id: ObjectId) -> Option<u32> {
         let installed = self.find_installed(id)?;
         let on_remote = self
@@ -223,11 +226,18 @@ impl State {
             .iter()
             .any(|server| server.is_remote() && server.ice.iter().any(|ice| ice.card.id == id));
         let bonus = |constant| match constant {
-            Constant::StrengthOnRemote(amount) if on_remote && installed.is_faceup() => amount,
+            Constant::StrengthOnRemote(amount) if on_remote => amount,
+            Constant::StrengthWhenAdvanced { counters, strength }
+                if installed.advancement >= counters =>
+            {
+                strength
+            }
             _ => 0,
         };
-        let bonuses: u32 = installed.card.def.constants().map(bonus).sum();
-        Some(installed.card.def.strength()? + bonuses + installed.boost)
+        let constants = installed.card.def.constants();
+        let bonuses: u32 = constants.filter(|_| installed.is_faceup()).map(bonus).sum();
+        let strength = installed.card.def.strength()? + bonuses;
+        Some(strength.saturating_add_signed(installed.boost))
     }
 
     pub fn rez_cost(&self, def: &CardDef) -> u32 {
@@ -246,11 +256,15 @@ impl State {
         self.play_area.iter().map(|played| played.credits).sum()
     }
 
-    pub fn runner_can_pay(&self, cost: Cost) -> bool {
+    /// Whether the Runner can pay this for an ability of `source`.
+    pub fn runner_can_pay(&self, cost: Cost, source: ObjectId) -> bool {
         let runner = &self.players[Side::Runner];
         match cost {
             Cost::Credits(amount) => amount <= runner.credits + self.credits_for_this_run(),
             Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount <= runner.clicks,
+            Cost::VirusCounters(amount) => self
+                .find_installed(source)
+                .is_some_and(|installed| amount <= installed.virus),
         }
     }
 

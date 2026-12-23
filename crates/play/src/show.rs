@@ -72,6 +72,10 @@ pub struct CardShown {
     pub kind: &'static str,
     pub cost: u32,
     pub credits: u32,
+    /// Virus counters on it.
+    pub virus: u32,
+    /// The piece of ice it is installed on.
+    pub host: Option<String>,
     pub strength: Option<u32>,
     pub style: &'static str,
 }
@@ -90,6 +94,7 @@ pub struct ServerShown {
 pub struct PieceShown {
     pub id: String,
     pub ice: Option<IceShown>,
+    pub advancement: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -152,6 +157,8 @@ pub struct Shown {
     pub group: &'static str,
     /// The card it is about, if the page shows that card.
     pub card: Option<String>,
+    /// The piece of ice that card would go on.
+    pub onto: Option<String>,
     /// The server it is about.
     pub server: Option<String>,
     /// What each subroutine would do if this were picked: `true` if broken.
@@ -181,6 +188,9 @@ pub struct Beat {
     pub say: String,
     /// How the Corp's side stood just after, when this changed it.
     pub board: Option<Board>,
+    /// How the Runner's rig stood just after, when something other than
+    /// installing changed it.
+    pub rig: Option<Vec<CardShown>>,
 }
 
 /// A card's title, as printed.
@@ -221,6 +231,8 @@ pub fn card(card: Card) -> CardShown {
         kind: text::kind(card.def),
         cost: card.def.cost,
         credits: 0,
+        virus: 0,
+        host: None,
         strength: card.def.strength(),
         style: text::style(card.def),
     }
@@ -230,9 +242,16 @@ pub fn installed(installed: &InstalledView) -> Option<CardShown> {
     let shown = card(installed.card.known?);
     Some(CardShown {
         credits: installed.credits,
+        virus: installed.virus,
+        host: installed.host.map(id),
         strength: installed.strength,
         ..shown
     })
+}
+
+/// The Runner's installed cards.
+pub fn rig(view: &View) -> Vec<CardShown> {
+    view.rig.iter().filter_map(installed).collect()
 }
 
 /// Ice, if it is face up.
@@ -263,6 +282,7 @@ pub fn board(view: &View) -> Board {
             .map(|installed| PieceShown {
                 id: id(installed.card.id),
                 ice: ice(installed),
+                advancement: installed.advancement,
             })
             .collect(),
         root: server
@@ -324,6 +344,22 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::Played { .. }
             | Event::Discarded { .. }
             | Event::CreditsTaken { .. }
+            | Event::Found { .. }
+    )
+}
+
+/// Whether this changes the Runner's rig in a way worth seeing at once. A card
+/// being installed is held up first, so it takes its place at the end.
+pub const fn changes_rig(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::VirusPlaced { .. }
+            | Event::VirusSpent { .. }
+            | Event::Purged { .. }
+            | Event::Trashed {
+                side: Side::Runner,
+                ..
+            }
     )
 }
 
@@ -452,8 +488,14 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Advanced { card } | Event::AdvancementPlaced { card, .. } => {
             let place = holding(view, *card).unwrap_or_default();
+            let mut ices = view.servers.iter().flat_map(|server| &server.ice);
+            let what = if ices.any(|ice| ice.card.id == *card) {
+                "the ice protecting"
+            } else {
+                "the card in"
+            };
             Beat {
-                say: format!("The Corp advanced the card in {place}"),
+                say: format!("The Corp advanced {what} {place}"),
                 server: place,
                 ..plain("advanced", Side::Corp, 1)
             }
@@ -478,13 +520,38 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain("ice_encountered", Side::Runner, 0)
         },
         Event::StrengthGained { card, amount } => Beat {
-            cards: view
-                .rig
-                .iter()
-                .filter(|installed| installed.card.id == *card)
-                .filter_map(|installed| name(&installed.card))
-                .collect(),
+            cards: in_rig(view, *card),
             ..plain("strength_gained", Side::Runner, *amount)
+        },
+        Event::StrengthLost { card, amount } => Beat {
+            ice: installed_cards(view)
+                .find(|installed| installed.card.id == *card)
+                .and_then(ice),
+            ..plain("strength_lost", Side::Runner, *amount)
+        },
+        Event::VirusPlaced { card, amount } => Beat {
+            cards: in_rig(view, *card),
+            ..plain("virus_placed", Side::Runner, *amount)
+        },
+        Event::VirusSpent { card, amount } => Beat {
+            cards: in_rig(view, *card),
+            ..plain("virus_spent", Side::Runner, *amount)
+        },
+        Event::Purged { amount } => Beat {
+            say: match amount {
+                0 => "The Corp spent 3 clicks on a purge".to_owned(),
+                1 => "The Corp purged your virus counter".to_owned(),
+                _ => format!("The Corp purged your {amount} virus counters"),
+            },
+            ..plain("purged", Side::Corp, *amount)
+        },
+        Event::Found { side, card } => Beat {
+            cards: vec![card.def.id],
+            say: format!(
+                "The Corp found {} in R&D and added it to HQ",
+                card.def.title
+            ),
+            ..plain("found", *side, 0)
         },
         Event::SubroutineBroken { index, .. } => Beat {
             index: *index,
@@ -528,7 +595,16 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Trashed { side, card, .. } => Beat {
             cards: name(card).into_iter().collect(),
+            say: match card.known {
+                Some(card) if *side == Side::Runner => format!("{} was trashed", card.def.title),
+                _ => String::new(),
+            },
             ..plain("trashed", *side, 0)
+        },
+        Event::TrashedFromGrip { cards } => Beat {
+            cards: names(cards),
+            say: format!("You trashed {}", list(&titles(cards))),
+            ..plain("discarded", Side::Runner, u32::try_from(cards.len()).ok()?)
         },
         Event::Damaged {
             kind,
@@ -537,6 +613,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         } => {
             let (kind, word) = match kind {
                 DamageKind::Net => ("damage", "net"),
+                DamageKind::Meat => ("damage", "meat"),
                 DamageKind::Core => ("core_damage", "core"),
             };
             Beat {
@@ -566,6 +643,15 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         _ => return None,
     };
     Some(beat)
+}
+
+/// The name of a card in the rig, if it is there.
+fn in_rig(view: &View, card: ObjectId) -> Vec<Name> {
+    let rig = view.rig.iter().map(|installed| installed.card);
+    rig.filter(|seen| seen.id == card)
+        .filter_map(|seen| seen.known)
+        .map(|card| card.def.id)
+        .collect()
 }
 
 /// The Corp's installed cards.

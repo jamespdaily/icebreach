@@ -21,6 +21,9 @@ pub fn answer(game: &Game) -> Option<Choice> {
         DecisionKind::Discard => corp.discard(),
         DecisionKind::Target => corp.target(),
         DecisionKind::MakeRoom => corp.offered(Choice::Done),
+        DecisionKind::Trigger => corp.trigger(),
+        DecisionKind::Option => corp.option(),
+        DecisionKind::Search => corp.search(),
         _ => corp.first(|choice| choice != Choice::Pass),
     };
     choice.or_else(|| decision.options.first().copied())
@@ -28,7 +31,14 @@ pub fn answer(game: &Game) -> Option<Choice> {
 
 /// Ice the Corp would rather have in front of a remote, best first. All of it
 /// can end a run. The rest does more good in front of HQ and R&D.
-const FOR_REMOTES: [&str; 3] = ["bran_1_0", "palisade", "whitespace"];
+const FOR_REMOTES: [&str; 4] = ["bran_1_0", "pharos", "palisade", "whitespace"];
+
+/// Cards that gain from being advanced and might be taken for an agenda, with
+/// how many counters to put on each.
+const BLUFFS: [(&str, u32); 2] = [("urtica_cipher", 1), ("clearinghouse", 4)];
+
+/// Virus counters worth giving up a whole turn to be rid of.
+const MANY_VIRUSES: u32 = 6;
 
 struct Corp<'a> {
     view: View,
@@ -56,7 +66,8 @@ impl Corp<'_> {
     fn def(&self, id: ObjectId) -> Option<&'static CardDef> {
         let installed = self.installed().filter_map(|card| card.card.known);
         let rig = self.view.rig.iter().filter_map(|card| card.card.known);
-        let own = self.view.own.hand.iter().chain(&self.view.own.discard);
+        let own = &self.view.own;
+        let own = own.hand.iter().chain(&own.discard).chain(&own.searching);
         installed
             .chain(rig)
             .chain(own.copied())
@@ -77,6 +88,8 @@ impl Corp<'_> {
 
     fn action(&self) -> Option<Choice> {
         self.finish_an_agenda()
+            .or_else(|| self.punish())
+            .or_else(|| self.purge())
             .or_else(|| self.play("government_subsidy"))
             .or_else(|| self.play("hedge_fund"))
             .or_else(|| self.first(|choice| matches!(choice, Choice::TrashResource(_))))
@@ -87,7 +100,39 @@ impl Corp<'_> {
             .or_else(|| self.reinforce())
             .or_else(|| self.draw())
             .or_else(|| self.first(|choice| matches!(choice, Choice::Use(_))))
+            .or_else(|| self.advance_ice())
             .or_else(|| self.offered(Choice::GainCredit))
+    }
+
+    /// Makes a tagged Runner pay for it with a program or hardware.
+    fn punish(&self) -> Option<Choice> {
+        let mut rig = self.view.rig.iter().filter_map(|card| card.card.known);
+        let worth_it = rig.any(|card| {
+            matches!(
+                card.def.card_type,
+                CardType::Program { .. } | CardType::Hardware { .. }
+            )
+        });
+        worth_it.then(|| self.play("retribution"))?
+    }
+
+    fn purge(&self) -> Option<Choice> {
+        let counters: u32 = self.view.rig.iter().map(|card| card.virus).sum();
+        (counters >= MANY_VIRUSES).then(|| self.offered(Choice::Purge))?
+    }
+
+    /// Strengthens ice that gains from it. Built to Last makes the first
+    /// counter on each piece pay for itself.
+    fn advance_ice(&self) -> Option<Choice> {
+        let pays = self.view.own.identity.id == "weyland_consortium_built_to_last";
+        let mut ice = self.view.servers.iter().flat_map(|server| &server.ice);
+        ice.find_map(|ice| {
+            let wanted = match ice.advancement {
+                0 if pays => true,
+                counters => counters < 3 && self.credits() >= 10,
+            };
+            wanted.then(|| self.offered(Choice::Advance(ice.card.id)))?
+        })
     }
 
     fn play(&self, card: &str) -> Option<Choice> {
@@ -165,7 +210,12 @@ impl Corp<'_> {
 
     /// Installs an agenda, or something the Runner might take for one.
     fn install_an_agenda(&self) -> Option<Choice> {
-        let agendas = ["offworld_office", "send_a_message", "superconducting_hub"];
+        let agendas = [
+            "above_the_law",
+            "offworld_office",
+            "send_a_message",
+            "superconducting_hub",
+        ];
         let Some(server) = self.scoring_remote() else {
             // No ice to spare, but money enough to rush it out in the open.
             let rich = self.credits() >= 15 && self.agendas().next().is_none();
@@ -175,20 +225,21 @@ impl Corp<'_> {
         let ready = self.credits() >= 4 && self.has_space(server, "urtica_cipher");
         let bluff = || {
             self.has_space(server, "")
-                .then(|| self.install(&["urtica_cipher"], at))?
+                .then(|| self.install(&BLUFFS.map(|(card, _)| card), at))?
         };
         ready.then(|| self.install(&agendas, at))?.or_else(bluff)
     }
 
     /// Gets an agenda close enough to score next turn. Any further would only
-    /// draw attention. Urtica Cipher gets one counter, to look the part.
+    /// draw attention. A bluff gets enough counters to look the part.
     fn advance(&self) -> Option<Choice> {
         let agenda = self.agendas().find(|(_, needs)| *needs > 3);
         let bluff = || {
             let mut cards = self.installed();
             cards.find(|card| {
-                card.card.known.is_some_and(|c| c.def.id == "urtica_cipher")
-                    && card.advancement == 0
+                let name = card.card.known.map(|known| known.def.id);
+                let mut bluffs = BLUFFS.iter();
+                bluffs.any(|(id, most)| name == Some(*id) && card.advancement < *most)
             })
         };
         let target = agenda
@@ -216,7 +267,7 @@ impl Corp<'_> {
         };
         let at = Destination::Server(remote.id);
         let thin = remote.ice.len() < 2;
-        self.install(&["manegarm_skunkworks"], at)
+        self.install(&["manegarm_skunkworks", "malapert_data_vault"], at)
             .or_else(|| thin.then(|| self.install_ice(at, true))?)
             .or_else(|| self.protect(2))
     }
@@ -227,11 +278,37 @@ impl Corp<'_> {
     }
 
     fn window(&self) -> Option<Choice> {
-        self.first(|choice| matches!(choice, Choice::Score(_)))
+        // The vault has to be face up before the agenda beside it is scored.
+        self.first(|choice| matches!(choice, Choice::Rez(id) if self.is_ready_vault(id)))
+            .or_else(|| self.first(|choice| matches!(choice, Choice::Score(_))))
             .or_else(|| {
                 self.first(|choice| matches!(choice, Choice::Rez(id) if self.should_rez(id)))
             })
             .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// Whether this is Malapert Data Vault next to an agenda about to be
+    /// scored.
+    fn is_ready_vault(&self, id: ObjectId) -> bool {
+        let is_vault = self
+            .def(id)
+            .is_some_and(|def| def.id == "malapert_data_vault");
+        let mut servers = self.view.servers.iter();
+        let beside = servers.find(|server| holds(server, id));
+        is_vault
+            && beside.is_some_and(|server| {
+                let mut root = server.root.iter();
+                root.any(|card| self.offered(Choice::Score(card.card.id)).is_some())
+            })
+    }
+
+    /// Whether Clearinghouse would do enough damage to be worth setting off.
+    fn hits_hard(&self, id: ObjectId) -> bool {
+        let counters = self
+            .installed()
+            .find(|installed| installed.card.id == id)
+            .map_or(0, |installed| installed.advancement);
+        counters >= 3 || counters as usize > self.view.opponent.hand_size
     }
 
     fn should_rez(&self, id: ObjectId) -> bool {
@@ -248,7 +325,7 @@ impl Corp<'_> {
                 _ => true,
             },
             // Its last chance is after the Runner decides not to jack out.
-            (CardType::Upgrade { .. }, Some(run)) => {
+            (CardType::Upgrade { .. }, Some(run)) if def.id != "malapert_data_vault" => {
                 let here = server(id).is_some_and(|server| server.id == run.server);
                 here && run.ice.is_none() && run.ice_ahead == 0
             }
@@ -257,11 +334,61 @@ impl Corp<'_> {
                 // [5.6.1b]. Rezzed there, this pays at once and warns the
                 // Runner of nothing. Any later and it waits a turn.
                 "nico_campaign" => self.view.own.clicks == 3,
+                "clearinghouse" => self.view.own.clicks == 3 && self.hits_hard(id),
                 "urtica_cipher" => false,
                 _ => true,
             },
             _ => false,
         }
+    }
+
+    /// Uses everything it may, but keeps Clearinghouse until it hurts.
+    fn trigger(&self) -> Option<Choice> {
+        self.first(|choice| match choice {
+            Choice::Trigger(id) => {
+                let waits = self.def(id).is_some_and(|def| def.id == "clearinghouse");
+                !waits || self.hits_hard(id)
+            }
+            _ => false,
+        })
+        .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// Two cards let the Corp pick between things.
+    fn option(&self) -> Option<Choice> {
+        let opponent = &self.view.opponent;
+        let encounter = self.view.run.as_ref().filter(|run| run.encounter.is_some());
+        let second = if let Some(run) = encounter {
+            // Ballista: trash a program, or end the run. An agenda inside
+            // matters more than a program.
+            let mut rig = self.view.rig.iter().filter_map(|card| card.card.known);
+            let program = rig.any(|card| matches!(card.def.card_type, CardType::Program { .. }));
+            let agenda = self.server(run.server).is_some_and(|server| {
+                let mut root = server.root.iter().filter_map(|card| card.card.known);
+                root.any(|card| is_agenda(card.def))
+            });
+            agenda || !program
+        } else {
+            // Wildcat Strike: 6 credits, or 4 cards. Cards are worth less to a
+            // Runner who has many or cannot afford them.
+            opponent.hand_size >= 3 || opponent.credits < 4
+        };
+        self.offered(Choice::Option(usize::from(second)))
+    }
+
+    /// Finds money if there is little, otherwise something to score with, or
+    /// the most expensive thing.
+    fn search(&self) -> Option<Choice> {
+        let wanted: &[&str] = if self.credits() < 10 {
+            &["hedge_fund"]
+        } else {
+            &["government_subsidy", "seamless_launch"]
+        };
+        let copies = |name: &&str| {
+            let mut cards = self.view.own.searching.iter().filter(|c| c.def.id == *name);
+            cards.find_map(|card| self.offered(Choice::Target(card.id)))
+        };
+        wanted.iter().find_map(copies).or_else(|| self.target())
     }
 
     /// Discards what it can best do without. Agendas go last: Archives is the

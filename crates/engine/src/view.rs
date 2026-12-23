@@ -84,6 +84,10 @@ pub struct InstalledView {
     pub advancement: u32,
     /// Credits on it.
     pub credits: u32,
+    /// Virus counters on it.
+    pub virus: u32,
+    /// The ice it is installed on, for a trojan.
+    pub host: Option<ObjectId>,
     /// Its strength now, if it is known ice or an icebreaker.
     pub strength: Option<u32>,
 }
@@ -109,6 +113,8 @@ pub struct OwnView {
     pub hand: Vec<Card>,
     pub maximum_hand_size: i32,
     pub deck_size: usize,
+    /// The deck in no order that means anything, while it is being searched.
+    pub searching: Vec<Card>,
     pub discard: Vec<Card>,
     pub score_area: Vec<Card>,
     pub points: u32,
@@ -157,6 +163,13 @@ impl View {
                 hand: own.hand.clone(),
                 maximum_hand_size: state.maximum_hand_size(viewer),
                 deck_size: own.deck.len(),
+                searching: if state.searching == Some(viewer) {
+                    let mut cards = own.deck.clone();
+                    cards.sort_by_key(|card| card.def.id);
+                    cards
+                } else {
+                    Vec::new()
+                },
                 discard: own.discard.iter().map(|d| d.card).collect(),
                 score_area: own.score_area.clone(),
                 points: own.points(),
@@ -235,6 +248,8 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
                 faceup: installed.is_faceup(),
                 advancement: installed.advancement,
                 credits: installed.credits,
+                virus: installed.virus,
+                host: installed.host,
                 strength: if visible { state.strength(id) } else { None },
             }
         })

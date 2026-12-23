@@ -37,10 +37,13 @@ impl FromWorld for RunArt {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>().clone();
         let ice = [
+            "ballista",
             "bran_1_0",
             "diviner",
             "karuna",
             "palisade",
+            "pharos",
+            "ping",
             "tithe",
             "whitespace",
         ];
@@ -72,6 +75,9 @@ pub fn colour_of(ice: Name) -> LinearRgba {
         "palisade" => LinearRgba::rgb(0.15, 1.0, 0.62),
         "tithe" => LinearRgba::rgb(1.0, 0.16, 0.36),
         "diviner" => LinearRgba::rgb(0.2, 0.5, 1.0),
+        "ballista" => LinearRgba::rgb(0.55, 0.75, 1.0),
+        "pharos" => LinearRgba::rgb(1.0, 0.62, 0.3),
+        "ping" => LinearRgba::rgb(1.0, 0.85, 0.05),
         _ => LinearRgba::rgb(0.8, 0.85, 1.0),
     }
 }
