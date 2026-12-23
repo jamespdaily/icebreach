@@ -2,8 +2,11 @@
 
 mod common;
 
-use common::{choose, corp_deck, mixed_setup, pass_to, play, runner_deck, started};
-use icebreach_engine::{Cards, Choice, Event, Game, Side};
+use common::{
+    choose, corp_deck, install, installed, mixed_setup, pass_to, play, runner_deck, started,
+    started_with,
+};
+use icebreach_engine::{Cards, Choice, Destination, Event, Game, ServerId, Side};
 
 fn economy_game() -> Game {
     started(corp_deck("hedge_fund", 30), runner_deck("sure_gamble", 30))
@@ -97,4 +100,22 @@ fn a_fork_goes_its_own_way_and_takes_nothing_back() {
     choose(&mut game, Choice::GainCredit);
     choose(&mut game, Choice::GainCredit);
     assert_eq!(fork.replay(), game.replay());
+}
+
+/// The only ice that can be advanced has to be the ice that was.
+#[test]
+fn an_imagined_game_puts_advanced_ice_where_it_was_advanced() {
+    let corp = corp_deck("palisade", 20)
+        .with("hedge_fund", 20)
+        .with("pharos", 1);
+    let runner = runner_deck("sure_gamble", 40);
+    let mut game = started_with(corp, runner, &["pharos", "palisade"]);
+    install(&mut game, "palisade", Destination::Server(ServerId::Hq));
+    let pharos = install(&mut game, "pharos", Destination::NewRemote);
+    choose(&mut game, Choice::Advance(pharos));
+    pass_to(&mut game, Side::Runner);
+    for seed in 0..200 {
+        let imagined = installed(&game.imagine(seed), pharos).expect("it stays put");
+        assert_eq!(imagined.card.known.map(|card| card.def.id), Some("pharos"));
+    }
 }

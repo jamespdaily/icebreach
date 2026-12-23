@@ -70,15 +70,15 @@ impl State {
 }
 
 /// Deals the cards in all these places out again. The places that few cards
-/// suit are filled first, which always works out: what suits one place either
-/// suits all of another's or none.
+/// suit are filled first, which are those with advanced cards and the roots of
+/// central servers. Nothing suits both of these, so it always works out.
 fn deal(rng: &mut Rng, mut table: Vec<Facedown>, anywhere: Vec<&mut Card>) {
     let places = table.iter().map(|place| place.card.def);
     let mut pool: Vec<_> = places.chain(anywhere.iter().map(|card| card.def)).collect();
     // Sorted first, so that where the cards really are leaves no trace.
     pool.sort_by_key(|def| def.id);
     rng.shuffle(&mut pool);
-    table.sort_by_key(|place| !(place.advanced || place.central));
+    table.sort_by_key(|place| !(place.advanced || place.central && !place.ice));
     for place in table {
         let suits = pool.iter().position(|def| place.could_be(def));
         place.card.def = pool.swap_remove(suits.expect("the cards there now would do"));
