@@ -4,13 +4,14 @@
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
-use icebreach_play::Session;
 use icebreach_play::show::{Beat, Name, RunShown, Scene, Shown, TollShown, agenda_points};
+use icebreach_play::{Matchup, Session};
 
 /// What is on the table right now. While a choice plays out, this is behind
 /// the rules engine and catches up one beat at a time.
 #[derive(Resource)]
 pub struct Table {
+    matchup: Matchup,
     session: Session,
     pub scene: Scene,
     /// A card held up for everyone to see.
@@ -43,6 +44,8 @@ pub enum Pick {
     CloseMenu,
     Undo,
     NewGame,
+    /// A new game between the other two.
+    OtherDecks,
 }
 
 /// The option the player is pointing at.
@@ -57,12 +60,13 @@ impl Playback {
 }
 
 impl Table {
-    pub fn new(seed: u64) -> Self {
-        Self::playing(Session::new(seed))
+    pub fn new(matchup: Matchup, seed: u64) -> Self {
+        Self::playing(matchup, Session::between(matchup, seed))
     }
 
-    pub fn playing(session: Session) -> Self {
+    pub fn playing(matchup: Matchup, session: Session) -> Self {
         Self {
+            matchup,
             scene: session.scene(),
             session,
             show: None,
@@ -393,7 +397,14 @@ pub fn pick(
                     table.catch_up();
                 }
             }
-            Pick::NewGame => *table = Table::new(seed_from_clock()),
+            Pick::NewGame => *table = Table::new(table.matchup, seed_from_clock()),
+            Pick::OtherDecks => {
+                let other = match table.matchup {
+                    Matchup::Starter => Matchup::AnarchAgainstWeyland,
+                    Matchup::AnarchAgainstWeyland => Matchup::Starter,
+                };
+                *table = Table::new(other, seed_from_clock());
+            }
         }
     }
 }
@@ -441,10 +452,15 @@ mod tests {
     #[test]
     fn playing_out_every_beat_ends_where_the_rules_engine_is() {
         for seed in 0..60 {
-            let mut table = if seed % 2 == 0 {
-                Table::new(seed)
+            let matchup = if seed % 4 < 2 {
+                Matchup::Starter
             } else {
-                Table::playing(Session::punishing(seed))
+                Matchup::AnarchAgainstWeyland
+            };
+            let mut table = if seed % 2 == 0 {
+                Table::new(matchup, seed)
+            } else {
+                Table::playing(matchup, Session::punishing(matchup, seed))
             };
             for turn in 0..160 {
                 let count = table.options().len();

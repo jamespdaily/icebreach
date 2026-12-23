@@ -11,6 +11,7 @@ use crate::game::{Happened, Pick, Playback, Preview, Table};
 use crate::layout::{CORP_SCREEN, DIAL, HEAP, MEMORY, STACK, Zone, ice_y, lanes, places};
 use crate::run::{Bar, Hologram, WIDTH};
 use crate::table::{ServerPad, at};
+use crate::theme::Theme;
 
 /// The screen height everything is sized for.
 const HEIGHT: f32 = 1080.0;
@@ -19,9 +20,6 @@ const SOFT: Color = Color::srgb(0.62, 0.80, 0.90);
 const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
 const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
 const RED: Color = Color::srgb(1.0, 0.27, 0.22);
-/// The Corp's own numbers.
-const CORP: Color = Color::srgb(0.35, 0.85, 1.0);
-const CLICK: Color = Color::srgb(0.62, 0.56, 1.0);
 const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
 const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 
@@ -273,6 +271,8 @@ pub fn draw(
 }
 
 fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
+    let theirs = light(Theme::new(table).corp.accent);
+    let click = light(Theme::new(table).runner.clicks);
     let board = &table.scene.board;
     let strips = lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(&strips) {
@@ -313,19 +313,19 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
             screen
                 .spawn((side_by_side(8.0), Pickable::IGNORE))
                 .with_children(|row| {
-                    row.spawn(l.symbol(&l.credit, 25.0, CORP));
+                    row.spawn(l.symbol(&l.credit, 25.0, theirs));
                     row.spawn(l.text(&board.credits.to_string(), 33.0, INK));
                 });
             screen
                 .spawn((side_by_side(9.0), Pickable::IGNORE))
                 .with_children(|row| {
                     for i in 0..board.clicks.max(3) {
-                        let colour = if i < board.clicks { CLICK } else { SPENT };
+                        let colour = if i < board.clicks { click } else { SPENT };
                         row.spawn(l.symbol(&l.click, 20.0, colour));
                     }
                 });
         });
-    score(commands, scored, l, "Scored", board.points, table, CORP);
+    score(commands, scored, l, "Scored", board.points, table, theirs);
 }
 
 /// How close someone is to winning.
@@ -475,6 +475,11 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, readi
                 .with_child(l.text(&keep, 19.0, INK));
             });
     }
+}
+
+/// A colour of the table, made light enough to read.
+fn light(colour: LinearRgba) -> Color {
+    colour.mix(&LinearRgba::WHITE, 0.22).into()
 }
 
 fn side_by_side(gap: f32) -> Node {
@@ -847,7 +852,7 @@ pub fn forecast(
         .spawn((pinned(at(lane.x, 0.36, 0.2)), Forecast, chip()))
         .with_children(|row| {
             row.spawn(l.text(&format!("Run {}", server.name), 22.0, INK));
-            row.spawn(l.symbol(&l.click, 21.0, CLICK));
+            row.spawn(l.symbol(&l.click, 21.0, light(Theme::new(&table).runner.clicks)));
         });
     let tolls = table.forecast(&server.name);
     for (i, piece) in server.ice.iter().enumerate() {
@@ -1021,7 +1026,7 @@ pub fn explain(
                     for (count, unit, short) in costs {
                         let colour = match (short, unit) {
                             (true, _) => RED,
-                            (false, "click") => CLICK,
+                            (false, "click") => light(Theme::new(&table).runner.clicks),
                             _ => INK,
                         };
                         row.spawn((

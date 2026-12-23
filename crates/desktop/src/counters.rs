@@ -8,9 +8,8 @@ use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::game::{Happened, Pick, Playback, Table};
 use crate::layout::{CARD, CORP_SCREEN, DIAL, HEAP, MEMORY, PILE, STACK};
 use crate::mesh::Shape;
-use crate::table::{
-    ACID, Builder, CYAN, MAGENTA, TEAL, Unreflected, VIOLET, at, glow, pile_height, surface,
-};
+use crate::table::{ACID, Builder, TEAL, Unreflected, at, glow, pile_height, surface};
+use crate::theme::Theme;
 
 /// How far the dial's edge is from its middle.
 const RADIUS: f32 = 0.80;
@@ -133,7 +132,9 @@ pub fn build(
     mut materials: ResMut<Assets<StandardMaterial>>,
     assets: Res<AssetServer>,
     cards: Res<CardArt>,
+    theme: Res<Theme>,
 ) {
+    let Theme { runner, corp } = *theme;
     let mut b = Builder {
         commands,
         meshes: &mut meshes,
@@ -180,10 +181,10 @@ pub fn build(
         .insert((Outline(Control::Credits), Unreflected));
 
     let dim = b.materials.add(StandardMaterial {
-        emissive: MAGENTA * 0.10,
+        emissive: runner.accent * 0.10,
         ..surface(LinearRgba::rgb(0.10, 0.012, 0.04), 0.5, 0.0)
     });
-    let end = b.materials.add(glow(MAGENTA, 1.5));
+    let end = b.materials.add(glow(runner.accent, 1.5));
     let turn = |degrees: f32| degrees.to_radians();
     let idle = Shape::default().arc(0.53, 0.725, turn(112.0), turn(248.0));
     let idle = b.put(idle, &dim, on_dial(RIM));
@@ -232,12 +233,12 @@ pub fn build(
         (0.0, 0.04),
     ];
     let art = CounterArt {
-        click: b.materials.add(glow(VIOLET, 1.3)),
+        click: b.materials.add(glow(runner.clicks, 1.3)),
         spent: off.clone(),
         chip: b.materials.add(glow(TEAL, 0.7)),
         empty: off,
         end,
-        end_pointed: b.materials.add(glow(MAGENTA, 3.2)),
+        end_pointed: b.materials.add(glow(runner.accent, 3.2)),
         tag: b.materials.add(printed(1.0)),
         tag_dim: b.materials.add(printed(0.35)),
         tag_plain: b.materials.add(StandardMaterial {
@@ -260,7 +261,7 @@ pub fn build(
         ),
         metal,
         runner_rim: b.materials.add(glow(ACID, 1.6)),
-        corp_rim: b.materials.add(glow(CYAN, 1.8)),
+        corp_rim: b.materials.add(glow(corp.accent, 1.8)),
     };
     b.commands.insert_resource(art);
 }

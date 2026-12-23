@@ -102,7 +102,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     places.extend(hand(&scene.hand, scene.run.is_some()));
     places.push(Place {
         key: "runner".to_owned(),
-        name: Some("the_catalyst_convention_breaker"),
+        name: Some(scene.identity),
         zone: Zone::Identity,
         at: Vec2::new(5.35, -0.92),
         height: 0.0,
@@ -225,7 +225,7 @@ fn hand(cards: &[CardShown], running: bool) -> Vec<Place> {
 fn corp(board: &Board) -> Vec<Place> {
     let mut places = vec![Place {
         key: "corp".to_owned(),
-        name: Some("the_syndicate_profit_over_principle"),
+        name: Some(board.identity),
         zone: Zone::Identity,
         at: Vec2::new(5.28, 3.3),
         height: 0.0,

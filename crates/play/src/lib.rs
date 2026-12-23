@@ -10,4 +10,5 @@ mod session;
 pub mod show;
 pub mod text;
 
+pub use decks::Matchup;
 pub use session::Session;

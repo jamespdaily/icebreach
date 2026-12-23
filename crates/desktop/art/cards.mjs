@@ -20,7 +20,9 @@ const symUrl=n=>data(`${W}/symbols/${n}.svg`,'image/svg+xml');
 const S=['credit','click','mu','subroutine','trash','agenda','advancement'];
 const s=n=>`<i class="s ${n}"></i>`;
 const text=t=>t.split('\n').map(l=>`<p${l.startsWith('[subroutine]')?' class=sub':''}>${l.replaceAll('&','&amp;').replace(/\[(credit|click|mu|subroutine)\]/g,(_,n)=>s(n))}</p>`).join('');
-const glyph=f=>f==='neutral'||!f?'':`<img class="glyph ${['hb','jinteki'].includes(f)?'own':''}" src="${['hb','jinteki'].includes(f)?data(`${W}/symbols/${f}.png`,'image/png'):symUrl(f)}">`;
+// These marks are drawn in more than one colour and only make sense that way.
+const own={hb:'image/png',jinteki:'image/png',weyland:'image/svg+xml'};
+const glyph=f=>f==='neutral'||!f?'':`<img class="glyph ${own[f]?'own':''}" src="${own[f]?data(`${W}/symbols/${f}.${own[f].endsWith('png')?'png':'svg'}`,own[f]):symUrl(f)}">`;
 function face(n,big){const c=CARDS[n],ice=c.type==='Ice',ag=c.type==='Agenda',id=c.type==='Identity';
  const [main,sub]=id?c.title.split(/:\s*/):[c.title];
  const cost=ag?c.requirement:c.cost,A=accents[c.faction]??accents.neutral;
@@ -73,6 +75,8 @@ await p.setViewportSize({width:600,height:600});
 const white=n=>`<i style="display:block;width:128px;height:128px;background:#fff;-webkit-mask:url(${data(`${SYMBOLS}/${n}.svg`,'image/svg+xml')}) center/contain no-repeat"></i>`;
 fs.mkdirSync('symbols',{recursive:true});
 for(const n of ['hq','rd','archives','core']){await p.setContent(`<style>body{margin:0;background:transparent}</style>${white(n)}`);await (await p.$('i')).screenshot({path:`symbols/${n}.png`,omitBackground:true})}
+// Faction marks, large, for the table.
+for(const n of ['anarch','weyland']){await p.setContent(`<style>body{margin:0;background:transparent}</style><img src="${symUrl(n)}" style="display:block;width:340px;height:340px">`);await p.evaluate(()=>document.querySelector('img').decode());await (await p.$('img')).screenshot({path:`symbols/${n}.png`,omitBackground:true})}
 await p.setContent(`<style>body{margin:0}</style><div style="width:108px;height:184px;background:#f3bd1f;display:flex;justify-content:center"><i style="margin-top:12px;width:88px;height:88px;background:#2a1a00;-webkit-mask:url(${data(`${SYMBOLS}/tag.svg`,'image/svg+xml')}) center/contain no-repeat"></i></div>`);
 await (await p.$('div')).screenshot({path:'symbols/tag.png'});
 await b.close();

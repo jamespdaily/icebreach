@@ -801,8 +801,16 @@ impl Position {
             Choice::Advance(id) => {
                 self.state.spend_click(side, events);
                 self.state.spend_credits(side, 1, events);
-                self.installed_mut(id).advancement += 1;
+                let installed = self.installed_mut(id);
+                let untouched = installed.advancement == 0;
+                installed.advancement += 1;
                 events.push(Event::Advanced { card: id });
+                if untouched {
+                    self.trigger(
+                        self.state.players[side].identity,
+                        Trigger::AdvancedUntouched,
+                    );
+                }
             }
             Choice::Use(id) => {
                 self.state.spend_click(side, events);

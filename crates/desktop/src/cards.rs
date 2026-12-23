@@ -42,8 +42,8 @@ struct CardMeshes {
     outline: Handle<Mesh>,
 }
 
-/// Every card in the starter decks.
-const CARDS: [Name; 34] = [
+/// Every card in the decks.
+const CARDS: [Name; 36] = [
     "bran_1_0",
     "carmen",
     "cleaver",
@@ -62,6 +62,7 @@ const CARDS: [Name; 34] = [
     "palisade",
     "pennyshaver",
     "red_team",
+    "rene_loup_arcemont_party_animal",
     "regolith_mining_license",
     "seamless_launch",
     "send_a_message",
@@ -77,6 +78,7 @@ const CARDS: [Name; 34] = [
     "urtica_cipher",
     "verbal_plasticity",
     "vrcation",
+    "weyland_consortium_built_to_last",
     "whitespace",
 ];
 

@@ -4,12 +4,12 @@ use icebreach_engine::{
 };
 
 use crate::corp;
-use crate::decks::{POINTS_TO_WIN, starter_setup};
+use crate::decks::Matchup;
 use crate::plan::{self, Plan};
 use crate::show::{self, Beat, Ending, Prompt, Scene, Shown, TollShown};
 use crate::text::{self, count};
 
-/// A game as the Runner, with the starter decks.
+/// A game as the Runner.
 #[derive(Clone, Debug)]
 pub struct Session {
     game: Game,
@@ -29,16 +29,21 @@ impl Session {
     /// Deals a new game and plays up to the Runner's first choice.
     #[must_use]
     pub fn new(seed: u64) -> Self {
-        let (game, _) =
-            Game::new(starter_setup(seed, POINTS_TO_WIN)).expect("the starter decks are legal");
+        Self::between(Matchup::Starter, seed)
+    }
+
+    /// As [`Session::new`], with these decks.
+    #[must_use]
+    pub fn between(matchup: Matchup, seed: u64) -> Self {
+        let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
         Self::from_game(game)
     }
 
-    /// As [`Session::new`], but the Corp has ice that tags the Runner and does
+    /// As [`Session::between`], but the Corp has ice that tags the Runner and does
     /// core damage. The starter decks have neither.
     #[must_use]
-    pub fn punishing(seed: u64) -> Self {
-        let mut setup = starter_setup(seed, POINTS_TO_WIN);
+    pub fn punishing(matchup: Matchup, seed: u64) -> Self {
+        let mut setup = matchup.setup(seed);
         for (card, _) in &mut setup.corp.cards {
             match card.as_str() {
                 "palisade" => *card = "ping".to_owned(),
@@ -101,6 +106,7 @@ impl Session {
         let (title, detail) = question(&self.game, &view);
         Scene {
             yours: view.active == Side::Runner,
+            identity: view.own.identity.id,
             credits: view.own.credits,
             clicks: view.own.clicks,
             deck: view.own.deck_size,
@@ -112,7 +118,7 @@ impl Session {
             tags: view.tags,
             core_damage: view.core_damage,
             maximum_hand_size: view.own.maximum_hand_size,
-            hand: view.own.hand.iter().copied().map(show::card).collect(),
+            hand: show::hand(&view),
             rig: view.rig.iter().filter_map(show::installed).collect(),
             run_credits: view.play_area.iter().map(|played| played.credits).sum(),
             board: show::board(&view),
@@ -705,7 +711,9 @@ mod tests {
     #[test]
     fn every_game_ends_and_every_option_reads_as_words() {
         for seed in 1..=30 {
-            play(&mut Session::new(seed), seed * 7_919);
+            for matchup in [Matchup::Starter, Matchup::AnarchAgainstWeyland] {
+                play(&mut Session::between(matchup, seed), seed * 7_919);
+            }
         }
     }
 

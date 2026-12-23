@@ -9,7 +9,8 @@ use icebreach_play::show::{IceShown, Name};
 use crate::game::{Happened, Preview, Table};
 use crate::layout::{PORT_Y, ice_y, lanes};
 use crate::mesh::Shape;
-use crate::table::{ACID, MAGENTA, StandIn, Unreflected, at, glow};
+use crate::table::{ACID, Furniture, StandIn, Unreflected, at, glow};
+use crate::theme::Theme;
 
 /// How wide the hologram is. Its picture keeps its own shape.
 pub const WIDTH: f32 = 2.1;
@@ -110,29 +111,33 @@ pub struct Shard {
 pub fn set_up(
     mut commands: Commands,
     art: Res<RunArt>,
+    theme: Res<Theme>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let runner = theme.runner;
     commands.spawn((
+        Furniture,
         Line,
         Unreflected,
         Mesh3d(art.cube.clone()),
-        MeshMaterial3d(materials.add(glow(MAGENTA, 12.0))),
+        MeshMaterial3d(materials.add(glow(runner.accent, 12.0))),
         Transform::default(),
         Visibility::Hidden,
     ));
     commands
         .spawn((
+            Furniture,
             Head,
             Unreflected,
             Mesh3d(art.cube.clone()),
-            MeshMaterial3d(materials.add(glow(LinearRgba::rgb(1.0, 0.45, 0.65), 22.0))),
+            MeshMaterial3d(materials.add(glow(runner.hot, 22.0))),
             Transform::from_translation(at(0.0, PORT_Y - 0.6, 0.1)),
             Visibility::Hidden,
         ))
         .with_child((
             StandIn,
             PointLight {
-                color: Color::linear_rgb(1.0, 0.05, 0.32),
+                color: runner.light.into(),
                 intensity: 40_000.0,
                 range: 6.0,
                 ..default()

@@ -36,6 +36,7 @@ upright.
 | Palisade | Scott Uminga |
 | Pennyshaver | Martin de Diego Sádaba |
 | Red Team | David Lei |
+| René “Loup” Arcemont: Party Animal | Benjamin Giletti |
 | Regolith Mining License | Benjamin Giletti |
 | Seamless Launch | David Lei |
 | Send a Message | David Lei |
@@ -51,6 +52,7 @@ upright.
 | Urtica Cipher | David Lei |
 | Verbal Plasticity | David Lei |
 | VRcation | Benjamin Giletti |
+| Weyland Consortium: Built to Last | Emilio Rodríguez |
 | Whitespace | Scott Uminga |
 
 ## Symbols

@@ -38,11 +38,14 @@ for path in glob.glob("tex/*.png"):
 for name in ("hq", "rd", "archives", "core"):
     Image.open(f"symbols/{name}.png").save(os.path.join(ASSETS, f"symbols/{name}.png"))
 save(Image.open("symbols/tag.png").convert("RGB"), "table/tag.jpg", 92)
-for name in ("pcb", "pcb-glow", "hex", "emblem", "steel", "bench"):
+plain = ("pcb", "pcb-glow", "hex", "emblem", "steel", "bench")
+anarch = ("pcb-anarch", "pcb-anarch-glow", "steel-anarch")
+weyland = ("rails", "emblem-weyland")
+for name in plain + anarch + weyland:
     save(Image.open(f"dtex/{name}.png").convert("RGB"), f"table/{name}.jpg", 86)
 # How rough the steel is goes in the green channel, and how bare in the blue.
 bare = Image.open("dtex/steel-bare.png").convert("L")
 rough = bare.point(lambda v: int(150 - 70 * v / 255))
 save(Image.merge("RGB", (Image.new("L", bare.size), rough, bare)), "table/steel-mr.jpg", 88)
-for name in ("s1", "s5", "s6"):
+for name in ("s1", "s5", "s6", "a1", "a2", "a3", "stencil-anarch"):
     Image.open(f"dtex/{name}.png").save(os.path.join(ASSETS, f"table/{name}.png"))

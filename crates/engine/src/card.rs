@@ -135,7 +135,8 @@ pub enum Ability {
     Always(Constant),
 }
 
-/// What sets off a conditional ability. Each is about the card it is on.
+/// What sets off a conditional ability. Each is about the card it is on, or
+/// about what its controller does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
     /// The card was installed face up.
@@ -159,6 +160,11 @@ pub enum Trigger {
     /// The Runner accessed the card while it was installed. This works even
     /// face down [7.1.3].
     AccessedWhileInstalled,
+    /// The Corp advanced a card that had no advancement counters.
+    AdvancedUntouched,
+    /// The Runner trashed a card they were accessing, for the first time this
+    /// turn.
+    FirstTrashedWhileAccessing,
 }
 
 /// Something that is true while a card is active.

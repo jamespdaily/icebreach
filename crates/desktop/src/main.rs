@@ -17,6 +17,7 @@ mod layout;
 mod mesh;
 mod run;
 mod table;
+mod theme;
 mod tracing;
 
 use bevy::camera::{CameraMainTextureUsages, Hdr};
@@ -29,15 +30,20 @@ use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
 use game::{Happened, Pick, Playback, Preview, Table};
-use icebreach_play::Session;
+use icebreach_play::{Matchup, Session};
 
 fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
-    let mut table = if check.punishing {
-        Table::playing(Session::punishing(seed))
+    let matchup = if check.starter {
+        Matchup::Starter
     } else {
-        Table::new(seed)
+        Matchup::AnarchAgainstWeyland
+    };
+    let mut table = if check.punishing {
+        Table::playing(matchup, Session::punishing(matchup, seed))
+    } else {
+        Table::new(matchup, seed)
     };
     table.skip(check.played);
     let mut app = App::new();
@@ -62,6 +68,7 @@ fn main() -> AppExit {
         ..default()
     })
     .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
+    .insert_resource(theme::Theme::new(&table))
     .insert_resource(table)
     .insert_resource(check.clock())
     .insert_resource(check)
@@ -72,20 +79,16 @@ fn main() -> AppExit {
     .init_resource::<hud::Letters>()
     .add_message::<Happened>()
     .add_message::<Pick>()
-    .add_systems(
-        Startup,
-        (
-            look,
-            (table::build, counters::build).chain(),
-            run::set_up,
-            hud::set_up,
-        ),
-    )
+    .add_systems(Startup, (look, hud::set_up))
     .add_systems(
         Update,
         (
             (cards::shrink_copies, keys, check::drive, hud::fit),
             (game::pick, game::play).chain(),
+            theme::choose,
+            (table::build, counters::build, run::set_up, table::reflect)
+                .chain()
+                .run_if(resource_changed::<theme::Theme>),
             (
                 table::draw_lanes,
                 table::light_lanes,
@@ -147,7 +150,7 @@ fn asset_folder() -> String {
 }
 
 /// The camera stays still, straight above and tipped very slightly.
-fn look(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+fn look(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
         // Ray tracing writes to the picture directly.
@@ -166,12 +169,15 @@ fn look(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         },
         Msaa::Sample4,
         MeshPickingCamera,
-        table::room(&mut images),
     ));
 }
 
 fn keys(
+    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    playback: Res<Playback>,
+    mut table: ResMut<Table>,
+    mut asked: Local<Option<f32>>,
     mut window: Single<&mut Window>,
     mut picks: MessageWriter<Pick>,
 ) {
@@ -180,6 +186,16 @@ fn keys(
             WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
             _ => WindowMode::Windowed,
         };
+    }
+    if keys.just_pressed(KeyCode::F2) && !playback.busy() {
+        let now = time.elapsed_secs();
+        // Asks once first, because the game being played is lost.
+        if asked.take().is_some_and(|then| now - then < 5.0) {
+            picks.write(Pick::OtherDecks);
+        } else {
+            *asked = Some(now);
+            table.caption = "Press F2 again to leave this game and play the other decks".into();
+        }
     }
     if keys.just_pressed(KeyCode::KeyU) {
         picks.write(Pick::Undo);

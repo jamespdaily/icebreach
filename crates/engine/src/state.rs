@@ -37,7 +37,7 @@ pub enum WinReason {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Player {
-    pub identity: &'static CardDef,
+    pub identity: Card,
     pub credits: u32,
     pub clicks: u32,
     /// The last card is the top of the deck.
@@ -124,6 +124,8 @@ pub(crate) struct State {
     pub run: Option<Run>,
     /// Servers the Runner has run this turn.
     pub run_this_turn: Vec<ServerId>,
+    /// The last turn the Runner trashed a card they were accessing, or 0.
+    pub accessed_trashed_on: u32,
     /// The last turn with a successful run, or 0.
     pub successful_run_on: u32,
     /// The last turn the Runner breached HQ, or 0.
@@ -148,7 +150,7 @@ impl State {
     pub fn new(seed: u64, points_to_win: u32, corp: ResolvedDeck, runner: ResolvedDeck) -> Self {
         let mut next_object = 0;
         let mut player = |deck: ResolvedDeck| Player {
-            identity: deck.identity,
+            identity: new_object(&mut next_object, deck.identity),
             credits: STARTING_CREDITS,
             clicks: 0,
             deck: deck
@@ -175,6 +177,7 @@ impl State {
             rig: Vec::new(),
             run: None,
             run_this_turn: Vec::new(),
+            accessed_trashed_on: 0,
             successful_run_on: 0,
             hq_breached_on: 0,
             damaged: Vec::new(),
@@ -341,6 +344,7 @@ impl State {
             .filter(|installed| installed.is_faceup())
             .map(|installed| installed.card)
             .chain(scored.iter().copied())
+            .chain([self.players[side].identity])
     }
 
     pub fn constants(&self, side: Side) -> impl Iterator<Item = Constant> {

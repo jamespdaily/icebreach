@@ -21,6 +21,8 @@ pub type Name = &'static str;
 pub struct Scene {
     /// Whether it is the Runner's turn.
     pub yours: bool,
+    /// Who the Runner is.
+    pub identity: Name,
     pub credits: u32,
     pub clicks: u32,
     pub deck: usize,
@@ -50,6 +52,8 @@ pub struct Scene {
 /// The Corp's side of the table.
 #[derive(Clone, Debug, Serialize)]
 pub struct Board {
+    /// Who the Corp is.
+    pub identity: Name,
     pub credits: u32,
     pub clicks: u32,
     pub hand: usize,
@@ -200,6 +204,14 @@ pub fn id(id: ObjectId) -> String {
     serde_json::to_string(&id).unwrap_or_default()
 }
 
+/// The Runner's grip, with a card waiting for them to make room for it.
+pub fn hand(view: &View) -> Vec<CardShown> {
+    let waiting = view.installing.filter(|card| card.side == Side::Runner);
+    let waiting = waiting.and_then(|installing| installing.card.known);
+    let hand = view.own.hand.iter().copied();
+    hand.chain(waiting).map(card).collect()
+}
+
 pub fn card(card: Card) -> CardShown {
     CardShown {
         id: id(card.id),
@@ -264,6 +276,7 @@ pub fn board(view: &View) -> Board {
     };
     let corp = &view.opponent;
     Board {
+        identity: corp.identity.id,
         credits: corp.credits,
         clicks: corp.clicks,
         hand: corp.hand_size,

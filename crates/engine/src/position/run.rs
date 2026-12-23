@@ -226,7 +226,14 @@ impl Position {
                     );
                 }
             }
-            AccessStep::Trash => self.state.trash_accessed(events),
+            AccessStep::Trash => {
+                self.state.trash_accessed(events);
+                let turn = self.state.turn;
+                if std::mem::replace(&mut self.state.accessed_trashed_on, turn) != turn {
+                    let identity = self.state.players[Side::Runner].identity;
+                    self.trigger(identity, Trigger::FirstTrashedWhileAccessing);
+                }
+            }
             AccessStep::Steal => {
                 if matches!(def.card_type, CardType::Agenda { .. }) {
                     let card = self.state.steal(events);

@@ -151,7 +151,7 @@ impl View {
             active: state.active,
             turn: state.turn,
             own: OwnView {
-                identity: own.identity,
+                identity: own.identity.def,
                 credits: own.credits,
                 clicks: own.clicks,
                 hand: own.hand.clone(),
@@ -162,7 +162,7 @@ impl View {
                 points: own.points(),
             },
             opponent: OpponentView {
-                identity: opponent.identity,
+                identity: opponent.identity.def,
                 credits: opponent.credits,
                 clicks: opponent.clicks,
                 hand_size: opponent.hand.len(),

@@ -62,4 +62,40 @@ sticker('s4',900,260,lambda d,i:(d.rectangle([0,0,900,260],fill=(14,12,30)),t(d,
 def smile(d,i): d.rectangle([0,0,560,560],fill=(130,50,255)); [d.line([(x-38,190),(x+38,266)],fill=(255,255,255),width=24) or d.line([(x+38,190),(x-38,266)],fill=(255,255,255),width=24) for x in (185,375)]; d.arc([150,230,410,440],20,160,fill=(255,255,255),width=24)
 sticker('s5',560,560,smile,lambda d:d.ellipse([14,14,546,546],fill=255))
 sticker('s6',760,230,lambda d,i:(d.rectangle([0,0,760,230],fill=(255,170,0)),t(d,380,115,'DO NOT UNPLUG',68,(16,8,20))))
+# Anarch: a scorched board run too hot, and steel that someone has been at with spray paint
+random.seed(21); np.random.seed(21)
+pcb('pcb-anarch',4096,1500,(30,9,5),(196,82,30),330,glow=(255,84,8),g_n=34)
+b=np.asarray(Image.open(O+'pcb-anarch.png'),float); burn=np.clip((noise(4096,1500,6,3,31)-.44)*3.2,0,1)[...,None]; Image.fromarray((b*(.30+.70*burn)).astype('uint8')).save(O+'pcb-anarch.png')
+w,h=4096,1500; n1=noise(w,h,7,6,1); a=np.array([44,38,38])*(.7+.7*n1[...,None]); bare=np.asarray(Image.open(O+'steel-bare.png'),float)[...,None]/255
+def spray(a,colour,mask,soft): m=np.asarray(mask.filter(ImageFilter.GaussianBlur(soft)),float)[...,None]/255; return a*(1-m)+np.array(colour)*m
+def blob(points,width): i=Image.new('L',(w,h)); d=ImageDraw.Draw(i); d.line(points,fill=235,width=width,joint='curve'); [d.ellipse([x-width/2,y-width/2,x+width/2,y+width/2],fill=235) for x,y in points]; return i
+def drips(i,xs,y0): d=ImageDraw.Draw(i); [(d.line([(x,y0),(x,y0+L)],fill=225,width=9),d.ellipse([x-8,y0+L-8,x+8,y0+L+8],fill=225)) for x in xs for L in [random.randrange(60,190)]]; return i
+a=spray(a,(190,40,6),blob([(620,1130),(900,1010),(1180,1120),(1500,1000)],120),16)
+a=spray(a,(255,110,16),drips(blob([(1700,1090),(2350,1062),(3050,1100)],60),[1760,1990,2240,2620,2900],1090),7)
+a=spray(a,(190,40,6),blob([(3300,1180),(3700,1120)],150),26)
+dots=Image.new('L',(w,h)); d=ImageDraw.Draw(dots)
+for _ in range(900): x,y=random.gauss(1500,900),random.gauss(1120,130); r=random.expovariate(1/3.2); d.ellipse([x-r,y-r,x+r,y+r],fill=random.randrange(90,240))
+a=spray(a,(255,96,12),dots,1); a=a*(1-bare*.8)+np.array([128,120,116])*(.7+.5*n1[...,None])*bare*.8
+Image.fromarray(np.clip(a,0,255).astype('uint8')).save(O+'steel-anarch.png')
+sticker('a1',1000,330,lambda d,i:(d.rectangle([0,0,1000,330],fill=(16,12,12)),d.rectangle([0,0,1000,70],fill=(255,92,10)),t(d,500,44,'G-MOD RIGHTS NOW',44,(16,12,12),mono),t(d,500,152,'RUN WYLD',150,(255,240,225)),t(d,500,264,'ALL NIGHT. EVERY NIGHT.',58,(255,92,10))))
+def paw(d,i): d.rectangle([0,0,560,560],fill=(214,30,12)); d.ellipse([175,265,385,450],fill=(255,236,214)); [d.ellipse([x-46,y-62,x+46,y+62],fill=(255,236,214)) for x,y in((130,250),(225,155),(335,155),(430,250))]
+sticker('a2',560,560,paw,lambda d:d.ellipse([14,14,546,546],fill=255))
+sticker('a3',760,230,lambda d,i:(d.rectangle([0,0,760,230],fill=(255,236,214)),t(d,380,82,'IF FOUND',58,(16,12,12),mono),t(d,380,156,'SET ON FIRE',84,(214,30,12))))
+# Weyland: launch rails that all lead to its mark, over a surveyor's grid
+random.seed(34); W,H=4096,1400; CX,CY=int(W*.434),H//2; g=Image.new('L',(W,H)); d=ImageDraw.Draw(g)
+for x in range(0,W,64): d.line([(x,0),(x,H)],fill=16 if x%256 else 34,width=2)
+for y in range(CY%64,H,64): d.line([(0,y),(W,y)],fill=16 if (y-CY)%256 else 34,width=2)
+for x in range(128,W,256):
+    for y in range(CY%256,H,256): d.line([(x-9,y),(x+9,y)],fill=70,width=2); d.line([(x,y-9),(x,y+9)],fill=70,width=2)
+for ex,ey in ((-60,120),(-60,980),(700,H+60),(2500,H+60),(W+60,1180),(W+60,300),(2700,-60),(760,-60)):
+    L=math.hypot(ex-CX,ey-CY); ux,uy=(ex-CX)/L,(ey-CY)/L
+    for k in range(-5,6): s0,s1=k*3.0,k*13.0; d.line([(CX+ux*560-uy*s0,CY+uy*560+ux*s0),(ex-uy*s1,ey+ux*s1)],fill=96 if abs(k)==5 else random.choice([20,34,52]),width=5 if abs(k)==5 else 3)
+    for _ in range(9): q=random.uniform(.32,1); k=random.choice([-3,-1,1,3]); f=lambda q:(CX+ux*L*q-uy*k*(3+10*q),CY+uy*L*q+ux*k*(3+10*q)); d.line([f(q),f(q+random.uniform(.02,.07))],fill=200,width=6)
+    for q in (.45,.6,.75,.9): m=72*q; x,y=CX+ux*L*q,CY+uy*L*q; d.line([(x-uy*m*1.25,y+ux*m*1.25),(x+uy*m*1.25,y-ux*m*1.25)],fill=64,width=6)
+g.save(O+'rails.png')
+mark=lambda name: Image.open(f'symbols/{name}.png').convert('RGBA')
+e=Image.new('L',(1000,1000)); d=ImageDraw.Draw(e); d.ellipse([28,28,972,972],outline=150,width=5); d.ellipse([52,52,948,948],outline=70,width=3)
+for k in range(120): a_=k*math.tau/120; r=462 if k%10 else 440; d.line([(500+r*math.sin(a_),500+r*math.cos(a_)),(500+472*math.sin(a_),500+472*math.cos(a_))],fill=150,width=4)
+e=Image.merge('RGB',(e.point(lambda v:v*60//255),e,e.point(lambda v:v*150//255))); i=mark('weyland').resize((640,640),Image.LANCZOS); e.paste(i,(180,170),i); e.save(O+'emblem-weyland.png')
+i=mark('anarch').getchannel('A').resize((900,900),Image.LANCZOS); m=Image.new('L',(1000,1000)); m.paste(i,(50,50)); st=Image.new('RGBA',(1000,1000),(232,74,10,255)); st.putalpha(m); st.save(O+'stencil-anarch.png')
 print(bold,mono)

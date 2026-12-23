@@ -1,4 +1,5 @@
-//! System Gateway. So far, every card in the two starter decks, and Ping.
+//! System Gateway. So far, every card in the two starter decks, Ping, and one
+//! identity for each side.
 
 use crate::CardType::{
     Agenda, Asset, Event, Hardware, Ice, Identity, Operation, Program, Resource, Upgrade,
@@ -18,13 +19,16 @@ use crate::Effect::{
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
 use crate::Trigger::{
-    AccessedWhileInstalled, Emptied, Installed, Rezzed, RezzedDuringRunHere, Scored,
-    ServerApproached, Stolen, SuccessfulRun, TurnBegan,
+    AccessedWhileInstalled, AdvancedUntouched, Emptied, FirstTrashedWhileAccessing, Installed,
+    Rezzed, RezzedDuringRunHere, Scored, ServerApproached, Stolen, SuccessfulRun, TurnBegan,
 };
 use crate::{CardDef, CardType, RunPlan, Servers};
 
 const STARTER_IDENTITY: CardType = Identity {
     minimum_deck_size: 30,
+};
+const IDENTITY: CardType = Identity {
+    minimum_deck_size: 40,
 };
 
 pub(super) fn cards() -> Vec<CardDef> {
@@ -55,6 +59,13 @@ fn runner() -> Vec<CardDef> {
             STARTER_IDENTITY,
             0,
         ),
+        card(
+            "rene_loup_arcemont_party_animal",
+            "René “Loup” Arcemont: Party Animal",
+            IDENTITY,
+            0,
+        )
+        .when(FirstTrashedWhileAccessing, [GainCredits(1), Draw(1)]),
         card("creative_commission", "Creative Commission", Event, 1)
             .on_play([GainCredits(5), LoseClicks(1)]),
         card("jailbreak", "Jailbreak", Event, 0)
@@ -162,6 +173,13 @@ fn corp() -> Vec<CardDef> {
             STARTER_IDENTITY,
             0,
         ),
+        card(
+            "weyland_consortium_built_to_last",
+            "Weyland Consortium: Built to Last",
+            IDENTITY,
+            0,
+        )
+        .when(AdvancedUntouched, [GainCredits(2)]),
         agenda("offworld_office", "Offworld Office", 4, 2).when(Scored, [GainCredits(7)]),
         agenda("send_a_message", "Send a Message", 5, 3)
             .may_when(Scored, [RezIceForFree])

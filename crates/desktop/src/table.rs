@@ -4,7 +4,7 @@
 use std::f32::consts::{PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
-use bevy::light::GeneratedEnvironmentMapLight;
+use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight};
 use bevy::math::Affine2;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -16,13 +16,11 @@ use crate::counters::{Control, control_with};
 use crate::game::{Pick, Playback, Table};
 use crate::layout::{PILE, PORT_Y, STACK, lanes};
 use crate::mesh::{Shape, curve};
+use crate::theme::{CorpLook, RunnerLook, Theme};
 use crate::tracing::Tracing;
 
-pub const MAGENTA: LinearRgba = LinearRgba::rgb(1.0, 0.015, 0.30);
 pub const TEAL: LinearRgba = LinearRgba::rgb(0.0, 0.80, 0.74);
 pub const ACID: LinearRgba = LinearRgba::rgb(0.72, 1.0, 0.02);
-pub const VIOLET: LinearRgba = LinearRgba::rgb(0.36, 0.08, 1.0);
-pub const CYAN: LinearRgba = LinearRgba::rgb(0.05, 0.75, 1.0);
 
 /// A light and how bright it is outside a run.
 #[derive(Component)]
@@ -37,6 +35,10 @@ pub struct StandIn;
 /// A mesh that only glows and is never seen in a reflection.
 #[derive(Component)]
 pub struct Unreflected;
+
+/// Part of the table itself, which is built again when the theme changes.
+#[derive(Component)]
+pub struct Furniture;
 
 /// Something that belongs to one server's strip of the table.
 #[derive(Component)]
@@ -94,7 +96,7 @@ impl Builder<'_, '_, '_> {
     ) -> Entity {
         let mesh = Mesh3d(self.meshes.add(shape.build()));
         self.commands
-            .spawn((mesh, MeshMaterial3d(material.clone()), place))
+            .spawn((Furniture, mesh, MeshMaterial3d(material.clone()), place))
             .id()
     }
 
@@ -123,11 +125,17 @@ impl Builder<'_, '_, '_> {
 }
 
 pub fn build(
-    commands: Commands,
+    mut commands: Commands,
+    theme: Res<Theme>,
+    old: Query<Entity, With<Furniture>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     assets: Res<AssetServer>,
 ) {
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let Theme { runner, corp } = *theme;
     let picture = |name: &str| assets.load(format!("table/{name}"));
     let mut b = Builder {
         commands,
@@ -141,8 +149,8 @@ pub fn build(
         ..default()
     });
     let steel = |part: Affine2| StandardMaterial {
-        base_color: Color::srgb(0.62, 0.62, 0.72),
-        base_color_texture: Some(picture("steel.jpg")),
+        base_color: runner.front_tint,
+        base_color_texture: Some(picture(runner.front)),
         metallic_roughness_texture: Some(picture("steel-mr.jpg")),
         metallic: 1.0,
         perceptual_roughness: 1.0,
@@ -156,32 +164,30 @@ pub fn build(
     let board = b.materials.add(StandardMaterial {
         // Kept dark, so that it stays behind the cards.
         base_color: Color::srgb(0.42, 0.42, 0.5),
-        base_color_texture: Some(picture("pcb.jpg")),
+        base_color_texture: Some(picture(runner.board)),
         emissive: LinearRgba::WHITE * 0.35,
-        emissive_texture: Some(picture("pcb-glow.jpg")),
+        emissive_texture: Some(picture(runner.board_glow)),
         perceptual_roughness: 0.42,
         uv_transform: part(0.0, 0.40, 1.0, 0.56),
         ..default()
     });
     let glass = b.materials.add(StandardMaterial {
-        base_color: Color::linear_rgb(0.004, 0.006, 0.012),
-        emissive: CYAN * 0.55,
-        emissive_texture: Some(picture("hex.jpg")),
+        base_color: corp.glass.into(),
+        emissive: corp.etching_glow,
+        emissive_texture: Some(picture(corp.etching)),
         perceptual_roughness: 0.16,
         reflectance: 0.5,
         ..default()
     });
     let emblem = b.materials.add(StandardMaterial {
         base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(0.02, 0.42, 0.62) * 0.16,
-        emissive_texture: Some(picture("emblem.jpg")),
+        emissive: corp.emblem_glow,
+        emissive_texture: Some(picture(corp.emblem)),
         alpha_mode: AlphaMode::Add,
         reflectance: 0.0,
         ..default()
     });
-    let chrome = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.10, 0.11, 0.14), 0.2, 1.0));
+    let chrome = b.materials.add(surface(corp.trim, 0.2, 1.0));
     let alu = b
         .materials
         .add(surface(LinearRgba::rgb(0.30, 0.31, 0.36), 0.5, 1.0));
@@ -191,16 +197,10 @@ pub fn build(
     let rubber = b
         .materials
         .add(surface(LinearRgba::rgb(0.02, 0.02, 0.026), 0.62, 0.0));
-    let pink = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.75, 0.01, 0.20), 0.45, 0.0));
-    let yellow = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.62, 0.78, 0.02), 0.32, 0.0));
-    let blue = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.02, 0.35, 0.45), 0.45, 0.0));
-    let line = b.materials.add(glow(CYAN, 1.7));
+    let pink = b.materials.add(surface(runner.accent * 0.7, 0.45, 0.0));
+    let yellow = b.materials.add(surface(runner.mug, 0.32, 0.0));
+    let blue = b.materials.add(surface(runner.cable, 0.45, 0.0));
+    let line = b.materials.add(glow(corp.accent, 1.7));
 
     // The bench, and the two halves of the table.
     let flat = |x, y, h| Transform::from_translation(at(x, y, h));
@@ -299,7 +299,12 @@ pub fn build(
         .add(surface(LinearRgba::rgb(0.10, 0.12, 0.16), 0.4, 0.0));
     let fan = b
         .commands
-        .spawn((flat(7.05, 2.9, -0.3), Visibility::default(), Spin))
+        .spawn((
+            Furniture,
+            flat(7.05, 2.9, -0.3),
+            Visibility::default(),
+            Spin,
+        ))
         .id();
     for i in 0..7 {
         let turn = Quat::from_rotation_y(i as f32 / 7.0 * TAU);
@@ -325,7 +330,7 @@ pub fn build(
         &black,
         flat(7.1, 0.55, -0.34).with_rotation(turned),
     );
-    let phone = b.materials.add(glow(VIOLET, 0.6));
+    let phone = b.materials.add(glow(runner.clicks, 0.6));
     b.sheet(
         (0.54, 0.94),
         0.0,
@@ -337,37 +342,21 @@ pub fn build(
         .add(surface(LinearRgba::rgb(1.0, 0.10, 0.02), 0.4, 0.0));
     b.cable(&[(-7.35, 0.7, -0.35), (-7.0, 0.84, -0.35)], 0.05, &orange);
     b.cable(&[(-7.0, 0.84, -0.35), (-6.6, 1.0, -0.35)], 0.016, &alu);
-    for (name, x, y, width, height, turn) in [
-        ("s1.png", -4.35, -2.98, 1.1, 0.0, -0.05),
-        ("s5.png", -5.5, -2.95, 0.46, 0.0, 0.2),
-        ("s6.png", -3.1, -2.78, 0.8, 0.0, 0.03),
-    ] {
-        let sticker = b.materials.add(StandardMaterial {
-            base_color_texture: Some(picture(name)),
+    for sticker in runner.stickers {
+        let material = b.materials.add(StandardMaterial {
+            base_color: LinearRgba::gray(sticker.tint).into(),
+            base_color_texture: Some(picture(sticker.picture)),
             alpha_mode: AlphaMode::Mask(0.5),
             perceptual_roughness: 0.42,
             ..default()
         });
-        let height = if height == 0.0 {
-            width * sticker_shape(name)
-        } else {
-            height
-        };
-        let place = flat(x, y, -0.012).with_rotation(Quat::from_rotation_y(turn));
-        b.sheet((width, height), 0.0, &sticker, place);
+        let place = flat(sticker.at.x, sticker.at.y, -0.012)
+            .with_rotation(Quat::from_rotation_y(sticker.turn));
+        b.sheet(sticker.size.into(), 0.0, &material, place);
     }
 
-    light_it(&mut b);
-    panels(&mut b);
-}
-
-/// How tall each sticker is for a width of 1.
-fn sticker_shape(name: &str) -> f32 {
-    match name {
-        "s1.png" => 0.32,
-        "s6.png" => 0.28,
-        _ => 1.0,
-    }
+    light_it(&mut b, runner, corp);
+    panels(&mut b, runner, corp);
 }
 
 /// Turns the fan.
@@ -380,9 +369,10 @@ pub fn spin(time: Res<Time>, mut fans: Query<&mut Transform, With<Spin>>) {
     }
 }
 
-fn light_it(b: &mut Builder) {
+fn light_it(b: &mut Builder, runner: &RunnerLook, corp: &CorpLook) {
     let lamp = 4_200_000.0;
     b.commands.spawn((
+        Furniture,
         SpotLight {
             color: Color::srgb(1.0, 0.95, 0.90),
             intensity: lamp,
@@ -398,12 +388,13 @@ fn light_it(b: &mut Builder) {
         Lamp(lamp),
     ));
     for (color, x, power) in [
-        (Color::linear_rgb(1.0, 0.02, 0.30), -9.5, 700_000.0),
-        (Color::linear_rgb(0.02, 0.45, 1.0), 9.5, 700_000.0),
+        (runner.light, -9.5, 700_000.0),
+        (corp.light, 9.5, 700_000.0),
     ] {
         b.commands.spawn((
+            Furniture,
             RectLight {
-                color,
+                color: color.into(),
                 intensity: power,
                 range: 24.0,
                 width: 3.0,
@@ -420,7 +411,7 @@ fn light_it(b: &mut Builder) {
 #[derive(Component)]
 pub struct Panel(LinearRgba);
 
-fn panels(b: &mut Builder) {
+fn panels(b: &mut Builder, runner: &RunnerLook, corp: &CorpLook) {
     let middle = at(0.0, 0.0, 0.0);
     for (color, power, spot, size) in [
         (
@@ -430,18 +421,8 @@ fn panels(b: &mut Builder) {
             at(0.0, -9.0, 8.0),
             (7.0, 3.0),
         ),
-        (
-            LinearRgba::rgb(1.0, 0.02, 0.30),
-            80.0,
-            at(-9.5, 1.5, 4.5),
-            (4.0, 2.0),
-        ),
-        (
-            LinearRgba::rgb(0.02, 0.45, 1.0),
-            80.0,
-            at(9.5, 1.5, 4.5),
-            (4.0, 2.0),
-        ),
+        (runner.light, 80.0, at(-9.5, 1.5, 4.5), (4.0, 2.0)),
+        (corp.light, 80.0, at(9.5, 1.5, 4.5), (4.0, 2.0)),
     ] {
         let material = b.materials.add(glow(color, power));
         // Its top faces the table.
@@ -452,8 +433,23 @@ fn panels(b: &mut Builder) {
     }
 }
 
+/// Changes what the glass and steel reflect along with everything else.
+pub fn reflect(
+    mut commands: Commands,
+    theme: Res<Theme>,
+    mut images: ResMut<Assets<Image>>,
+    camera: Single<Entity, With<Camera3d>>,
+) {
+    let room = room(&mut images, *theme);
+    // It is only worked out for a camera that has none yet.
+    commands
+        .entity(*camera)
+        .remove::<EnvironmentMapLight>()
+        .insert(room);
+}
+
 /// What the glass and steel reflect: a dark room with neon in it.
-pub fn room(images: &mut Assets<Image>) -> GeneratedEnvironmentMapLight {
+fn room(images: &mut Assets<Image>, theme: Theme) -> GeneratedEnvironmentMapLight {
     const SIZE: usize = 128;
     let mut data = Vec::with_capacity(SIZE * SIZE * 6 * 8);
     for face in 0..6 {
@@ -469,7 +465,7 @@ pub fn room(images: &mut Assets<Image>) -> GeneratedEnvironmentMapLight {
                     4 => Vec3::new(a, -b, 1.0),
                     _ => Vec3::new(-a, -b, -1.0),
                 };
-                let light = room_light(way.normalize());
+                let light = room_light(way.normalize(), theme);
                 for value in [light.x, light.y, light.z, 1.0] {
                     data.extend(half::f16::from_f32(value).to_le_bytes());
                 }
@@ -499,21 +495,21 @@ pub fn room(images: &mut Assets<Image>) -> GeneratedEnvironmentMapLight {
 }
 
 /// How bright the room is looking one way.
-fn room_light(way: Vec3) -> Vec3 {
+fn room_light(way: Vec3, theme: Theme) -> Vec3 {
     let near = |to: Vec3, size: f32| {
         let off = way.dot(to.normalize()).clamp(-1.0, 1.0).acos();
         (1.0 - off / size).clamp(0.0, 1.0).powi(2)
     };
     let dark = Vec3::new(0.05, 0.04, 0.12) * (0.6 + 0.6 * way.y.max(0.0));
-    let pink = Vec3::new(1.0, 0.02, 0.34) * 7.0 * near(Vec3::new(-1.0, 0.45, 0.1), 0.5);
-    let blue = Vec3::new(0.02, 0.5, 1.0) * 6.0 * near(Vec3::new(1.0, 0.45, -0.2), 0.5);
+    let pink = theme.runner.light.to_vec3() * 7.0 * near(Vec3::new(-1.0, 0.45, 0.1), 0.5);
+    let blue = theme.corp.light.to_vec3() * 6.0 * near(Vec3::new(1.0, 0.45, -0.2), 0.5);
     let lamp = Vec3::new(1.0, 0.93, 0.86) * 2.2 * near(Vec3::new(-0.2, 1.0, -0.5), 0.35);
     // A sign on the far wall, seen as a streak in the glass.
     let across = way.x / (-way.z).max(0.001);
     let up = way.y / (-way.z).max(0.001);
     let sign = way.z < 0.0 && (up - 1.55).abs() < 0.05 && across.abs() < 1.3;
     let sign = if sign {
-        Vec3::new(1.0, 0.03, 0.32) * 4.0
+        theme.runner.light.to_vec3() * 4.0
     } else {
         Vec3::ZERO
     };
@@ -526,18 +522,18 @@ pub fn draw_lanes(
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    theme: Res<Theme>,
     old: Query<Entity, With<InLane>>,
     mut drawn: Local<usize>,
 ) {
     let servers = &table.scene.board.servers;
-    if servers.len() == *drawn {
+    if servers.len() == *drawn && !theme.is_changed() {
         return;
     }
     *drawn = servers.len();
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let line = materials.add(glow(CYAN, 0.75));
     let ring = materials.add(surface(LinearRgba::rgb(0.10, 0.11, 0.14), 0.2, 1.0));
     let dark = materials.add(surface(LinearRgba::rgb(0.01, 0.01, 0.015), 0.5, 0.0));
     for (server, lane) in servers.iter().zip(lanes(servers.len())) {
@@ -545,8 +541,9 @@ pub fn draw_lanes(
         let frame = meshes.add(Shape::default().band(size, 0.05, 0.012).build());
         commands.spawn((
             InLane,
+            Frame(server.name.clone()),
             Mesh3d(frame),
-            MeshMaterial3d(line.clone()),
+            MeshMaterial3d(materials.add(glow(theme.corp.accent, 0.4))),
             Transform::from_translation(at(lane.x, 2.15, -0.008)),
         ));
         // Its own material, so that it can light up alone.
@@ -595,7 +592,7 @@ pub fn draw_lanes(
             MeshMaterial3d(dark.clone()),
             Transform::from_translation(at(lane.x, PORT_Y, 0.095)),
         ));
-        let light = materials.add(glow(MAGENTA, 1.2));
+        let light = materials.add(glow(theme.runner.accent, 1.2));
         commands.spawn((
             InLane,
             Port(server.name.clone()),
@@ -612,6 +609,10 @@ pub fn draw_lanes(
     }
 }
 
+/// The line around a server's strip, teal while the server can be run on.
+#[derive(Component)]
+pub struct Frame(pub String);
+
 /// The ring of light where a server's cable plugs in.
 #[derive(Component)]
 pub struct Port(pub String);
@@ -621,7 +622,9 @@ pub fn light_lanes(
     time: Res<Time>,
     table: Res<Table>,
     playback: Res<Playback>,
+    theme: Res<Theme>,
     pads: Query<(&ServerPad, &Hovered, &MeshMaterial3d<StandardMaterial>)>,
+    frames: Query<(&Frame, &MeshMaterial3d<StandardMaterial>)>,
     ports: Query<(&Port, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -647,6 +650,14 @@ pub fn light_lanes(
         }
         fade(material, TEAL * if lit { 0.07 } else { 0.0 });
     }
+    for (frame, material) in &frames {
+        let to = match () {
+            () if pointed == Some(frame.0.as_str()) => ACID * 1.6,
+            () if open(&frame.0) => TEAL * 1.1,
+            () => theme.corp.accent * 0.22,
+        };
+        fade(material, to);
+    }
     let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.5).sin();
     for (port, material) in &ports {
         let running = table
@@ -660,7 +671,7 @@ pub fn light_lanes(
             () if open(&port.0) => 3.5 * pulse,
             () => 0.25,
         };
-        fade(material, MAGENTA * power);
+        fade(material, theme.runner.accent * power);
     }
 }
 

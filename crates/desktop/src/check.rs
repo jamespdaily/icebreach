@@ -3,13 +3,15 @@
 //! `--seed 3` deals the same game every time. `--size 1920x1080` sets the
 //! window, and `--trace` starts with ray tracing on. `--played 40` starts that
 //! many choices into the game, made without much thought. `--punishing` gives
-//! the Corp ice that tags and does core damage. `--script` takes steps
+//! the Corp ice that tags and does core damage, and `--starter` deals the
+//! starter decks. `--script` takes steps
 //! separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
 //! - `?` lists the options
 //! - `~1.5` waits that many seconds
 //! - `@out.png` takes a picture
+//! - `swap` starts a new game between the other two decks
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 
 use std::collections::VecDeque;
@@ -33,6 +35,7 @@ pub struct Check {
     pub trace: bool,
     pub played: usize,
     pub punishing: bool,
+    pub starter: bool,
     script: Option<VecDeque<String>>,
     wait: f32,
 }
@@ -45,12 +48,17 @@ impl Check {
             trace: false,
             played: 0,
             punishing: false,
+            starter: false,
             script: None,
             wait: 0.0,
         };
         while let Some(name) = args.next() {
             if name == "--trace" {
                 check.trace = true;
+                continue;
+            }
+            if name == "--starter" {
+                check.starter = true;
                 continue;
             }
             if name == "--punishing" {
@@ -148,6 +156,9 @@ pub fn drive(
         {
             script.push_front("release".to_owned());
         }
+    } else if step == "swap" {
+        picks.write(Pick::OtherDecks);
+        check.wait = 1.0;
     } else if playback.busy() {
         if let Some(script) = &mut check.script {
             script.push_front(step);
