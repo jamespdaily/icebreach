@@ -17,6 +17,7 @@ mod game;
 mod happening;
 mod imagine;
 mod ongoing;
+mod place;
 mod position;
 mod printed;
 mod rng;

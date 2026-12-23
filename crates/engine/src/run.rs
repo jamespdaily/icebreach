@@ -4,10 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ability::{Change, Constant, Cost, Counter, Duration, Forbidden, RigType};
 use crate::server::{Counters, Kinds};
-use crate::state::{State, new_object, take};
-use crate::{
-    Ability, Card, CardDef, Effect, Event, ObjectId, Origin, SeenCard, ServerId, Side, Subtype,
-};
+use crate::state::{State, new_object};
+use crate::{Ability, Card, CardDef, Effect, Event, ObjectId, SeenCard, ServerId, Side, Subtype};
 
 /// A run that a card starts.
 #[derive(Debug, PartialEq, Eq)]
@@ -953,26 +951,7 @@ impl State {
     /// Takes the accessed card from wherever it is.
     pub fn remove_accessed(&mut self) -> &'static CardDef {
         let accessed = self.accessing.take().expect("a card is being accessed");
-        let id = accessed.card.id;
-        let corp = &mut self.players[Side::Corp];
-        match accessed.from {
-            AccessedFrom::Root => self.uninstall(id).card.def,
-            AccessedFrom::Hand => take(&mut corp.hand, id).def,
-            AccessedFrom::Deck => {
-                // Cards set aside from the top are being looked at, too.
-                if let Some(taken) = self.take_looked_at(Side::Corp, id) {
-                    return taken.def;
-                }
-                take(&mut self.players[Side::Corp].deck, id).def
-            }
-            AccessedFrom::Discard => {
-                let index = corp.discard.iter().position(|d| d.card.id == id);
-                corp.discard
-                    .remove(index.expect("accessed cards stay put until taken"))
-                    .card
-                    .def
-            }
-        }
+        self.leave(accessed.card.id).card.def
     }
 
     /// The Runner can see the card, so it goes to Archives face up [4.4.6b].
@@ -1005,22 +984,15 @@ impl State {
     /// Puts the accessed card on one of the Runner's, face up.
     pub fn host_accessed(&mut self, on: ObjectId, events: &mut Vec<Event>) {
         let accessed = self.accessing.expect("a card is being accessed");
-        let from = match accessed.from {
-            AccessedFrom::Hand => Origin::Hand,
-            AccessedFrom::Deck => Origin::Deck,
-            AccessedFrom::Discard => Origin::Discard,
-            AccessedFrom::Root => Origin::Play(accessed.card.id),
-        };
-        let def = self.remove_accessed();
-        self.host(def, on, from, true, events);
+        self.accessing = None;
+        self.put_onto(accessed.card.id, on, true, events);
     }
 
     /// Puts a card in Archives that the Runner was about to access on one of
     /// theirs, face up.
     pub fn host_instead(&mut self, id: ObjectId, on: ObjectId, events: &mut Vec<Event>) {
         self.breach_mut().set_one_aside = true;
-        let (def, _) = self.take_out(Side::Corp, id);
-        self.host(def, on, Origin::Discard, true, events);
+        self.put_onto(id, on, true, events);
     }
 
     pub fn steal(&mut self, events: &mut Vec<Event>) -> Card {

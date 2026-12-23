@@ -212,7 +212,8 @@ impl State {
             Condition::Not(condition) => !self.holds(condition, source),
             Condition::LinkAtLeast(link) => self.link() >= *link,
             Condition::IdentityIs(subtype) => {
-                self.players[self.owner(source)].identity.def.is(*subtype)
+                let side = self.locate(source).map(|found| found.card.def.side);
+                side.is_some_and(|side| self.players[side].identity.def.is(*subtype))
             }
             Condition::AccessedThisTurn => {
                 let mut history = self.history.iter();

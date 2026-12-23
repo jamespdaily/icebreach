@@ -8,9 +8,10 @@ use crate::ability::{
 };
 use crate::happening::Happening;
 use crate::ongoing::{Spending, is_gear};
+use crate::place::Place;
 use crate::run::Promise;
 use crate::server::Installed;
-use crate::state::Looking;
+use crate::state::{Looking, State};
 use crate::{
     Card, CardDef, CardType, Cards, Choice, Cost, DamageKind, DecisionKind, Destination, Effect,
     Event, Faction, IceKind, Instruction, ObjectId, Pile, ServerId, Side, Subtype, Waiting, cards,
@@ -222,28 +223,25 @@ impl Position {
                 if let Some(card) = self.which(*which, context)
                     && self.state.find_installed(card).is_some()
                 {
-                    self.state.take_back(card, Pile::Deck, events);
+                    self.state.give_back(card, Pile::Deck, events);
                 }
             }
             Effect::PutOnBottom(which) => {
                 if let Some(card) = self.which(*which, context)
-                    && self.in_hand_or_discard(side, card).is_some()
+                    && self.state.in_hand_or_discard(card).is_some()
                 {
-                    self.state.put_on_bottom(side, card, events);
+                    self.state.put_on_bottom(card, events);
                 }
             }
             Effect::AddToHand(which) => {
-                let hand = &self.state.players[side].hand;
                 let card = self.which(*which, context);
-                let card = card.filter(|card| hand.iter().all(|held| held.id != *card));
-                if let Some(card) = card {
-                    let mut stolen = self.state.players[Side::Runner].score_area.iter();
-                    let stolen = side == Side::Corp && stolen.any(|agenda| agenda.id == card);
-                    if self.state.find_installed(card).is_some() {
-                        self.state.take_back(card, Pile::Hand, events);
-                    } else if stolen || self.in_hand_or_discard(side, card).is_some() {
-                        self.state.put_back(side, card, false, events);
-                    }
+                let found = card.and_then(|card| self.state.locate(card));
+                // It may be in hand already, or hidden in a deck again.
+                if let Some(found) = found
+                    && (found.is_installed()
+                        || matches!(found.place, Place::Discard | Place::ScoreArea(_)))
+                {
+                    self.state.give_back(found.card.id, Pile::Hand, events);
                 }
             }
             Effect::ShuffleAllIn => self.state.shuffle_all_in(side, events),
@@ -430,7 +428,7 @@ impl Position {
             }
             Effect::ResolveOn { which, optional } => {
                 let card = self.which(*which, context);
-                let card = card.and_then(|id| self.installed_or_in_archives(id));
+                let card = card.and_then(|id| self.installed_or_in_pile(id));
                 let mut options = card.map_or_else(Vec::new, subroutines_of);
                 if !options.is_empty() {
                     options.extend(optional.then_some(Choice::Pass));
@@ -568,13 +566,8 @@ impl Position {
             }
             Effect::TrashFromTop(cards) => self.state.trash_from_top(side, *cards, events),
             Effect::ShuffleThisIn => {
-                let owner = source.def.side;
-                if self.state.find_installed(source.id).is_some() {
-                    self.state.take_back(source.id, Pile::Deck, events);
-                } else {
-                    self.state.put_back(owner, source.id, true, events);
-                }
-                self.state.shuffle(owner, events);
+                self.state.give_back(source.id, Pile::Deck, events);
+                self.state.shuffle(source.def.side, events);
             }
             Effect::Derez(which) => {
                 if let Some(card) = self.which(*which, context) {
@@ -867,7 +860,7 @@ impl Position {
         context.it.is_some_and(|id| {
             self.state.find_installed(id).map_or_else(
                 || {
-                    let card = self.in_hand_or_discard(context.side, id);
+                    let card = self.state.in_hand_or_discard(id);
                     card.is_some_and(|card| like.fits(card, None, turn))
                 },
                 |it| like.fits(it.card, Some(it), turn),
@@ -1109,8 +1102,7 @@ impl Position {
     /// Shows both players an installed card, or one in hand or a discard pile,
     /// that stays where it is.
     fn reveal_in_place(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
-        let installed = self.state.find_installed(id).map(|found| found.card);
-        let card = installed.or_else(|| self.in_hand_or_discard(side, id));
+        let card = self.installed_or_in_pile(id);
         self.state.reveal(side, card.into_iter().collect(), events);
     }
 
@@ -1289,20 +1281,13 @@ impl Position {
         let hosted: Vec<ObjectId> = self.state.hosted_on(host).map(|card| card.id).collect();
         if hosted.len() <= left {
             for id in hosted {
-                self.state.return_hosted(id, events);
+                self.state.give_back(id, Pile::Hand, events);
             }
         } else if left > 0 {
             let options = hosted.into_iter().map(Choice::Target).collect();
             self.frames.push(Frame::ReturnHosted { side, host, left });
             self.ask(side, DecisionKind::Target, options);
         }
-    }
-
-    fn in_hand_or_discard(&self, side: Side, id: ObjectId) -> Option<Card> {
-        let player = &self.state.players[side];
-        let discard = player.discard.iter().map(|discarded| discarded.card);
-        let mut cards = player.hand.iter().copied().chain(discard);
-        cards.find(|card| card.id == id)
     }
 
     /// Rezzes the card that was just installed, if the Corp can pay what is left
@@ -1408,9 +1393,10 @@ impl Position {
             .collect()
     }
 
-    fn installed_or_in_archives(&self, id: ObjectId) -> Option<Card> {
+    /// An installed card, or one in a hand or discard pile.
+    fn installed_or_in_pile(&self, id: ObjectId) -> Option<Card> {
         let installed = self.state.find_installed(id).map(|found| found.card);
-        installed.or_else(|| self.in_hand_or_discard(Side::Corp, id))
+        installed.or_else(|| self.state.in_hand_or_discard(id))
     }
 
     /// Resolves a subroutine out of turn, on ice that is installed or in
@@ -1422,7 +1408,7 @@ impl Position {
         trash_first: bool,
         events: &mut Vec<Event>,
     ) {
-        let card = self.installed_or_in_archives(ice);
+        let card = self.installed_or_in_pile(ice);
         let card = card.expect("only ice that is there is offered");
         let effects = card.def.subroutines().nth(index);
         let effects = effects.expect("only subroutines on the ice are offered");
@@ -1831,7 +1817,7 @@ impl Position {
                 Zone::Deck => cards.extend(&player.deck),
                 Zone::DeckJustBelow => {
                     let cause = context.cause;
-                    let cause = cause.and_then(|id| self.in_hand_or_discard(context.side, id));
+                    let cause = cause.and_then(|id| self.state.in_hand_or_discard(id));
                     let price = cause.map_or(0, |cause| cause.def.cost);
                     let below = |card: &&Card| card.def.cost + 1 == price;
                     cards.extend(player.deck.iter().filter(below));
@@ -1955,10 +1941,15 @@ impl Position {
                 let installed = |id: &ObjectId| self.state.find_installed(*id).is_some();
                 let (installed, elsewhere): (Vec<_>, Vec<_>) =
                     cards.iter().copied().partition(installed);
+                let is_own = |state: &State, id: ObjectId| {
+                    let found = state.locate(id);
+                    found.is_some_and(|found| found.card.def.side == side)
+                };
                 let looked_at: Vec<_> = self.state.looked_at(side).map(|card| card.id).collect();
                 let (from_deck, in_hand): (Vec<_>, Vec<_>) =
                     elsewhere.iter().partition(|id| looked_at.contains(id));
                 for id in installed {
+                    let is_own = is_own(&self.state, id);
                     let robbed = side == Side::Runner && self.state.whereabouts(id).is_some();
                     let card = self.state.find_installed(id);
                     let cost = card.map_or(0, |card| card.card.def.cost);
@@ -1967,13 +1958,13 @@ impl Position {
                         .map(|card| card.card);
                     self.state.cost_of_trashed = cost;
                     if side == Side::Corp
-                        && self.state.owner(id) == Side::Runner
+                        && !is_own
                         && self.state.encountered() == Some(source)
                         && let Some(encounter) = &mut self.state.encounter
                     {
                         encounter.trashed = true;
                     }
-                    if self.state.owner(id) == side {
+                    if is_own {
                         self.state.trash_own(id, events);
                     } else {
                         self.state.trash_installed(id, events);
@@ -1999,9 +1990,8 @@ impl Position {
                         },
                     });
                 }
-                let (own, theirs): (Vec<_>, Vec<_>) = in_hand
-                    .into_iter()
-                    .partition(|id| self.state.owner(*id) == side);
+                let (own, theirs): (Vec<_>, Vec<_>) =
+                    in_hand.into_iter().partition(|id| is_own(&self.state, *id));
                 if !theirs.is_empty() {
                     let owner = side.opponent();
                     self.state
@@ -2013,12 +2003,7 @@ impl Position {
             }
             Do::Remove => {
                 for id in cards {
-                    if self.state.find_installed(*id).is_some() {
-                        self.state.remove_from_game(*id, events);
-                    } else {
-                        let owner = self.state.owner(*id);
-                        self.state.remove_discarded(owner, *id, events);
-                    }
+                    self.state.remove_from_game(*id, events);
                 }
             }
             Do::Rez => {
@@ -2047,39 +2032,26 @@ impl Position {
             }
             Do::AddToHand => {
                 for id in cards {
-                    if self.state.find_installed(*id).is_some() {
-                        self.state.take_back(*id, Pile::Hand, events);
-                    } else {
-                        let owner = self.state.owner(*id);
-                        self.state.put_back(owner, *id, false, events);
-                    }
+                    self.state.give_back(*id, Pile::Hand, events);
                 }
             }
             Do::ShuffleIntoDeck => {
-                let owner = self.state.owner(cards[0]);
+                let first = self.state.locate(cards[0]);
+                let owner = first.map_or(side, |found| found.card.def.side);
                 for id in cards {
-                    if self.state.find_installed(*id).is_some() {
-                        self.state.take_back(*id, Pile::Deck, events);
-                    } else {
-                        self.state.put_back(owner, *id, true, events);
-                    }
+                    self.state.give_back(*id, Pile::Deck, events);
                 }
                 self.state.shuffle(owner, events);
             }
             Do::PutOnTop => {
                 for id in cards {
-                    if self.state.find_installed(*id).is_some() {
-                        self.state.take_back(*id, Pile::Deck, events);
-                    } else {
-                        let owner = self.state.owner(*id);
-                        self.state.put_on_top(owner, *id, events);
-                    }
+                    self.state.put_on_top(*id, events);
                 }
             }
             Do::Reveal => {
                 let looked_at = |id| self.state.looked_at(side).find(|card| card.id == id);
                 let shown = cards.iter().filter_map(|id| {
-                    let held = self.in_hand_or_discard(side, *id);
+                    let held = self.state.in_hand_or_discard(*id);
                     held.or_else(|| looked_at(*id))
                 });
                 let shown = shown.collect();
@@ -2105,19 +2077,12 @@ impl Position {
             }
             Do::PutOnBottom => {
                 for id in cards {
-                    let owner = self.state.owner(*id);
-                    self.state.put_on_bottom(owner, *id, events);
+                    self.state.put_on_bottom(*id, events);
                 }
             }
             Do::Host => {
                 for id in cards {
-                    let mut hand = self.state.players[side].hand.iter();
-                    let on = source.id;
-                    if hand.any(|card| card.id == *id) {
-                        self.state.host_from_hand(side, *id, on, true, events);
-                    } else {
-                        self.state.host_from_deck(side, *id, on, events);
-                    }
+                    self.state.put_onto(*id, source.id, true, events);
                 }
             }
             Do::Attach(which) => {
@@ -2149,7 +2114,7 @@ impl Position {
                 let others: Vec<ObjectId> =
                     self.state.looked_at(side).map(|card| card.id).collect();
                 for id in others.iter().filter(|id| !cards.contains(id)) {
-                    self.state.remove_looked_at(side, *id, events);
+                    self.state.remove_from_game(*id, events);
                 }
             }
             Do::Arrange => self.state.arrange(side, cards, events),
@@ -2375,7 +2340,7 @@ impl Position {
                 self.owe(side, credits, Spending::Using(source));
             }
             (Cost::DerezThis, _) => self.state.derez(source.id, events),
-            (Cost::AddThisToHand, _) => self.state.take_back(source.id, Pile::Hand, events),
+            (Cost::AddThisToHand, _) => self.state.give_back(source.id, Pile::Hand, events),
             (Cost::TrashTopOfDeck, Side::Corp) => self.sabotage(&[], 1, events),
             (Cost::TrashTopOfDeck, Side::Runner) => self.state.trash_from_top(side, 1, events),
             (Cost::TakeBadPublicity(amount), _) => self.take_bad_publicity(amount, events),
@@ -2418,7 +2383,7 @@ impl Position {
             }
             (Cost::BottomAtRandom(cards), _) => {
                 for card in self.state.at_random(side, cards) {
-                    self.state.put_on_bottom(side, card.id, events);
+                    self.state.put_on_bottom(card.id, events);
                 }
             }
             (Cost::TrashThis, _) => self.state.trash_own(source.id, events),
@@ -2494,7 +2459,7 @@ impl Position {
             // Nobody knows before they search.
             Effect::Install(install) if install.from.contains(&Zone::DeckJustBelow) => {
                 let cause = context.cause;
-                let cause = cause.and_then(|id| self.in_hand_or_discard(context.side, id));
+                let cause = cause.and_then(|id| self.state.in_hand_or_discard(id));
                 cause.is_none_or(|cause| cause.def.cost == 0)
             }
             Effect::Install(install) => {

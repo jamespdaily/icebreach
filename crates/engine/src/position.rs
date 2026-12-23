@@ -1503,16 +1503,8 @@ impl Position {
     /// An active card, or ice, which are what can be used, or one in hand that
     /// is used from there.
     fn usable(&self, id: ObjectId) -> Card {
-        let installed = self.state.find_installed(id).map(|found| found.card);
-        let sides = [Side::Corp, Side::Runner].into_iter();
-        let active = sides.flat_map(|side| {
-            let hand = self.state.players[side].hand.iter().copied();
-            self.state.active_cards(side).chain(hand)
-        });
-        let mut active = active.chain(self.state.play_area.iter().map(|played| played.card));
-        installed
-            .or_else(|| active.find(|card| card.id == id))
-            .expect("only active cards are offered")
+        let found = self.state.locate(id);
+        found.expect("only active cards are offered").card
     }
 
     fn ask(&mut self, side: Side, kind: DecisionKind, options: Vec<Choice>) {
@@ -1689,7 +1681,7 @@ impl Position {
                 Some(Frame::TakeBackGear(_)) => {
                     self.frames.pop();
                     self.state.cost_of_trashed = self.installed_mut(id).card.def.cost;
-                    self.state.take_back(id, Pile::Hand, events);
+                    self.state.give_back(id, Pile::Hand, events);
                 }
                 Some(Frame::SpendVirus { left, .. }) => {
                     *left -= 1;
@@ -1697,7 +1689,7 @@ impl Position {
                 }
                 Some(&mut Frame::HostFacedown { on, .. }) => {
                     self.frames.pop();
-                    self.state.host_from_hand(side, id, on, false, events);
+                    self.state.put_onto(id, on, false, events);
                 }
                 Some(Frame::DerezOther { .. }) => {
                     self.frames.pop();
@@ -1714,11 +1706,11 @@ impl Position {
                 Some(Frame::TakeFromTop) => {
                     self.frames.pop();
                     self.state.looking = None;
-                    self.state.take_from_top(side, id, events);
+                    self.state.take_from_top(id, events);
                 }
                 Some(Frame::ReturnHosted { left, .. }) => {
                     *left -= 1;
-                    self.state.return_hosted(id, events);
+                    self.state.give_back(id, Pile::Hand, events);
                 }
                 other => unreachable!("cards are picked for an effect, not {other:?}"),
             },
@@ -2023,10 +2015,8 @@ impl Position {
             self.state.spend_click(side, events);
         }
         if revealed {
-            let hand = self.state.players[side].hand.iter().copied();
-            let found = hand.chain(self.state.looked_at(side));
-            let cards = found.filter(|found| found.id == card).collect();
-            self.state.reveal(side, cards, events);
+            let found = self.state.locate(card).map(|found| found.card);
+            self.state.reveal(side, found.into_iter().collect(), events);
         }
         let installing = self.state.begin_install(side, card, at, price);
         installing.faceup = faceup;

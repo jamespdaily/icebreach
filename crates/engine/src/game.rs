@@ -464,3 +464,68 @@ impl Game {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::place::Place;
+    use crate::{CardDef, CardType, Deck, cards};
+
+    /// A small generator, so the test chooses independently of the game's own.
+    fn next(random: &mut u64, among: usize) -> usize {
+        *random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+        usize::try_from(*random >> 33).expect("31 bits fit") % among
+    }
+
+    fn any_deck(side: Side, random: &mut u64) -> Deck {
+        let is_identity = |def: &&CardDef| matches!(def.card_type, CardType::Identity { .. });
+        let own = cards::all().iter().filter(|def| def.side == side);
+        let (identities, others): (Vec<_>, Vec<_>) = own.partition(is_identity);
+        let fronts: Vec<_> = identities.iter().filter(|def| !def.back).collect();
+        let deck = Deck::new(fronts[next(random, fronts.len())].id);
+        (0..18).fold(deck, |deck, _| {
+            deck.with(others[next(random, others.len())].id, 3)
+        })
+    }
+
+    #[test]
+    fn every_card_is_always_in_exactly_one_place() {
+        for seed in 1..=1_000 {
+            let mut random = seed * 7_919;
+            let setup = Setup {
+                corp: any_deck(Side::Corp, &mut random),
+                runner: any_deck(Side::Runner, &mut random),
+                points_to_win: 7,
+                seed,
+            };
+            let (mut game, _) = Game::new(setup).expect("they can be played");
+            let cards = game.position.state.everywhere().count();
+            while let Some(decision) = game.decision() {
+                let choice = decision.options[next(&mut random, decision.options.len())];
+                game.choose(choice).expect("it was offered");
+                let state = &game.position.state;
+                let mut ids = HashSet::new();
+                for found in state.everywhere() {
+                    assert!(ids.insert(found.card.id), "{found:?} is there twice");
+                    let owner = found.card.def.side;
+                    let suits = match found.place {
+                        Place::Rig => owner == Side::Runner,
+                        Place::Server(_) => owner == Side::Corp,
+                        _ => true,
+                    };
+                    assert!(suits, "{found:?} is on the wrong side, seed {seed}");
+                }
+                assert_eq!(ids.len(), cards, "after {choice:?}, seed {seed}");
+                for side in [Side::Corp, Side::Runner] {
+                    let player = &state.players[side];
+                    let discard = player.discard.iter().map(|discarded| &discarded.card);
+                    let mut piles = player.hand.iter().chain(&player.deck).chain(discard);
+                    let stray = piles.find(|card| card.def.side != side);
+                    assert_eq!(stray, None, "after {choice:?}, seed {seed}");
+                }
+            }
+        }
+    }
+}

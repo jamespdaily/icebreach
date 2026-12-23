@@ -3,6 +3,7 @@ use std::ops::{Index, IndexMut};
 use crate::ability::{Constant, Duration, Forbidden, Install, Price, Stat, Watch};
 use crate::happening::Happening;
 use crate::ongoing::Lasting;
+use crate::place::Place;
 use crate::rng::Rng;
 use crate::run::{Accessed, Breach, Encounter, LastRun, Promise, Run};
 use crate::server::{Counters, Installed, Kinds, Server};
@@ -659,12 +660,10 @@ impl State {
     /// Moves a card in play, or being accessed, to a score area, as an agenda
     /// worth this much.
     pub fn make_agenda(&mut self, id: ObjectId, side: Side, points: i32, events: &mut Vec<Event>) {
-        let played = self.play_area.iter().position(|p| p.card.id == id);
-        let def = match played {
-            Some(index) => self.play_area.remove(index).card.def,
-            None if self.is_accessing(id) => self.remove_accessed(),
-            None => self.uninstall(id).card.def,
-        };
+        if self.is_accessing(id) {
+            self.accessing = None;
+        }
+        let def = self.leave(id).card.def;
         let card = new_object(&mut self.next_object, def);
         self.players[side].score_area.push(card);
         self.on_others.push((card.id, Counters::default()));
@@ -697,9 +696,9 @@ impl State {
     /// Moves a card from hand or the discard pile to the play area as a new
     /// object.
     pub fn put_into_play(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) -> Card {
-        let from_discard = self.players[side].discard.iter().any(|d| d.card.id == id);
-        let (def, _) = self.take_out(side, id);
-        let card = new_object(&mut self.next_object, def);
+        let found = self.leave(id);
+        let from_discard = found.place == Place::Discard;
+        let card = new_object(&mut self.next_object, found.card.def);
         self.revealed.clear();
         self.play_area.push(PlayedCard {
             card,
@@ -874,36 +873,6 @@ impl State {
             .expect("cards are installed only in servers that exist")
     }
 
-    /// Takes a card out of a hand, discard pile or the top of a deck, off the
-    /// card it is on, or back from the Runner's score area. Returns whether
-    /// both players could see it there.
-    pub fn take_out(&mut self, side: Side, id: ObjectId) -> (&'static CardDef, bool) {
-        if let Some(index) = self.hosted.iter().position(|h| h.card.id == id) {
-            let hosted = self.hosted.remove(index);
-            return (hosted.card.def, hosted.faceup);
-        }
-        if let Some(card) = self.take_looked_at(side, id) {
-            return (card.def, false);
-        }
-        if let Some(index) = self.play_area.iter().position(|p| p.card.id == id) {
-            return (self.play_area.remove(index).card.def, true);
-        }
-        let stolen = &mut self.players[Side::Runner].score_area;
-        if let Some(index) = stolen.iter().position(|agenda| agenda.id == id) {
-            let agenda = stolen.remove(index);
-            self.on_others.retain(|(card, _)| *card != id);
-            return (agenda.def, true);
-        }
-        let player = &mut self.players[side];
-        match player.discard.iter().position(|d| d.card.id == id) {
-            Some(index) => {
-                let discarded = player.discard.remove(index);
-                (discarded.card.def, discarded.faceup)
-            }
-            None => (take(&mut player.hand, id).def, false),
-        }
-    }
-
     /// Cards a player is looking at from the top of a deck, topmost first.
     pub fn looked_at(&self, side: Side) -> impl Iterator<Item = Card> {
         let looking = self.looking.filter(|looking| looking.by == side);
@@ -914,33 +883,10 @@ impl State {
         cards.copied()
     }
 
-    /// Takes a card out of this player's deck, if someone is looking at it.
-    pub fn take_looked_at(&mut self, side: Side, id: ObjectId) -> Option<Card> {
-        let by = self.looking.filter(|looking| looking.deck == side)?.by;
-        self.looked_at(by).find(|card| card.id == id)?;
-        if let Some(looking) = &mut self.looking {
-            looking.cards -= 1;
-        }
-        Some(take(&mut self.players[side].deck, id))
-    }
-
     /// What has happened since the run in progress began, last first.
     pub fn this_run(&self) -> impl Iterator<Item = &Happening> {
         let past = self.history.iter().rev();
         past.take_while(|happening| !matches!(happening, Happening::RunBegan(_)))
-    }
-
-    /// Trashes a card that someone is looking at in R&D. The Runner's trashing
-    /// one leaves it face up, since they know it [4.4.6b].
-    pub fn trash_looked_at(&mut self, by: Side, id: ObjectId, events: &mut Vec<Event>) {
-        if let Some(taken) = self.take_looked_at(Side::Corp, id) {
-            let card = new_object(&mut self.next_object, taken.def);
-            self.players[Side::Corp].bury(card, by == Side::Runner);
-            events.push(Event::TrashedFromDeck {
-                side: Side::Corp,
-                cards: Cards::Known(vec![card]),
-            });
-        }
     }
 
     /// Puts these cards back on top of the deck they are in, the first one
@@ -964,7 +910,7 @@ impl State {
     pub fn take_all_looked_at(&mut self, side: Side, events: &mut Vec<Event>) {
         let ids: Vec<ObjectId> = self.looked_at(side).map(|card| card.id).collect();
         for id in ids {
-            self.put_back(side, id, false, events);
+            self.give_back(id, Pile::Hand, events);
         }
     }
 
@@ -978,29 +924,6 @@ impl State {
         }
     }
 
-    /// Whose card this is, installed or in a hand or discard pile.
-    pub fn owner(&self, id: ObjectId) -> Side {
-        if let Some(installed) = self.find_installed(id) {
-            return installed.card.def.side;
-        }
-        let runner = &self.players[Side::Runner];
-        let heap = runner.discard.iter().map(|discarded| &discarded.card);
-        let hosted = self.hosted.iter().map(|hosted| &hosted.card);
-        let played = self.play_area.iter().map(|played| &played.card);
-        let elsewhere = hosted.chain(played);
-        let mut cards = [&runner.identity]
-            .into_iter()
-            .chain(&runner.hand)
-            .chain(&runner.deck)
-            .chain(heap)
-            .chain(elsewhere.filter(|card| card.def.side == Side::Runner));
-        if cards.any(|card| card.id == id) {
-            Side::Runner
-        } else {
-            Side::Corp
-        }
-    }
-
     /// Takes a card from wherever it is to be installed.
     pub fn begin_install(
         &mut self,
@@ -1009,12 +932,8 @@ impl State {
         at: Destination,
         price: Price,
     ) -> &mut Installing {
-        let from_hand = self.players[side].hand.iter().any(|card| card.id == id);
-        let mut hosted = self.hosted.iter();
-        let from_host = hosted.find(|hosted| hosted.card.id == id);
-        let from_host = from_host.map(|hosted| hosted.on);
-        let (def, _) = self.take_out(side, id);
-        let card = new_object(&mut self.next_object, def);
+        let found = self.leave(id);
+        let card = new_object(&mut self.next_object, found.card.def);
         self.installing.insert(Installing {
             side,
             card,
@@ -1025,52 +944,12 @@ impl State {
             for_nothing: false,
             then: None,
             was: id,
-            from_hand,
-            from_host,
+            from_hand: found.place == Place::Hand,
+            from_host: match found.place {
+                Place::On(host) => Some(host),
+                _ => None,
+            },
         })
-    }
-
-    /// Moves a card from a hand or discard pile to its owner's hand or deck. A
-    /// deck still needs shuffling after.
-    pub fn put_back(&mut self, side: Side, id: ObjectId, to_deck: bool, events: &mut Vec<Event>) {
-        let (def, faceup) = self.take_out(side, id);
-        let card = new_object(&mut self.next_object, def);
-        let player = &mut self.players[side];
-        if to_deck {
-            player.deck.push(card);
-        } else {
-            player.hand.push(card);
-        }
-        events.push(Event::Returned {
-            side,
-            card: card.into(),
-            faceup,
-            to_deck,
-        });
-    }
-
-    /// Moves an installed card to its owner's hand or deck. A deck may still
-    /// need shuffling after.
-    pub fn take_back(&mut self, id: ObjectId, to: Pile, events: &mut Vec<Event>) {
-        if self.goes_for_good(id) {
-            self.remove_from_game(id, events);
-            return;
-        }
-        let taken = self.uninstall(id);
-        let side = taken.card.def.side;
-        let card = new_object(&mut self.next_object, taken.card.def);
-        let player = &mut self.players[side];
-        match to {
-            Pile::Hand => player.hand.push(card),
-            Pile::Deck => player.deck.push(card),
-        }
-        events.push(Event::TakenBack {
-            side,
-            was: id,
-            card: card.into(),
-            faceup: taken.is_faceup(),
-            to,
-        });
     }
 
     /// Shuffles every card on this one into a player's deck.
@@ -1078,38 +957,9 @@ impl State {
         self.set_aside_from = None;
         let hosted: Vec<ObjectId> = self.hosted_on(on).map(|card| card.id).collect();
         for id in hosted {
-            self.put_back(side, id, true, events);
+            self.give_back(id, Pile::Deck, events);
         }
         self.shuffle(side, events);
-    }
-
-    /// Removes a card in a discard pile from the game.
-    pub fn remove_discarded(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
-        let (def, _) = self.take_out(side, id);
-        let card = new_object(&mut self.next_object, def);
-        self.players[side].removed.push(card);
-        events.push(Event::Removed { side, card });
-    }
-
-    /// Puts a card from hand, the discard pile or the top of the deck on the
-    /// bottom of its owner's deck.
-    pub fn put_on_bottom(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
-        let (def, seen) = self.take_out(side, id);
-        let card = new_object(&mut self.next_object, def);
-        self.players[side].deck.insert(0, card);
-        let card = card.into();
-        events.push(Event::PutOnBottom { side, card, seen });
-    }
-
-    /// Puts a card from hand on top of its owner's deck.
-    pub fn put_on_top(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
-        let (def, _) = self.take_out(side, id);
-        let card = new_object(&mut self.next_object, def);
-        self.players[side].deck.push(card);
-        events.push(Event::PutOnTop {
-            side,
-            card: card.into(),
-        });
     }
 
     /// Moves an installed upgrade to the root of another server. It is still
@@ -1161,10 +1011,10 @@ impl State {
     /// Swaps an installed card of the Corp's with one from HQ or Archives, which
     /// goes in unrezzed exactly where the other was [8.8.4].
     pub fn swap_in(&mut self, old: ObjectId, new: ObjectId, events: &mut Vec<Event>) {
-        let corp = &self.players[Side::Corp];
-        let to_archives = corp.discard.iter().any(|d| d.card.id == new);
-        let (def, seen) = self.take_out(Side::Corp, new);
-        let card = new_object(&mut self.next_object, def);
+        let found = self.leave(new);
+        let to_archives = found.place == Place::Discard;
+        let seen = found.faceup;
+        let card = new_object(&mut self.next_object, found.card.def);
         let turn = self.turn;
         let mut places = self
             .servers
@@ -1400,14 +1250,6 @@ impl State {
         card
     }
 
-    /// Whether an installed card leaves the game when it leaves play.
-    fn goes_for_good(&self, id: ObjectId) -> bool {
-        self.find_installed(id).is_some_and(|installed| {
-            let mut constants = self.constants_of(installed.card);
-            constants.any(|constant| *constant == Constant::RemovedWhenUninstalled)
-        })
-    }
-
     /// Notes where a card of the Corp's is about to be trashed from.
     pub fn note_trashed(&mut self, id: ObjectId) {
         let installed = self.find_installed(id);
@@ -1463,22 +1305,6 @@ impl State {
             self.scrapped.push(card);
         }
         self.toss(&[card], Whence::Rig, Some(card.def.side));
-    }
-
-    /// Takes an installed card, or the one being accessed, out of the game for
-    /// good.
-    pub fn remove_from_game(&mut self, id: ObjectId, events: &mut Vec<Event>) {
-        let def = if self.is_accessing(id) {
-            self.remove_accessed()
-        } else {
-            self.uninstall(id).card.def
-        };
-        let card = new_object(&mut self.next_object, def);
-        self.players[def.side].removed.push(card);
-        events.push(Event::Removed {
-            side: def.side,
-            card,
-        });
     }
 
     pub fn uninstall(&mut self, id: ObjectId) -> Installed {
@@ -1643,7 +1469,7 @@ impl State {
         events: &mut Vec<Event>,
     ) -> Option<Card> {
         self.looking = None;
-        let found = id.map(|id| take(&mut self.players[side].deck, id));
+        let found = id.map(|id| self.leave(id).card);
         self.shuffle(side, events);
         found.map(|found| {
             let card = new_object(&mut self.next_object, found.def);
@@ -1663,56 +1489,18 @@ impl State {
         })
     }
 
-    /// Takes a card the player has been looking at from the top of their deck,
-    /// reveals it and adds it to their hand.
-    pub fn take_from_top(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
-        let taken = take(&mut self.players[side].deck, id);
-        let card = new_object(&mut self.next_object, taken.def);
-        self.players[side].hand.push(card);
-        self.showed.push(side);
-        events.push(Event::Found { side, card });
-    }
-
     /// Puts a random card from HQ on a card of the Runner's, face up.
     pub fn host_from_hq(&mut self, on: ObjectId, events: &mut Vec<Event>) {
-        let hand = &mut self.players[Side::Corp].hand;
-        if hand.is_empty() {
-            return;
+        if let [card] = self.at_random(Side::Corp, 1)[..] {
+            self.put_onto(card.id, on, true, events);
         }
-        let taken = hand.remove(self.rng.index(hand.len()));
-        self.host(taken.def, on, Origin::Hand, true, events);
     }
 
     /// Puts the top card of a player's deck on a card, face up.
     pub fn host_from_top(&mut self, side: Side, on: ObjectId, events: &mut Vec<Event>) {
-        if let Some(top) = self.players[side].deck.pop() {
-            self.host(top.def, on, Origin::Deck, true, events);
+        if let Some(top) = self.players[side].deck.last() {
+            self.put_onto(top.id, on, true, events);
         }
-    }
-
-    /// Puts a card from a player's hand on a card.
-    pub fn host_from_hand(
-        &mut self,
-        side: Side,
-        id: ObjectId,
-        on: ObjectId,
-        faceup: bool,
-        events: &mut Vec<Event>,
-    ) {
-        let taken = take(&mut self.players[side].hand, id);
-        self.host(taken.def, on, Origin::Hand, faceup, events);
-    }
-
-    /// Puts a card from a deck that someone is looking at on a card, face up.
-    pub fn host_from_deck(
-        &mut self,
-        side: Side,
-        id: ObjectId,
-        on: ObjectId,
-        events: &mut Vec<Event>,
-    ) {
-        let (def, _) = self.take_out(side, id);
-        self.host(def, on, Origin::Deck, true, events);
     }
 
     /// Turns cards on others face up or down, where everyone still knows them.
@@ -1761,23 +1549,6 @@ impl State {
         lenders.flat_map(|card| self.hosted_on(card.id)).collect()
     }
 
-    /// Returns a card that was on another to its owner's hand.
-    pub fn return_hosted(&mut self, id: ObjectId, events: &mut Vec<Event>) {
-        let index = self.hosted.iter().position(|hosted| hosted.card.id == id);
-        let hosted = self
-            .hosted
-            .remove(index.expect("only hosted cards are offered"));
-        let card = new_object(&mut self.next_object, hosted.card.def);
-        let side = card.def.side;
-        self.players[side].hand.push(card);
-        events.push(Event::Returned {
-            side,
-            card: card.into(),
-            faceup: true,
-            to_deck: false,
-        });
-    }
-
     /// Has a player trash cards from someone's hand. The Corp's go face down,
     /// unless the Runner has just been shown them [4.4.6b].
     pub fn trash_from_hand(
@@ -1808,15 +1579,6 @@ impl State {
             .collect()
     }
 
-    /// Removes a card from the game that its owner is looking at in their deck.
-    pub fn remove_looked_at(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
-        if let Some(taken) = self.take_looked_at(side, id) {
-            let card = new_object(&mut self.next_object, taken.def);
-            self.players[side].removed.push(card);
-            events.push(Event::Removed { side, card });
-        }
-    }
-
     /// Removes cards on top of a player's deck from the game.
     pub fn remove_from_top(&mut self, side: Side, cards: usize, events: &mut Vec<Event>) {
         let player = &mut self.players[side];
@@ -1835,24 +1597,9 @@ impl State {
         let cards = player.hand.iter().copied().chain(discard);
         let ids: Vec<ObjectId> = cards.map(|card| card.id).collect();
         for id in ids {
-            self.put_back(side, id, true, events);
+            self.give_back(id, Pile::Deck, events);
         }
         self.shuffle(side, events);
-    }
-
-    /// Adds an agenda in hand to its owner's score area.
-    pub fn claim(&mut self, side: Side, id: ObjectId, events: &mut Vec<Event>) {
-        let (def, _) = self.take_out(side, id);
-        let card = new_object(&mut self.next_object, def);
-        self.players[side].score_area.push(card);
-        self.on_others.push((card.id, Counters::default()));
-        let points = self.worth(card);
-        events.push(Event::MadeAgenda {
-            side,
-            card,
-            was: id,
-            points,
-        });
     }
 
     /// Turns cards in Archives face up.
@@ -1945,12 +1692,11 @@ impl State {
 
     fn discard_all(&mut self, side: Side, ids: &[ObjectId], revealed: bool) -> Vec<Card> {
         let faceup = revealed || side == Side::Runner;
-        let player = &mut self.players[side];
         ids.iter()
             .map(|&id| {
-                let from_hand = take(&mut player.hand, id);
-                let card = new_object(&mut self.next_object, from_hand.def);
-                player.bury(card, faceup);
+                let def = self.leave(id).card.def;
+                let card = new_object(&mut self.next_object, def);
+                self.players[side].bury(card, faceup);
                 card
             })
             .collect()
