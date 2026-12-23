@@ -235,6 +235,41 @@ mod tests {
         assert!(idle.corp_rate().percent > practised.corp_rate().percent);
     }
 
+    /// Everything a player can see stays put when the rest is dealt again, and
+    /// neither player decides any differently.
+    #[test]
+    fn nobody_looks_at_hidden_cards() {
+        for (seed, matchup) in [(1, Matchup::Starter), (2, Matchup::AnarchAgainstWeyland)] {
+            let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+            let mut runner = Runner::default();
+            let mut changed = 0;
+            while let Some(decision) = game.decision().cloned() {
+                let side = decision.side;
+                let imagined = game.imagine(u64::from(game.view(side).turn));
+                assert_eq!(imagined.decision(), Some(&decision));
+                let seen = |game: &Game| format!("{:?}", game.view(side));
+                assert_eq!(seen(&imagined), seen(&game));
+                let all = |game: &Game| format!("{:?}", game.view(side.opponent()).own.hand);
+                changed += usize::from(all(&imagined) != all(&game));
+                // A copy, because the Runner remembers how far it has got.
+                let mut same = runner.clone();
+                let (choice, other) = match side {
+                    Side::Corp => (Scripted.answer(&game), Scripted.answer(&imagined)),
+                    Side::Runner => (runner.answer(&game), same.answer(&imagined)),
+                };
+                assert_eq!(choice, other, "{decision:?}");
+                let choice = choice.expect("a player answers its own decisions");
+                for event in game.choose(choice).expect("players make legal choices") {
+                    runner.saw(&event.seen_by(Side::Runner));
+                }
+            }
+            assert!(
+                changed > 50,
+                "the other hand was dealt again {changed} times"
+            );
+        }
+    }
+
     #[test]
     fn the_margin_shrinks_with_more_games() {
         let even = |games: usize| {

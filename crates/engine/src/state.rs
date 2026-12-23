@@ -656,7 +656,10 @@ impl State {
     fn replaced_card(&self) -> Option<ObjectId> {
         let console = CardType::Hardware { console: true };
         [Side::Corp, Side::Runner].into_iter().find_map(|side| {
-            let active = || self.installed(side).filter(|card| card.is_faceup());
+            let replaceable = |card: &&Installed| {
+                card.is_faceup() && (card.card.def.unique || card.card.def.card_type == console)
+            };
+            let active = || self.installed(side).filter(replaceable);
             active()
                 .find(|old| {
                     active().any(|new| {

@@ -8,12 +8,12 @@ use std::collections::HashMap;
 
 use icebreach_engine::{
     Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Constant, Cost,
-    DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView, ObjectId, RunPlan,
-    ServerId, ServerView, Side, Subtype, View,
+    Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView, ObjectId,
+    RunPlan, ServerId, ServerView, Side, Subtype, View,
 };
 
-use crate::plan::{self, Plan};
 use crate::scoreboard::Player;
+use crate::tactics::Tactic;
 
 /// What an agenda point is worth.
 const POINT: f32 = 6.0;
@@ -42,19 +42,30 @@ pub struct Runner {
     breach: Option<(ServerId, usize)>,
     /// Whether it breached HQ this turn.
     been_to_hq: bool,
+    /// What it has made up its mind to do about the ice it is at.
+    tactic: Option<Tactic>,
 }
 
 impl Player for Runner {
     fn answer(&mut self, game: &Game) -> Option<Choice> {
         let decision = game.decision().filter(|d| d.side == Side::Runner)?;
-        let thinking = Thinking {
-            memory: self,
-            game,
-            view: game.view(Side::Runner),
-            options: &decision.options,
-        };
-        thinking
-            .choose(decision.kind)
+        if let [only] = decision.options[..] {
+            return Some(only);
+        }
+        let view = game.view(Side::Runner);
+        if is_encounter(&view, decision) {
+            let run = view.run.as_ref()?;
+            let mut tactic = self.tactic.take().or_else(|| {
+                let thinking = self.thinking(game, view.clone(), decision);
+                let inside = thinking.worth_of_breaching(run.server, 0);
+                best_tactic(&view, inside).map(|(tactic, _)| tactic)
+            })?;
+            let next = tactic.next(&view, decision);
+            self.tactic = Some(tactic);
+            return Some(next);
+        }
+        let choice = self.thinking(game, view, decision).choose(decision.kind);
+        choice
             .filter(|choice| decision.options.contains(choice))
             .or_else(|| decision.options.first().copied())
     }
@@ -62,11 +73,15 @@ impl Player for Runner {
     fn saw(&mut self, event: &Event) {
         match event {
             Event::TurnBegan { .. } => self.been_to_hq = false,
+            Event::IceEncountered { .. } => self.tactic = None,
             Event::Breached { server } => {
                 self.breach = Some((*server, 0));
                 self.been_to_hq |= *server == ServerId::Hq;
             }
-            Event::RunEnded { .. } => self.breach = None,
+            Event::RunEnded { .. } => {
+                self.breach = None;
+                self.tactic = None;
+            }
             Event::Accessed { card, server, .. } => {
                 if let Some(card) = card.known.filter(|_| server.is_remote()) {
                     self.known.insert(card.id, card.def);
@@ -117,6 +132,33 @@ impl Player for Runner {
     }
 }
 
+impl Runner {
+    const fn thinking<'a>(
+        &'a self,
+        game: &'a Game,
+        view: View,
+        decision: &'a Decision,
+    ) -> Thinking<'a> {
+        Thinking {
+            memory: self,
+            game,
+            view,
+            options: decision.options.as_slice(),
+        }
+    }
+}
+
+/// Whether the Runner is to break ice or let its subroutines fire.
+fn is_encounter(view: &View, decision: &Decision) -> bool {
+    let kinds = [
+        DecisionKind::Window,
+        DecisionKind::Break,
+        DecisionKind::SplitPayment,
+    ];
+    let encounter = view.run.as_ref().and_then(|run| run.encounter.as_ref());
+    encounter.is_some() && decision.side == Side::Runner && kinds.contains(&decision.kind)
+}
+
 /// One decision.
 struct Thinking<'a> {
     memory: &'a Runner,
@@ -140,8 +182,7 @@ impl Thinking<'_> {
         match kind {
             DecisionKind::Mulligan => Some(self.mulligan()),
             DecisionKind::Action => self.action(),
-            DecisionKind::Server => self.best_run().map(|(choice, _)| choice),
-            DecisionKind::Window | DecisionKind::Break => self.encounter(),
+            DecisionKind::Server => self.best_run(f32::MIN).map(|(choice, _)| choice),
             DecisionKind::JackOut => Some(self.jack_out()),
             DecisionKind::SplitPayment => self.best(|choice| match choice {
                 Choice::PayFromCard(amount) => amount as f32,
@@ -164,6 +205,8 @@ impl Thinking<'_> {
                 .copied()
                 .find(|choice| matches!(choice, Choice::Trigger(_))),
             DecisionKind::EndTurn
+            | DecisionKind::Window
+            | DecisionKind::Break
             | DecisionKind::Target
             | DecisionKind::Option
             | DecisionKind::Search => None,
@@ -229,10 +272,8 @@ impl Thinking<'_> {
 
     fn action(&self) -> Option<Choice> {
         let build = self.best(|choice| self.worth(choice))?;
-        match self.best_run() {
-            Some((run, worth)) if worth > self.worth(build) => Some(run),
-            _ => Some(build),
-        }
+        let run = self.best_run(self.worth(build));
+        run.map(|(run, _)| run).or(Some(build))
     }
 
     /// What an action that is not a run is worth.
@@ -399,65 +440,88 @@ impl Thinking<'_> {
     }
 
     /// The run most worth making among everything that could start one, and
-    /// what it is worth.
-    fn best_run(&self) -> Option<(Choice, f32)> {
+    /// what it is worth, if that is `more_than` this.
+    fn best_run(&self, more_than: f32) -> Option<(Choice, f32)> {
         let mut best: Option<(Choice, f32)> = None;
         for choice in self.options {
             let plan = match choice {
                 Choice::Run(_) => None,
                 Choice::Play(id) => {
-                    let hand = self.view.own.hand.iter();
-                    let Some(plan) = hand.filter(|card| card.id == *id).find_map(run_plan) else {
+                    let mut hand = self.view.own.hand.iter();
+                    let Some(plan) = hand.find(|card| card.id == *id).and_then(run_plan) else {
                         continue;
                     };
                     Some(plan)
                 }
                 Choice::Use(id) => {
-                    let rig = self.view.rig.iter().filter_map(|card| card.card.known);
-                    let mut rig = rig.filter(|card| card.id == *id);
-                    let Some(plan) = rig.find_map(|card| run_plan(&card)) else {
+                    let mut rig = self.view.rig.iter().filter_map(|card| card.card.known);
+                    let card = rig.find(|card| card.id == *id);
+                    let Some(plan) = card.as_ref().and_then(run_plan) else {
                         continue;
                     };
                     Some(plan)
                 }
                 _ => continue,
             };
+            let least = |best: Option<(Choice, f32)>| best.map_or(more_than, |(_, most)| most);
+            // Getting in is never better than free, so most runs need no more
+            // thought.
+            let servers = self.view.servers.iter().map(|server| server.id);
+            let goals = servers.filter(|server| match choice {
+                Choice::Run(id) => id == server,
+                _ => true,
+            });
+            let goals = goals.map(|server| (server, self.prize(server, plan.as_ref())));
+            let goals: Vec<_> = goals.filter(|(_, prize)| *prize > least(best)).collect();
+            if goals.is_empty() {
+                continue;
+            }
             let mut start = self.game.fork();
             if start.choose(*choice).is_err() {
                 continue;
             }
-            let mut consider = |server, start: Game| {
-                if let Some(worth) = self.worth_of_running(server, plan.as_ref(), start)
-                    && best.is_none_or(|(_, most)| worth > most)
-                {
-                    best = Some((*choice, worth));
-                }
-            };
-            let servers = start
+            let to_choose = start
                 .decision()
-                .filter(|decision| decision.kind == DecisionKind::Server)
-                .map(|decision| decision.options.clone());
-            match (servers, choice) {
-                (Some(servers), _) => {
-                    for server in servers {
-                        let mut start = start.fork();
-                        if let Choice::Run(id) = server
-                            && start.choose(server).is_ok()
-                        {
-                            consider(id, start);
-                        }
-                    }
+                .is_some_and(|decision| decision.kind == DecisionKind::Server);
+            for (server, prize) in goals {
+                if prize <= least(best) {
+                    continue;
                 }
-                (None, Choice::Run(id)) => consider(*id, start),
-                (None, _) => {
-                    let run = start.view(Side::Runner).run;
-                    if let Some(run) = run {
-                        consider(run.server, start);
-                    }
+                let mut start = start.fork();
+                if to_choose && start.choose(Choice::Run(server)).is_err() {
+                    continue;
+                }
+                let run = start.view(Side::Runner).run;
+                if run.is_none_or(|run| run.server != server) {
+                    continue;
+                }
+                let worth = self.worth_of_running(server, plan.as_ref(), start, prize);
+                if let Some(worth) = worth.filter(|worth| *worth > least(best)) {
+                    best = Some((*choice, worth));
                 }
             }
         }
         best
+    }
+
+    /// What a run would be worth if it cost nothing and nothing went wrong.
+    fn prize(&self, server: ServerId, plan: Option<&RunPlan>) -> f32 {
+        let effects = || plan.into_iter().flat_map(|plan| plan.if_successful);
+        let extra: f32 = effects()
+            .map(|effect| match effect {
+                Effect::TakeCredits(amount) => *amount as f32,
+                Effect::Draw(cards) => *cards as f32 * CARD,
+                _ => 0.0,
+            })
+            .sum();
+        // The card that starts the run could have been kept for later.
+        let card = if self.is_playing_a_card(plan) {
+            CARD
+        } else {
+            0.0
+        };
+        self.worth_of_breaching(server, more_accesses(plan)) + extra + self.worth_of_success(server)
+            - card
     }
 
     /// What a run is worth that has got as far as `start`, or nothing if it
@@ -467,42 +531,22 @@ impl Thinking<'_> {
         server: ServerId,
         plan: Option<&RunPlan>,
         start: Game,
+        prize: f32,
     ) -> Option<f32> {
-        let extra = plan.map_or(0.0, |plan| {
-            let effects = plan.if_successful.iter();
-            effects
-                .map(|effect| match effect {
-                    Effect::TakeCredits(amount) => *amount as f32,
-                    Effect::Draw(cards) => *cards as f32 * CARD,
-                    _ => 0.0,
-                })
-                .sum()
-        });
-        let accesses = plan.map_or(0, |plan| {
-            let effects = plan.if_successful.iter();
-            effects
-                .map(|effect| match effect {
-                    Effect::AccessMore(cards) => *cards,
-                    _ => 0,
-                })
-                .sum()
-        });
+        let inside = self.worth_of_breaching(server, more_accesses(plan));
         let dearer = plan.map_or(0, |plan| plan.rez_cost_increase);
-        let inside = self.worth_of_breaching(server, accesses);
         let way = self.way_in(start, inside)?;
         let (through, trouble) = self.unknown_ice(self.server(server)?, &way, dearer)?;
         if self.might_be_flatlined(server, way.grip) {
             return None;
         }
-        // The card that starts the run could have been kept for later.
-        let card = if self.is_playing_a_card(plan) {
+        // Failing loses all of it, along with any card that was played.
+        let lost = if self.is_playing_a_card(plan) {
             CARD
         } else {
             0.0
         };
-        let worth =
-            through * (inside + extra + self.worth_of_success(server)) - way.cost - trouble - card;
-        Some(worth)
+        Some(through * (prize + lost) - lost - way.cost - trouble)
     }
 
     fn is_playing_a_card(&self, plan: Option<&RunPlan>) -> bool {
@@ -626,6 +670,7 @@ impl Thinking<'_> {
     /// Corp rezzes nothing more. Nothing that depends on chance or on hidden
     /// cards is looked at.
     fn way_in(&self, mut game: Game, inside: f32) -> Option<Way> {
+        let mut at: Option<(ObjectId, Tactic)> = None;
         loop {
             let view = game.view(Side::Runner);
             let run = view.run.as_ref()?;
@@ -634,22 +679,29 @@ impl Thinking<'_> {
                 return Some(self.arrival(&view));
             }
             let next = match (decision.side, decision.kind) {
-                (Side::Runner, DecisionKind::JackOut) => vec![Choice::Continue],
-                (Side::Runner, _) if run.encounter.is_some() => {
-                    let (plan, cost) = best_plan(&game, inside)?;
-                    if cost >= inside + POINT || leaves_it_to_chance(&game, &plan) {
-                        return None;
-                    }
-                    plan.choices
+                (Side::Runner, DecisionKind::JackOut) => Choice::Continue,
+                (Side::Runner, _) if is_encounter(&view, decision) => {
+                    let ice = run.ice?;
+                    let known = at.take().filter(|(id, _)| *id == ice);
+                    let mut tactic = if let Some((_, tactic)) = known {
+                        tactic
+                    } else {
+                        let (tactic, cost) = best_tactic(&view, inside)?;
+                        if cost >= inside + POINT || leaves_it_to_chance(&view, &tactic) {
+                            return None;
+                        }
+                        tactic
+                    };
+                    let next = tactic.next(&view, decision);
+                    at = Some((ice, tactic));
+                    next
                 }
-                (Side::Corp, DecisionKind::Window) => vec![Choice::Pass],
+                (Side::Corp, DecisionKind::Window) => Choice::Pass,
                 // Something on the ice for the Corp to decide. Take the first.
-                (Side::Corp, _) => vec![decision.options[0]],
+                (Side::Corp, _) => decision.options[0],
                 (Side::Runner, _) => return None,
             };
-            for choice in next {
-                game.choose(choice).ok()?;
-            }
+            game.choose(next).ok()?;
         }
     }
 
@@ -705,17 +757,6 @@ impl Thinking<'_> {
         let each = rezzes * (3.0 * ready + 1.5);
         // Making the Corp pay for its ice is worth something in itself.
         Some((through, hidden as f32 * (each - rezzes * 1.5)))
-    }
-
-    /// Deals with ice, or passes when there is nothing to decide.
-    fn encounter(&self) -> Option<Choice> {
-        let Some(run) = &self.view.run else {
-            return Some(Choice::Pass);
-        };
-        let inside = self.worth_of_breaching(run.server, 0);
-        best_plan(self.game, inside).map_or(Some(Choice::Pass), |(plan, _)| {
-            plan.choices.first().copied()
-        })
     }
 
     /// Carries on for as long as the rest of the way is worth it.
@@ -850,30 +891,33 @@ impl Thinking<'_> {
 
 /// The way to deal with the ice being encountered that costs least all told,
 /// and what it costs. Being stopped costs whatever is `inside`.
-fn best_plan(game: &Game, inside: f32) -> Option<(Plan, f32)> {
-    let subroutines = plan::encountered(game);
-    let view = game.view(Side::Runner);
-    let mayfly = |id: &ObjectId| {
-        let mut rig = view.rig.iter().filter_map(|card| card.card.known);
-        rig.any(|card| card.id == *id && broken_kinds(card.def).len() > 1)
-    };
-    let weigh = |plan: Plan| {
-        let left = subroutines.iter().zip(&plan.broken);
-        let left = left.filter(|(_, broken)| !**broken).map(|(sub, _)| *sub);
-        let credits = view.own.credits.saturating_sub(plan.credits);
-        let grip = view.own.hand.len();
-        let trouble = trouble(left, &view, credits, grip, inside);
-        // Mayfly is gone once it has been used.
-        let gone = plan.using.iter().filter(|(id, _)| mayfly(id)).count() as f32;
-        let cost = plan.credits as f32
-            + plan.clicks as f32 * CLICK
-            + plan.virus as f32 * 0.7
-            + gone * 3.0
-            + trouble;
-        (plan, cost)
-    };
-    let plans = plan::plans(game).into_iter().map(weigh);
-    plans.min_by(|(_, a), (_, b)| a.total_cmp(b))
+fn best_tactic(view: &View, inside: f32) -> Option<(Tactic, f32)> {
+    Tactic::lightest(view, |tactic| {
+        let credits = view.own.credits.saturating_sub(tactic.credits);
+        let left = unbroken(view, tactic);
+        tactic.credits as f32
+            + tactic.clicks as f32 * CLICK
+            + tactic.virus as f32 * 0.7
+            // Mayfly is gone once it has been used.
+            + if tactic.trashes { 3.0 } else { 0.0 }
+            + trouble(left, view, credits, view.own.hand.len(), inside)
+    })
+}
+
+/// The subroutines that would still fire.
+fn unbroken<'a>(view: &'a View, tactic: &Tactic) -> impl Iterator<Item = &'a [Effect]> {
+    let breaks = tactic.breaks;
+    let run = view.run.as_ref();
+    let mut ice = view.servers.iter().flat_map(|server| &server.ice);
+    let ice = ice.find(|ice| run.is_some_and(|run| run.ice == Some(ice.card.id)));
+    let subroutines = ice.and_then(|ice| ice.card.known);
+    let subroutines = subroutines.map(|card| card.def.subroutines());
+    let broken = run.and_then(|run| run.encounter.as_ref());
+    let broken = broken.map_or(&[][..], |encounter| &encounter.broken);
+    let subroutines = subroutines.into_iter().flatten().zip(broken).enumerate();
+    subroutines
+        .filter(move |(index, (_, broken))| !**broken && breaks & (1 << index) == 0)
+        .map(|(_, (effects, _))| effects)
 }
 
 /// What it costs to let these subroutines fire.
@@ -932,11 +976,8 @@ fn trouble<'a>(
 
 /// Whether what happens next cannot be known: the Corp picks, or it depends on
 /// which card the damage hits.
-fn leaves_it_to_chance(game: &Game, plan: &Plan) -> bool {
-    let subroutines = plan::encountered(game);
-    let left = subroutines.iter().zip(&plan.broken);
-    let mut left = left.filter(|(_, broken)| !**broken);
-    left.any(|(effects, _)| {
+fn leaves_it_to_chance(view: &View, tactic: &Tactic) -> bool {
+    unbroken(view, tactic).any(|effects| {
         effects.iter().any(|effect| {
             matches!(
                 effect,
@@ -946,6 +987,16 @@ fn leaves_it_to_chance(game: &Game, plan: &Plan) -> bool {
             )
         })
     })
+}
+
+/// How many more cards a card lets the Runner access in the run it starts.
+fn more_accesses(plan: Option<&RunPlan>) -> usize {
+    let effects = plan.into_iter().flat_map(|plan| plan.if_successful);
+    let more = effects.map(|effect| match effect {
+        Effect::AccessMore(cards) => *cards,
+        _ => 0,
+    });
+    more.sum()
 }
 
 /// The run a card starts, if it does.

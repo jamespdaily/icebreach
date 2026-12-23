@@ -226,6 +226,22 @@ impl Game {
         }
     }
 
+    /// A fork in which everything the player to move cannot see is dealt again
+    /// at random: the order of both decks, the other side's hand and facedown
+    /// cards, and what chance does next. Every such game looks the same to that
+    /// player, so one who plans with these cannot cheat.
+    ///
+    /// The cards themselves stay the same, as if both decklists were open. The
+    /// result cannot be replayed.
+    #[must_use]
+    pub fn imagine(&self, seed: u64) -> Self {
+        let mut game = self.fork();
+        if let Some(decision) = self.decision() {
+            game.position.state.redeal(decision.side, seed);
+        }
+        game
+    }
+
     /// The game so far, ready to save.
     #[must_use]
     pub fn replay(&self) -> Replay {
@@ -240,6 +256,18 @@ impl Game {
     #[must_use]
     pub const fn decision(&self) -> Option<&Decision> {
         self.position.decision.as_ref()
+    }
+
+    /// The turn number, counted across both players.
+    #[must_use]
+    pub const fn turn(&self) -> u32 {
+        self.position.state.turn
+    }
+
+    /// How many choices both players have made.
+    #[must_use]
+    pub const fn choices_made(&self) -> usize {
+        self.choices.len()
     }
 
     /// How many agenda points win.

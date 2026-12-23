@@ -12,6 +12,7 @@ mod card;
 pub mod cards;
 mod event;
 mod game;
+mod imagine;
 mod position;
 mod rng;
 mod run;

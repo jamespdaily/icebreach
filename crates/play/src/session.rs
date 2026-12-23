@@ -6,16 +6,20 @@ use icebreach_engine::{
 use crate::corp;
 use crate::decks::Matchup;
 use crate::plan::{self, Plan};
+use crate::scoreboard::Player;
 use crate::show::{self, Beat, Ending, Prompt, Scene, Shown, TollShown};
 use crate::text::{self, count};
+use crate::thinker::{Effort, Thinker};
 
 /// A game as the Runner.
 #[derive(Clone, Debug)]
 pub struct Session {
     game: Game,
     options: Vec<Offer>,
-    /// Positions that may still be returned to.
-    undo: Vec<Game>,
+    /// The Corp, if it is one that thinks ahead.
+    corp: Option<Thinker>,
+    /// Positions that may still be returned to, and what the Corp knew then.
+    undo: Vec<(Game, Option<Thinker>)>,
 }
 
 /// What the player can pick, and the engine choices it stands for.
@@ -36,7 +40,16 @@ impl Session {
     #[must_use]
     pub fn between(matchup: Matchup, seed: u64) -> Self {
         let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
-        Self::from_game(game)
+        Self::from_game(game, None)
+    }
+
+    /// As [`Session::between`], against a Corp that thinks ahead. It can take a
+    /// second over a choice, so [`Session::choose_and_tell`] belongs on a thread
+    /// of its own.
+    #[must_use]
+    pub fn thinking(matchup: Matchup, seed: u64, effort: Effort) -> Self {
+        let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+        Self::from_game(game, Some(Thinker::new(effort)))
     }
 
     /// As [`Session::between`], but the Corp has ice that tags the Runner and does
@@ -52,13 +65,14 @@ impl Session {
             }
         }
         let (game, _) = Game::new(setup).expect("only ice was swapped for ice");
-        Self::from_game(game)
+        Self::from_game(game, None)
     }
 
     /// Picks up a saved game, unless it was played under other rules.
     #[must_use]
     pub fn resume(replay: Replay) -> Option<Self> {
-        Game::from_replay(replay).ok().map(Self::from_game)
+        let game = Game::from_replay(replay).ok()?;
+        Some(Self::from_game(game, None))
     }
 
     /// The game so far.
@@ -67,14 +81,16 @@ impl Session {
         self.game.replay()
     }
 
-    fn from_game(mut game: Game) -> Self {
-        Step::default().play_on(&mut game);
-        let options = offers(&game);
-        Self {
+    fn from_game(game: Game, corp: Option<Thinker>) -> Self {
+        let mut session = Self {
             game,
-            options,
+            options: Vec::new(),
+            corp,
             undo: Vec::new(),
-        }
+        };
+        session.play_on(&mut Step::new(&mut |_| ()));
+        session.options = offers(&session.game);
+        session
     }
 
     /// What it would take to break everything on the way into a server now.
@@ -137,55 +153,86 @@ impl Session {
     /// Picks an option by its number and plays on to the player's next real
     /// choice. A number that is not on offer does nothing.
     pub fn choose(&mut self, option: usize) -> Vec<Beat> {
+        let mut beats = Vec::new();
+        self.choose_and_tell(option, &mut |more| beats.extend(more));
+        beats
+    }
+
+    /// As [`Session::choose`], but tells what happened as soon as it has, which
+    /// can be long before the Corp has decided what comes next.
+    pub fn choose_and_tell(&mut self, option: usize, tell: &mut dyn FnMut(Vec<Beat>)) {
         let Some(offer) = self.options.get(option).cloned() else {
-            return Vec::new();
+            return;
         };
-        let before = self.game.clone();
-        let mut step = Step::default();
+        let before = (self.game.clone(), self.corp.clone());
+        let mut step = Step::new(tell);
         for choice in offer.choices {
-            step.take(&mut self.game, choice);
+            self.take(&mut step, choice);
         }
-        step.play_on(&mut self.game);
+        self.play_on(&mut step);
         if step.settled {
             self.undo.clear();
         } else {
             self.undo.push(before);
         }
         self.options = offers(&self.game);
-        step.beats
+    }
+
+    /// Answers for the Corp, and for the player where there is nothing to
+    /// decide.
+    fn play_on(&mut self, step: &mut Step) {
+        loop {
+            let corp = match &mut self.corp {
+                Some(thinker) => thinker.answer(&self.game),
+                None => corp::answer(&self.game),
+            };
+            let Some(choice) = corp.or_else(|| obvious(&self.game)) else {
+                break;
+            };
+            self.take(step, choice);
+        }
+    }
+
+    fn take(&mut self, step: &mut Step, choice: Choice) {
+        let events = step.take(&mut self.game, choice);
+        if let Some(corp) = &mut self.corp {
+            for event in &events {
+                corp.saw(&event.seen_by(Side::Corp));
+            }
+        }
     }
 
     /// Takes back the last choice, unless something was revealed or left to
     /// chance since. Returns whether it did.
     pub fn undo(&mut self) -> bool {
-        let Some(game) = self.undo.pop() else {
+        let Some((game, corp)) = self.undo.pop() else {
             return false;
         };
         self.options = offers(&game);
         self.game = game;
+        self.corp = corp;
         true
     }
 }
 
-#[derive(Default)]
-struct Step {
-    beats: Vec<Beat>,
+struct Step<'a> {
+    tell: &'a mut dyn FnMut(Vec<Beat>),
     /// Whether anything happened that cannot be taken back.
     settled: bool,
     /// How the card used last breaks ice.
     style: &'static str,
 }
 
-impl Step {
-    /// Answers for the Corp, and for the player where there is nothing to
-    /// decide.
-    fn play_on(&mut self, game: &mut Game) {
-        while let Some(choice) = corp::answer(game).or_else(|| obvious(game)) {
-            self.take(game, choice);
+impl<'a> Step<'a> {
+    fn new(tell: &'a mut dyn FnMut(Vec<Beat>)) -> Self {
+        Self {
+            tell,
+            settled: false,
+            style: "",
         }
     }
 
-    fn take(&mut self, game: &mut Game, choice: Choice) {
+    fn take(&mut self, game: &mut Game, choice: Choice) -> Vec<Event> {
         if let Choice::UsePaid { card, .. } = choice {
             let def = find(&game.view(Side::Runner), card);
             self.style = def.map(text::style).unwrap_or_default();
@@ -195,7 +242,7 @@ impl Step {
         };
         let view = game.view(Side::Runner);
         self.settled |= events.iter().any(Event::prevents_undo);
-        let first = self.beats.len();
+        let mut beats = Vec::new();
         for event in &events {
             if let Some(mut beat) = show::beat(&event.seen_by(Side::Runner), &view) {
                 beat.style = self.style;
@@ -205,10 +252,12 @@ impl Step {
                 if show::changes_rig(event) {
                     beat.rig = Some(show::rig(&view));
                 }
-                self.beats.push(beat);
+                beats.push(beat);
             }
         }
-        show::count_back(&mut self.beats[first..]);
+        show::count_back(&mut beats);
+        (self.tell)(beats);
+        events
     }
 }
 
@@ -780,7 +829,7 @@ mod tests {
 
     /// A turn with ice to run at: Brân 1.0 behind Karunā on Server 1.
     fn midgame() -> Session {
-        Session::from_game(scenario::start())
+        Session::from_game(scenario::start(), None)
     }
 
     fn position(session: &Session, label: &str) -> usize {

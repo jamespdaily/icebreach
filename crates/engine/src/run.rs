@@ -221,6 +221,7 @@ impl State {
     /// Anything below 0 counts as 0, which is no harder to match.
     pub fn strength(&self, id: ObjectId) -> Option<u32> {
         let installed = self.find_installed(id)?;
+        let printed = installed.card.def.strength()?;
         let on_remote = self
             .servers
             .iter()
@@ -236,7 +237,7 @@ impl State {
         };
         let constants = installed.card.def.constants();
         let bonuses: u32 = constants.filter(|_| installed.is_faceup()).map(bonus).sum();
-        let strength = installed.card.def.strength()? + bonuses;
+        let strength = printed + bonuses;
         Some(strength.saturating_add_signed(installed.boost))
     }
 

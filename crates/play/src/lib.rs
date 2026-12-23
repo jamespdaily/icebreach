@@ -10,9 +10,12 @@ mod scenario;
 pub mod scoreboard;
 mod session;
 pub mod show;
+mod tactics;
 pub mod text;
+mod thinker;
 
 pub use corp::Scripted;
 pub use decks::Matchup;
 pub use runner::Runner;
 pub use session::Session;
+pub use thinker::{Effort, Thinker};

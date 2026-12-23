@@ -2,10 +2,13 @@
 //! time.
 
 use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread;
 
 use bevy::prelude::*;
 use icebreach_play::show::{Beat, Name, RunShown, Scene, Shown, TollShown, agenda_points};
-use icebreach_play::{Matchup, Session};
+use icebreach_play::{Effort, Matchup, Session};
 
 /// What is on the table right now. While a choice plays out, this is behind
 /// the rules engine and catches up one beat at a time.
@@ -27,8 +30,17 @@ pub struct Table {
 pub struct Playback {
     beats: VecDeque<Beat>,
     wait: f32,
-    /// Whether the table has caught up with the rules engine.
+    /// Whether the table has yet to catch up with the rules engine.
     behind: bool,
+    /// What the rules engine and the Corp are still working out.
+    coming: Option<Mutex<Receiver<Told>>>,
+}
+
+/// Word from the thread that plays on after a choice.
+enum Told {
+    Beats(Vec<Beat>),
+    /// Everything has happened, and this is where it left the game.
+    Done(Box<Session>),
 }
 
 /// Something has just happened on the table.
@@ -57,11 +69,48 @@ impl Playback {
     pub fn busy(&self) -> bool {
         self.behind
     }
+
+    /// Carries out a choice on a thread of its own, so that the Corp can think
+    /// about its next move while the last one is still being shown.
+    fn start(&mut self, mut session: Session, number: usize) {
+        let (tell, told) = channel();
+        thread::spawn(move || {
+            // Nobody is listening once a new game has begun.
+            let mut say = |beats| drop(tell.send(Told::Beats(beats)));
+            session.choose_and_tell(number, &mut say);
+            drop(tell.send(Told::Done(Box::new(session))));
+        });
+        *self = Self {
+            behind: true,
+            coming: Some(Mutex::new(told)),
+            ..Self::default()
+        };
+    }
+
+    /// Takes in whatever has been worked out since. Returns where the game
+    /// stands once that is everything.
+    fn listen(&mut self) -> Option<Session> {
+        let told = self.coming.as_mut()?.get_mut().ok()?;
+        loop {
+            match told.try_recv() {
+                Ok(Told::Beats(beats)) => self.beats.extend(beats),
+                Ok(Told::Done(session)) => {
+                    self.coming = None;
+                    return Some(*session);
+                }
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    panic!("the thread playing on after a choice stopped halfway")
+                }
+            }
+        }
+    }
 }
 
 impl Table {
     pub fn new(matchup: Matchup, seed: u64) -> Self {
-        Self::playing(matchup, Session::between(matchup, seed))
+        let effort = Effort::at_the_table();
+        Self::playing(matchup, Session::thinking(matchup, seed, effort))
     }
 
     pub fn playing(matchup: Matchup, session: Session) -> Self {
@@ -420,9 +469,7 @@ pub fn pick(
         match pick {
             Pick::Option(number) => {
                 table.menu = None;
-                playback.beats = table.session.choose(number).into();
-                playback.behind = true;
-                playback.wait = 0.0;
+                playback.start(table.session.clone(), number);
             }
             Pick::Menu(number) => table.menu = table.options()[number].card.clone(),
             Pick::CloseMenu => table.menu = None,
@@ -462,9 +509,17 @@ pub fn play(
     if !playback.behind {
         return;
     }
+    if let Some(session) = playback.listen() {
+        table.session = session;
+    }
     playback.wait -= time.delta_secs();
     while playback.wait <= 0.0 {
         let Some(beat) = playback.beats.pop_front() else {
+            if playback.coming.is_some() {
+                // The Corp is thinking.
+                playback.wait = 0.0;
+                return;
+            }
             playback.behind = false;
             table.catch_up();
             return;
@@ -484,6 +539,24 @@ mod tests {
         names
     }
 
+    #[test]
+    fn a_choice_is_worked_out_in_the_background() {
+        let session = Session::between(Matchup::Starter, 3);
+        let mut expected = session.clone();
+        let beats = expected.choose(0);
+        let mut playback = Playback::default();
+        playback.start(session, 0);
+        let ended = loop {
+            if let Some(session) = playback.listen() {
+                break session;
+            }
+            thread::yield_now();
+        };
+        assert!(playback.busy() && playback.coming.is_none());
+        assert_eq!(playback.beats.len(), beats.len());
+        assert_eq!(ended.replay(), expected.replay());
+    }
+
     /// What the player sees change one beat at a time has to end up where the
     /// rules engine already is, or numbers would jump at the end.
     #[test]
@@ -495,7 +568,7 @@ mod tests {
                 Matchup::AnarchAgainstWeyland
             };
             let mut table = if seed % 2 == 0 {
-                Table::new(matchup, seed)
+                Table::playing(matchup, Session::between(matchup, seed))
             } else {
                 Table::playing(matchup, Session::punishing(matchup, seed))
             };
