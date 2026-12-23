@@ -10,7 +10,7 @@ use crate::decks::Matchup;
 use crate::plan::{self, Plan};
 use crate::reading;
 use crate::scoreboard::Player;
-use crate::show::{self, Beat, CardShown, Ending, Prompt, Scene, Shown, TollShown};
+use crate::show::{self, Beat, CardShown, Ending, Prompt, RunShown, Scene, Shown, TollShown};
 use crate::text::{self, count};
 use crate::thinker::{Effort, Thinker};
 
@@ -190,7 +190,7 @@ impl Session {
                 .sum::<u32>()
                 + view.run.as_ref().map_or(0, |run| run.fund),
             board: show::board(&view),
-            run: show::run(&view),
+            run: show::run(&view).map(|run| past_ice(&self.game, &view, run)),
             prompt: self.game.decision().map(|decision| Prompt {
                 kind: format!("{:?}", decision.kind),
                 title,
@@ -654,14 +654,17 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
         .iter()
         .map(|(card, strength)| match (find(view, *card), strength) {
             (Some(def), Some(strength)) => format!("{} at strength {strength}.", def.title),
-            (Some(def), None) => {
+            // It spends virus counters, unless this is the ice's own way out.
+            (Some(def), None) if view.rig.iter().any(|i| i.card.id == *card) => {
                 let uses = plan.choices.iter().filter(
                     |choice| matches!(choice, Choice::UsePaid { card: used, .. } if used == card),
                 );
                 let counters = count(uses.count(), "virus counter");
                 format!("{counters} from {}.", def.title)
             }
-            _ if plan.clicks > 0 => "Lose clicks to break.".to_owned(),
+            _ if plan.clicks > 0 => {
+                format!("Lose {} to break.", count(plan.clicks as usize, "click"))
+            }
             _ => "Pay the ice itself to break.".to_owned(),
         })
         .collect();
@@ -681,6 +684,20 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
         choices: plan.choices,
         in_window: false,
     }
+}
+
+/// Ice stops being shown once it is passed, which is when the Runner is asked
+/// whether to jack out.
+fn past_ice(game: &Game, view: &View, mut run: RunShown) -> RunShown {
+    let asked = game
+        .decision()
+        .is_some_and(|decision| decision.kind == DecisionKind::JackOut);
+    let encountering = view.run.as_ref().is_some_and(|run| run.encounter.is_some());
+    if asked && !encountering {
+        run.at_ice = false;
+        run.ice = None;
+    }
+    run
 }
 
 fn plan_costs(plan: &Plan) -> Vec<(u32, &'static str)> {
@@ -2091,6 +2108,36 @@ mod tests {
 
     /// Every way to drop every card, in random games, does what it says without
     /// asking where, and is a single step to take back.
+    #[test]
+    fn a_run_shows_only_ice_still_faced_and_says_what_breaking_costs() {
+        let (mut passed, mut lost) = (0, 0);
+        for (number, matchup) in Matchup::ALL.into_iter().take(8).enumerate() {
+            let mut session = Session::between(matchup, number as u64);
+            play_telling(&mut session, 11 * number as u64 + 5, &mut |session| {
+                let scene = session.scene();
+                if scene
+                    .prompt
+                    .is_some_and(|prompt| prompt.title == "Ice passed")
+                {
+                    passed += 1;
+                    assert!(
+                        scene
+                            .run
+                            .is_some_and(|run| !run.at_ice && run.ice.is_none())
+                    );
+                }
+                for offer in &session.options {
+                    let shown = &offer.shown;
+                    if shown.breaks.is_some() && shown.costs.iter().any(|cost| cost.1 == "click") {
+                        lost += 1;
+                        assert!(shown.detail.contains("Lose "), "{}", shown.detail);
+                    }
+                }
+            });
+        }
+        assert!(passed > 0 && lost > 0, "{passed} passed, {lost} lost");
+    }
+
     #[test]
     fn dropping_a_card_answers_where_it_goes() {
         let (mut on_cards, mut on_servers, mut anywhere) = (0, 0, 0);

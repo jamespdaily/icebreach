@@ -163,8 +163,6 @@ pub fn build(
         // Kept dark, so that it stays behind the cards.
         base_color: Color::srgb(0.42, 0.42, 0.5),
         base_color_texture: Some(picture(runner.board)),
-        emissive: LinearRgba::WHITE * 0.2,
-        emissive_texture: Some(picture(runner.board_glow)),
         // Dull enough not to mirror the lights as grey patches.
         perceptual_roughness: 0.62,
         reflectance: 0.3,
@@ -185,12 +183,7 @@ pub fn build(
         picture(corp.etching),
     );
     b.sheet((12.6, 3.95), 0.30, &frame, flat(0.0, -2.0, -0.12));
-    let board = b.sheet((12.4, 2.5), 0.04, &board, flat(0.0, -1.34, -0.07));
-    b.commands.entity(board).insert(Lit {
-        side: Side::Runner,
-        rest: LinearRgba::WHITE * 0.09,
-        awake: LinearRgba::WHITE * 0.45,
-    });
+    b.sheet((12.4, 2.5), 0.04, &board, flat(0.0, -1.34, -0.07));
     let line = b.materials.add(glow(runner.accent, 0.1));
     let rim = Shape::default().band(Vec2::new(12.60, 3.86), 0.02, 0.022);
     let rim = b.put(rim, &line, flat(0.0, -2.04, 0.006));

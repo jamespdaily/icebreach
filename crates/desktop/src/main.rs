@@ -25,6 +25,7 @@ mod tracing;
 mod turn;
 mod words;
 
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraMainTextureUsages, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::picking::mesh_picking::{MeshPickingCamera, MeshPickingSettings};
@@ -162,7 +163,9 @@ fn main() -> AppExit {
         PostUpdate,
         (hud::pin, hud::follow_bars)
             .after(TransformSystems::Propagate)
-            .before(bevy::ui::UiSystems::Prepare),
+            .before(bevy::ui::UiSystems::Prepare)
+            // Or words that were just written stay hidden for a frame.
+            .before(VisibilitySystems::VisibilityPropagate),
     );
     app.run()
 }

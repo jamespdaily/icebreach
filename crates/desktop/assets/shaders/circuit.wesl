@@ -47,8 +47,11 @@ fn rough(p: vec2<f32>) -> f32 {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let here = vec2(in.world_position.x, -in.world_position.z);
     let time = circuit.time.x;
-    let trace = textureSample(traces, traces_sampler, in.uv * circuit.part.xy + circuit.part.zw).rgb;
-    let line = max(trace.r, max(trace.g, trace.b));
+    // Only how bright the traces are comes from the picture. Their colour is
+    // the Runner's own.
+    let lit = textureSample(traces, traces_sampler, in.uv * circuit.part.xy + circuit.part.zw).rgb;
+    let line = max(lit.r, max(lit.g, lit.b));
+    let trace = circuit.accent.rgb * line;
 
     // Power spreads from every card, in little beats.
     var power = 0.0;
@@ -59,14 +62,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         power += card.z * beat * exp(-away * away * 0.42);
     }
     power = min(power, 1.4);
-    var light = trace * power * 5.0 + circuit.accent.rgb * power * 0.012;
+    var light = trace * (0.12 + power * 5.0) + circuit.accent.rgb * power * 0.012;
 
     // On the Runner's turn light keeps running out along the traces from the
     // dial, unevenly, as data does.
     let run = distance(here, vec2(5.0, -2.9)) + 1.3 * noise(here * 0.8);
     let pulse = pow(fract(run * 0.30 - time * 0.34), 7.0)
         + 0.6 * pow(fract(run * 0.47 - time * 0.21 + 0.4), 12.0);
-    light += (trace + circuit.accent.rgb * line * 0.6) * circuit.time.y * (0.35 + 6.0 * pulse);
+    light += trace * circuit.time.y * (0.9 + 9.0 * pulse);
     light += circuit.accent.rgb * circuit.time.y * 0.012 * pulse;
 
     // Waves light the traces they pass over.

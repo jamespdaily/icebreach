@@ -9,7 +9,9 @@ use crate::cards::{Card, Hovered};
 use crate::counters::{Control, click_spots, hidden_tags};
 use crate::drag::Dragging;
 use crate::game::{Happened, Pick, Playback, Preview, Table};
-use crate::layout::{CORP_SCREEN, DIAL, HEAP, MEMORY, STACK, Zone, ice_y, lanes, places};
+use crate::layout::{
+    CARD, CORP_SCREEN, DIAL, HEAP, ICE, MEMORY, Place, STACK, Zone, ice_y, lanes, places,
+};
 use crate::run::{Bar, Hologram, WIDTH};
 use crate::table::{ServerPad, at};
 use crate::theme::Theme;
@@ -273,6 +275,7 @@ pub fn draw(
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
         commands.spawn((
             Redrawn,
+            Caption,
             Node {
                 position_type: PositionType::Absolute,
                 top: px(16),
@@ -542,7 +545,7 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, readi
         let (size, colour) = if can_end {
             (21.0, Color::WHITE)
         } else {
-            (17.0, Color::srgba(1.0, 0.78, 0.87, 0.6))
+            (17.0, SOFT.with_alpha(0.6))
         };
         commands
             .spawn(pinned(at(DIAL.x, DIAL.y - 0.64, 0.19)))
@@ -850,7 +853,8 @@ fn panel(
 }
 
 const IDLE: Color = Color::srgba(0.05, 0.14, 0.20, 0.94);
-const LIT: Color = Color::srgb(0.74, 0.03, 0.32);
+/// The same lime as anything else that is pointed at, but dark enough to read on.
+const LIT: Color = Color::srgb(0.24, 0.36, 0.05);
 
 fn button(
     parent: &mut ChildSpawnerCommands,
@@ -926,43 +930,61 @@ pub fn look_closer(
     mut commands: Commands,
     camera: Single<(&Camera, &GlobalTransform)>,
     window: Single<&Window>,
+    scale: Res<UiScale>,
     letters: Res<Letters>,
     cards: Query<(&Card, &Hovered)>,
     old: Query<Entity, With<Closer>>,
-    mut shown: Local<Option<(Name, bool)>>,
+    mut shown: Local<Option<(Name, Place)>>,
 ) {
-    let (camera, view) = *camera;
     let small = |card: &Card| !matches!(card.place.zone, Zone::Hand | Zone::Show);
     let mut pointed = cards
         .iter()
         .filter(|(card, hovered)| hovered.0 && small(card));
-    let reading = pointed.find_map(|(card, _)| {
-        let spot = card.place.at;
-        let x = camera
-            .world_to_viewport(view, at(spot.x, spot.y, 0.0))
-            .map_or(0.0, |spot| spot.x);
-        // On the far side of the screen from the card, so as not to cover it.
-        Some((card.place.name?, x > window.width() / 2.0))
-    });
+    let reading = pointed.find_map(|(card, _)| Some((card.place.name?, card.place.clone())));
     if reading == *shown {
         return;
     }
-    *shown = reading;
+    shown.clone_from(&reading);
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let Some((name, on_left)) = reading else {
+    let Some((name, place)) = reading else {
         return;
     };
+    // Right beside the card, on the side with more room, and growing towards
+    // the middle of the screen.
+    let tall = if place.zone == Zone::Ice { ICE } else { CARD };
+    let half = Vec2::new(place.width, place.width * tall) / 2.0;
+    let corner = |way: Vec2| {
+        let spot = place.at + half * way;
+        let spot = camera
+            .0
+            .world_to_viewport(camera.1, at(spot.x, spot.y, 0.0));
+        spot.unwrap_or_default() / scale.0
+    };
+    let screen = window.size() / scale.0;
+    let (from, to) = (corner(Vec2::new(-1.0, 1.0)), corner(Vec2::new(1.0, -1.0)));
+    let middle = (from + to) / 2.0;
+    let on_left = middle.x > screen.x / 2.0;
+    let below = middle.y < screen.y / 2.0;
     let l = &*letters;
     commands
         .spawn((
             Closer,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(150),
-                left: if on_left { px(36) } else { auto() },
-                right: if on_left { auto() } else { px(36) },
+                top: if below { px(from.y.max(12.0)) } else { auto() },
+                bottom: if below {
+                    auto()
+                } else {
+                    px((screen.y - to.y).max(12.0))
+                },
+                left: if on_left { auto() } else { px(to.x + 18.0) },
+                right: if on_left {
+                    px(screen.x - from.x + 18.0)
+                } else {
+                    auto()
+                },
                 width: px(480),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(24), px(18)),
@@ -1000,6 +1022,10 @@ pub fn look_closer(
         });
 }
 
+/// The line at the top saying what just happened.
+#[derive(Component)]
+pub struct Caption;
+
 /// The line saying what dropping the held card would do.
 #[derive(Component)]
 pub struct Saying;
@@ -1010,8 +1036,18 @@ pub fn say_landing(
     dragging: Res<Dragging>,
     letters: Res<Letters>,
     old: Query<Entity, With<Saying>>,
+    mut captions: Query<&mut Visibility, With<Caption>>,
     mut shown: Local<Option<(String, bool)>>,
 ) {
+    // It takes the place of the caption.
+    let caption = if dragging.0.is_some() {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut seen in &mut captions {
+        seen.set_if_neq(caption);
+    }
     let says = dragging.0.as_ref().map(|held| {
         if let Some(landing) = held.landing() {
             return (landing.does.clone(), true);
