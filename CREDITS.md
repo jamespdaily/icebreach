@@ -12,6 +12,10 @@ cropped from the print-and-play sheets and otherwise unchanged. The pictures of
 cards and ice in `crates/desktop/assets` are made from it. Ice art is turned
 upright, the way it is seen when ice lies on its side.
 
+The card backs in `crates/desktop/assets` are Null Signal Games' own, also used
+with their permission. They are cut from pictures on their site and turned
+upright.
+
 | Card | Artist |
 |---|---|
 | Brân 1.0 | Galen Dara |

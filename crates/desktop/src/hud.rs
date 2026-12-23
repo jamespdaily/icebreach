@@ -346,7 +346,7 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool) {
         (HEAP, "Heap", scene.heap.len()),
     ] {
         commands
-            .spawn(pinned(at(spot.x, -2.44, 0.0)))
+            .spawn(pinned(at(spot.x, -2.35, 0.0)))
             .with_children(|row| {
                 row.spawn(l.text(name, 17.0, SOFT));
                 row.spawn(l.text(&count.to_string(), 20.0, INK));

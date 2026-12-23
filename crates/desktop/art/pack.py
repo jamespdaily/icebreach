@@ -4,7 +4,7 @@ Only needed when a card or the table is redrawn. From an empty folder, with
 Playwright, Pillow and numpy installed:
 
     node  <here>/cards.js     every card's face, from the web page's design
-    node  <here>/backs.js     the card backs
+    python <here>/backs.py    the card backs, from pictures it names
     python <here>/table.py    the surfaces of the table
     python <here>/pack.py     all of them into ../assets
 """
