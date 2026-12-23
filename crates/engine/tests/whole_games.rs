@@ -82,7 +82,7 @@ fn other_factions(seed: u64) -> Setup {
         "zahya_sadeghi_versatile_smuggler",
         "tao_salonga_telepresence_magician",
     ];
-    let turn = seed as usize / 5;
+    let turn = seed as usize / 6;
     let corp_deck = Deck::new(corps[turn % 3])
         .with("hedge_fund", 6)
         .with("palisade", 6);
@@ -139,7 +139,7 @@ fn elevation(seed: u64) -> Setup {
         "barry_baz_wong_tri_maf_veteran",
         "muslihat_multifarious_marketeer",
     ];
-    let turn = seed as usize / 5;
+    let turn = seed as usize / 6;
     let corp_deck = Deck::new(corps[turn % 2]).with("hedge_fund", 6);
     let runner_deck = Deck::new(runners[turn / 2 % 2])
         .with("sure_gamble", 8)
@@ -185,7 +185,7 @@ fn elevation_rigs(seed: u64) -> Setup {
         "dewi_subrotoputri_pedagogical_dhalang",
         "magdalene_keino_chemutai_cryptarchitect",
     ];
-    let runner_deck = Deck::new(runners[seed as usize / 5 % 4]).with("sure_gamble", 6);
+    let runner_deck = Deck::new(runners[seed as usize / 6 % 4]).with("sure_gamble", 6);
     let corp = if seed.is_multiple_of(2) {
         elevation(seed).corp
     } else {
@@ -201,18 +201,76 @@ fn elevation_rigs(seed: u64) -> Setup {
     }
 }
 
+/// The Haas-Bioroid, Jinteki and NBN cards of Elevation, with each identity in
+/// turn, against every Runner deck above.
+fn elevation_corps(seed: u64) -> Setup {
+    let corp = [
+        "aggressive_trendsetting",
+        "project_ingatan",
+        "proprionegation",
+        "sericulture_expansion",
+        "embedded_reporting",
+        "next_big_thing",
+        "humanoid_resources",
+        "otto_campaign",
+        "nanomanagement",
+        "top_down_solutions",
+        "scatter_field",
+        "mercia_b4ll4rd",
+        "byte",
+        "phat_gioan_baotixita",
+        "peer_review",
+        "mitra_aman",
+        "empiricist",
+        "mycoweb",
+        "semak_samun",
+        "idiosyncresis",
+        "public_access_plaza",
+        "bigger_picture",
+        "ip_enforcement",
+        "touch_ups",
+        "n_pot",
+        "doomscroll",
+    ];
+    let corps = [
+        "leo_construction_labor_solutions",
+        "poetri_luxury_brands_all_the_rage",
+        "au_co_the_gold_standard_in_clones",
+        "pt_untaian_lifes_building_blocks",
+        "nebula_talent_management_making_stars",
+        "synapse_global_faster_than_thought",
+    ];
+    let turn = seed / 6;
+    let corp_deck = Deck::new(corps[turn as usize % 6]).with("bran_1_0", 3);
+    let runner = match turn / 6 % 4 {
+        0 => starter_setup(seed).runner,
+        1 => other_factions(seed).runner,
+        2 => elevation(seed).runner,
+        _ => elevation_rigs(seed).runner,
+    };
+    Setup {
+        seed,
+        points_to_win: 6,
+        corp: corp
+            .iter()
+            .fold(corp_deck, |deck, card| deck.with(*card, 2)),
+        runner,
+    }
+}
+
 /// The starter decks, then the same with some of their cards making way for
 /// the Anarch and Weyland ones and ice that tags and does core damage, then
-/// the other factions, then Elevation, one half of its Runners at a time.
+/// the other factions, then Elevation, one half of its Runners at a time, and then the rest of its Corps.
 fn setup(seed: u64) -> Setup {
-    match seed % 5 {
+    match seed % 6 {
         2 => return other_factions(seed),
         3 => return elevation(seed),
         4 => return elevation_rigs(seed),
+        5 => return elevation_corps(seed),
         _ => {}
     }
     let mut setup = starter_setup(seed);
-    if seed % 5 == 1 {
+    if seed % 6 == 1 {
         let swaps = [
             ("palisade", "ping"),
             ("tithe", "bumi_1_0"),
@@ -300,7 +358,7 @@ fn play_randomly(seed: u64) -> Game {
 fn random_games_finish_and_never_lose_a_card() {
     let mut outcomes = Vec::new();
     let (mut tagged, mut hurt) = (0, 0);
-    for seed in 0..600 {
+    for seed in 0..720 {
         let game = play_randomly(seed);
         outcomes.push(game.outcome().expect("the game is over"));
         let view = game.view(Side::Runner);

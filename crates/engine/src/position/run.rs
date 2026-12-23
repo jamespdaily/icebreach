@@ -2,10 +2,10 @@
 
 use super::effects::Context;
 use super::{Frame, Owed, Pending, Position, WindowKind};
-use crate::ability::{Do, Timing};
+use crate::ability::{Constant, Do, Timing};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
-use crate::run::{AccessedFrom, RunPlan};
+use crate::run::{Accessed, AccessedFrom, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
     ServerId, Side,
@@ -67,6 +67,22 @@ impl Position {
         self.frames.push(Frame::Run(RunStep::Pass));
     }
 
+    /// Moves the Runner to the outermost position of another server, whatever
+    /// they were doing.
+    pub(super) fn move_runner(&mut self, server: ServerId, events: &mut Vec<Event>) {
+        while let Some(frame) = self.frames.pop() {
+            if matches!(frame, Frame::Run(_)) {
+                break;
+            }
+        }
+        let step = if self.state.move_runner(server, events) {
+            RunStep::Approach
+        } else {
+            RunStep::JackOut
+        };
+        self.frames.push(Frame::Run(step));
+    }
+
     pub(super) fn run_step(&mut self, step: RunStep, events: &mut Vec<Event>) {
         let window = |kind| Frame::Window {
             priority: Side::Runner,
@@ -87,7 +103,11 @@ impl Position {
             RunStep::Approach => {
                 let card = self.state.run_mut().ice.expect("there is ice here");
                 events.push(Event::IceApproached { card });
-                (RunStep::Approached, Some(window(WindowKind::RezIce)))
+                let server = self.state.run_mut().server;
+                self.frames.push(Frame::Run(RunStep::Approached));
+                self.frames.push(window(WindowKind::RezIce));
+                self.announce(Happening::IceApproached(server));
+                return;
             }
             RunStep::Approached => {
                 let ice = self.state.run_mut().ice;
@@ -167,10 +187,14 @@ impl Position {
                     (RunStep::End, None)
                 } else {
                     self.frames.push(Frame::Run(RunStep::Accesses));
-                    if let [only] = candidates[..] {
+                    let optional = candidates.iter().all(|c| self.state.is_newcomer(*c));
+                    if let [only] = candidates[..]
+                        && !optional
+                    {
                         self.access(only, events);
                     } else {
-                        let options = candidates.into_iter().map(Choice::Access).collect();
+                        let options = candidates.into_iter().map(Choice::Access);
+                        let options = options.chain(optional.then_some(Choice::Pass)).collect();
                         self.ask(Side::Runner, DecisionKind::Access, options);
                     }
                     return;
@@ -253,15 +277,25 @@ impl Position {
     pub(super) fn access(&mut self, candidate: Candidate, events: &mut Vec<Event>) {
         let accessed = self.state.access(candidate, events);
         self.frames.push(Frame::Access(AccessStep::OfferTrash));
-        if accessed.from == AccessedFrom::Root {
-            self.announce(Happening::AccessedInstalled(accessed.card.id));
-        }
+        self.announce_access(accessed);
     }
 
     /// Has the Runner access a random card in HQ, whatever else is going on.
     pub(super) fn access_hq(&mut self, events: &mut Vec<Event>) {
         self.state.access_hq(events);
         self.frames.push(Frame::Access(AccessStep::OfferTrash));
+        if let Some(accessed) = self.state.accessing {
+            self.announce_access(accessed);
+        }
+    }
+
+    fn announce_access(&mut self, accessed: Accessed) {
+        if accessed.from != AccessedFrom::Discard {
+            self.announce(Happening::Accessed {
+                card: accessed.card.id,
+                installed: accessed.from == AccessedFrom::Root,
+            });
+        }
     }
 
     pub(super) fn access_step(&mut self, step: AccessStep, events: &mut Vec<Event>) {
@@ -289,8 +323,14 @@ impl Position {
                 }
             }
             AccessStep::Trash => {
+                let card = self.state.find_installed(accessed.card.id);
+                let rezzed = card.filter(|card| card.is_faceup()).map(|card| card.card);
                 self.state.trash_accessed(events);
-                self.announce(Happening::RunnerTrashed { accessing: true });
+                self.announce(Happening::RunnerTrashed {
+                    accessing: true,
+                    installed: accessed.from == AccessedFrom::Root,
+                    rezzed,
+                });
             }
             AccessStep::Steal => {
                 if matches!(def.card_type, CardType::Agenda { .. })
@@ -346,6 +386,17 @@ impl Position {
         self.pay(*cost, context, events);
     }
 
+    pub(super) fn trash_from_hand(
+        &mut self,
+        side: Side,
+        cards: &[ObjectId],
+        revealed: bool,
+        events: &mut Vec<Event>,
+    ) {
+        self.state.trash_from_hand(side, cards, revealed, events);
+        self.announce(Happening::TrashedFromHand(side));
+    }
+
     /// Asks for one card at a time, then trashes them all.
     pub(super) fn trash_from_hand_step(
         &mut self,
@@ -356,7 +407,7 @@ impl Position {
         events: &mut Vec<Event>,
     ) {
         if chosen.len() == cards {
-            self.state.trash_from_hand(side, &chosen, revealed, events);
+            self.trash_from_hand(side, &chosen, revealed, events);
             return;
         }
         let hand = self.state.players[side].hand.iter();
@@ -401,6 +452,7 @@ impl Position {
         let on = match effect {
             Effect::Break { kind, .. } => *kind,
             Effect::BreakOnHost => None,
+            Effect::MoveRunner(server) => return state.can_move_runner(*server),
             Effect::Run(plan) => return !state.servers_to_run(plan.servers).is_empty(),
             Effect::Install(install) => return !self.installs(install, context).is_empty(),
             Effect::Pick(pick) if pick.then == Do::Host => {
@@ -411,7 +463,12 @@ impl Position {
         let Some(ice) = state.encountered() else {
             return false;
         };
+        let only_by = ice.def.constants().find_map(|constant| match constant {
+            Constant::OnlyBrokenBy(subtype) => Some(*subtype),
+            _ => None,
+        });
         !state.unbroken().is_empty()
+            && only_by.is_none_or(|subtype| card.def.is(subtype))
             && on.is_none_or(|only| state.is_kind(ice, only))
             && (*effect != Effect::BreakOnHost || state.host_of(card.id) == Some(ice.id))
     }

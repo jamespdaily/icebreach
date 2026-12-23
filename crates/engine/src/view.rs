@@ -34,8 +34,10 @@ pub struct View {
     pub scored_this_turn: u32,
     /// Cards on other cards that are not installed themselves.
     pub hosted: Vec<HostedCard>,
-    /// Counters on agendas in score areas.
-    pub on_agendas: Vec<(ObjectId, Counters)>,
+    /// Counters on agendas in score areas and on the Corp's identity.
+    pub on_others: Vec<(ObjectId, Counters)>,
+    /// Cards from a hand that an operation has both players looking at.
+    pub revealed: Vec<Card>,
     /// The run in progress, if any.
     pub run: Option<RunView>,
     /// The card being accessed.
@@ -169,14 +171,10 @@ impl View {
                 hand: own.hand.clone(),
                 maximum_hand_size: state.maximum_hand_size(viewer),
                 deck_size: own.deck.len(),
-                searching: match state.looking {
-                    Some((side, cards)) if side == viewer => {
-                        let mut cards: Vec<Card> =
-                            own.deck.iter().rev().take(cards).copied().collect();
-                        cards.sort_by_key(|card| card.def.id);
-                        cards
-                    }
-                    _ => Vec::new(),
+                searching: {
+                    let mut cards: Vec<Card> = state.looked_at(viewer).collect();
+                    cards.sort_by_key(|card| card.def.id);
+                    cards
                 },
                 discard: own.discard.iter().map(|d| d.card).collect(),
                 removed: own.removed.clone(),
@@ -220,7 +218,8 @@ impl View {
             core_damage: state.core_damage,
             scored_this_turn: state.points_scored_this_turn(),
             hosted: state.hosted.clone(),
-            on_agendas: state.on_agendas.clone(),
+            on_others: state.on_others.clone(),
+            revealed: state.revealed.clone(),
             accessing: state.accessing.map(|accessed| accessed.seen_by(viewer)),
             run: state.run.as_ref().map(|run| {
                 let breach = run.breach.as_ref();

@@ -40,7 +40,9 @@ impl State {
         let accessed: Vec<ObjectId> = breach
             .map(|breach| breach.accessed.iter().map(|a| a.card.id).collect())
             .unwrap_or_default();
-        let hidden = |card: &&mut Card| !accessed.contains(&card.id);
+        let revealed: Vec<ObjectId> = self.revealed.iter().map(|card| card.id).collect();
+        let hidden =
+            |card: &&mut Card| !accessed.contains(&card.id) && !revealed.contains(&card.id);
 
         let seen = match self.looking {
             Some((side, cards)) if side == viewer => cards,

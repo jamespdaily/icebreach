@@ -153,6 +153,8 @@ pub(super) fn install(from: impl Into<Vec<Zone>>, like: Filter) -> Install {
         price: Price::Full,
         optional: false,
         up_to: 1,
+        in_remote: false,
+        revealed: false,
         then: Vec::new(),
     }
 }
@@ -160,6 +162,15 @@ pub(super) fn install(from: impl Into<Vec<Zone>>, like: Filter) -> Install {
 pub(super) fn may_install(from: impl Into<Vec<Zone>>, like: Filter) -> Effect {
     Effect::Install(Install {
         optional: true,
+        ..install(from, like)
+    })
+}
+
+/// You may install a card like this from one of these places for nothing.
+pub(super) fn may_install_free(from: impl Into<Vec<Zone>>, like: Filter) -> Effect {
+    Effect::Install(Install {
+        optional: true,
+        price: Price::Free,
         ..install(from, like)
     })
 }

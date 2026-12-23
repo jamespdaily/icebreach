@@ -18,6 +18,8 @@ pub(crate) enum Happening {
     /// This player discarded cards for being over their maximum hand size.
     DiscardedDown(Side),
     BasicDraw,
+    /// This event or operation was played.
+    Played(Card),
     /// The Runner installed this card.
     Installed {
         card: Card,
@@ -45,7 +47,14 @@ pub(crate) enum Happening {
     /// An ability of this card gained its controller credits.
     GainedCredits(Card),
     TagsTaken,
+    TagsRemoved,
+    /// This player did damage.
+    DidDamage(Side),
+    /// This player trashed cards from their hand.
+    TrashedFromHand(Side),
     RunBegan(ServerId),
+    /// The Runner approached ice protecting this server.
+    IceApproached(ServerId),
     Encountered(Card),
     ServerApproached(ServerId),
     RunSucceeded {
@@ -54,11 +63,18 @@ pub(crate) enum Happening {
         after_subroutine: bool,
     },
     Breached(ServerId),
-    AccessedInstalled(ObjectId),
+    /// The Runner accessed this card, but not in Archives.
+    Accessed {
+        card: ObjectId,
+        installed: bool,
+    },
     /// The Runner trashed a card of the Corp's.
     RunnerTrashed {
         /// Whether they were accessing it.
         accessing: bool,
+        installed: bool,
+        /// The card, if it was rezzed.
+        rezzed: Option<Card>,
     },
     RunEnded {
         server: ServerId,
@@ -77,7 +93,10 @@ impl Happening {
             | Self::Stolen { card, .. }
             | Self::Forfeited(card)
             | Self::Encountered(card) => Some(card.id),
-            Self::AccessedInstalled(id) => Some(id),
+            Self::Accessed { card, .. } => Some(card),
+            Self::RunnerTrashed {
+                rezzed: Some(card), ..
+            } => Some(card.id),
             _ => None,
         }
     }
@@ -110,13 +129,38 @@ impl State {
             (Trigger::GainedCreditsFrom(filter), Happening::GainedCredits(card)) => {
                 card.def.side == source.def.side && filter.fits(card, None, self.turn)
             }
-            (Trigger::FaceupAgendaAccessed, Happening::AccessedInstalled(id)) => {
+            (
+                Trigger::FaceupAgendaAccessed,
+                Happening::Accessed {
+                    card: id,
+                    installed: true,
+                },
+            ) => {
                 let installed = self.find_installed(id);
                 installed.is_some_and(|installed| {
                     installed.is_faceup() && Filter::Agenda.fits(installed.card, None, self.turn)
                 })
             }
-            (Trigger::AccessedWhileInstalled, Happening::AccessedInstalled(id)) => this(id),
+            (
+                Trigger::AccessedWhileInstalled,
+                Happening::Accessed {
+                    card,
+                    installed: true,
+                },
+            )
+            | (Trigger::Accessed, Happening::Accessed { card, .. }) => this(card),
+            (
+                Trigger::TrashedByRunner,
+                Happening::RunnerTrashed {
+                    rezzed: Some(card), ..
+                },
+            ) => this(card.id),
+            (
+                Trigger::RunnerTrashedInstalled,
+                Happening::RunnerTrashed {
+                    installed: true, ..
+                },
+            ) => self.active == Side::Runner,
             (
                 Trigger::Scored(agendas),
                 Happening::Scored {
@@ -129,10 +173,13 @@ impl State {
             (Trigger::TurnBegan, Happening::TurnBegan(side))
             | (Trigger::ActionPhaseEnded, Happening::ActionPhaseEnded(side))
             | (Trigger::DiscardedDown, Happening::DiscardedDown(side))
+            | (Trigger::YouDidDamage, Happening::DidDamage(side))
+            | (Trigger::YouTrashedFromHand, Happening::TrashedFromHand(side))
             | (Trigger::DiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
                 side == source.def.side
             }
-            (Trigger::YouInstalled(filter), Happening::Installed { card, .. }) => {
+            (Trigger::YouInstalled(filter), Happening::Installed { card, .. })
+            | (Trigger::YouPlayed(filter), Happening::Played(card)) => {
                 card.def.side == source.def.side && filter.fits(card, None, self.turn)
             }
             (
@@ -143,6 +190,7 @@ impl State {
                 },
             ) => card.def.side == source.def.side,
             (Trigger::ServerApproached, Happening::ServerApproached(server))
+            | (Trigger::IceApproachedHere, Happening::IceApproached(server))
             | (Trigger::RunEndedHere, Happening::RunEnded { server, .. }) => here(server),
             (Trigger::RunSucceeded(servers), Happening::RunSucceeded { server, .. })
             | (Trigger::RunEnded(servers), Happening::RunEnded { server, .. })
@@ -156,6 +204,7 @@ impl State {
             (Trigger::Breached(wanted), Happening::Breached(server)) => *wanted == server,
             (Trigger::AdvancedUntouched, Happening::AdvancedUntouched)
             | (Trigger::TagsTaken, Happening::TagsTaken)
+            | (Trigger::TagsRemoved, Happening::TagsRemoved)
             | (Trigger::RunBegan, Happening::RunBegan(_))
             | (Trigger::AnyIceEncountered, Happening::Encountered(_))
             | (
@@ -165,7 +214,12 @@ impl State {
                     ..
                 },
             )
-            | (Trigger::TrashedWhileAccessing, Happening::RunnerTrashed { accessing: true })
+            | (
+                Trigger::TrashedWhileAccessing,
+                Happening::RunnerTrashed {
+                    accessing: true, ..
+                },
+            )
             | (Trigger::RunnerTrashed, Happening::RunnerTrashed { .. }) => true,
             _ => false,
         }
@@ -173,11 +227,15 @@ impl State {
 
     /// Every card that hears about something, starting with the one it
     /// happened to. A card being accessed or stolen hears it face down too
-    /// [7.1.3].
+    /// [7.1.3], and a rezzed one hears that it was trashed.
     pub fn listeners(&self, happening: Happening) -> Vec<Card> {
         let subject = match happening {
             Happening::Stolen { card, .. } | Happening::Forfeited(card) => Some(card),
-            Happening::AccessedInstalled(id) => self.find_installed(id).map(|found| found.card),
+            Happening::Accessed { card, .. } => {
+                let accessed = self.accessing.map(|accessed| accessed.card);
+                accessed.filter(|accessed| accessed.id == card)
+            }
+            Happening::RunnerTrashed { rezzed, .. } => rezzed,
             _ => None,
         };
         let id = happening.subject();

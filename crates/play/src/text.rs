@@ -1,6 +1,6 @@
 //! What things are called, and how amounts are written.
 
-use icebreach_engine::ability::{Amount, Cost, Duration, Filter, Forbidden};
+use icebreach_engine::ability::{Amount, Cost, Do, Duration, Filter, Forbidden};
 use icebreach_engine::{
     CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Side, Subtype,
 };
@@ -105,6 +105,10 @@ pub fn cost(cost: Cost) -> String {
             )
         }
         Cost::ReturnHosted(cards) => format!("return {} to HQ", count(cards, "card")),
+        Cost::RemoveTags(tags) => format!("remove {}", count(tags as usize, "tag")),
+        Cost::TagsForStolen => "remove as many tags as the agenda is worth".to_owned(),
+        Cost::SufferNetDamage(damage) => format!("suffer {damage} net damage"),
+        Cost::TrashWhereAttacked(_) => "trash a rezzed card there".to_owned(),
     }
 }
 
@@ -165,6 +169,8 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
                 }
                 Condition::Tagged => "if you are tagged".to_owned(),
                 Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
+                Condition::Threat(level) => format!("if the threat level is {level} or greater"),
+                Condition::TagsAtLeast(tags) => format!("if you have {tags} or more tags"),
                 other => format!("{other:?}"),
             },
         ),
@@ -208,7 +214,32 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             "Corp may place 1 advancement counter".to_owned(),
             "on any card it can advance".to_owned(),
         ),
+        Effect::Install(install) if install.like == Filter::Ice => (
+            "Corp may install ice".to_owned(),
+            "from Archives, for free".to_owned(),
+        ),
         Effect::Install(_) => ("Corp may install a card".to_owned(), String::new()),
+        Effect::MayRez(_, less) => (
+            "Corp may rez ice".to_owned(),
+            format!("paying {} less", count(*less as usize, "credit")),
+        ),
+        Effect::ResolveSubroutine(kind) => {
+            let kind = match kind {
+                IceKind::Barrier => "barrier",
+                IceKind::CodeGate => "code gate",
+                IceKind::Sentry => "sentry",
+            };
+            let main = "Resolve a subroutine on other ice".to_owned();
+            (main, format!("on a rezzed {kind}, the Corp chooses"))
+        }
+        Effect::Draw(cards) => (
+            format!("Corp draws {}", number(*cards, "card")),
+            String::new(),
+        ),
+        Effect::Pick(pick) if pick.then == Do::PutOnTop => (
+            "Corp may put a card from HQ on top of R&D".to_owned(),
+            String::new(),
+        ),
         Effect::Forbid(Duration::Run, Forbidden::StealingAndTrashing) => (
             "No stealing or trashing".to_owned(),
             "for the rest of this run".to_owned(),

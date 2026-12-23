@@ -102,6 +102,27 @@ pub enum Event {
     TrashedFromDeck { side: Side, cards: Cards },
     /// A card went from a discard pile to the bottom of its owner's deck.
     PutOnBottom { side: Side, card: Card },
+    /// A card went on top of its owner's deck.
+    PutOnTop { side: Side, card: SeenCard },
+    /// Cards were revealed where they are.
+    Revealed { side: Side, cards: Vec<Card> },
+    /// An upgrade moved to the root of another server.
+    Moved { card: Card, server: ServerId },
+    /// An installed piece of ice was swapped with one that was not.
+    SwappedIn {
+        /// The ice that is there now, unrezzed.
+        card: SeenCard,
+        /// Whether both players could see it where it was.
+        seen: bool,
+        /// The ice that was there.
+        old: ObjectId,
+        /// What that is now.
+        back: SeenCard,
+        /// Whether it was rezzed.
+        faceup: bool,
+        /// Whether it is in Archives now, and not in HQ.
+        to_archives: bool,
+    },
     /// A card was removed from the game.
     Removed { side: Side, card: Card },
     /// A card went from a discard pile or hand to its owner's hand, or to
@@ -256,6 +277,25 @@ impl Event {
                 faceup: false,
                 to_deck: *to_deck,
             },
+            Self::PutOnTop { side, card } if *side != viewer => Self::PutOnTop {
+                side: *side,
+                card: card.hidden(),
+            },
+            Self::SwappedIn {
+                card,
+                seen,
+                old,
+                back,
+                faceup,
+                to_archives,
+            } if viewer == Side::Runner => Self::SwappedIn {
+                card: if *seen { *card } else { card.hidden() },
+                seen: *seen,
+                old: *old,
+                back: if *faceup { *back } else { back.hidden() },
+                faceup: *faceup,
+                to_archives: *to_archives,
+            },
             // The Corp discards face down; the heap is open [5.5.2a, 4.4.7b].
             Self::Discarded { side, cards } if *side == Side::Corp && viewer == Side::Runner => {
                 Self::Discarded {
@@ -314,6 +354,7 @@ impl Event {
                 | Self::ArchivesTurnedUp { .. }
                 | Self::Accessed { .. }
                 | Self::LookedAt { .. }
+                | Self::Revealed { .. }
                 | Self::Hosted {
                     card: Card {
                         def: CardDef {

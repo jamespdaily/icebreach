@@ -4,7 +4,7 @@ use icebreach_engine::ability::{
     Amount, Condition, Constant, Count, Counter, Do, Filter, Pick, Trigger, Zone,
 };
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Effect, IceKind, InstalledView, Side, View,
+    Ability, CardDef, CardType, Choice, Cost, Effect, IceKind, InstalledView, Side, Subtype, View,
 };
 
 /// What an amount on this card comes to now, as far as a player can tell. A
@@ -36,6 +36,8 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
             clicks.saturating_sub(1)
         }
         Count::PointsScoredThisTurn => view.scored_this_turn,
+        // Whoever removes any number of tags may as well remove them all.
+        Count::TagsJustRemoved => view.tags,
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
         | Count::ExcessAdvancements
@@ -148,6 +150,51 @@ pub fn ends_run_if(effect: &Effect) -> Option<&Condition> {
     }
 }
 
+/// Whether something is true that anyone can see is, or not. Nothing if it takes
+/// more than a look at the table to know.
+pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
+    let (corp, runner) = match view.own.identity.def.side {
+        Side::Corp => (
+            (view.own.points, view.own.credits, view.own.hand.len()),
+            (view.opponent.points, view.opponent.credits),
+        ),
+        Side::Runner => (
+            (
+                view.opponent.points,
+                view.opponent.credits,
+                view.opponent.hand_size,
+            ),
+            (view.own.points, view.own.credits),
+        ),
+    };
+    match condition {
+        Condition::Tagged => Some(view.tags > 0),
+        Condition::TagsAtLeast(least) => Some(view.tags >= *least),
+        Condition::Threat(level) => Some(corp.0.max(runner.0) >= *level),
+        Condition::CorpCreditsAtLeast(least) => Some(corp.1 >= *least),
+        Condition::CardsInHqAtMost(most) => Some(corp.2 <= *most),
+        Condition::RunnerCreditsAtMost(most) => Some(runner.1 <= *most),
+        Condition::MemoryFull => Some(view.memory_used >= view.memory_limit),
+        Condition::MemoryUnused => Some(view.memory_used < view.memory_limit),
+        Condition::Installed(Side::Runner, like) => Some(in_rig(view, like)),
+        Condition::Installed(Side::Corp, like) => {
+            let servers = view.servers.iter();
+            let installed = servers.flat_map(|server| server.ice.iter().chain(&server.root));
+            let mut known = installed.filter_map(|installed| installed.card.known);
+            Some(known.any(|card| fits(like, card.def)))
+        }
+        _ => None,
+    }
+}
+
+/// The only subtype that can break this ice, if it is so particular.
+pub fn only_broken_by(def: &CardDef) -> Option<Subtype> {
+    def.abilities.iter().find_map(|ability| match ability {
+        Ability::Always(Constant::OnlyBrokenBy(subtype)) => Some(*subtype),
+        _ => None,
+    })
+}
+
 /// Whether accessing this where it is installed hurts the Runner.
 pub fn is_trap(def: &CardDef) -> bool {
     springs(def).next().is_some()
@@ -160,7 +207,10 @@ pub fn trap(view: &View, def: &CardDef, installed: &InstalledView) -> u32 {
 }
 
 fn springs(def: &CardDef) -> impl Iterator<Item = Amount> {
-    set_off_by(def, &Trigger::AccessedWhileInstalled).filter_map(|effect| match effect {
+    let installed = set_off_by(def, &Trigger::AccessedWhileInstalled);
+    let anywhere = set_off_by(def, &Trigger::Accessed);
+    let effects = installed.chain(anywhere).flat_map(Effect::all);
+    effects.filter_map(|effect| match effect {
         Effect::Damage(_, amount) => Some(*amount),
         _ => None,
     })
@@ -213,6 +263,9 @@ pub fn stops_runs(def: &CardDef) -> bool {
     let mut effects = def.subroutines().flatten();
     effects.any(|effect| {
         *effect == Effect::EndRun
+            || matches!(effect, Effect::UnlessRunnerPays { costs, effects }
+                if effects[..] == [Effect::EndRun]
+                    && matches!(costs[..], [Cost::SufferNetDamage(_)]))
             || matches!(ends_run_if(effect), Some(Condition::RunnerCreditsAtMost(_)))
     })
 }

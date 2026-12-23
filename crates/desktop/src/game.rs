@@ -7,9 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_play::show::{
-    Beat, CardShown, Name, RunShown, Scene, Shown, TollShown, agenda_points,
-};
+use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
 use icebreach_play::{Effort, Matchup, Session};
 
 /// What is on the table right now. While a choice plays out, this is behind
@@ -206,6 +204,11 @@ impl Table {
         if let Some(rig) = &beat.rig {
             self.scene.rig.clone_from(rig);
         }
+        if let Some(area) = &beat.score_area {
+            self.scene.points = area.points;
+            self.scene.stolen.clone_from(&area.agendas);
+            self.scene.on_stolen.clone_from(&area.counters);
+        }
         self.scene.maximum_hand_size = beat.maximum_hand_size;
         if !beat.say.is_empty() {
             self.caption.clone_from(&beat.say);
@@ -364,13 +367,32 @@ impl Table {
                 self.show = first;
                 1.4
             }
+            // The Corp's side came along with the beat.
+            ("flipped", false) => {
+                self.show = first;
+                1.4
+            }
+            ("revealed", _) => {
+                self.show = first;
+                (1.0 + 0.5 * beat.amount as f32).min(3.0)
+            }
+            ("shuffled_in", _) => {
+                scene.deck += 1;
+                self.leave_hand(first);
+                0.8
+            }
+            ("put_on_top", _) => 0.8,
+            ("moved" | "swapped_in", _) => {
+                self.show = first;
+                1.2
+            }
             ("trashed_from_deck", _) => 1.2,
             ("put_on_bottom", true) => {
                 scene.deck += 1;
                 0.8
             }
-            ("virus_placed", _) => 0.3,
-            ("virus_spent", _) => 0.1,
+            ("virus_placed" | "counters_placed", _) => 0.3,
+            ("virus_spent" | "counters_spent", _) => 0.1,
             ("purged", _) => {
                 self.show = None;
                 1.3
@@ -420,8 +442,6 @@ impl Table {
                 1.3
             }
             ("stolen", _) => {
-                scene.points += first.map_or(0, agenda_points);
-                scene.stolen.extend(first);
                 self.show = None;
                 self.caption = "Agenda stolen".to_owned();
                 1.6
@@ -607,7 +627,7 @@ mod tests {
     /// rules engine already is, or numbers would jump at the end.
     #[test]
     fn playing_out_every_beat_ends_where_the_rules_engine_is() {
-        for seed in 0..60 {
+        for seed in 0..340 {
             let place = usize::try_from(seed / 2).expect("small") % Matchup::ALL.len();
             let matchup = Matchup::ALL[place];
             let mut table = if seed % 2 == 0 {
@@ -640,8 +660,21 @@ mod tests {
                 );
                 let harm = |scene: &Scene| (scene.tags, scene.core_damage, scene.maximum_hand_size);
                 assert_eq!(harm(shown), harm(&real), "harm, {about}");
-                assert_eq!(shown.points, real.points, "points, {about}");
-                assert_eq!(names(shown), names(&real), "grip, {about}");
+                let stolen =
+                    |scene: &Scene| (scene.points, scene.stolen.clone(), scene.on_stolen.clone());
+                assert_eq!(stolen(shown), stolen(&real), "stolen agendas, {about}");
+                assert_eq!(
+                    shown.board.on_identity, real.board.on_identity,
+                    "counters on the Corp's identity, {about}"
+                );
+                // A card from elsewhere waits in the grip for room to be made.
+                if real
+                    .prompt
+                    .as_ref()
+                    .is_none_or(|prompt| prompt.kind != "MakeRoom")
+                {
+                    assert_eq!(names(shown), names(&real), "grip, {about}");
+                }
                 assert_eq!(shown.identity, real.identity, "identity, {about}");
                 // A card held up as it is installed joins the rig at the end.
                 if !beats

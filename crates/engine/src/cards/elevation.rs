@@ -2,9 +2,9 @@
 
 use super::card;
 use super::words::{
-    both, break_up_to, core_damage, draw, either, gain, install, less, may_install, may_install_it,
-    meat_damage, more, net_damage, not, one_of, pay, pick, pick_any, pick_up_to, place, run,
-    strengthen, tag, trash_from_rig, unless, when_true,
+    both, break_up_to, core_damage, draw, either, gain, install, less, may_install,
+    may_install_free, may_install_it, meat_damage, more, net_damage, not, one_of, pay, pick,
+    pick_any, pick_up_to, place, run, strengthen, tag, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -12,36 +12,56 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::Each;
 use crate::ability::Condition::{
-    CorpCreditsAtLeast, MemoryFull, MemoryUnused, NoActionYet, PlayedFromDiscard, RunEventActive,
-    SuccessfulRunLastTurn, Tagged, Threat,
+    CardsInHqAtMost, CorpCreditsAtLeast, MemoryFull, MemoryUnused, NoActionYet, OnlyIceHere,
+    PlayedFromDiscard, PlayedThisTurn, RunEventActive, SuccessfulRunLastTurn, Tagged, TagsAtLeast,
+    Threat,
 };
 use crate::ability::Constant::{
-    Advanceable, FaceupAgendas, HostIsEveryKind, HostStaysStrong, HostedAsInHand, PaysFor,
-    PlayAlsoCosts, PlayOnlyIf, PlayableFromDiscard, Recurring, RezAlsoCosts, RezForLess,
-    RunnerCannotTrash,
+    Advanceable, FaceupAgendas, HostIsEveryKind, HostStaysStrong, HostedAsInHand, OnlyBrokenBy,
+    PaysFor, PlayAlsoCosts, PlayOnlyIf, PlayableFromDiscard, Recurring, RevealedInRd, RezAlsoCosts,
+    RezForLess, RunnerCannotTrash, WorksWhenStolen,
 };
 use crate::ability::Cost::{
-    Clicks, Credits, Forfeit, LoseClicks, ReturnHosted, RevealAndTrash, TrashAnother, TrashThis,
+    Clicks, Credits, Forfeit, LoseClicks, ReturnHosted, RevealAndTrash, SufferNetDamage,
+    TagsForStolen, TrashAnother, TrashThis, TrashWhereAttacked,
 };
 use crate::ability::Counter::{Advancement, Agenda, Credit, Power, Virus};
 use crate::ability::Effect::{
-    AccessHq, AccessMore, Bypass, EndRun, Flip, GainClicks, HostFromHq, HostFromTop, LoseCredits,
-    MayPlayFromDiscard, Purge, RemoveTags, Sabotage, Search, TakeCredits, TakeFromTop, TrashFromHq,
-    TrashHosted,
+    AccessHq, AccessMore, Bypass, EndRun, Flip, GainClicks, HostFromHq, HostFromTop, LookAtTop,
+    LoseCredits, MayPlay, MayRez, MoreClicksNextTurn, MoveRunner, MoveToServerOf, Purge,
+    RemoveAnyTags, RemoveTags, ResolveSubroutine, RevealGrip, Sabotage, Search, SearchToTop,
+    TakeCredits, TakeFromTop, TakeLookedAt, TrashFromHq, TrashHosted,
 };
 use crate::ability::Filter::{Asset, Hardware, Ice, Is, Operation, Program, Resource, Unrezzed};
 use crate::ability::Purpose::{Installing, RezzingHere, Trashing};
 use crate::ability::Stat::{InstallCost, Memory, RezCost, Strength, TrashCost};
 use crate::ability::Trigger::{
-    ActionPhaseEnded, AnyIceEncountered, AnyIceRezzed, Breached, DiscardPhaseEnded, DiscardedDown,
-    Emptied, Encountered, FaceupAgendaAccessed, Forfeited, GainedCreditsFrom, Installed,
-    InstalledForNothing, Rezzed, RezzedDuringRunHere, RunBegan, RunSucceeded,
-    RunSucceededAfterSubroutine, RunnerTrashed, Scored, Stolen, TurnBegan,
+    Accessed, ActionPhaseEnded, AnyIceEncountered, AnyIceRezzed, Breached, DiscardPhaseEnded,
+    DiscardedDown, Emptied, Encountered, FaceupAgendaAccessed, Forfeited, GainedCreditsFrom,
+    IceApproachedHere, Installed, InstalledForNothing, Rezzed, RezzedDuringRunHere, RunBegan,
+    RunSucceeded, RunSucceededAfterSubroutine, RunnerTrashed, RunnerTrashedInstalled, Scored,
+    Stolen, TagsRemoved, TrashedByRunner, TurnBegan, YouDidDamage, YouPlayed, YouTrashedFromHand,
 };
 use crate::ability::{
     Alternative, Condition, Cost, Count, Do, Effect, Filter, Install, Price, Which, Zone,
 };
 use crate::{RunPlan, ServerId, Servers, Subtype};
+
+/// Place this many agenda counters on the agenda for each advancement counter
+/// it had to spare.
+fn dividends(each: u32) -> Effect {
+    let amount = Each(each, Count::ExcessAdvancements);
+    Effect::Place(Agenda, amount, Which::This)
+}
+
+/// Install up to this many cards from HQ.
+fn install_up_to(cards: usize) -> Effect {
+    Effect::Install(Install {
+        optional: true,
+        up_to: cards,
+        ..install([Zone::Hand], Filter::Any)
+    })
+}
 
 pub(super) fn cards() -> Vec<CardDef> {
     [
@@ -49,6 +69,8 @@ pub(super) fn cards() -> Vec<CardDef> {
         criminal(),
         shaper(),
         haas_bioroid(),
+        jinteki(),
+        nbn(),
         weyland(),
         neutral(),
     ]
@@ -276,6 +298,292 @@ fn haas_bioroid() -> Vec<CardDef> {
             .encounter(LoseClicks(1), [break_up_to(1, None)])
             .subroutine([trash_from_rig(Program)])
             .subroutine([core_damage(1)]),
+        card("leo_construction_labor_solutions")
+            .anytime(TrashWhereAttacked(Subtype::Bioroid), [EndRun])
+            .once_per_turn(),
+        card("poetri_luxury_brands_all_the_rage")
+            .when(
+                [Scored(Any)],
+                [LookAtTop {
+                    cards: 3,
+                    then: vec![may_install([Zone::LookedAt], not(Filter::Agenda))],
+                }],
+            )
+            .when(
+                [Stolen(Any)],
+                [may_install([Zone::Hand], not(Filter::Agenda))],
+            ),
+        card("aggressive_trendsetting")
+            .when(
+                [RunnerTrashedInstalled],
+                [unless([Clicks(1)], [MoreClicksNextTurn(1)])],
+            )
+            .first_each_turn(),
+        card("project_ingatan")
+            .when([Scored(This)], [dividends(1)])
+            .may_when(
+                [DiscardPhaseEnded],
+                [pay(
+                    [Cost::Counters(Agenda, 1)],
+                    [may_install_free([Zone::Discard], Filter::Any)],
+                )],
+            ),
+        card("humanoid_resources").action_costing(
+            [Clicks(2), TrashThis],
+            [
+                gain(4),
+                draw(3),
+                install_up_to(2),
+                MayPlay(Zone::Hand, Operation),
+            ],
+        ),
+        card("otto_campaign")
+            .when([Rezzed], [place(Credit, 6)])
+            .when([Emptied], [Effect::TrashThis, GainClicks(2)])
+            .when([TurnBegan], [TakeCredits(2)]),
+        card("nanomanagement").on_play([GainClicks(2)]),
+        card("top_down_solutions").on_play([draw(2), install_up_to(2)]),
+        card("scatter_field")
+            .always(more(Strength, 4).only_if(OnlyIceHere))
+            .subroutine([may_install([Zone::Hand], Filter::Any)])
+            .subroutine([EndRun]),
+        card("mercia_b4ll4rd").when(
+            [ActionPhaseEnded],
+            [Effect::Install(Install {
+                optional: true,
+                price: Price::Less(1),
+                then: vec![MoveToServerOf(Which::It)],
+                ..install([Zone::Hand], Ice)
+            })],
+        ),
+    ]
+}
+
+fn jinteki() -> Vec<CardDef> {
+    let revenge = |removed: u32| {
+        let damage = net_damage(1 + removed);
+        match removed {
+            0 => vec![damage],
+            _ => vec![pay([Cost::Counters(Power, removed)], [damage])],
+        }
+    };
+    let up_to_two_counters = Effect::OneOf {
+        by: Corp,
+        times: 1,
+        options: (0..=2)
+            .map(|removed| Alternative {
+                only_if: (removed > 0).then_some(Condition::Counters(Power, removed)),
+                effects: revenge(removed),
+            })
+            .collect(),
+    };
+    vec![
+        card("au_co_the_gold_standard_in_clones")
+            .when([YouDidDamage, YouTrashedFromHand], [place(Power, 1)])
+            .may_when(
+                [TurnBegan],
+                [pay(
+                    [Cost::Counters(Power, 2)],
+                    [LookAtTop {
+                        cards: 3,
+                        then: vec![
+                            pick(1, Filter::Any, [Zone::LookedAt], Do::Trash),
+                            TakeLookedAt,
+                        ],
+                    }],
+                )],
+            ),
+        card("pt_untaian_lifes_building_blocks").may_when(
+            [DiscardPhaseEnded],
+            [when_true(
+                CardsInHqAtMost(3),
+                [pay(
+                    [Credits(1)],
+                    [pick(
+                        1,
+                        both([Unrezzed, Filter::Advanceable]),
+                        [Zone::Installed(Corp)],
+                        Do::Place(Advancement, 1),
+                    )],
+                )],
+            )],
+        ),
+        card("proprionegation")
+            .when([Scored(This)], [place(Agenda, 1)])
+            .anytime(Cost::Counters(Agenda, 1), [MoveRunner(ServerId::Archives)]),
+        card("sericulture_expansion")
+            .when([Scored(This)], [dividends(1)])
+            .may_when(
+                [DiscardPhaseEnded],
+                [pay(
+                    [Cost::Counters(Agenda, 1)],
+                    [pick(
+                        1,
+                        Filter::Any,
+                        [Zone::Installed(Corp)],
+                        Do::Place(Advancement, 2),
+                    )],
+                )],
+            ),
+        card("byte")
+            .always(RevealedInRd)
+            .may_when([Accessed], [pay([Credits(4)], [tag(1), net_damage(3)])]),
+        card("phat_gioan_baotixita")
+            .when([DiscardPhaseEnded], [place(Power, 1)])
+            .when(
+                [Scored(Any), Stolen(Any)],
+                [Effect::If {
+                    condition: Condition::Counters(Power, 1),
+                    then: vec![up_to_two_counters],
+                    otherwise: revenge(0),
+                }],
+            )
+            .first_each_turn(),
+        card("peer_review").on_play([
+            pick(1, Filter::Any, [Zone::Hand], Do::RevealOthers),
+            gain(7),
+            Effect::Install(Install {
+                optional: true,
+                in_remote: true,
+                ..install([Zone::Hand], not(Ice))
+            }),
+        ]),
+        card("mitra_aman").may_when(
+            [IceApproachedHere],
+            [pay(
+                [TrashThis],
+                [
+                    gain(3),
+                    pick_up_to(1, Ice, [Zone::Discard, Zone::Hand], Do::SwapWithApproached),
+                ],
+            )],
+        ),
+        card("empiricist")
+            .subroutine([
+                draw(1),
+                pick_up_to(1, Filter::Any, [Zone::Hand], Do::PutOnTop),
+            ])
+            .subroutine([net_damage(1), tag(1)])
+            .subroutine([net_damage(2)]),
+        card("mycoweb")
+            .subroutine([may_install_free([Zone::Discard], Ice)])
+            .subroutine([MayRez(Ice, 2)])
+            .subroutine([ResolveSubroutine(Sentry)])
+            .subroutine([ResolveSubroutine(CodeGate)]),
+        card("semak_samun")
+            .always(OnlyBrokenBy(Subtype::Fracter))
+            .subroutine([unless([SufferNetDamage(3)], [EndRun])]),
+    ]
+}
+
+fn nbn() -> Vec<CardDef> {
+    let shuffle_away = |like| {
+        let up_to_two = pick_up_to(2, like, [Zone::Grip], Do::ShuffleIntoDeck);
+        vec![RevealGrip, up_to_two]
+    };
+    vec![
+        card("nebula_talent_management_making_stars").when(
+            [ActionPhaseEnded],
+            [when_true(PlayedThisTurn(Operation), [gain(1), Flip])],
+        ),
+        card("gemilang_arena_burning_bright")
+            .when([YouPlayed(Operation)], [GainClicks(1)])
+            .first_each_turn()
+            .when([RunSucceeded(Servers::HqOrRd)], [Flip]),
+        card("synapse_global_faster_than_thought")
+            .when(
+                [TagsRemoved],
+                [Effect::Install(Install {
+                    optional: true,
+                    price: Price::Free,
+                    revealed: true,
+                    ..install([Zone::Hand], Filter::Any)
+                })],
+            )
+            .first_each_turn()
+            .action_costing([Cost::RemoveTags(1)], [gain(2)]),
+        card("embedded_reporting")
+            .when([Scored(This)], [dividends(2)])
+            .may_when(
+                [DiscardPhaseEnded],
+                [pay([Cost::Counters(Agenda, 1)], [SearchToTop(Operation)])],
+            ),
+        card("next_big_thing")
+            .always(WorksWhenStolen)
+            .when([Scored(This), Stolen(This)], [place(Agenda, 1)])
+            .action_costing(
+                [Cost::Counters(Agenda, 1)],
+                [
+                    draw(4),
+                    pick_up_to(usize::MAX, Filter::Any, [Zone::Hand], Do::ShuffleIntoDeck),
+                ],
+            ),
+        card("idiosyncresis").always(Advanceable).may_when(
+            [TurnBegan],
+            [pay(
+                [TrashThis],
+                [
+                    gain(Each(3, Count::Counters(Advancement))),
+                    LoseCredits(Runner, Each(2, Count::Counters(Advancement))),
+                ],
+            )],
+        ),
+        card("public_access_plaza")
+            .when([TurnBegan], [gain(1)])
+            .when([TrashedByRunner], [when_true(Threat(2), [tag(1)])]),
+        card("bigger_picture")
+            .always(PlayOnlyIf(Tagged))
+            .on_play([one_of(
+                Corp,
+                [
+                    vec![tag(1)],
+                    vec![
+                        RemoveAnyTags,
+                        LoseCredits(Runner, Each(5, Count::TagsJustRemoved)),
+                        gain(Each(1, Count::CreditsJustLost)),
+                    ],
+                ],
+            )]),
+        card("ip_enforcement")
+            .always(PlayAlsoCosts(TagsForStolen))
+            .on_play([Effect::Install(Install {
+                then: vec![when_true(
+                    Tagged,
+                    [Effect::Place(Advancement, 1.into(), Which::It)],
+                )],
+                ..install([Zone::StolenForTags], Filter::Agenda)
+            })]),
+        card("touch_ups")
+            .always(PlayAlsoCosts(Clicks(1)))
+            .on_play([when_true(
+                Condition::Installed(Corp, Filter::Advanceable),
+                [
+                    pick(
+                        1,
+                        Filter::Advanceable,
+                        [Zone::Installed(Corp)],
+                        Do::Place(Advancement, 2),
+                    ),
+                    one_of(
+                        Corp,
+                        [
+                            shuffle_away(Filter::Event),
+                            shuffle_away(Hardware),
+                            shuffle_away(Program),
+                            shuffle_away(Resource),
+                        ],
+                    ),
+                ],
+            )]),
+        card("n_pot")
+            .encounter(Credits(3), [break_up_to(1, None)])
+            .subroutine([EndRun])
+            .subroutine([when_true(Threat(2), [EndRun])])
+            .subroutine([when_true(Threat(4), [EndRun])]),
+        card("doomscroll")
+            .subroutine([tag(1)])
+            .subroutine([net_damage(1)])
+            .subroutine([when_true(TagsAtLeast(2), [net_damage(2)])]),
     ]
 }
 
@@ -325,14 +633,7 @@ fn weyland() -> Vec<CardDef> {
             .when([Scored(This)], [gain(2)])
             .when([Forfeited], [gain(4)]),
         card("off_the_books")
-            .when(
-                [Scored(This)],
-                [Effect::Place(
-                    Agenda,
-                    Each(1, Count::ExcessAdvancements),
-                    Which::This,
-                )],
-            )
+            .when([Scored(This)], [dividends(1)])
             .may_when(
                 [DiscardPhaseEnded],
                 [pay(
@@ -346,7 +647,7 @@ fn weyland() -> Vec<CardDef> {
             .when([TurnBegan], [TakeCredits(4), draw(1)]),
         card("plutus")
             .always(RezAlsoCosts(vec![Forfeit, RevealAndTrash(3)]))
-            .when([TurnBegan], [MayPlayFromDiscard(transaction())]),
+            .when([TurnBegan], [MayPlay(Zone::Discard, transaction())]),
         card("biawak")
             .always(RezForLess(Forfeit, 10))
             .subroutine([or_end_the_run(Program)])

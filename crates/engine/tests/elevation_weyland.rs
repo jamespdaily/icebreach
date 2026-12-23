@@ -3,9 +3,9 @@
 mod common;
 
 use common::{
-    HQ, RIG, advance, choose, corp_deck, credits, facing, go_on, in_hand, install, installed, kind,
-    meet, next_action, offers, play, ready_to_act, remote, run, runner_deck, score, started_with,
-    until,
+    HQ, RIG, advance, choose, corp_deck, credits, damage, facing, go_on, in_hand, install,
+    installed, kind, meet, next_action, next_turn, offers, on_card, on_other, play, ready_to_act,
+    remote, rez, run, runner_deck, score, started_with, take_trigger, until,
 };
 use icebreach_engine::{
     Choice, Cost, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, ObjectId,
@@ -18,40 +18,6 @@ const ZWICKY: &str = "the_zwicky_group_invisible_hands";
 /// The Corp's first turn.
 fn corp_turn(corp: Deck, needed: &[&str]) -> Game {
     started_with(corp, runner_deck("sure_gamble", 40), needed)
-}
-
-/// Ends the Corp's turn and the Runner's, spending clicks on credits.
-fn next_turn(game: &mut Game) {
-    next_action(game, Side::Runner);
-    next_action(game, Side::Corp);
-}
-
-fn on_card(game: &Game, card: ObjectId, counter: Counter) -> u32 {
-    installed(game, card).expect("installed").counters[counter]
-}
-
-fn take_trigger(game: &mut Game) -> Vec<Event> {
-    let decision = game.decision().expect("there is a choice");
-    assert_eq!(decision.kind, DecisionKind::Trigger);
-    let trigger = decision.options[0];
-    assert_ne!(trigger, Choice::Pass);
-    choose(game, trigger)
-}
-
-/// Passes until this card can be rezzed, and rezzes it.
-fn rez(game: &mut Game, card: ObjectId) -> Vec<Event> {
-    while !offers(game, Choice::Rez(card)) {
-        let choice = game.decision().expect("the game goes on").options[0];
-        choose(game, choice);
-    }
-    choose(game, Choice::Rez(card))
-}
-
-fn damage(events: &[Event]) -> Option<(DamageKind, u32)> {
-    events.iter().find_map(|event| match event {
-        Event::Damaged { kind, amount, .. } => Some((*kind, *amount)),
-        _ => None,
-    })
 }
 
 /// Bangun's Runner accessing an agenda in a remote server.
@@ -124,7 +90,8 @@ fn zwicky_draws_for_the_first_operation_or_agenda_that_pays_each_turn() {
 
 /// Agenda counters on the first agenda in the Corp's score area.
 fn on_agenda(game: &Game) -> u32 {
-    game.view(Side::Corp).on_agendas[0].1[Counter::Agenda]
+    let view = game.view(Side::Corp);
+    on_other(game, view.own.score_area[0].id, Counter::Agenda)
 }
 
 /// Off the Books scored with this many advancements.

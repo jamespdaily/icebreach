@@ -28,6 +28,8 @@ pub struct Tactic {
     weaken: u32,
     /// How many subroutines to break with a card on the ice.
     on_host: u32,
+    /// How many to break with what the ice itself allows.
+    on_ice: u32,
     /// The icebreaker, its abilities to break and get stronger, and how many
     /// times to do the second.
     breaker: Option<(ObjectId, usize, usize, u32)>,
@@ -62,8 +64,8 @@ struct Tools {
     weaken: (u32, u32),
     /// Counters on cards the ice hosts.
     on_host: u32,
-    /// Whether the ice itself lets a click break a subroutine.
-    clicks: bool,
+    /// What the ice itself takes to break a subroutine, if it lets the Runner.
+    on_ice: Option<Cost>,
 }
 
 impl Tactic {
@@ -92,16 +94,22 @@ impl Tactic {
         for breaks in (1..=unbroken).filter(|breaks| breaks & !unbroken == 0) {
             let count = breaks.count_ones();
             for on_host in 0..=count.min(tools.on_host) {
-                let clicks = if tools.clicks { view.own.clicks } else { 0 };
-                for clicks in 0..=clicks.min(count - on_host) {
+                let (clicks, price, most) = match tools.on_ice {
+                    Some(Cost::LoseClicks(1)) => (1, 0, view.own.clicks),
+                    Some(Cost::Credits(price)) => (0, price, credits / price.max(1)),
+                    _ => (0, 0, 0),
+                };
+                for on_ice in 0..=most.min(count - on_host) {
                     let tactic = Self {
                         breaks,
-                        clicks,
+                        clicks: on_ice * clicks,
+                        credits: on_ice * price,
                         on_host,
+                        on_ice,
                         virus: on_host,
                         ..Self::default()
                     };
-                    let left = count - on_host - clicks;
+                    let left = count - on_host - on_ice;
                     if left == 0 {
                         consider(tactic);
                         continue;
@@ -165,12 +173,12 @@ impl Tactic {
             self.on_host -= 1;
             return using(|effect| matches!(effect, Effect::BreakOnHost));
         }
-        if self.clicks > 0 {
-            self.clicks -= 1;
+        if self.on_ice > 0 {
+            self.on_ice -= 1;
             let ice = view.run.as_ref()?.ice?;
-            let on_ice =
+            let its_own =
                 |choice: &&Choice| matches!(choice, Choice::UsePaid { card, .. } if *card == ice);
-            return options.iter().find(on_ice).copied();
+            return options.iter().find(its_own).copied();
         }
         let (card, breaks, stronger, times) = self.breaker.as_mut()?;
         let ability = if *times > 0 {
@@ -196,11 +204,12 @@ impl Tools {
             breakers: Vec::new(),
             weaken: (1, 0),
             on_host: 0,
-            clicks: def.abilities.iter().any(|ability| {
-                let cost = |cost: &Cost| *cost == Cost::LoseClicks(1);
-                matches!(ability, Ability::Paid { cost: price, .. } if cost(price))
+            on_ice: def.abilities.iter().find_map(|ability| match ability {
+                Ability::Paid { cost, .. } => Some(*cost),
+                _ => None,
             }),
         };
+        let only = reading::only_broken_by(def);
         for (installed, card) in rig() {
             let mut breaks = None;
             let mut stronger = None;
@@ -233,11 +242,14 @@ impl Tools {
                     }
                     match effect {
                         Effect::Break { up_to, kind }
-                            if kind.is_none_or(|kind| reading::is_kind(view, ice, kind)) =>
+                            if only.is_none_or(|only| card.is(only))
+                                && kind.is_none_or(|kind| reading::is_kind(view, ice, kind)) =>
                         {
                             breaks = Some((index, price, *up_to));
                         }
-                        Effect::BreakOnHost if installed.host == Some(ice.card.id) => {
+                        Effect::BreakOnHost
+                            if only.is_none() && installed.host == Some(ice.card.id) =>
+                        {
                             tools.on_host += installed.counters[Counter::Virus];
                         }
                         _ => {}
@@ -291,7 +303,9 @@ impl Tools {
                 None => continue,
             };
             consider(Tactic {
-                credits: times * price + left.div_ceil(breaker.up_to) * breaker.price,
+                credits: tactic.credits
+                    + times * price
+                    + left.div_ceil(breaker.up_to) * breaker.price,
                 virus: tactic.virus + weaken + times * virus,
                 trashes: breaker.trashes,
                 weaken,

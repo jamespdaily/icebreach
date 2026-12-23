@@ -103,21 +103,27 @@ fn plain(title: &str) -> String {
 /// Every deck that comes with the game, by the name of its file.
 static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
     let files = [
+        ("au-co", include_str!("../decks/au-co.txt")),
         ("bangun", include_str!("../decks/bangun.txt")),
         ("baz", include_str!("../decks/baz.txt")),
         ("dewi", include_str!("../decks/dewi.txt")),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
+        ("leo", include_str!("../decks/leo.txt")),
         ("loup", include_str!("../decks/loup.txt")),
         ("magdalene", include_str!("../decks/magdalene.txt")),
         ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
+        ("nebula", include_str!("../decks/nebula.txt")),
+        ("poetri", include_str!("../decks/poetri.txt")),
+        ("pt-untaian", include_str!("../decks/pt-untaian.txt")),
         ("ryo", include_str!("../decks/ryo.txt")),
         ("starter-corp", include_str!("../decks/starter-corp.txt")),
         (
             "starter-runner",
             include_str!("../decks/starter-runner.txt"),
         ),
+        ("synapse", include_str!("../decks/synapse.txt")),
         ("tao", include_str!("../decks/tao.txt")),
         ("topan", include_str!("../decks/topan.txt")),
         ("weyland", include_str!("../decks/weyland.txt")),
@@ -194,8 +200,38 @@ impl Matchup {
         corp: "bangun",
         runner: "magdalene",
     };
+    /// Baz against LEO Construction.
+    pub const BAZ_AGAINST_LEO: Self = Self {
+        corp: "leo",
+        runner: "baz",
+    };
+    /// Topan against Poétrï Luxury Brands.
+    pub const TOPAN_AGAINST_POETRI: Self = Self {
+        corp: "poetri",
+        runner: "topan",
+    };
+    /// Zahya against AU Co..
+    pub const ZAHYA_AGAINST_AU_CO: Self = Self {
+        corp: "au-co",
+        runner: "zahya",
+    };
+    /// Ryō against PT Untaian.
+    pub const RYO_AGAINST_PT_UNTAIAN: Self = Self {
+        corp: "pt-untaian",
+        runner: "ryo",
+    };
+    /// MuslihaT against Nebula Talent Management.
+    pub const MUSLIHAT_AGAINST_NEBULA: Self = Self {
+        corp: "nebula",
+        runner: "muslihat",
+    };
+    /// Magdalene against Synapse Global.
+    pub const MAGDALENE_AGAINST_SYNAPSE: Self = Self {
+        corp: "synapse",
+        runner: "magdalene",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 17] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -207,6 +243,12 @@ impl Matchup {
         Self::TOPAN_AGAINST_HAAS_BIOROID,
         Self::DEWI_AGAINST_NBN,
         Self::MAGDALENE_AGAINST_BANGUN,
+        Self::BAZ_AGAINST_LEO,
+        Self::TOPAN_AGAINST_POETRI,
+        Self::ZAHYA_AGAINST_AU_CO,
+        Self::RYO_AGAINST_PT_UNTAIAN,
+        Self::MUSLIHAT_AGAINST_NEBULA,
+        Self::MAGDALENE_AGAINST_SYNAPSE,
     ];
 
     /// The Corp's deck.

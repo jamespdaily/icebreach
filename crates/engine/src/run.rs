@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ability::{Change, Duration};
+use crate::ability::{Change, Constant, Duration};
+use crate::server::Counters;
 use crate::state::{DiscardedCard, State, new_object, take};
 use crate::{Ability, Card, CardDef, Effect, Event, ObjectId, SeenCard, ServerId, Side};
 
@@ -87,6 +88,8 @@ pub(crate) struct Run {
     pub encounter: Option<Encounter>,
     /// The server to approach instead of this one.
     pub instead: Option<ServerId>,
+    /// The servers that the card that started the run lets the Runner run.
+    pub meant_for: Servers,
     /// The card that started the run, and what it does if successful.
     pub if_successful: Option<(Card, &'static [Effect])>,
     pub successful: bool,
@@ -115,6 +118,9 @@ pub(crate) struct Breach {
     /// Everything accessed so far. The Runner can still see these cards
     /// [7.3.1a], and cannot choose them again [7.4.3].
     pub accessed: Vec<Accessed>,
+    /// The cards that were in the root when the breach began. The Runner need
+    /// not access any that join them [7.4.6a].
+    pub at_first: Vec<ObjectId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -138,7 +144,9 @@ impl Accessed {
     /// from R&D [7.1.2].
     pub fn seen_by(self, viewer: Side) -> SeenCard {
         let seen = SeenCard::from(self.card);
-        if viewer == Side::Corp && self.from == AccessedFrom::Deck {
+        let mut constants = self.card.def.constants();
+        let revealed = constants.any(|constant| *constant == Constant::RevealedInRd);
+        if viewer == Side::Corp && self.from == AccessedFrom::Deck && !revealed {
             seen.hidden()
         } else {
             seen
@@ -171,6 +179,7 @@ impl State {
             ice: None,
             encounter: None,
             instead: plan.and_then(|(_, plan)| plan.instead),
+            meant_for: plan.map_or(Servers::Any, |(_, plan)| plan.servers),
             if_successful: plan.map(|(card, plan)| (card, plan.if_successful.as_slice())),
             successful: false,
             subroutine_resolved: false,
@@ -191,6 +200,40 @@ impl State {
     pub fn is_run_nowhere(&self) -> bool {
         let gone = |run: &Run| self.servers.iter().all(|server| server.id != run.server);
         self.run.as_ref().is_some_and(gone)
+    }
+
+    /// Whether moving the Runner there would do anything. They have to be on
+    /// their way to a server still, and not approaching that very position
+    /// [6.2.8c, 6.2.8d].
+    pub fn can_move_runner(&self, server: ServerId) -> bool {
+        let there = |run: &Run| {
+            let outermost = self.server(server).ice.last().map(|ice| ice.card.id);
+            run.server == server
+                && run.encounter.is_none()
+                && run.ice.is_some()
+                && run.ice == outermost
+        };
+        let run = self.run.as_ref();
+        run.is_some_and(|run| !run.successful && !there(run))
+    }
+
+    /// Moves the Runner to the outermost position of a server, which becomes the
+    /// attacked server. Returns whether there is ice there [6.2.8b].
+    pub fn move_runner(&mut self, server: ServerId, events: &mut Vec<Event>) -> bool {
+        self.end_encounter();
+        let ice = self.server(server).ice.len();
+        let run = self.run_mut();
+        run.server = server;
+        run.inward = ice;
+        run.ice = None;
+        run.instead = None;
+        // What the card that started the run promised was about its own
+        // servers [6.7.4a].
+        if !run.meant_for.include(server) {
+            run.if_successful = None;
+        }
+        events.push(Event::RunMoved { server });
+        self.move_inward()
     }
 
     /// Moves the Runner one position inward. Returns whether there was one.
@@ -269,9 +312,12 @@ impl State {
         let run = self.run.as_ref().expect("a run is in progress");
         let server = run.server;
         let extra = run.extra_access;
+        let root = self.server(server).root.iter();
+        let at_first = root.map(|installed| installed.card.id).collect();
         self.run_mut().breach = Some(Breach {
             random_left: 1 + extra,
             accessed: Vec::new(),
+            at_first,
         });
         events.push(Event::Breached { server });
         if server == ServerId::Archives {
@@ -337,6 +383,18 @@ impl State {
         candidates
     }
 
+    /// Whether the Runner may leave this without accessing it, because it was
+    /// installed in the root during the breach.
+    pub fn is_newcomer(&self, candidate: Candidate) -> bool {
+        let breach = self.run.as_ref().and_then(|run| run.breach.as_ref());
+        match (candidate, breach) {
+            (Candidate::Card(id), Some(breach)) => {
+                self.find_installed(id).is_some() && !breach.at_first.contains(&id)
+            }
+            _ => false,
+        }
+    }
+
     pub fn access(&mut self, candidate: Candidate, events: &mut Vec<Event>) -> Accessed {
         let run = self.run.as_ref().expect("a run is in progress");
         let server = run.server;
@@ -393,7 +451,8 @@ impl State {
         events.push(Event::Accessed {
             card: accessed.card.into(),
             server,
-            from_deck: accessed.from == AccessedFrom::Deck,
+            from_deck: accessed.from == AccessedFrom::Deck
+                && accessed.seen_by(Side::Corp).known.is_none(),
         });
         accessed
     }
@@ -467,6 +526,7 @@ impl State {
         self.last_run.stole = true;
         let card = new_object(&mut self.next_object, def);
         self.players[Side::Runner].score_area.push(card);
+        self.on_others.push((card.id, Counters::default()));
         events.push(Event::Stolen {
             card,
             points: def.points(),

@@ -157,8 +157,8 @@ fn the_corp_wins_with_enough_points() {
     for points in [3, 6] {
         score(&mut game, "send_a_message", 5);
         assert_eq!(game.view(Side::Corp).own.points, points);
+        // With no ice to rez, it asks nothing.
         assert_eq!(game.outcome(), None);
-        choose(&mut game, Choice::Pass);
     }
     score(&mut game, "send_a_message", 5);
     let expected = Outcome {

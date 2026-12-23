@@ -1,8 +1,8 @@
 #![allow(dead_code, reason = "each test file uses some of these")]
 
 use icebreach_engine::{
-    Choice, DecisionKind, Deck, Destination, Event, Game, InstalledView, ObjectId, ServerId, Setup,
-    Side,
+    Choice, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, InstalledView,
+    ObjectId, ServerId, Setup, Side,
 };
 
 pub const CORP: &str = "the_syndicate_profit_over_principle";
@@ -286,4 +286,67 @@ pub const RIG: Destination = Destination::Rig;
 
 pub fn credits(game: &Game, side: Side) -> u32 {
     game.view(side).own.credits
+}
+
+/// Ends the Corp's turn and the Runner's, spending clicks on credits.
+pub fn next_turn(game: &mut Game) {
+    next_action(game, Side::Runner);
+    next_action(game, Side::Corp);
+}
+
+pub fn on_card(game: &Game, card: ObjectId, counter: Counter) -> u32 {
+    installed(game, card).expect("installed").counters[counter]
+}
+
+pub fn take_trigger(game: &mut Game) -> Vec<Event> {
+    let decision = game.decision().expect("there is a choice");
+    assert_eq!(decision.kind, DecisionKind::Trigger);
+    let trigger = decision.options[0];
+    assert_ne!(trigger, Choice::Pass);
+    choose(game, trigger)
+}
+
+/// Passes until this card can be rezzed, and rezzes it.
+pub fn rez(game: &mut Game, card: ObjectId) -> Vec<Event> {
+    while !offers(game, Choice::Rez(card)) {
+        let choice = game.decision().expect("the game goes on").options[0];
+        choose(game, choice);
+    }
+    choose(game, Choice::Rez(card))
+}
+
+pub fn damage(events: &[Event]) -> Option<(DamageKind, u32)> {
+    events.iter().find_map(|event| match event {
+        Event::Damaged { kind, amount, .. } => Some((*kind, *amount)),
+        _ => None,
+    })
+}
+
+/// Counters on an identity or on an agenda in a score area.
+pub fn on_other(game: &Game, card: ObjectId, counter: Counter) -> u32 {
+    let view = game.view(Side::Corp);
+    let found = view.on_others.iter().find(|(id, _)| *id == card);
+    found.expect("it can have counters").1[counter]
+}
+
+/// Takes the first option until this kind of decision.
+pub fn skip_to(game: &mut Game, wanted: DecisionKind) {
+    while kind(game) != Some(wanted) {
+        let choice = game.decision().expect("the game goes on").options[0];
+        choose(game, choice);
+    }
+}
+
+/// Installs an agenda, advances it this many times and scores it.
+pub fn score_one(game: &mut Game, agenda: &str, advanced: usize) -> ObjectId {
+    let agenda = install(game, agenda, Destination::NewRemote);
+    advance(game, agenda, advanced);
+    score(game, agenda);
+    let scored = game.view(Side::Corp).own.score_area;
+    scored.last().expect("just scored").id
+}
+
+/// How many cards are in a player's hand.
+pub fn hand_size(game: &Game, side: Side) -> usize {
+    game.view(side).own.hand.len()
 }

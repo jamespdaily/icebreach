@@ -5,8 +5,8 @@
 //! thinks ahead uses them only to play on from what it is really trying out.
 
 use icebreach_engine::ability::{
-    Agendas, Alternative, Amount, Change, Constant, Do, Filter, Limit, Pick, Price, Scope, Stat,
-    Trigger, Which, Zone,
+    Agendas, Alternative, Amount, Change, Constant, Count, Do, Filter, Limit, Pick, Price, Scope,
+    Stat, Trigger, Which, Zone,
 };
 use icebreach_engine::{
     Ability, CardDef, CardType, Condition, Cost, Counter, DamageKind, Effect, InstalledView,
@@ -235,7 +235,10 @@ impl<'a> Scales<'a> {
                 | Constant::FaceupAgendas
                 | Constant::HostedAsInHand
                 | Constant::HostIsEveryKind
-                | Constant::RunnerCannotTrash,
+                | Constant::RunnerCannotTrash
+                | Constant::RevealedInRd
+                | Constant::WorksWhenStolen
+                | Constant::OnlyBrokenBy(_),
             )
             | Ability::Play(_)
             | Ability::Subroutine(_)
@@ -266,9 +269,17 @@ impl<'a> Scales<'a> {
     ) -> f32 {
         let on = On { def, installed };
         let mut credits = on.counters(Counter::Credit);
+        let mut lost = 0;
         let mut worth = 0.0;
         for effect in effects {
+            if let Effect::LoseCredits(who, amount) = effect {
+                let has = Scales::new(self.view, *who).credits();
+                lost = self.amount(*amount, on).min(has);
+            }
             worth += match effect {
+                Effect::GainCredits(Amount::Each(each, Count::CreditsJustLost)) => {
+                    (each * lost) as f32
+                }
                 Effect::Place(Counter::Credit, amount, Which::This) => {
                     let amount = self.amount(*amount, on);
                     credits += amount;
@@ -302,10 +313,16 @@ impl<'a> Scales<'a> {
         }
     }
 
-    /// The best operation like this for the Corp to play again.
-    fn best_discard(self, like: &Filter) -> f32 {
+    /// The best card like this to play from there.
+    fn best_to_play(self, from: &Zone, like: &Filter) -> f32 {
         if !self.is_own() {
             return 2.0;
+        }
+        if *from == Zone::Hand {
+            let hand = self.view.own.hand.iter();
+            let playable = hand.filter(|card| reading::fits(like, card.def));
+            // It saves the click. What the card itself does would come anyway.
+            return if playable.count() > 0 { CLICK } else { 0.0 };
         }
         let discard = self.view.own.discard.iter();
         let playable = discard.filter(|card| reading::fits(like, card.def));
@@ -379,7 +396,21 @@ impl<'a> Scales<'a> {
             Effect::Place(counter, placed, _) => counted(*counter, amount(*placed)),
             Effect::Derez(_) => 3.0,
             Effect::Pick(pick) => self.pick(pick),
+            Effect::MoreClicksNextTurn(clicks) => match self.side {
+                Side::Corp => *clicks as f32 * CLICK,
+                Side::Runner => *clicks as f32 * -1.2,
+            },
+            Effect::RemoveAnyTags => -self.against_the_runner(self.view.tags as f32 * TAG),
+            Effect::RevealGrip => self.against_the_runner(0.4),
             Effect::Search(_) => CARD + 1.0,
+            Effect::SearchToTop(_) => CARD,
+            Effect::LookAtTop { cards, then } => *cards as f32 * 0.2 + all(then),
+            Effect::TakeLookedAt => 2.0 * CARD,
+            Effect::MayRez(_, less) => *less as f32,
+            Effect::MoveToServerOf(_) => 0.5,
+            Effect::MoveRunner(_) => self.against_the_runner(4.0),
+            // There is seldom another one that is rezzed.
+            Effect::ResolveSubroutine(_) => 1.0,
             Effect::TakeFromTop(_) => CARD * 0.5,
             Effect::Install(install) if install.price == Price::Free => {
                 let mut hand = self.view.own.hand.iter();
@@ -390,8 +421,12 @@ impl<'a> Scales<'a> {
                     0.0
                 }
             }
+            // It takes points from the Runner and may well be scored again.
+            Effect::Install(install) if install.from.contains(&Zone::StolenForTags) => {
+                self.against_the_runner(12.0)
+            }
             Effect::Install(_) => 1.0,
-            Effect::MayPlayFromDiscard(like) => self.best_discard(like),
+            Effect::MayPlay(from, like) => self.best_to_play(from, like),
             Effect::RemoveTags(tags) => {
                 -self.against_the_runner((*tags).min(self.view.tags) as f32 * TAG)
             }
@@ -461,6 +496,13 @@ impl<'a> Scales<'a> {
                 return 0.0;
             }
         }
+        match (&pick.from[..], pick.then) {
+            ([Zone::LookedAt], Do::Trash) => return -0.3,
+            ([Zone::Grip], _) => return self.against_the_runner(pick.at_most as f32 * CARD),
+            // Only cards that are not wanted go back.
+            ([Zone::Hand], Do::ShuffleIntoDeck) if pick.at_least == 0 => return 0.0,
+            _ => {}
+        }
         let own_hand = pick.from[..] == [Zone::Hand];
         let mut most = pick.at_most.min(3);
         if own_hand && pick.then == Do::Host && self.is_own() {
@@ -475,7 +517,9 @@ impl<'a> Scales<'a> {
                 // There is seldom such a card.
                 Do::Trash if pick.from[..] == [Zone::CopiesOfAccessed] => 0.5,
                 Do::Trash => self.best_target(pick),
-                Do::PutOnBottom => 0.3,
+                Do::PutOnBottom | Do::PutOnTop => 0.3,
+                Do::RevealOthers => -0.5,
+                Do::SwapWithApproached => 2.0,
                 // It saves most of the click that installing each would take.
                 Do::Host => 0.9,
                 Do::Attach => 1.0,
@@ -514,15 +558,8 @@ impl<'a> Scales<'a> {
     /// Whether something is true, as far as can be told.
     fn holds(self, condition: &Condition, on: On<'_>) -> Option<bool> {
         match condition {
-            Condition::Tagged => Some(self.view.tags > 0),
-            Condition::CorpCreditsAtLeast(least) => {
-                Some(Scales::new(self.view, Side::Corp).credits() >= *least)
-            }
-            Condition::RunnerCreditsAtMost(most) => Some(self.runner_credits() <= *most),
-            Condition::MemoryFull => Some(self.view.memory_used >= self.view.memory_limit),
-            Condition::MemoryUnused => Some(self.view.memory_used < self.view.memory_limit),
             Condition::Counters(counter, least) => Some(on.counters(*counter) >= *least),
-            _ => None,
+            condition => reading::holds(self.view, condition),
         }
     }
 }
@@ -555,6 +592,11 @@ pub fn price(cost: Cost) -> f32 {
         Cost::ReturnHosted(cards) => cards as f32 * 0.5,
         Cost::TrashThis | Cost::RemoveThis => 2.0,
         Cost::TrashAnother => 3.0,
+        // The Corp gives up what it could have done with them.
+        Cost::RemoveTags(tags) => tags as f32 * TAG * 0.5,
+        Cost::TagsForStolen => TAG,
+        Cost::SufferNetDamage(damage) => damage as f32 * CARD,
+        Cost::TrashWhereAttacked(_) => 5.0,
     }
 }
 
@@ -619,10 +661,15 @@ fn times(trigger: &Trigger, turns: f32) -> f32 {
         // Whatever waits for this has to be paid for with counters.
         Trigger::ActionPhaseEnded => 0.5,
         Trigger::TrashedWhileAccessing | Trigger::RunnerTrashed | Trigger::AdvancedUntouched => 0.4,
-        Trigger::Scored(_) | Trigger::Stolen(_) | Trigger::TagsTaken => 0.2,
-        Trigger::RezzedDuringRunHere | Trigger::Encountered | Trigger::AccessedWhileInstalled => {
-            0.1
-        }
+        Trigger::Scored(_) | Trigger::Stolen(_) | Trigger::TagsTaken | Trigger::TagsRemoved => 0.2,
+        Trigger::YouPlayed(_) => 0.7,
+        Trigger::YouDidDamage | Trigger::RunnerTrashedInstalled | Trigger::IceApproachedHere => 0.3,
+        Trigger::RezzedDuringRunHere
+        | Trigger::Encountered
+        | Trigger::AccessedWhileInstalled
+        | Trigger::Accessed
+        | Trigger::TrashedByRunner
+        | Trigger::YouTrashedFromHand => 0.1,
     };
     each_turn * turns
 }

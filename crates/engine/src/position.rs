@@ -86,8 +86,21 @@ enum Frame {
         pick: &'static Pick,
         chosen: Vec<ObjectId>,
     },
-    /// Someone is looking through their deck for a card.
-    Search,
+    /// Someone is looking through their deck for a card, to add to their hand
+    /// or to put on top.
+    Search {
+        to_top: bool,
+    },
+    /// Whatever cards someone was looking at go back.
+    LookedAt,
+    /// A card has the Corp rez one for so many credits less.
+    MayRez(u32),
+    /// The Corp has to pick a subroutine to resolve.
+    ChooseSubroutine,
+    /// Tags are to be removed.
+    RemoveTags,
+    /// The Corp has to trash a rezzed card like this where the run is.
+    TrashWhereAttacked(Subtype),
     /// Someone may take a card they are looking at from the top of their deck.
     TakeFromTop,
     /// A card has its controller install up to this many, one at a time.
@@ -339,7 +352,10 @@ impl Position {
             }
             Frame::ChooseServer { .. }
             | Frame::Unless { .. }
-            | Frame::Search
+            | Frame::Search { .. }
+            | Frame::MayRez(_)
+            | Frame::ChooseSubroutine
+            | Frame::RemoveTags
             | Frame::TakeFromTop
             | Frame::HoldOut
             | Frame::MayPlay => {
@@ -357,6 +373,10 @@ impl Position {
                 cards,
                 chosen,
             } => self.sabotage_step(context, effect, cards, chosen, events),
+            Frame::LookedAt => self.state.looking = None,
+            Frame::TrashWhereAttacked(subtype) => {
+                self.trash_where_attacked_step(subtype, events);
+            }
             Frame::TrashAnother(side, but) => {
                 let cards = self
                     .state
@@ -387,7 +407,12 @@ impl Position {
         let (next, first) = match step {
             TurnStep::GainClicks => {
                 self.state.begin_turn(side);
-                self.state.gain_clicks(side, side.clicks_per_turn(), events);
+                let more = match side {
+                    Side::Corp => std::mem::take(&mut self.state.more_clicks),
+                    Side::Runner => 0,
+                };
+                let clicks = side.clicks_per_turn() + more;
+                self.state.gain_clicks(side, clicks, events);
                 (TurnStep::Begin, Some(window(main)))
             }
             TurnStep::Begin => {
@@ -492,9 +517,10 @@ impl Position {
                 actions.extend(self.ways_to_install(card, Price::Full));
             }
         }
-        if self.can_act_with(player.identity, side) {
-            actions.push(Choice::Use(player.identity.id));
-        }
+        let is_installed = |card: &Card| state.find_installed(card.id).is_some();
+        let elsewhere = state.active_cards(side).filter(|card| !is_installed(card));
+        let usable = elsewhere.filter(|card| self.can_act_with(*card, side));
+        actions.extend(usable.map(|card| Choice::Use(card.id)));
         let again = player.discard.iter().map(|discarded| discarded.card);
         let again = again.filter(|card| {
             let mut constants = card.def.constants();
@@ -726,7 +752,11 @@ impl Position {
             (Side::Runner, _) => self.rig_price(&self.state, installing.card, installing.price),
             (Side::Corp, Destination::Server(id)) if installing.card.def.is_ice() => {
                 let ice = self.state.server(id).ice.len();
-                u32::try_from(ice).expect("a server never has that much ice")
+                let cost = u32::try_from(ice).expect("a server never has that much ice");
+                match installing.price {
+                    Price::Less(less) => cost.saturating_sub(less),
+                    _ => cost,
+                }
             }
             (Side::Corp, _) => 0,
         }
@@ -757,7 +787,9 @@ impl Position {
             pending = self.hear(Happening::Installed { card, for_nothing });
         }
         if let Some((source, effects)) = then {
-            pending.push(Pending::promised(source, effects));
+            let mut promised = Pending::promised(source, effects);
+            promised.context.it = Some(card.id);
+            pending.push(promised);
         }
         self.frames.push(Frame::Reaction(pending));
     }
@@ -801,16 +833,16 @@ impl Position {
                 }
             } else if !installed.is_faceup() && (def.rezzes_in_a_window() || approached == Some(id))
             {
-                options.extend(self.ways_to_rez(installed.card));
+                options.extend(self.ways_to_rez(installed.card, 0));
             }
         }
         options
     }
 
-    /// Every way the Corp could pay to rez a card.
-    fn ways_to_rez(&self, card: Card) -> Vec<Choice> {
+    /// Every way the Corp could pay to rez a card for so many credits less.
+    fn ways_to_rez(&self, card: Card, less: u32) -> Vec<Choice> {
         let side = Side::Corp;
-        let price = self.state.rez_cost(card);
+        let price = self.state.rez_cost(card).saturating_sub(less);
         let funds = self.state.funds(side, Spending::Rezzing(card));
         let can_pay = |cost: Cost| self.state.can_pay(side, cost, card.id);
         let mut plain = price <= funds;
@@ -838,13 +870,19 @@ impl Position {
 
     /// Charges for rezzing a card, then turns it face up.
     fn begin_rez(&mut self, id: ObjectId, with: Option<Cost>, events: &mut Vec<Event>) {
+        let mut allowance = 0;
+        if let Some(Frame::MayRez(less)) = self.frames.last() {
+            allowance = *less;
+            self.frames.pop();
+        }
         self.acted();
         let card = self.installed_mut(id).card;
         let less = card.def.constants().find_map(|constant| match constant {
             Constant::RezForLess(cost, less) if Some(*cost) == with => Some(*less),
             _ => None,
         });
-        let price = self.state.rez_cost(card).saturating_sub(less.unwrap_or(0));
+        let less = less.unwrap_or(0) + allowance;
+        let price = self.state.rez_cost(card).saturating_sub(less);
         self.frames.push(Frame::Rez(id));
         self.owe(Side::Corp, price, Spending::Rezzing(card));
         if let Some(cost) = with {
@@ -950,13 +988,13 @@ impl Position {
             .expect("choices name only cards that are installed")
     }
 
-    /// An installed card or an identity, which are what can be used.
+    /// An active card, or ice, which are what can be used.
     fn usable(&self, id: ObjectId) -> Card {
-        let identities = [Side::Corp, Side::Runner].map(|side| self.state.players[side].identity);
-        let mut identities = identities.into_iter();
-        identities
-            .find(|card| card.id == id)
-            .or_else(|| Some(self.state.find_installed(id)?.card))
+        let installed = self.state.find_installed(id).map(|found| found.card);
+        let sides = [Side::Corp, Side::Runner].into_iter();
+        let mut active = sides.flat_map(|side| self.state.active_cards(side));
+        installed
+            .or_else(|| active.find(|card| card.id == id))
             .expect("only active cards are offered")
     }
 
@@ -1015,7 +1053,7 @@ impl Position {
             Choice::RemoveTag => {
                 self.state.spend_click(side, events);
                 self.state.spend_credits(side, TAG_ACTION_COST, events);
-                self.state.remove_tags(1, events);
+                self.remove_tags(1, events);
             }
             Choice::TrashResource(id) => {
                 self.state.spend_click(side, events);
@@ -1074,7 +1112,7 @@ impl Position {
                     ..
                 }) => self.do_to(pick.then, &chosen, context, events),
                 Some(Frame::Sabotage { cards, chosen, .. }) => {
-                    self.state.sabotage(&chosen, cards - chosen.len(), events);
+                    self.sabotage(&chosen, cards - chosen.len(), events);
                 }
                 _ => {}
             },
@@ -1097,9 +1135,13 @@ impl Position {
                     self.state.cost_of_trashed = self.installed_mut(id).card.def.cost;
                     self.state.trash_installed(id, events);
                 }
-                Some(Frame::Search) => {
+                Some(Frame::TrashWhereAttacked(_)) => {
                     self.frames.pop();
-                    self.found(side, Some(id), events);
+                    self.state.trash_installed(id, events);
+                }
+                Some(&mut Frame::Search { to_top }) => {
+                    self.frames.pop();
+                    self.found(side, Some(id), to_top, events);
                 }
                 Some(Frame::TakeFromTop) => {
                     self.frames.pop();
@@ -1144,12 +1186,21 @@ impl Position {
                     other => unreachable!("an icebreaker breaks subroutines, not {other:?}"),
                 }
             }
+            Choice::Resolve { card, subroutine } => {
+                self.frames.pop();
+                self.resolve_subroutine(card, subroutine, events);
+            }
+            Choice::RemoveTags(tags) => {
+                self.frames.pop();
+                self.remove_tags_for(tags, events);
+            }
             Choice::JackOut => self.jack_out(events),
             Choice::Continue => {}
             Choice::Pay(Cost::TrashAtRandom(cards)) => {
                 self.frames.pop();
                 self.state.trash_at_random(side, cards, events);
                 self.end_the_run();
+                self.announce(Happening::TrashedFromHand(side));
             }
             Choice::Pay(cost) => {
                 let Some(Frame::Unless { context, .. }) = self.frames.pop() else {
@@ -1167,9 +1218,9 @@ impl Position {
             Choice::TrashAccessedWith(id) => self.trash_accessed_with(id, events),
             Choice::Pass => match self.frames.last() {
                 Some(Frame::Reaction(_)) => self.reaction().retain(|p| p.context.side != side),
-                Some(Frame::Search) => {
+                Some(&Frame::Search { to_top }) => {
                     self.frames.pop();
-                    self.found(side, None, events);
+                    self.found(side, None, to_top, events);
                 }
                 Some(Frame::TakeFromTop) => {
                     self.frames.pop();
@@ -1178,15 +1229,21 @@ impl Position {
                 Some(Frame::Sabotage { cards, .. }) => {
                     let cards = *cards;
                     self.frames.pop();
-                    self.state.sabotage(&[], cards, events);
+                    self.sabotage(&[], cards, events);
                 }
                 Some(
                     Frame::Pick { .. }
                     | Frame::InstallFrom { .. }
                     | Frame::MayPlay
+                    | Frame::MayRez(_)
                     | Frame::HoldOut,
                 ) => {
                     self.frames.pop();
+                }
+                // The Runner leaves whatever came in during the breach alone.
+                Some(Frame::Run(RunStep::Accesses)) => {
+                    self.frames.pop();
+                    self.frames.push(Frame::Run(RunStep::End));
                 }
                 Some(Frame::Unless { context, effects }) => {
                     let (context, effects) = (*context, *effects);
@@ -1213,6 +1270,7 @@ impl Position {
                 self.resolve(context, effects);
             }
         }
+        self.announce(Happening::Played(card));
         for constant in card.def.constants() {
             if let Constant::PlayAlsoCosts(cost) = constant {
                 self.pay(*cost, context, events);
@@ -1231,6 +1289,7 @@ impl Position {
     ) {
         let mut price = Price::Full;
         let mut then = None;
+        let mut revealed = false;
         if let Some(Frame::InstallFrom {
             context,
             install,
@@ -1240,11 +1299,17 @@ impl Position {
         {
             *left -= 1;
             price = install.price;
+            revealed = install.revealed;
             if !install.then.is_empty() {
                 then = Some((context.source, install.then.as_slice()));
             }
         } else {
             self.state.spend_click(side, events);
+        }
+        if revealed {
+            let hand = self.state.players[side].hand.iter();
+            let cards = hand.filter(|held| held.id == card).copied().collect();
+            events.push(Event::Revealed { side, cards });
         }
         let installing = self.state.begin_install(side, card, at, price);
         installing.faceup = faceup;

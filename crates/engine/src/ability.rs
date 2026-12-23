@@ -119,6 +119,16 @@ pub enum Cost {
     TrashAtRandom(usize),
     /// Return this many of the Corp's cards on this card to HQ.
     ReturnHosted(usize),
+    /// Remove this many tags.
+    RemoveTags(u32),
+    /// Remove as many tags as some agenda the Runner stole is worth.
+    TagsForStolen,
+    /// The Runner suffers this much net damage. They do it to themselves
+    /// [10.4.1].
+    SufferNetDamage(u32),
+    /// During a run, trash a rezzed card with this subtype in or protecting
+    /// the attacked server.
+    TrashWhereAttacked(Subtype),
 }
 
 /// The kinds of counter that sit on cards.
@@ -165,6 +175,8 @@ pub enum Count {
     ExcessAdvancements,
     /// Credits lost to the last instruction that made someone lose some.
     CreditsJustLost,
+    /// Tags last removed to pay for something.
+    TagsJustRemoved,
 }
 
 impl Amount {
@@ -206,11 +218,15 @@ pub enum Trigger {
     Encountered,
     /// The Runner encountered any ice.
     AnyIceEncountered,
+    /// The Runner approached ice protecting the server this card is in.
+    IceApproachedHere,
     /// The Corp rezzed any ice.
     AnyIceRezzed,
     /// The Runner accessed the card while it was installed. This works even
     /// face down [7.1.3].
     AccessedWhileInstalled,
+    /// The Runner accessed the card anywhere but in Archives.
+    Accessed,
     /// The Runner accessed an agenda installed face up.
     FaceupAgendaAccessed,
     /// The agenda was forfeited.
@@ -231,6 +247,14 @@ pub enum Trigger {
     AdvancedUntouched,
     /// The Runner took one or more tags.
     TagsTaken,
+    /// One or more tags were removed.
+    TagsRemoved,
+    /// You did damage.
+    YouDidDamage,
+    /// You trashed one or more cards from your hand.
+    YouTrashedFromHand,
+    /// You played a card like this.
+    YouPlayed(Filter),
     /// The Runner began a run.
     RunBegan,
     /// The Runner approached the server this card is in the root of.
@@ -251,6 +275,10 @@ pub enum Trigger {
     TrashedWhileAccessing,
     /// The Runner trashed a card of the Corp's, however they did it.
     RunnerTrashed,
+    /// The Runner trashed an installed card of the Corp's on their own turn.
+    RunnerTrashedInstalled,
+    /// The Runner trashed this card while it was rezzed.
+    TrashedByRunner,
     /// You installed a card without spending credits.
     InstalledForNothing,
     /// Your action phase ended.
@@ -303,6 +331,12 @@ pub enum Constant {
     HostStaysStrong,
     /// The Runner cannot trash the card.
     RunnerCannotTrash,
+    /// The Runner reveals the card when they access it in R&D.
+    RevealedInRd,
+    /// The Corp can use this agenda even after the Runner steals it.
+    WorksWhenStolen,
+    /// Only cards with this subtype can break this ice's subroutines.
+    OnlyBrokenBy(Subtype),
     /// Its controller's first basic draw each turn is this many cards.
     FirstBasicDraw(usize),
     /// Some number is higher or lower than printed.
@@ -410,6 +444,13 @@ pub enum Zone {
     JustDiscarded,
     /// The cards on this card.
     OnThis,
+    /// The cards you are looking at from the top of your deck.
+    LookedAt,
+    /// Agendas in the Runner's score area worth as many points as tags were
+    /// just removed.
+    StolenForTags,
+    /// The Runner's hand, which has been revealed.
+    Grip,
     /// Rezzed cards that are copies of ones the Runner accessed in Archives
     /// during the last run.
     CopiesOfAccessed,
@@ -484,6 +525,13 @@ pub enum Do {
     ShuffleIntoDeck,
     /// Put them on the bottom of your deck.
     PutOnBottom,
+    /// Put them on top of your deck.
+    PutOnTop,
+    /// Reveal every other card in your hand.
+    RevealOthers,
+    /// Swap the ice being approached with the one picked, which is not
+    /// installed.
+    SwapWithApproached,
     /// Put them on this card, face up. They are not installed.
     Host,
     /// Move this card, which stays installed, onto the one picked.
@@ -521,7 +569,11 @@ pub struct Install {
     pub optional: bool,
     /// The most you may install this way, one at a time.
     pub up_to: usize,
-    /// What happens when the card is installed.
+    /// Whether it has to go in or protect a remote server.
+    pub in_remote: bool,
+    /// Whether you reveal it first.
+    pub revealed: bool,
+    /// What happens when the card is installed. It is [`Which::It`].
     pub then: Vec<Effect>,
 }
 
@@ -547,11 +599,17 @@ pub enum Effect {
     GainClicks(u32),
     /// Lose this many clicks, or as many as remain.
     LoseClicks(u32),
+    /// You are allotted this many more clicks for your next turn.
+    MoreClicksNextTurn(u32),
     /// Give the Runner this many tags.
     GiveTags(Amount),
     /// Remove this many tags, or as many as there are. Cards say "up to", but
     /// nothing yet makes it better to remove fewer.
     RemoveTags(u32),
+    /// Remove any number of tags.
+    RemoveAnyTags,
+    /// The Runner reveals every card in their hand.
+    RevealGrip,
     /// Do this much damage, all at once. Core damage also lowers the Runner's
     /// maximum hand size for good.
     Damage(DamageKind, Amount),
@@ -571,14 +629,30 @@ pub enum Effect {
     /// You may take a card like this from your deck, reveal it and add it to
     /// your hand. The deck is shuffled either way.
     Search(Filter),
+    /// The same, but it goes on top of your deck instead.
+    SearchToTop(Filter),
+    /// Look at this many cards from the top of your deck, and do something
+    /// before they go back.
+    LookAtTop {
+        /// How many cards.
+        cards: usize,
+        /// What happens while you look at them.
+        then: Vec<Self>,
+    },
+    /// Add the cards you are looking at to your hand.
+    TakeLookedAt,
     /// Look at the top card of your deck. If it is like this, you may reveal it
     /// and add it to your hand.
     TakeFromTop(Filter),
     /// Install a card, or a few.
     Install(Install),
-    /// You may play a card like this from your discard pile, paying what it
-    /// costs. It is then removed from the game.
-    MayPlayFromDiscard(Filter),
+    /// You may play a card like this from here, paying what it costs. One from
+    /// the discard pile is then removed from the game.
+    MayPlay(Zone, Filter),
+    /// You may rez a card like this for so many credits less.
+    MayRez(Filter, u32),
+    /// Move this card to the root of the server that one is in or protecting.
+    MoveToServerOf(Which),
     /// Put a random card from HQ on this card, face up.
     HostFromHq,
     /// Put the top card of your deck on this card, face up.
@@ -641,6 +715,11 @@ pub enum Effect {
     Bypass,
     /// End the run.
     EndRun,
+    /// The Runner moves to the outermost position of this server, which they
+    /// are now running [6.2.8b].
+    MoveRunner(ServerId),
+    /// Resolve a subroutine on another rezzed piece of ice of this kind.
+    ResolveSubroutine(IceKind),
     /// The Runner may jack out.
     MayJackOut,
     /// Break up to this many subroutines on ice of this kind, or on any ice.
@@ -662,6 +741,16 @@ pub enum Effect {
 pub enum Condition {
     /// The Runner is tagged.
     Tagged,
+    /// The Runner has at least this many tags.
+    TagsAtLeast(u32),
+    /// HQ has at most this many cards.
+    CardsInHqAtMost(usize),
+    /// You have played a card like this this turn.
+    PlayedThisTurn(Filter),
+    /// This is the only ice protecting its server.
+    OnlyIceHere,
+    /// This side has a card like this installed.
+    Installed(Side, Filter),
     /// The Runner made a successful run this turn.
     SuccessfulRunThisTurn,
     /// The Runner made a successful run during their last turn.
@@ -746,6 +835,7 @@ impl Effect {
             Self::Pay { then: effects, .. }
             | Self::UnlessRunnerPays { effects, .. }
             | Self::AfterRun(effects) => Box::new(effects.iter()),
+            Self::LookAtTop { then, .. } => Box::new(then.iter()),
             Self::Run(plan) => Box::new(plan.if_successful.iter()),
             Self::Install(install) => Box::new(install.then.iter()),
             _ => Box::new(std::iter::empty()),

@@ -5,7 +5,7 @@ use crate::ability::{
     Purpose, Scope, Stat,
 };
 use crate::happening::Happening;
-use crate::server::Counters;
+use crate::server::{Counters, Server};
 use crate::state::State;
 use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
 
@@ -48,6 +48,21 @@ impl State {
         let runner = &self.players[Side::Runner];
         match condition {
             Condition::Tagged => self.tags > 0,
+            Condition::TagsAtLeast(tags) => self.tags >= *tags,
+            Condition::CardsInHqAtMost(cards) => self.players[Side::Corp].hand.len() <= *cards,
+            Condition::PlayedThisTurn(filter) => {
+                self.history.iter().any(|happening| match happening {
+                    Happening::Played(card) => filter.fits(*card, None, self.turn),
+                    _ => false,
+                })
+            }
+            Condition::Installed(side, filter) => self
+                .installed(*side)
+                .any(|installed| filter.fits(installed.card, Some(installed), self.turn)),
+            Condition::OnlyIceHere => self
+                .servers
+                .iter()
+                .any(|server| matches!(server.ice[..], [only] if only.card.id == source)),
             Condition::SuccessfulRunThisTurn => self.has_run_successfully(),
             Condition::SuccessfulRunLastTurn => self.successful_last_turn,
             Condition::RunnerCreditsAtMost(amount) => runner.credits <= *amount,
@@ -128,6 +143,7 @@ impl State {
                 self.history.iter().find_map(excess).unwrap_or(0)
             }
             Count::CreditsJustLost => self.just_lost,
+            Count::TagsJustRemoved => self.just_removed_tags,
         }
     }
 
@@ -415,10 +431,35 @@ impl State {
             Cost::TrashFromHand(cards)
             | Cost::RevealAndTrash(cards)
             | Cost::TrashAtRandom(cards) => cards <= player.hand.len(),
-            Cost::TakeTags(_) => true,
+            Cost::TakeTags(_) | Cost::SufferNetDamage(_) => true,
+            Cost::RemoveTags(tags) => tags <= self.tags,
+            Cost::TagsForStolen => !self.tags_for_stolen().is_empty(),
+            Cost::TrashWhereAttacked(subtype) => !self.rezzed_where_attacked(subtype).is_empty(),
             Cost::Forfeit => !player.score_area.is_empty(),
             Cost::ReturnHosted(cards) => cards <= self.hosted_on(source).count(),
         }
+    }
+
+    /// How many tags would be worth an agenda the Runner stole, fewest first.
+    pub fn tags_for_stolen(&self) -> Vec<u32> {
+        let stolen = self.players[Side::Runner].score_area.iter();
+        let mut worth: Vec<u32> = stolen.map(|agenda| agenda.def.points()).collect();
+        worth.retain(|points| *points <= self.tags);
+        worth.sort_unstable();
+        worth.dedup();
+        worth
+    }
+
+    /// Rezzed cards with this subtype in or protecting the attacked server.
+    pub fn rezzed_where_attacked(&self, subtype: Subtype) -> Vec<Card> {
+        let attacked = self.run.as_ref().map(|run| run.server);
+        let mut servers = self.servers.iter();
+        let server = servers.find(|server| Some(server.id) == attacked);
+        let cards = server.into_iter().flat_map(Server::cards);
+        cards
+            .filter(|installed| installed.is_faceup() && installed.card.def.is(subtype))
+            .map(|installed| installed.card)
+            .collect()
     }
 
     /// Places counters on a card in play, if it is still there.
@@ -464,13 +505,14 @@ impl State {
 }
 
 impl State {
-    /// The counters on a card that is installed or in a score area.
+    /// The counters on a card that is installed or in a score area, or on an
+    /// identity.
     pub fn counters(&self, id: ObjectId) -> Option<&Counters> {
         if let Some(installed) = self.find_installed(id) {
             return Some(&installed.counters);
         }
-        let mut agendas = self.on_agendas.iter();
-        agendas.find(|(card, _)| *card == id).map(|(_, on)| on)
+        let mut others = self.on_others.iter();
+        others.find(|(card, _)| *card == id).map(|(_, on)| on)
     }
 
     pub fn counters_mut(&mut self, id: ObjectId) -> Option<&mut Counters> {
@@ -478,8 +520,8 @@ impl State {
         if self.find_installed(id).is_some() {
             return Some(&mut self.find_installed_mut(id)?.counters);
         }
-        let mut agendas = self.on_agendas.iter_mut();
-        agendas.find(|(card, _)| *card == id).map(|(_, on)| on)
+        let mut others = self.on_others.iter_mut();
+        others.find(|(card, _)| *card == id).map(|(_, on)| on)
     }
 
     /// The installed card that an installed card is on.

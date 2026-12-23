@@ -65,6 +65,12 @@ pub enum DecisionKind {
     Target,
     /// Play a card because another card allows it, or pass.
     Play,
+    /// Rez a card because another card allows it, or pass.
+    Rez,
+    /// Pick a subroutine on another piece of ice to resolve.
+    Subroutine,
+    /// Pick how many tags to remove.
+    Tags,
     /// Pick an agenda to forfeit.
     Forfeit,
     /// Trash cards the new one would replace, or carry on. Asked until the
@@ -90,7 +96,8 @@ pub enum DecisionKind {
     Pay,
     /// Pick how much of a cost to pay with the credits on a card.
     SplitPayment,
-    /// Pick the next card to access.
+    /// Pick the next card to access. The Runner may pass if every card left was
+    /// installed after the breach began.
     Access,
     /// Trash the accessed card, by paying or with a card, or pass.
     TrashAccessed,
@@ -171,6 +178,15 @@ pub enum Choice {
         /// Which of the card's abilities.
         ability: usize,
     },
+    /// Resolve this subroutine of another piece of ice.
+    Resolve {
+        /// The ice.
+        card: ObjectId,
+        /// Which subroutine. They count from 0.
+        subroutine: usize,
+    },
+    /// Remove this many tags.
+    RemoveTags(u32),
     /// Break this subroutine. They count from 0.
     Break(usize),
     /// End the run.

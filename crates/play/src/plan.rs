@@ -338,7 +338,12 @@ fn is_wasted(view: &View, card: ObjectId, ability: usize) -> bool {
 
 /// Whether an icebreaker works on this kind of ice.
 fn breaks(view: &View, def: &CardDef, ice: &InstalledView) -> bool {
-    def.abilities.iter().any(|ability| match ability {
+    let only = ice
+        .card
+        .known
+        .and_then(|card| reading::only_broken_by(card.def));
+    let able = only.is_none_or(|only| def.is(only));
+    able && def.abilities.iter().any(|ability| match ability {
         Ability::Paid { effects, .. } => effects.iter().any(|effect| match effect {
             Effect::Break { kind, .. } => kind.is_none_or(|kind| reading::is_kind(view, ice, kind)),
             _ => false,

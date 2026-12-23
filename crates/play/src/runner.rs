@@ -298,6 +298,9 @@ impl Thinking<'_> {
             DecisionKind::Option => self.option(),
             DecisionKind::Window => Some(self.window()),
             DecisionKind::EndTurn
+            | DecisionKind::Rez
+            | DecisionKind::Subroutine
+            | DecisionKind::Tags
             | DecisionKind::Break
             | DecisionKind::SplitPayment
             | DecisionKind::Play
@@ -1053,6 +1056,14 @@ impl Thinking<'_> {
                         decision.options[0]
                     }
                 }
+                // Only how many cards are left matters, not which.
+                (Side::Runner, DecisionKind::Pay) => {
+                    let mut options = decision.options.iter();
+                    *options.find(|choice| {
+                        matches!(choice, Choice::Pay(Cost::SufferNetDamage(damage))
+                            if *damage as usize <= view.own.hand.len())
+                    })?
+                }
                 (Side::Runner, _) => return None,
             };
             game.choose(next).ok()?;
@@ -1158,6 +1169,8 @@ impl Thinking<'_> {
             None => Scales::new(&self.view, Side::Runner).effects(effects, asked.card.def, None),
         };
         self.best(|choice| match choice {
+            // Suffering more than the grip holds is the end.
+            Choice::Pay(Cost::SufferNetDamage(damage)) if damage as usize > self.grip() => f32::MIN,
             Choice::Pay(cost) => -worth::price(cost),
             _ => otherwise,
         })
@@ -1340,10 +1353,25 @@ fn trouble<'a>(
         _ => Some(PROGRAM),
     };
     let mut damage = 0;
+    let mut tags = view.tags;
     let mut cost = 0.0;
     for effect in subroutines.flatten() {
         cost += match effect {
             Effect::EndRun => stopped,
+            Effect::UnlessRunnerPays { costs, .. }
+                if matches!(costs[..], [Cost::SufferNetDamage(_)]) =>
+            {
+                let [Cost::SufferNetDamage(suffered)] = costs[..] else {
+                    unreachable!("it was just seen to be that");
+                };
+                // They can always be stopped instead.
+                let each = if grip > damage + suffered as usize {
+                    CARD
+                } else {
+                    stopped
+                };
+                (suffered as f32 * each).min(stopped)
+            }
             Effect::UnlessRunnerPays { costs, effects } => match effects[..] {
                 [Effect::GiveTags(tags)] => {
                     let costs = costs.iter().map(|cost| worth::price(*cost));
@@ -1355,6 +1383,20 @@ fn trouble<'a>(
                 Condition::RunnerCreditsAtMost(most) if credits <= *most => stopped,
                 Condition::RunnerCreditsAtMost(_) => 0.0,
                 Condition::Tagged if view.tags == 0 => 0.0,
+                Condition::TagsAtLeast(least) if tags < *least => 0.0,
+                Condition::TagsAtLeast(_) => {
+                    let hurts = effect.all().map(|effect| match effect {
+                        Effect::Damage(_, amount) => amount.least(),
+                        _ => 0,
+                    });
+                    let hurts = hurts.sum::<u32>();
+                    damage += hurts as usize;
+                    hurts as f32 * CARD
+                }
+                Condition::Threat(_) => match reading::holds(view, condition) {
+                    Some(true) => stopped,
+                    _ => 0.0,
+                },
                 _ => stopped / 2.0,
             },
             Effect::OneOf { options, .. } => {
@@ -1375,9 +1417,13 @@ fn trouble<'a>(
                 };
                 amount.least() as f32 * each
             }
-            Effect::GiveTags(amount) => amount.least() as f32 * TAG,
+            Effect::GiveTags(amount) => {
+                tags += amount.least();
+                amount.least() as f32 * TAG
+            }
             Effect::GainCredits(amount) => amount.least() as f32 * 0.7,
             effect if reading::installs_inward(effect) => 5.0,
+            Effect::MayRez(..) | Effect::ResolveSubroutine(_) => 3.0,
             effect if reading::advances(effect) => 1.5,
             effect => {
                 let trashes = reading::trashes_from_rig(effect);
@@ -1398,7 +1444,11 @@ fn leaves_it_to_chance(view: &View, tactic: &Tactic) -> bool {
     unbroken(view, tactic).any(|effects| {
         effects.iter().any(|effect| {
             matches!(effect, Effect::EndRun | Effect::OneOf { .. })
-                || reading::ends_run_if(effect) == Some(&Condition::DamageTrashedOddCost)
+                || reading::ends_run_if(effect).is_some_and(|condition| match condition {
+                    Condition::DamageTrashedOddCost => true,
+                    Condition::Threat(_) => reading::holds(view, condition) == Some(true),
+                    _ => false,
+                })
         })
     })
 }

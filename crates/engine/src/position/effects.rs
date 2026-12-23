@@ -7,7 +7,10 @@ use crate::ability::{
 };
 use crate::happening::Happening;
 use crate::ongoing::Spending;
-use crate::{Card, Cards, Choice, Cost, DecisionKind, Destination, Effect, Event, ObjectId, Side};
+use crate::{
+    Card, Cards, Choice, Cost, DamageKind, DecisionKind, Destination, Effect, Event, IceKind,
+    Instruction, ObjectId, Side, Subtype,
+};
 
 /// Whose ability is being carried out, and about what.
 #[derive(Clone, Copy, Debug)]
@@ -139,15 +142,31 @@ impl Position {
             }
             Effect::GainClicks(amount) => self.state.gain_clicks(side, *amount, events),
             Effect::LoseClicks(amount) => self.state.lose_clicks(side, *amount, events),
+            Effect::MoreClicksNextTurn(amount) => self.state.more_clicks += amount,
             Effect::GiveTags(amount) => {
                 let amount = self.amount(*amount, context);
                 self.give_tags(amount, events);
             }
-            Effect::RemoveTags(amount) => self.state.remove_tags(*amount, events),
+            Effect::RemoveTags(amount) => self.remove_tags(*amount, events),
+            Effect::RemoveAnyTags => {
+                let tags = (1..=self.state.tags).collect();
+                self.choose_tags(tags, events);
+                if let Some(decision) = &mut self.decision {
+                    decision.asked_by = Some(Instruction {
+                        card: source,
+                        effect,
+                    });
+                }
+            }
+            Effect::RevealGrip => {
+                let grip = self.state.players[Side::Runner].hand.clone();
+                self.state.reveal(Side::Runner, grip, events);
+            }
             Effect::Damage(kind, amount) => {
                 let amount = self.amount(*amount, context);
                 if amount > 0 {
                     self.state.damage(*kind, amount, events);
+                    self.announce(Happening::DidDamage(side));
                 }
             }
             Effect::Place(counter, amount, which) => {
@@ -175,7 +194,8 @@ impl Position {
                 chosen: Vec::new(),
             }),
             // The player may find nothing even if there is something [8.7.2e].
-            Effect::Search(like) => {
+            Effect::Search(like) | Effect::SearchToTop(like) => {
+                let to_top = matches!(effect, Effect::SearchToTop(_));
                 let cards = self.state.players[side].deck.len();
                 self.state.looking = Some((side, cards));
                 let turn = self.state.turn;
@@ -183,8 +203,40 @@ impl Position {
                 let found = deck.filter(|card| like.fits(**card, None, turn));
                 let options = found.map(|card| Choice::Target(card.id));
                 let options = options.chain([Choice::Pass]).collect();
-                self.frames.push(Frame::Search);
+                self.frames.push(Frame::Search { to_top });
                 self.ask_for(source, effect, side, DecisionKind::Search, options);
+            }
+            Effect::LookAtTop { cards, then } => {
+                let cards = (*cards).min(self.state.players[side].deck.len());
+                self.state.looking = Some((side, cards));
+                let seen = self.state.looked_at(side).collect();
+                events.push(Event::LookedAt {
+                    side,
+                    cards: Cards::Known(seen),
+                });
+                self.frames.push(Frame::LookedAt);
+                self.resolve(context, then);
+            }
+            Effect::TakeLookedAt => self.state.take_all_looked_at(side, events),
+            Effect::MayRez(like, less) => {
+                let corps = self.state.installed(Side::Corp);
+                let facedown = corps.filter(|installed| {
+                    !installed.is_faceup()
+                        && like.fits(installed.card, Some(installed), self.state.turn)
+                });
+                let ways = facedown.flat_map(|installed| self.ways_to_rez(installed.card, *less));
+                let mut options: Vec<Choice> = ways.collect();
+                if !options.is_empty() {
+                    options.push(Choice::Pass);
+                    self.frames.push(Frame::MayRez(*less));
+                    self.ask_for(source, effect, side, DecisionKind::Rez, options);
+                }
+            }
+            Effect::MoveToServerOf(which) => {
+                let card = self.which(*which, context);
+                if let Some(server) = card.and_then(|card| self.state.whereabouts(card)) {
+                    self.state.move_to_root(source.id, server, events);
+                }
             }
             Effect::TakeFromTop(like) => {
                 let Some(top) = self.state.players[side].deck.last().copied() else {
@@ -207,8 +259,8 @@ impl Position {
                 install,
                 left: install.up_to,
             }),
-            Effect::MayPlayFromDiscard(like) => {
-                let cards = self.candidates(&[Zone::Discard], like, context).into_iter();
+            Effect::MayPlay(from, like) => {
+                let cards = self.candidates(&[*from], like, context).into_iter();
                 let playable = cards.filter(|card| self.can_play(*card, 0));
                 let mut options: Vec<Choice> = playable.map(|card| Choice::Play(card.id)).collect();
                 if !options.is_empty() {
@@ -300,6 +352,14 @@ impl Position {
                 Side::Corp => self.corp_ends_the_run(events),
                 Side::Runner => self.end_the_run(),
             },
+            Effect::MoveRunner(server) => self.move_runner(*server, events),
+            Effect::ResolveSubroutine(kind) => {
+                let options = self.subroutines_on(*kind, source.id);
+                if !options.is_empty() {
+                    self.frames.push(Frame::ChooseSubroutine);
+                    self.ask_for(source, effect, side, DecisionKind::Subroutine, options);
+                }
+            }
             Effect::MayJackOut => self.ask_to_jack_out(),
             Effect::Break { up_to, .. } => self.frames.push(Frame::Break {
                 left: *up_to,
@@ -411,6 +471,93 @@ impl Position {
         }
     }
 
+    /// Removes this many tags, or as many as there are.
+    pub(super) fn remove_tags(&mut self, amount: u32, events: &mut Vec<Event>) {
+        if amount.min(self.state.tags) > 0 {
+            self.state.remove_tags(amount, events);
+            self.announce(Happening::TagsRemoved);
+        }
+    }
+
+    /// Removes tags to pay for something, which can depend on how many.
+    pub(super) fn remove_tags_for(&mut self, tags: u32, events: &mut Vec<Event>) {
+        self.state.just_removed_tags = tags;
+        self.remove_tags(tags, events);
+    }
+
+    /// Asks the Corp how many tags to remove, if there is a choice.
+    fn choose_tags(&mut self, tags: Vec<u32>, events: &mut Vec<Event>) {
+        match tags[..] {
+            [] => self.state.just_removed_tags = 0,
+            [only] => self.remove_tags_for(only, events),
+            _ => {
+                self.frames.push(Frame::RemoveTags);
+                let options = tags.into_iter().map(Choice::RemoveTags).collect();
+                self.ask(Side::Corp, DecisionKind::Tags, options);
+            }
+        }
+    }
+
+    /// Every subroutine on other rezzed ice of this kind.
+    fn subroutines_on(&self, kind: IceKind, but: ObjectId) -> Vec<Choice> {
+        let state = &self.state;
+        let ice = state.servers.iter().flat_map(|server| &server.ice);
+        let rezzed = ice.filter(|ice| ice.is_faceup() && ice.card.id != but);
+        rezzed
+            .map(|ice| ice.card)
+            .filter(|ice| state.is_kind(*ice, kind))
+            .flat_map(|ice| {
+                let subroutines = 0..ice.def.subroutines().count();
+                subroutines.map(move |subroutine| Choice::Resolve {
+                    card: ice.id,
+                    subroutine,
+                })
+            })
+            .collect()
+    }
+
+    /// Resolves a subroutine outside of any encounter with its ice.
+    pub(super) fn resolve_subroutine(
+        &mut self,
+        ice: ObjectId,
+        index: usize,
+        events: &mut Vec<Event>,
+    ) {
+        let card = self.installed_mut(ice).card;
+        let effects = card.def.subroutines().nth(index);
+        events.push(Event::SubroutineResolved { card, index });
+        self.resolve(
+            Context::new(Side::Corp, card),
+            effects.expect("only subroutines on the ice are offered"),
+        );
+    }
+
+    /// The Corp trashes a rezzed card like this where the run is, and picks
+    /// which if there are several.
+    pub(super) fn trash_where_attacked_step(&mut self, subtype: Subtype, events: &mut Vec<Event>) {
+        let cards = self.state.rezzed_where_attacked(subtype);
+        if let [only] = cards[..] {
+            self.state.trash_installed(only.id, events);
+        } else {
+            self.frames.push(Frame::TrashWhereAttacked(subtype));
+            let options = cards.into_iter().map(|card| Choice::Target(card.id));
+            self.ask(Side::Corp, DecisionKind::Target, options.collect());
+        }
+    }
+
+    /// Trashes cards the Corp picked from HQ, and the rest from R&D.
+    pub(super) fn sabotage(
+        &mut self,
+        from_hq: &[ObjectId],
+        from_rd: usize,
+        events: &mut Vec<Event>,
+    ) {
+        self.state.sabotage(from_hq, from_rd, events);
+        if !from_hq.is_empty() {
+            self.announce(Happening::TrashedFromHand(Side::Corp));
+        }
+    }
+
     fn take_credits(&mut self, most: u32, context: Context, events: &mut Vec<Event>) {
         let Context { side, source, .. } = context;
         let Some(installed) = self.state.find_installed_mut(source.id) else {
@@ -505,6 +652,14 @@ impl Position {
                 Zone::JustDiscarded => {
                     cards.extend(discard().filter(|card| state.just_discarded.contains(card)));
                 }
+                Zone::LookedAt => cards.extend(state.looked_at(context.side)),
+                Zone::StolenForTags => cards.extend(
+                    state.players[Side::Runner]
+                        .score_area
+                        .iter()
+                        .filter(|agenda| agenda.def.points() == state.just_removed_tags),
+                ),
+                Zone::Grip => cards.extend(&state.players[Side::Runner].hand),
                 Zone::OnThis => cards.extend(state.hosted_on(context.source.id)),
                 Zone::CopiesOfAccessed => {
                     let accessed = &state.accessed_in_archives;
@@ -534,18 +689,29 @@ impl Position {
         match what {
             Do::Trash => {
                 let installed = |id: &ObjectId| self.state.find_installed(*id).is_some();
-                let (installed, in_hand): (Vec<_>, Vec<_>) =
+                let (installed, elsewhere): (Vec<_>, Vec<_>) =
                     cards.iter().copied().partition(installed);
-                let is_corps = |id: &ObjectId| self.state.whereabouts(*id).is_some();
-                let robbed = side == Side::Runner && installed.iter().any(is_corps);
+                let looked_at: Vec<_> = self.state.looked_at(side).map(|card| card.id).collect();
+                let (from_deck, in_hand): (Vec<_>, Vec<_>) =
+                    elsewhere.iter().partition(|id| looked_at.contains(id));
                 for id in installed {
+                    let robbed = side == Side::Runner && self.state.whereabouts(id).is_some();
+                    let card = self.state.find_installed(id);
+                    let rezzed = card.filter(|card| card.is_faceup()).map(|card| card.card);
                     self.state.trash_installed(id, events);
+                    if robbed {
+                        self.announce(Happening::RunnerTrashed {
+                            accessing: false,
+                            installed: true,
+                            rezzed,
+                        });
+                    }
+                }
+                for id in from_deck {
+                    self.state.trash_looked_at(id, events);
                 }
                 if !in_hand.is_empty() {
-                    self.state.trash_from_hand(side, &in_hand, false, events);
-                }
-                if robbed {
-                    self.announce(Happening::RunnerTrashed { accessing: false });
+                    self.trash_from_hand(side, &in_hand, false, events);
                 }
             }
             Do::Rez => {
@@ -569,10 +735,27 @@ impl Position {
                 }
             }
             Do::ShuffleIntoDeck => {
+                let owner = self.state.owner(cards[0]);
                 for id in cards {
-                    self.state.put_back(side, *id, true, events);
+                    self.state.put_back(owner, *id, true, events);
                 }
-                self.state.shuffle(side, events);
+                self.state.shuffle(owner, events);
+            }
+            Do::PutOnTop => {
+                for id in cards {
+                    self.state.put_on_top(side, *id, events);
+                }
+            }
+            Do::RevealOthers => {
+                let mut others = self.state.players[side].hand.clone();
+                others.retain(|card| !cards.contains(&card.id));
+                self.state.reveal(side, others, events);
+            }
+            Do::SwapWithApproached => {
+                let approached = self.state.run.as_ref().and_then(|run| run.ice);
+                if let Some(ice) = approached {
+                    self.state.swap_in(ice, cards[0], events);
+                }
             }
             Do::PutOnBottom => {
                 for id in cards {
@@ -643,7 +826,7 @@ impl Position {
         let left: Vec<ObjectId> = hand.filter(|id| !chosen.contains(id)).collect();
         let from_deck = cards - chosen.len();
         if from_deck == 0 || left.is_empty() {
-            self.state.sabotage(&chosen, from_deck, events);
+            self.sabotage(&chosen, from_deck, events);
             return;
         }
         let stop = (from_deck <= corp.deck.len()).then_some(if chosen.is_empty() {
@@ -673,13 +856,20 @@ impl Position {
             .into_iter()
             .filter(|card| !install.only_it || context.it == Some(card.id))
             .flat_map(|card| self.ways_to_install(card, install.price))
+            .filter(|way| !install.in_remote || is_to_remote(*way))
             .collect()
     }
 
     /// Finishes searching a deck. The rest of the ability can go on to use the
     /// card that was found.
-    pub(super) fn found(&mut self, side: Side, id: Option<ObjectId>, events: &mut Vec<Event>) {
-        let found = self.state.finish_search(side, id, events);
+    pub(super) fn found(
+        &mut self,
+        side: Side,
+        id: Option<ObjectId>,
+        to_top: bool,
+        events: &mut Vec<Event>,
+    ) {
+        let found = self.state.finish_search(side, id, to_top, events);
         if let Some(Frame::Resolve { context, .. }) = self.frames.last_mut() {
             context.it = found.map(|card| card.id);
         }
@@ -713,7 +903,10 @@ impl Position {
                     .spend_counters(source.id, counter, amount, events);
             }
             (Cost::TrashAnother, _) => self.frames.push(Frame::TrashAnother(side, source.id)),
-            (Cost::TrashAtRandom(cards), _) => self.state.trash_at_random(side, cards, events),
+            (Cost::TrashAtRandom(cards), _) => {
+                self.state.trash_at_random(side, cards, events);
+                self.announce(Happening::TrashedFromHand(side));
+            }
             (Cost::TrashThis, _) => self.state.trash_installed(source.id, events),
             (Cost::RemoveThis, _) => self.state.remove_from_game(source.id, events),
             (Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards), _) => {
@@ -731,6 +924,17 @@ impl Position {
                 left: cards,
             }),
             (Cost::TakeTags(amount), _) => self.give_tags(amount, events),
+            (Cost::RemoveTags(tags), _) => self.remove_tags(tags, events),
+            (Cost::TagsForStolen, _) => {
+                let tags = self.state.tags_for_stolen();
+                self.choose_tags(tags, events);
+            }
+            (Cost::SufferNetDamage(amount), _) => {
+                self.state.damage(DamageKind::Net, amount, events);
+            }
+            (Cost::TrashWhereAttacked(subtype), _) => {
+                self.frames.push(Frame::TrashWhereAttacked(subtype));
+            }
         }
     }
 
@@ -743,7 +947,11 @@ impl Position {
     fn comes_to_nothing(&self, effects: &[Effect], context: Context) -> bool {
         match effects {
             [] => true,
-            [Effect::Pay { costs, .. }] => !self.can_pay_all(costs, context),
+            [Effect::Pay { costs, then }] => {
+                !self.can_pay_all(costs, context) || self.comes_to_nothing(then, context)
+            }
+            [Effect::Pick(pick)] => self.candidates(&pick.from, &pick.like, context).is_empty(),
+            [Effect::Install(install)] => self.installs(install, context).is_empty(),
             [Effect::GainCredits(amount)] => self.amount(*amount, context) == 0,
             [
                 Effect::If {
@@ -804,7 +1012,7 @@ impl Position {
         index: usize,
         events: &mut Vec<Event>,
     ) {
-        let source = self.installed_mut(id).card;
+        let source = self.usable(id);
         let Ability::Paid {
             cost,
             cheaper,
@@ -822,5 +1030,17 @@ impl Position {
         let context = Context::new(side, source);
         self.use_ability(context, effects, events);
         self.pay(cost, context, events);
+    }
+}
+
+/// Whether this installs a card in or protecting a remote server.
+const fn is_to_remote(way: Choice) -> bool {
+    match way {
+        Choice::Install { at, .. } | Choice::InstallFaceup { at, .. } => match at {
+            Destination::Server(server) => server.is_remote(),
+            Destination::NewRemote => true,
+            _ => false,
+        },
+        _ => false,
     }
 }

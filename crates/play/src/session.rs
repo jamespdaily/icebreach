@@ -1,8 +1,8 @@
-use icebreach_engine::ability::{Do, Filter, Price};
+use icebreach_engine::ability::{Do, Filter, Price, Zone};
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
-    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side,
-    View, WinReason,
+    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, SeenCard, ServerId,
+    ServerView, Side, View, WinReason,
 };
 
 use crate::corp;
@@ -10,7 +10,7 @@ use crate::decks::Matchup;
 use crate::plan::{self, Plan};
 use crate::reading;
 use crate::scoreboard::Player;
-use crate::show::{self, Beat, Ending, Prompt, Scene, Shown, TollShown};
+use crate::show::{self, Beat, CardShown, Ending, Prompt, Scene, Shown, TollShown};
 use crate::text::{self, count};
 use crate::thinker::{Effort, Thinker};
 
@@ -110,7 +110,9 @@ impl Session {
             asked_in: 0,
             undo: Vec::new(),
         };
-        session.play_on(&mut Step::new(&mut |_| ()));
+        let mut unseen = |_| ();
+        let mut step = Step::new(&session.game, &mut unseen);
+        session.play_on(&mut step);
         session.options = session.offers();
         session
     }
@@ -142,6 +144,7 @@ impl Session {
     pub fn scene(&self) -> Scene {
         let view = self.game.view(Side::Runner);
         let (title, detail) = question(&self.game, &view);
+        let score_area = show::score_area(&view);
         Scene {
             yours: view.active == Side::Runner,
             identity: view.own.identity.def.id,
@@ -150,8 +153,9 @@ impl Session {
             clicks: view.own.clicks,
             deck: view.own.deck_size,
             heap: show::names(&view.own.discard),
-            points: view.own.points,
-            stolen: show::names(&view.own.score_area),
+            points: score_area.points,
+            stolen: score_area.agendas,
+            on_stolen: score_area.counters,
             points_to_win: self.game.points_to_win(),
             memory: (view.memory_used, view.memory_limit),
             tags: view.tags,
@@ -198,7 +202,7 @@ impl Session {
         if ends_the_corps_turn(&self.game) {
             self.asked_in = self.game.turn();
         }
-        let mut step = Step::new(tell);
+        let mut step = Step::new(&self.game, tell);
         for choice in offer.choices {
             self.take(&mut step, choice);
         }
@@ -285,17 +289,17 @@ struct Step<'a> {
     settled: bool,
     /// How the card used last breaks ice.
     style: &'static str,
-    /// Whether the card played or installed last came from the grip.
-    from_grip: bool,
+    /// The cards that were shown in the grip, with those that joined them.
+    grip: Vec<CardShown>,
 }
 
 impl<'a> Step<'a> {
-    fn new(tell: &'a mut dyn FnMut(Vec<Beat>)) -> Self {
+    fn new(game: &Game, tell: &'a mut dyn FnMut(Vec<Beat>)) -> Self {
         Self {
             tell,
             settled: false,
             style: "",
-            from_grip: true,
+            grip: show::hand(&game.view(Side::Runner)),
         }
     }
 
@@ -304,30 +308,48 @@ impl<'a> Step<'a> {
             let def = find(&game.view(Side::Runner), card);
             self.style = def.map(text::style).unwrap_or_default();
         }
-        if let Choice::Play(card) | Choice::Install { card, .. } = choice {
-            let hand = game.view(Side::Runner).own.hand;
-            self.from_grip = hand.iter().any(|held| held.id == card);
-        }
         let Ok(events) = game.choose(choice) else {
             unreachable!("only choices on offer are taken")
         };
         let view = game.view(Side::Runner);
         self.settled |= events.iter().any(Event::prevents_undo);
+        let hand: Vec<_> = view.own.hand.iter().copied().map(show::card).collect();
         let mut beats = Vec::new();
         for event in &events {
             if let Some(mut beat) = show::beat(&event.seen_by(Side::Runner), &view) {
                 beat.style = self.style;
-                if matches!(event, Event::Played { .. } | Event::Installed { .. }) {
-                    beat.from_grip = self.from_grip;
+                if let Event::Played { card, .. }
+                | Event::Installed {
+                    side: Side::Runner,
+                    card:
+                        SeenCard {
+                            known: Some(card), ..
+                        },
+                    ..
+                } = event
+                {
+                    let left = self.grip.iter().position(|held| {
+                        held.name == card.def.id && hand.iter().all(|kept| kept.id != held.id)
+                    });
+                    beat.from_grip = left.is_some();
+                    left.map(|at| self.grip.remove(at));
                 }
                 beat.maximum_hand_size = view.own.maximum_hand_size;
                 if show::changes_board(event) {
                     beat.board = Some(show::board(&view));
                 }
+                if show::changes_score_area(event) {
+                    beat.score_area = Some(show::score_area(&view));
+                }
                 if show::changes_rig(event) {
                     beat.rig = Some(show::rig(&view));
                 }
                 beats.push(beat);
+            }
+        }
+        for card in hand {
+            if self.grip.iter().all(|held| held.id != card.id) {
+                self.grip.push(card);
             }
         }
         show::count_back(&mut beats);
@@ -497,7 +519,8 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
                 let counters = count(uses.count(), "virus counter");
                 format!("{counters} from {}.", def.title)
             }
-            _ => "Lose clicks to break.".to_owned(),
+            _ if plan.clicks > 0 => "Lose clicks to break.".to_owned(),
+            _ => "Pay the ice itself to break.".to_owned(),
         })
         .collect();
     let costs = plan_costs(&plan);
@@ -551,6 +574,24 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
         .zip(broken)
         .filter(|(_, broken)| !**broken);
     let effects: Vec<&Effect> = fires.flat_map(|(effects, _)| effects.iter()).collect();
+    let tags = effects.iter().map(|effect| match effect {
+        Effect::GiveTags(amount) => amount.least(),
+        _ => 0,
+    });
+    let tags: u32 = tags.sum();
+    // What depends on something that will be true by then happens as well.
+    let true_by_then = |condition: &Condition| match condition {
+        Condition::TagsAtLeast(least) => view.tags + tags >= *least,
+        Condition::Threat(_) => reading::holds(view, condition) == Some(true),
+        _ => false,
+    };
+    let effects = effects.into_iter().flat_map(|effect| match effect {
+        Effect::If {
+            condition, then, ..
+        } if true_by_then(condition) => then.iter().collect(),
+        effect => vec![effect],
+    });
+    let effects: Vec<&Effect> = effects.collect();
     let damage_of = |wanted: DamageKind| {
         let amounts = effects.iter().map(|effect| match effect {
             Effect::Damage(kind, amount) if *kind == wanted => amount.least(),
@@ -579,11 +620,6 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     if trashed.clone().any(|like| reading::in_rig(view, like)) {
         lines.push("The Corp trashes one of your programs.".to_owned());
     }
-    let tags = effects.iter().map(|effect| match effect {
-        Effect::GiveTags(amount) => amount.least(),
-        _ => 0,
-    });
-    let tags: u32 = tags.sum();
     if tags > 0 {
         lines.push(format!("You take {}.", count(tags as usize, "tag")));
     }
@@ -604,6 +640,26 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
             }
             None => ends = true,
         }
+    }
+    let suffered = effects.iter().find_map(|effect| match effect {
+        Effect::UnlessRunnerPays { costs, .. } => match costs[..] {
+            [Cost::SufferNetDamage(damage)] => Some(damage),
+            _ => None,
+        },
+        _ => None,
+    });
+    if let Some(damage) = suffered {
+        lines.push(format!(
+            "The run ends unless you suffer {damage} net damage."
+        ));
+    }
+    let corp_acts = |effect: &&Effect| {
+        let from_archives =
+            |effect: &Effect| matches!(effect, Effect::Install(i) if i.from == [Zone::Discard]);
+        matches!(effect, Effect::MayRez(..) | Effect::ResolveSubroutine(_)) || from_archives(effect)
+    };
+    if effects.iter().any(corp_acts) {
+        lines.push("The Corp may install or rez ice, or resolve other subroutines.".to_owned());
     }
     if effects.iter().any(|e| reading::installs_inward(e)) {
         lines.push("The Corp may install ice in your path.".to_owned());
@@ -745,6 +801,12 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             "Jack out",
             "End the run now, before the next danger.",
         ),
+        Choice::Pay(cost @ Cost::SufferNetDamage(damage))
+            if damage as usize > view.own.hand.len() =>
+        {
+            let pay = text::sentence(&text::cost(cost));
+            shown("step", &pay, "It would flatline you.")
+        }
         Choice::Pay(cost) => shown("step", &text::sentence(&text::cost(cost)), ""),
         Choice::Access(candidate) => match candidate {
             icebreach_engine::Candidate::Card(card) if def(card).is_none() => Shown {
@@ -787,6 +849,11 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         }
         Choice::Trigger(card) => about("step", card, own(card).to_owned()),
         Choice::Target(card) | Choice::Trash(card) => about("step", card, title(card)),
+        Choice::Pass if kind == DecisionKind::Access => shown(
+            "step",
+            "Access nothing more",
+            "What is left was installed during this breach.",
+        ),
         Choice::Pass if kind == DecisionKind::TrashAccessed && accessing_agenda(view) => {
             shown("step", "Steal it", "")
         }
@@ -858,6 +925,10 @@ fn otherwise(decision: &Decision) -> String {
         }
         [Effect::Damage(DamageKind::Meat, amount)] => {
             format!("you take {} meat damage", amount.least())
+        }
+        [Effect::MoreClicksNextTurn(clicks)] => {
+            let clicks = count(*clicks as usize, "more click");
+            format!("the Corp gets {clicks} next turn")
         }
         _ => "the run ends".to_owned(),
     }
@@ -1029,13 +1100,21 @@ fn question(game: &Game, view: &View) -> (String, String) {
             )
         }
         DecisionKind::Pay => {
-            let takes = |choice: &Choice| matches!(choice, Choice::Pay(Cost::TakeTags(_)));
-            let pay = if decision.options.iter().any(takes) {
-                "Take a tag"
-            } else {
-                "Pay"
+            let cost = decision.options.iter().find_map(|choice| match choice {
+                Choice::Pay(Cost::TakeTags(_)) => Some("Take a tag".to_owned()),
+                Choice::Pay(cost @ (Cost::Clicks(1) | Cost::SufferNetDamage(_))) => {
+                    Some(text::sentence(&text::cost(*cost)))
+                }
+                _ => None,
+            });
+            let pay = cost.unwrap_or_else(|| "Pay".to_owned());
+            let detail = match decision.options[..] {
+                [Choice::Pay(Cost::SufferNetDamage(_)), ..] => {
+                    format!("Your grip holds {cards}.")
+                }
+                _ => String::new(),
             };
-            ask(&format!("{pay}, or {}", otherwise(decision)), String::new())
+            ask(&format!("{pay}, or {}", otherwise(decision)), detail)
         }
         DecisionKind::Install => ask(
             if decision.options.contains(&Choice::Pass) {
@@ -1161,6 +1240,8 @@ fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
         .chain(view.play_area.iter().map(|played| played.card))
         .chain(view.opponent.discard.iter().copied())
         .chain(view.opponent.score_area.iter().copied())
+        .chain(view.own.score_area.iter().copied())
+        .chain(view.revealed.iter().copied())
         .chain(view.hosted.iter().map(|hosted| hosted.card))
         .find(|card| card.id == id)
         .map(|card| card.def)

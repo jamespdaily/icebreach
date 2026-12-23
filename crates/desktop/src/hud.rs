@@ -402,7 +402,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     };
     let servers = || scene.board.servers.iter().filter(in_sight);
     let roots = servers().flat_map(|server| &server.root);
-    let roots = roots.map(|card| (&card.id, card.credits, card.advancement, 0, 0));
+    let roots = roots.map(|card| (&card.id, card.credits, card.advancement, 0, card.power));
     let ice = servers().flat_map(|server| &server.ice);
     let ice = ice.map(|piece| (&piece.id, 0, piece.advancement, 0, 0));
     let in_reach = |card: &&CardShown| {
@@ -427,13 +427,19 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         ];
         (id.clone(), on.to_vec())
     });
-    let scored = scene.board.on_scored.iter().enumerate();
-    let scored = scored.map(|(i, &agenda)| {
-        let on = vec![(agenda, Some(&l.agenda), INK)];
-        (format!("scored {i}"), on)
-    });
+    let on_agendas = |zone: &'static str, on: &[u32]| {
+        let agendas = on.iter().enumerate();
+        let agendas = agendas.map(|(i, &agenda)| {
+            let on = vec![(agenda, Some(&l.agenda), INK)];
+            (format!("{zone} {i}"), on)
+        });
+        agendas.collect::<Vec<_>>()
+    };
+    let identity = vec![(scene.board.on_identity, None, POWER)];
     let counts: Vec<_> = counts
-        .chain(scored)
+        .chain(on_agendas("scored", &scene.board.on_scored))
+        .chain(on_agendas("stolen", &scene.on_stolen))
+        .chain([("corp".to_owned(), identity)])
         .filter(|(_, on)| on.iter().any(|(count, ..)| *count > 0))
         .collect();
     if counts.is_empty() {

@@ -31,6 +31,8 @@ pub struct Scene {
     pub heap: Vec<Name>,
     pub points: u32,
     pub stolen: Vec<Name>,
+    /// Agenda counters on each of those.
+    pub on_stolen: Vec<u32>,
     pub points_to_win: u32,
     pub memory: (u32, u32),
     /// Tags on the Runner.
@@ -56,6 +58,8 @@ pub struct Scene {
 pub struct Board {
     /// Who the Corp is.
     pub identity: Name,
+    /// Power counters on that card.
+    pub on_identity: u32,
     pub credits: u32,
     pub clicks: u32,
     pub hand: usize,
@@ -110,6 +114,7 @@ pub struct RootShown {
     pub id: String,
     pub name: Option<Name>,
     pub credits: u32,
+    pub power: u32,
     pub advancement: u32,
 }
 
@@ -180,6 +185,27 @@ pub struct Ending {
     pub detail: String,
 }
 
+/// The agendas the Runner has.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ScoreArea {
+    pub points: u32,
+    pub agendas: Vec<Name>,
+    /// The agenda counters on each of them.
+    pub counters: Vec<u32>,
+}
+
+pub fn score_area(view: &View) -> ScoreArea {
+    let area = &view.own.score_area;
+    ScoreArea {
+        points: view.own.points,
+        agendas: names(area),
+        counters: area
+            .iter()
+            .map(|agenda| counters_on(view, agenda.id, Counter::Agenda))
+            .collect(),
+    }
+}
+
 /// Something that happened, for the page to animate.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Beat {
@@ -199,6 +225,8 @@ pub struct Beat {
     /// How the Runner's rig stood just after, when something other than
     /// installing changed it.
     pub rig: Option<Vec<CardShown>>,
+    /// The Runner's score area just after, when this changed it.
+    pub score_area: Option<ScoreArea>,
     /// Whether a card the Runner played or installed came from their grip.
     pub from_grip: bool,
     /// The Runner's maximum hand size, which cards and core damage change.
@@ -317,6 +345,7 @@ pub fn board(view: &View) -> Board {
                 id: id(installed.card.id),
                 name: installed.card.known.map(|card| card.def.id),
                 credits: installed.counters[Counter::Credit],
+                power: installed.counters[Counter::Power],
                 advancement: installed.counters[Counter::Advancement],
             })
             .collect(),
@@ -324,6 +353,7 @@ pub fn board(view: &View) -> Board {
     let corp = &view.opponent;
     Board {
         identity: corp.identity.def.id,
+        on_identity: counters_on(view, corp.identity.id, Counter::Power),
         credits: corp.credits,
         clicks: corp.clicks,
         hand: corp.hand_size,
@@ -334,14 +364,17 @@ pub fn board(view: &View) -> Board {
         on_scored: corp
             .score_area
             .iter()
-            .map(|agenda| {
-                let mut counters = view.on_agendas.iter();
-                let on = counters.find(|(id, _)| *id == agenda.id);
-                on.map_or(0, |(_, counters)| counters[Counter::Agenda])
-            })
+            .map(|agenda| counters_on(view, agenda.id, Counter::Agenda))
             .collect(),
         servers: in_order(&view.servers).into_iter().map(server).collect(),
     }
+}
+
+/// Counters of this kind on a card that is not installed.
+pub fn counters_on(view: &View, card: ObjectId, counter: Counter) -> u32 {
+    let mut counters = view.on_others.iter();
+    let on = counters.find(|(id, _)| *id == card);
+    on.map_or(0, |(_, counters)| counters[counter])
 }
 
 pub fn run(view: &View) -> Option<RunShown> {
@@ -374,6 +407,10 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::Returned { .. }
             | Event::Removed { .. }
             | Event::Swapped { .. }
+            | Event::SwappedIn { .. }
+            | Event::Moved { .. }
+            | Event::PutOnTop { .. }
+            | Event::Flipped { .. }
             | Event::CountersPlaced {
                 counter: Counter::Advancement,
                 ..
@@ -391,11 +428,11 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::TrashedFromHand { .. }
             | Event::TrashedFromDeck { .. }
             | Event::CountersPlaced {
-                counter: Counter::Agenda,
+                counter: Counter::Agenda | Counter::Power,
                 ..
             }
             | Event::CountersSpent {
-                counter: Counter::Agenda,
+                counter: Counter::Agenda | Counter::Power,
                 ..
             }
     )
@@ -430,6 +467,28 @@ pub const fn changes_rig(event: &Event) -> bool {
             | Event::Attached { .. }
             | Event::Trashed {
                 side: Side::Runner,
+                ..
+            }
+    )
+}
+
+/// Whether this changes the Runner's score area. The Corp can take agendas
+/// back out of it by installing them.
+pub const fn changes_score_area(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Stolen { .. }
+            | Event::Forfeited { .. }
+            | Event::Installed {
+                side: Side::Corp,
+                ..
+            }
+            | Event::CountersPlaced {
+                counter: Counter::Agenda,
+                ..
+            }
+            | Event::CountersSpent {
+                counter: Counter::Agenda,
                 ..
             }
     )
@@ -626,6 +685,17 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             cards: in_rig(view, *card),
             ..plain("virus_spent", Side::Runner, *amount)
         },
+        // These only change the numbers on the table.
+        Event::CountersPlaced {
+            counter: Counter::Agenda | Counter::Power,
+            amount,
+            ..
+        } => plain("counters_placed", Side::Corp, *amount),
+        Event::CountersSpent {
+            counter: Counter::Agenda | Counter::Power,
+            amount,
+            ..
+        } => plain("counters_spent", Side::Corp, *amount),
         Event::Purged { amount } => Beat {
             say: match amount {
                 0 => "The Corp spent 3 clicks on a purge".to_owned(),
@@ -748,6 +818,58 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             say: format!("{} went to the bottom of your stack", card.def.title),
             ..plain("put_on_bottom", *side, 0)
         },
+        Event::PutOnTop { side, card } => Beat {
+            cards: name(card).into_iter().collect(),
+            say: match (side, card.known) {
+                (Side::Corp, Some(card)) => {
+                    format!("The Corp put {} on top of R&D", card.def.title)
+                }
+                (Side::Corp, None) => "The Corp put a card from HQ on top of R&D".to_owned(),
+                (Side::Runner, _) => String::new(),
+            },
+            ..plain("put_on_top", *side, 0)
+        },
+        Event::Returned {
+            side: Side::Runner,
+            card,
+            to_deck: true,
+            ..
+        } => Beat {
+            cards: name(card).into_iter().collect(),
+            say: card.known.map_or_else(String::new, |card| {
+                format!("{} was shuffled into your stack", card.def.title)
+            }),
+            ..plain("shuffled_in", Side::Runner, 0)
+        },
+        Event::Revealed { side, cards } if !cards.is_empty() => Beat {
+            cards: names(cards),
+            say: format!("{} revealed {}", who(*side), list(&titles(cards))),
+            ..plain("revealed", *side, u32::try_from(cards.len()).ok()?)
+        },
+        Event::Moved { card, server } => Beat {
+            cards: vec![card.def.id],
+            say: format!("{} moved to {}", card.def.title, named(*server)),
+            server: named(*server),
+            ..plain("moved", Side::Corp, 0)
+        },
+        Event::SwappedIn {
+            card, to_archives, ..
+        } => {
+            let from = if *to_archives { "Archives" } else { "HQ" };
+            Beat {
+                cards: name(card).into_iter().collect(),
+                say: match card.known {
+                    Some(card) => {
+                        format!(
+                            "The Corp swapped the ice for {} from {from}",
+                            card.def.title
+                        )
+                    }
+                    None => format!("The Corp swapped the ice for another from {from}"),
+                },
+                ..plain("swapped_in", Side::Corp, 0)
+            }
+        }
         Event::Hosted { card, on, .. } => Beat {
             cards: vec![card.def.id],
             say: match in_rig(view, *on)[..] {
