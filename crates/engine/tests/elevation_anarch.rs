@@ -336,7 +336,7 @@ fn bling_lends_the_top_card_until_the_turn_is_over() {
     );
     let hosted = view.hosted[0].card;
     ready_to_act(&mut game);
-    if hosted.def.id == "gourmand" {
+    if hosted.known.expect("open to both").def.id == "gourmand" {
         let card = hosted.id;
         let grip = hand(&game, Side::Runner);
         choose(&mut game, Choice::Install { card, at: RIG });

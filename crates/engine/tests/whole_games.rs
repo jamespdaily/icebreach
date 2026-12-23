@@ -4,8 +4,8 @@ mod common;
 
 use common::{choose, starter_setup};
 use icebreach_engine::{
-    DecisionKind, Deck, Destination, Game, Outcome, Replay, ReplayError, SeenCard, ServerId, Setup,
-    Side, WinReason,
+    CardDef, CardType, DecisionKind, Deck, Destination, Game, Outcome, Replay, ReplayError,
+    SeenCard, ServerId, Setup, Side, WinReason, cards,
 };
 
 /// A small generator, so the tests choose independently of the game's own.
@@ -33,7 +33,7 @@ fn cards_owned(game: &Game, side: Side) -> usize {
         .iter()
         .filter(|played| played.card.def.side == side);
     let installing = view.installing.iter().filter(|card| card.side == side);
-    let hosted = view.hosted.iter().filter(|card| card.card.def.side == side);
+    let hosted = view.hosted.iter().filter(|card| card.side == side);
     own.deck_size
         + hosted.count()
         + own.hand.len()
@@ -82,7 +82,7 @@ fn other_factions(seed: u64) -> Setup {
         "zahya_sadeghi_versatile_smuggler",
         "tao_salonga_telepresence_magician",
     ];
-    let turn = seed as usize / 6;
+    let turn = seed as usize / 8;
     let corp_deck = Deck::new(corps[turn % 3])
         .with("hedge_fund", 6)
         .with("palisade", 6);
@@ -139,7 +139,7 @@ fn elevation(seed: u64) -> Setup {
         "barry_baz_wong_tri_maf_veteran",
         "muslihat_multifarious_marketeer",
     ];
-    let turn = seed as usize / 6;
+    let turn = seed as usize / 8;
     let corp_deck = Deck::new(corps[turn % 2]).with("hedge_fund", 6);
     let runner_deck = Deck::new(runners[turn / 2 % 2])
         .with("sure_gamble", 8)
@@ -185,7 +185,7 @@ fn elevation_rigs(seed: u64) -> Setup {
         "dewi_subrotoputri_pedagogical_dhalang",
         "magdalene_keino_chemutai_cryptarchitect",
     ];
-    let runner_deck = Deck::new(runners[seed as usize / 6 % 4]).with("sure_gamble", 6);
+    let runner_deck = Deck::new(runners[seed as usize / 8 % 4]).with("sure_gamble", 6);
     let corp = if seed.is_multiple_of(2) {
         elevation(seed).corp
     } else {
@@ -240,7 +240,7 @@ fn elevation_corps(seed: u64) -> Setup {
         "nebula_talent_management_making_stars",
         "synapse_global_faster_than_thought",
     ];
-    let turn = seed / 6;
+    let turn = seed / 8;
     let corp_deck = Deck::new(corps[turn as usize % 6]).with("bran_1_0", 3);
     let runner = match turn / 6 % 4 {
         0 => starter_setup(seed).runner,
@@ -258,19 +258,48 @@ fn elevation_corps(seed: u64) -> Setup {
     }
 }
 
+/// Any cards at all from every set, so that each gets to meet the others. Most
+/// come from the newest set.
+fn anything(seed: u64) -> Setup {
+    let mut random = seed;
+    let mut deck = |side: Side| {
+        let all = || cards::all().iter().filter(move |card| card.side == side);
+        let is_identity = |card: &CardDef| matches!(card.card_type, CardType::Identity { .. });
+        let identities: Vec<_> = all().filter(|c| is_identity(c) && !c.back).collect();
+        let others: Vec<_> = all().filter(|card| !is_identity(card)).collect();
+        let newest = &others[others.len() - 30..];
+        let identity = identities[next(&mut random) % identities.len()].id;
+        let mut deck = Deck::new(identity);
+        for turn in 0..18 {
+            let from = if turn % 3 == 0 { &others[..] } else { newest };
+            let card = from[next(&mut random) % from.len()].id;
+            deck = deck.with(card, 2 + turn % 2);
+        }
+        deck
+    };
+    Setup {
+        seed,
+        points_to_win: 6,
+        corp: deck(Side::Corp),
+        runner: deck(Side::Runner),
+    }
+}
+
 /// The starter decks, then the same with some of their cards making way for
 /// the Anarch and Weyland ones and ice that tags and does core damage, then
-/// the other factions, then Elevation, one half of its Runners at a time, and then the rest of its Corps.
+/// the other factions, then Elevation, one half of its
+/// Runners at a time, then the rest of its Corps, and then anything at all.
 fn setup(seed: u64) -> Setup {
-    match seed % 6 {
+    match seed % 8 {
         2 => return other_factions(seed),
         3 => return elevation(seed),
         4 => return elevation_rigs(seed),
         5 => return elevation_corps(seed),
+        6 | 7 => return anything(seed),
         _ => {}
     }
     let mut setup = starter_setup(seed);
-    if seed % 6 == 1 {
+    if seed % 8 == 1 {
         let swaps = [
             ("palisade", "ping"),
             ("tithe", "bumi_1_0"),
@@ -358,7 +387,7 @@ fn play_randomly(seed: u64) -> Game {
 fn random_games_finish_and_never_lose_a_card() {
     let mut outcomes = Vec::new();
     let (mut tagged, mut hurt) = (0, 0);
-    for seed in 0..720 {
+    for seed in 0..960 {
         let game = play_randomly(seed);
         outcomes.push(game.outcome().expect("the game is over"));
         let view = game.view(Side::Runner);

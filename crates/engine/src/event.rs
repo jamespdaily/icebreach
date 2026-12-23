@@ -1,4 +1,4 @@
-use crate::{Card, CardDef, Counter, ObjectId, Outcome, SeenCard, ServerId, Side};
+use crate::{Card, Counter, Effect, ObjectId, Outcome, SeenCard, ServerId, Side};
 
 /// Something that happened, in the order it happened. Animation, sound and the
 /// game log are built from these.
@@ -72,7 +72,7 @@ pub enum Event {
     /// An ability of a card began to resolve.
     AbilityUsed { side: Side, card: Card },
     /// The Corp scored an agenda.
-    Scored { card: Card, points: u32 },
+    Scored { card: Card, points: i32 },
     /// A card went to its owner's discard pile.
     Trashed {
         side: Side,
@@ -88,11 +88,14 @@ pub enum Event {
     },
     /// A player forfeited an agenda.
     Forfeited { side: Side, card: Card },
-    /// A card was put on another, face up, without being installed.
+    /// A card was put on another without being installed.
     Hosted {
-        card: Card,
+        /// Whose card it is.
+        side: Side,
+        card: SeenCard,
         on: ObjectId,
         from: Origin,
+        faceup: bool,
     },
     /// An installed card was moved onto another.
     Attached { card: ObjectId, on: ObjectId },
@@ -100,8 +103,40 @@ pub enum Event {
     Flipped { side: Side, card: Card },
     /// Cards were trashed from the top of a player's deck, face down.
     TrashedFromDeck { side: Side, cards: Cards },
-    /// A card went from a discard pile to the bottom of its owner's deck.
-    PutOnBottom { side: Side, card: Card },
+    /// A card went to the bottom of its owner's deck.
+    PutOnBottom {
+        side: Side,
+        card: SeenCard,
+        /// Whether both players could see it where it was.
+        seen: bool,
+    },
+    /// A player put this many cards on top of their deck in a new order.
+    Arranged { side: Side, cards: usize },
+    /// An installed card went back to its owner's hand or deck.
+    TakenBack {
+        side: Side,
+        /// The installed card.
+        was: ObjectId,
+        /// What it is now.
+        card: SeenCard,
+        /// Whether both players could see it.
+        faceup: bool,
+        to: Pile,
+    },
+    /// A card in play went to a score area and counts as an agenda there.
+    MadeAgenda {
+        side: Side,
+        card: Card,
+        /// What it was in play.
+        was: ObjectId,
+        points: i32,
+    },
+    /// The Corp took bad publicity.
+    BadPublicityTaken { amount: u32 },
+    /// The Corp got rid of bad publicity.
+    BadPublicityRemoved { amount: u32 },
+    /// The Corp secretly gave its identity another back.
+    OtherSideSet { back: Option<&'static str> },
     /// A card went on top of its owner's deck.
     PutOnTop { side: Side, card: SeenCard },
     /// Cards were revealed where they are.
@@ -140,10 +175,12 @@ pub enum Event {
     Discarded { side: Side, cards: Cards },
     /// Credits were lost to an effect.
     CreditsLost { side: Side, amount: u32 },
-    /// The Runner spent credits that were on a card.
+    /// The Runner spent credits that were on a card, or, if it is the Corp's
+    /// identity, that they had for its bad publicity.
     HostedCreditsSpent { card: ObjectId, amount: u32 },
-    /// The Runner began a run.
-    RunBegan { server: ServerId },
+    /// The Runner began a run, with this many credits for the Corp's bad
+    /// publicity to spend during it.
+    RunBegan { server: ServerId, fund: u32 },
     /// The Runner approached a piece of ice.
     IceApproached { card: ObjectId },
     /// The Runner encountered a piece of ice.
@@ -155,12 +192,23 @@ pub enum Event {
     /// A player searched their deck for a card, revealed it and added it to
     /// their hand.
     Found { side: Side, card: Card },
-    /// A player looked at the top cards of their deck, topmost first.
-    LookedAt { side: Side, cards: Cards },
+    /// A player looked at the top cards of a deck, topmost first.
+    LookedAt {
+        /// Who looked.
+        side: Side,
+        /// Whose deck it is.
+        deck: Side,
+        cards: Cards,
+    },
     /// The Runner bypassed the ice they were encountering.
     IceBypassed { card: ObjectId },
     /// The Runner is running this server now, in place of another.
     RunMoved { server: ServerId },
+    /// Ice gained a subroutine before its others for the encounter.
+    SubroutineGained {
+        card: Card,
+        effects: &'static [Effect],
+    },
     /// A subroutine was broken. They count from 0.
     SubroutineBroken { card: ObjectId, index: usize },
     /// A subroutine began to resolve.
@@ -184,7 +232,7 @@ pub enum Event {
         from_deck: bool,
     },
     /// The Runner stole an agenda.
-    Stolen { card: Card, points: u32 },
+    Stolen { card: Card, points: i32 },
     /// The Runner took damage, which trashed these cards.
     Damaged {
         kind: DamageKind,
@@ -204,6 +252,15 @@ pub enum Event {
 /// Where a card came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
+    /// Its owner's hand.
+    Hand,
+    /// The top of its owner's deck.
+    Deck,
+}
+
+/// Where a card went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pile {
     /// Its owner's hand.
     Hand,
     /// The top of its owner's deck.
@@ -262,8 +319,47 @@ impl Event {
                 side: *side,
                 cards: cards.hidden(),
             },
-            Self::LookedAt { side, cards } if *side != viewer => Self::LookedAt {
+            Self::Hosted {
+                side,
+                card,
+                on,
+                from,
+                faceup: false,
+            } if *side != viewer => Self::Hosted {
                 side: *side,
+                card: card.hidden(),
+                on: *on,
+                from: *from,
+                faceup: false,
+            },
+            Self::PutOnBottom {
+                side,
+                card,
+                seen: false,
+            } if *side != viewer => Self::PutOnBottom {
+                side: *side,
+                card: card.hidden(),
+                seen: false,
+            },
+            Self::TakenBack {
+                side,
+                was,
+                card,
+                faceup: false,
+                to,
+            } if *side != viewer => Self::TakenBack {
+                side: *side,
+                was: *was,
+                card: card.hidden(),
+                faceup: false,
+                to: *to,
+            },
+            Self::OtherSideSet { .. } if viewer == Side::Runner => {
+                Self::OtherSideSet { back: None }
+            }
+            Self::LookedAt { side, deck, cards } if *side != viewer => Self::LookedAt {
+                side: *side,
+                deck: *deck,
                 cards: cards.hidden(),
             },
             Self::Returned {
@@ -356,13 +452,7 @@ impl Event {
                 | Self::LookedAt { .. }
                 | Self::Revealed { .. }
                 | Self::Hosted {
-                    card: Card {
-                        def: CardDef {
-                            side: Side::Corp,
-                            ..
-                        },
-                        ..
-                    },
+                    side: Side::Corp,
                     ..
                 }
                 | Self::Hosted {

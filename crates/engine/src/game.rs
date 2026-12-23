@@ -31,6 +31,9 @@ pub struct Decision {
     pub options: Vec<Choice>,
     /// The instruction that asks for it, if a card does.
     pub asked_by: Option<Instruction>,
+    /// The cards whose abilities wait, when the question is which happens next.
+    /// Some may have left play since.
+    pub waiting: Vec<Card>,
 }
 
 /// An instruction being carried out.
@@ -85,8 +88,12 @@ pub enum DecisionKind {
     TrashFromHand,
     /// Install a card because another card allows it, or pass.
     Install,
-    /// Pick the server a card will run.
+    /// Pick the server a card will run, or pass if it allows that.
     Server,
+    /// Pay to go to another server at the last moment, or pass.
+    Detour,
+    /// Pick the server whose root a card moves to.
+    Root,
     /// Break a subroutine, or stop if one is already broken. Asked once per
     /// subroutine.
     Break,
@@ -101,6 +108,8 @@ pub enum DecisionKind {
     Access,
     /// Trash the accessed card, by paying or with a card, or pass.
     TrashAccessed,
+    /// Pay what it takes to steal the accessed agenda, or pass.
+    Steal,
 }
 
 /// An answer to a decision.
@@ -209,6 +218,10 @@ pub enum Choice {
     TrashAccessed,
     /// Trash the card being accessed with the ability of this card.
     TrashAccessedWith(ObjectId),
+    /// Steal the agenda being accessed, for whatever that costs.
+    Steal,
+    /// Move the card to the root of this server.
+    Server(ServerId),
     /// Do nothing more now.
     Pass,
 }

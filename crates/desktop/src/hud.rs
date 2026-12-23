@@ -24,6 +24,8 @@ const RED: Color = Color::srgb(1.0, 0.27, 0.22);
 /// The colour of a printed virus counter.
 const VIRUS: Color = Color::srgb(1.0, 0.55, 0.22);
 const POWER: Color = Color::srgb(0.45, 0.85, 1.0);
+/// Something the Corp would rather nobody knew.
+const SCANDAL: Color = Color::srgb(1.0, 0.72, 0.2);
 const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
 const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 
@@ -362,6 +364,11 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
                         row.spawn(l.symbol(&l.click, 20.0, colour));
                     }
                 });
+            // The game has no symbol for this.
+            if board.bad_publicity > 0 {
+                let publicity = format!("{} bad publicity", board.bad_publicity);
+                screen.spawn(l.text(&publicity, 16.0, SCANDAL));
+            }
         });
     score(commands, scored, l, "Scored", board.points, table, theirs);
 }
@@ -402,9 +409,17 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     };
     let servers = || scene.board.servers.iter().filter(in_sight);
     let roots = servers().flat_map(|server| &server.root);
-    let roots = roots.map(|card| (&card.id, card.credits, card.advancement, 0, card.power));
+    let roots = roots.map(|card| {
+        (
+            &card.id,
+            card.credits,
+            card.advancement,
+            card.virus,
+            card.power,
+        )
+    });
     let ice = servers().flat_map(|server| &server.ice);
-    let ice = ice.map(|piece| (&piece.id, 0, piece.advancement, 0, 0));
+    let ice = ice.map(|piece| (&piece.id, 0, piece.advancement, piece.virus, 0));
     let in_reach = |card: &&CardShown| {
         let protected = |server: &ServerShown| {
             let mut ice = server.ice.iter();

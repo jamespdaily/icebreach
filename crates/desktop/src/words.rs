@@ -11,6 +11,7 @@ static TEXTS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     let sets = [
         include_str!("../../../tools/text/system_gateway.json"),
         include_str!("../../../tools/text/elevation.json"),
+        include_str!("../../../tools/text/vantage_point.json"),
     ];
     let set = |json| -> HashMap<String, String> {
         serde_json::from_str(json).expect("the card texts are sound")
@@ -45,6 +46,8 @@ pub fn text_of(card: Name) -> Vec<Vec<Word>> {
 }
 
 fn lines(text: &str) -> Vec<Vec<Word>> {
+    // Printed as a word, though the database has a mark for it.
+    let text = text.replace("[interrupt]", "<strong>Interrupt</strong>");
     let text = text.replace("<li>", "\n• ");
     let mut look = Look::Plain;
     let lines = text.lines().map(|line| words(line, &mut look));

@@ -1,6 +1,9 @@
 //! What things are called, and how amounts are written.
 
-use icebreach_engine::ability::{Amount, Cost, Do, Duration, Filter, Forbidden};
+use icebreach_engine::ability::{
+    Amount, Change, Cost, Count, Counter, Do, Duration, Filter, Forbidden, Pick, Scope, Stat,
+    Which, Zone,
+};
 use icebreach_engine::{
     CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Side, Subtype,
 };
@@ -26,6 +29,7 @@ pub const fn kind(def: &CardDef) -> &'static str {
             IceKind::Barrier => "Barrier",
             IceKind::CodeGate => "Code gate",
             IceKind::Sentry => "Sentry",
+            IceKind::Other => "Ice",
         },
     }
 }
@@ -51,7 +55,7 @@ pub fn place(def: &CardDef) -> &'static str {
         IceKind::Sentry if def.is(Subtype::Destroyer) => "eye",
         IceKind::Sentry => "lotus",
         IceKind::CodeGate if def.is(Subtype::Ap) => "eye",
-        IceKind::CodeGate => "arch",
+        IceKind::CodeGate | IceKind::Other => "arch",
     }
 }
 
@@ -74,15 +78,206 @@ pub fn count(amount: usize, one: &str) -> String {
     }
 }
 
-/// The same for an amount printed on a card.
+/// The same for an amount printed on a card, which may depend on something.
 fn number(amount: Amount, one: &str) -> String {
-    count(amount.least() as usize, one)
+    match amount {
+        Amount::Fixed(amount) => count(amount as usize, one),
+        Amount::Each(each, of) => format!("{} for each {}", count(each as usize, one), each_of(of)),
+        Amount::Plus(least, of) => format!("{least} {one}s, and 1 more for each {}", each_of(of)),
+    }
+}
+
+/// What an amount is counted by.
+fn each_of(count: Count) -> String {
+    let counted = match count {
+        Count::Counters(kind) => return format!("{} on it", counter(kind)),
+        Count::Icebreakers => "icebreaker",
+        Count::InHeap(_) => "card like it in the heap",
+        Count::ClicksLeft => "click left",
+        Count::CostOfTrashed => "credit the trashed card costs",
+        Count::PointsScoredThisTurn => "agenda point scored this turn",
+        Count::AccessedThisRun => "card accessed this run",
+        Count::ExcessAdvancements => "advancement counter too many",
+        Count::CreditsJustLost => "credit lost",
+        Count::TagsJustRemoved => "tag removed",
+        Count::Tags => "tag",
+        Count::IceProtecting(_) => "piece of ice there",
+        Count::GuardedRemotes => "remote server with ice",
+        Count::OtherUnrezzedIce => "other unrezzed piece of ice",
+    };
+    counted.to_owned()
+}
+
+/// What a counter is called.
+const fn counter(kind: Counter) -> &'static str {
+    match kind {
+        Counter::Credit => "credit",
+        Counter::Virus => "virus counter",
+        Counter::Advancement => "advancement counter",
+        Counter::Power => "power counter",
+        Counter::Agenda => "agenda counter",
+        Counter::BadPublicity => "bad publicity",
+    }
+}
+
+/// One card of a kind, such as "a rezzed upgrade".
+pub fn a(filter: &Filter) -> String {
+    let (before, name, after) = parts(filter);
+    let words = before
+        .into_iter()
+        .chain([name.unwrap_or("card".to_owned())]);
+    let words = words.chain(after).collect::<Vec<_>>().join(" ");
+    let vowel = words.starts_with(['a', 'e', 'i', 'o']) || words.starts_with("un");
+    let uncounted = words.starts_with("hardware") || words.starts_with("uni");
+    match (uncounted, vowel) {
+        (true, _) if words.starts_with("uni") => format!("a {words}"),
+        (true, _) => words,
+        (_, true) => format!("an {words}"),
+        (_, false) => format!("a {words}"),
+    }
+}
+
+/// The words before the name of a kind of card, that name, and what follows.
+fn parts(filter: &Filter) -> (Vec<String>, Option<String>, Vec<String>) {
+    let name = |name: &str| (Vec::new(), Some(name.to_owned()), Vec::new());
+    let before = |word: &str| (vec![word.to_owned()], None, Vec::new());
+    match filter {
+        Filter::Any => (Vec::new(), None, Vec::new()),
+        Filter::Agenda => name("agenda"),
+        Filter::Asset => name("asset"),
+        Filter::Upgrade => name("upgrade"),
+        Filter::Operation => name("operation"),
+        Filter::Event => name("event"),
+        Filter::Ice => name("piece of ice"),
+        Filter::Program => name("program"),
+        Filter::Hardware => name("hardware"),
+        Filter::Resource => name("resource"),
+        Filter::Is(subtype) => before(&self::subtype(*subtype)),
+        Filter::Unique => before("unique"),
+        Filter::Rezzed => before("rezzed"),
+        Filter::Unrezzed => before("unrezzed"),
+        Filter::Advanceable => (Vec::new(), None, vec!["that can be advanced".to_owned()]),
+        Filter::NotInstalledThisTurn => (
+            Vec::new(),
+            None,
+            vec!["that was not installed this turn".to_owned()],
+        ),
+        Filter::Not(other) => {
+            let (before, name, after) = parts(other);
+            let words: Vec<_> = before.into_iter().chain(name).chain(after).collect();
+            let other = vec![format!("other than {}", words.join(" "))];
+            (Vec::new(), None, other)
+        }
+        Filter::Either(filters) => {
+            let words = filters.iter().map(|filter| {
+                let (before, name, after) = parts(filter);
+                let words: Vec<_> = before.into_iter().chain(name).chain(after).collect();
+                words.join(" ")
+            });
+            name(&words.collect::<Vec<_>>().join(" or "))
+        }
+        Filter::Both(filters) => {
+            let mut all = (Vec::new(), None, Vec::new());
+            for (before, name, after) in filters.iter().map(parts) {
+                all.0.extend(before);
+                all.1 = all.1.or(name);
+                all.2.extend(after);
+            }
+            all
+        }
+    }
+}
+
+/// A subtype as printed, but without its capitals: "gray ops".
+fn subtype(subtype: Subtype) -> String {
+    let mut words = String::new();
+    for letter in format!("{subtype:?}").chars() {
+        if letter.is_uppercase() && !words.is_empty() {
+            words.push(' ');
+        }
+        words.extend(letter.to_lowercase());
+    }
+    match subtype {
+        Subtype::Ai | Subtype::Ap => words.to_uppercase(),
+        _ => words,
+    }
+}
+
+/// Where a player picks cards from. Nothing if it is plain to see.
+fn place_of(zones: &[Zone], by: Side) -> String {
+    let places = zones.iter().map(|zone| match (zone, by) {
+        (Zone::Hand, Side::Corp) => "HQ",
+        (Zone::Discard | Zone::JustDiscarded, Side::Corp) => "Archives",
+        (Zone::Grip, _) | (Zone::Hand, Side::Runner) => "your grip",
+        (Zone::Heap, _) | (Zone::Discard | Zone::JustDiscarded, Side::Runner) => "your heap",
+        (Zone::StolenForTags, _) => "your score area",
+        (
+            Zone::OnThis
+            | Zone::LookedAt
+            | Zone::Installed(_)
+            | Zone::IceWhereRun
+            | Zone::RootHere
+            | Zone::CopiesOfAccessed,
+            _,
+        ) => "",
+    });
+    let places: Vec<&str> = places.filter(|place| !place.is_empty()).collect();
+    places.join(" or ")
+}
+
+/// What a player does with a card they pick, such as "trash a program", in
+/// words for the Runner.
+pub fn picking(pick: &Pick, by: Side) -> String {
+    let is_from = |side| pick.from.contains(&Zone::Installed(side));
+    let one = match pick.like {
+        Filter::Any if is_from(Side::Runner) => "one of your cards".to_owned(),
+        Filter::Any if is_from(Side::Corp) || pick.from.contains(&Zone::CopiesOfAccessed) => {
+            "one of the Corp's cards".to_owned()
+        }
+        ref like => a(like),
+    };
+    let from = match place_of(&pick.from, by) {
+        place if place.is_empty() => String::new(),
+        place => format!(" from {place}"),
+    };
+    let yours = by == Side::Runner || is_from(Side::Runner) || pick.from.contains(&Zone::Heap);
+    let (hand, deck) = if yours {
+        ("your grip", "your stack")
+    } else {
+        ("HQ", "R&D")
+    };
+    match pick.then {
+        Do::Trash => format!("trash {one}{from}"),
+        Do::Remove => format!("remove {one}{from} from the game"),
+        Do::Rez => format!("rez {one}"),
+        Do::Derez | Do::DerezForCost => format!("derez {one}"),
+        Do::Place(kind, amount) => format!("place {} on {one}", number(amount, counter(kind))),
+        Do::AddToHand if from.is_empty() && pick.like == Filter::Any => {
+            format!("return {one} to {hand}")
+        }
+        Do::AddToHand => format!("add {one}{from} to {hand}"),
+        Do::ShuffleIntoDeck => format!("shuffle {one}{from} into {deck}"),
+        Do::PutOnBottom => format!("put {one}{from} on the bottom of {deck}"),
+        Do::PutOnTop => format!("put {one}{from} on top of {deck}"),
+        Do::Reveal | Do::RevealOthers => format!("reveal {one}{from}"),
+        Do::Swap => "swap two pieces of ice".to_owned(),
+        Do::SwapWithApproached | Do::SwapWith(_) => "swap it with another piece of ice".to_owned(),
+        Do::Host | Do::Attach => format!("host {one}{from}"),
+        Do::InstallInward => format!("install {one}{from} directly inward"),
+        Do::Arrange => format!("arrange the top cards of {deck}"),
+        Do::MoveToAnotherRoot => format!("move {one} to another server"),
+        Do::Protect => format!("protect {one}{from}"),
+    }
 }
 
 /// What paying something is, such as "pay 2 credits".
 pub fn cost(cost: Cost) -> String {
     match cost {
         Cost::Credits(credits) => format!("pay {}", count(credits as usize, "credit")),
+        Cost::StealthCredits(credits) => {
+            format!("pay {}", count(credits as usize, "stealth credit"))
+        }
+        Cost::StealthForAccessed => "pay its cost in stealth credits".to_owned(),
         Cost::Clicks(clicks) | Cost::LoseClicks(clicks) => {
             format!("spend {}", count(clicks as usize, "click"))
         }
@@ -91,6 +286,12 @@ pub fn cost(cost: Cost) -> String {
         }
         Cost::TrashThis => "trash it".to_owned(),
         Cost::TrashAnother => "trash another of your cards".to_owned(),
+        Cost::TrashResource => "trash a resource".to_owned(),
+        Cost::TrashHardwareFromHand => "trash hardware from your grip".to_owned(),
+        Cost::RevealAndTrashThis => "reveal and trash it".to_owned(),
+        Cost::HostFacedown(_) => "host a card from your grip facedown".to_owned(),
+        Cost::HostBadPublicity => "host a bad publicity on it".to_owned(),
+        Cost::JackOut => "jack out".to_owned(),
         Cost::RemoveThis => "remove it from the game".to_owned(),
         Cost::TrashFromHand(cards) => format!("trash {} from hand", count(cards, "card")),
         Cost::TakeTags(tags) => format!("take {}", count(tags as usize, "tag")),
@@ -119,6 +320,16 @@ pub fn sentence(text: &str) -> String {
     first.unwrap_or_default() + letters.as_str()
 }
 
+/// The same text as part of a longer sentence.
+pub fn within(text: &str) -> String {
+    if text.starts_with("Corp ") {
+        return format!("the {text}");
+    }
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_lowercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
 /// "No ice", "1 piece of ice", "2 pieces of ice".
 pub fn pieces(ice: usize) -> String {
     match ice {
@@ -132,7 +343,12 @@ pub fn pieces(ice: usize) -> String {
 pub fn option(effects: &[Effect]) -> String {
     let all = effects.iter().map(|effect| match effect {
         Effect::Draw(cards) => format!("draw {}", number(*cards, "card")),
+        Effect::RemoveTags(1) => "remove 1 tag".to_owned(),
         Effect::RemoveTags(tags) => format!("remove up to {tags} tags"),
+        Effect::RemoveBadPublicity(amount) => {
+            format!("the Corp removes {amount} bad publicity")
+        }
+        Effect::Pick(pick) => picking(pick, Side::Runner),
         Effect::AccessHq => "access a card in HQ at random".to_owned(),
         other => subroutine(std::slice::from_ref(other)).0,
     });
@@ -148,12 +364,16 @@ pub fn option(effects: &[Effect]) -> String {
 pub fn subroutine(effects: &[Effect]) -> (String, String) {
     let mut parts = effects.iter().map(|effect| match effect {
         Effect::OneOf { options, .. } => {
-            let options = options.iter().map(|option| subroutine(&option.effects).0);
-            let options: Vec<String> = options.collect();
-            let [first, rest @ ..] = options.as_slice() else {
+            let real = options.iter().filter(|option| !option.effects.is_empty());
+            let real: Vec<String> = real.map(|option| subroutine(&option.effects).0).collect();
+            let [first, rest @ ..] = real.as_slice() else {
                 return Default::default();
             };
-            let rest = rest.iter().map(|option| option.to_lowercase());
+            if real.len() < options.len() {
+                let may = first.replacen("Corp ", "Corp may ", 1);
+                return (may.replace(" draws ", " draw "), String::new());
+            }
+            let rest = rest.iter().map(|option| within(option));
             let all: Vec<String> = [first.clone()].into_iter().chain(rest).collect();
             (all.join(" or "), "the Corp chooses".to_owned())
         }
@@ -174,6 +394,11 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
                 other => format!("{other:?}"),
             },
         ),
+        Effect::Damage(kind, Amount::Each(each, of)) => {
+            let kind = format!("{kind:?}").to_lowercase();
+            let of = each_of(*of);
+            (format!("{each} {kind} damage for each {of}"), String::new())
+        }
         Effect::Damage(kind, amount) => {
             let cards = number(*amount, "card");
             let amount = amount.least();
@@ -228,6 +453,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
                 IceKind::Barrier => "barrier",
                 IceKind::CodeGate => "code gate",
                 IceKind::Sentry => "sentry",
+                IceKind::Other => "piece of ice",
             };
             let main = "Resolve a subroutine on other ice".to_owned();
             (main, format!("on a rezzed {kind}, the Corp chooses"))
@@ -236,12 +462,57 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             format!("Corp draws {}", number(*cards, "card")),
             String::new(),
         ),
-        Effect::Pick(pick) if pick.then == Do::PutOnTop => (
-            "Corp may put a card from HQ on top of R&D".to_owned(),
-            String::new(),
-        ),
         Effect::Forbid(Duration::Run, Forbidden::StealingAndTrashing) => (
             "No stealing or trashing".to_owned(),
+            "for the rest of this run".to_owned(),
+        ),
+        Effect::Pick(pick) => {
+            let main = picking(pick, Side::Corp);
+            let main = if pick.at_least == 0 {
+                format!("Corp may {main}")
+            } else {
+                sentence(&main)
+            };
+            let after = within(&subroutine(&pick.after).0);
+            (main, after)
+        }
+        Effect::LookAtTop { cards, then } => match &then[..] {
+            [Effect::Pick(pick)] if pick.then == Do::Arrange => (
+                "Corp arranges the top of R&D".to_owned(),
+                format!("its top {}", count(*cards, "card")),
+            ),
+            _ => {
+                let top = match cards {
+                    1 => "Corp looks at the top card of R&D".to_owned(),
+                    cards => format!("Corp looks at the top {cards} cards of R&D"),
+                };
+                (top, subroutine(then).0.replacen("Corp ", "and ", 1))
+            }
+        },
+        Effect::Place(kind, amount, Which::This) => (
+            format!("Place {} on this ice", number(*amount, counter(*kind))),
+            String::new(),
+        ),
+        Effect::TrashThis => ("Trash this ice".to_owned(), String::new()),
+        Effect::LoseClicks(clicks) => (
+            format!("Lose {}", count(*clicks as usize, "click")),
+            String::new(),
+        ),
+        Effect::As(_, effects) if effects.len() == 1 => match &effects[0] {
+            Effect::Draw(cards) => (format!("Draw {}", number(*cards, "card")), String::new()),
+            effect => subroutine(std::slice::from_ref(effect)),
+        },
+        Effect::Change(
+            Duration::Run,
+            Change {
+                stat: Stat::Strength,
+                of: Scope::Every(Filter::Ice),
+                by,
+                less: false,
+                ..
+            },
+        ) => (
+            format!("All ice gets +{} strength", by.least()),
             "for the rest of this run".to_owned(),
         ),
         Effect::UnlessRunnerPays { costs, effects } => {
@@ -261,7 +532,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
     });
     let (main, mut more) = parts.next().unwrap_or_default();
     for (next, detail) in parts {
-        more = [more, next.to_lowercase(), detail]
+        more = [more, within(&next), detail]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -288,7 +559,13 @@ mod tests {
         for def in cards::all() {
             for effects in def.subroutines() {
                 let (main, more) = subroutine(effects);
-                assert!(!main.is_empty() && !format!("{main}{more}").contains(['(', '{']));
+                let all = format!("{main}: {more}");
+                println!("{}: {all}", def.id);
+                assert!(
+                    !main.is_empty() && !all.contains(['(', '{']),
+                    "{}: {all}",
+                    def.id
+                );
             }
         }
     }

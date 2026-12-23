@@ -34,7 +34,7 @@ pub enum Destination {
     NewRemote,
     /// With the Runner's other cards.
     Rig,
-    /// On this piece of ice, for a trojan.
+    /// On this card: ice for a trojan, or another card that takes some.
     On(ObjectId),
 }
 
@@ -72,7 +72,7 @@ impl Server {
 
 /// How many counters of each kind are on a card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Counters([u32; 5]);
+pub struct Counters([u32; 6]);
 
 impl Index<Counter> for Counters {
     type Output = u32;

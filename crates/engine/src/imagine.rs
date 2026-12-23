@@ -2,7 +2,7 @@
 
 use crate::rng::Rng;
 use crate::state::State;
-use crate::{Card, CardDef, CardType, Counter, ObjectId, Side};
+use crate::{Card, CardDef, CardType, Counter, ObjectId, Side, cards};
 
 /// A facedown card on the table, which could only be some kinds of card.
 struct Facedown<'a> {
@@ -54,6 +54,9 @@ impl State {
         let discard = opponent.discard.iter_mut().filter(|card| !card.faceup);
         let anywhere = opponent.deck.iter_mut().chain(&mut opponent.hand);
         let anywhere = anywhere.chain(discard.map(|discarded| &mut discarded.card));
+        let hosted = self.hosted.iter_mut();
+        let hosted = hosted.filter(|h| !h.faceup && h.card.def.side != viewer);
+        let anywhere = anywhere.chain(hosted.map(|hosted| &mut hosted.card));
         let anywhere = anywhere.filter(hidden).collect();
         let mut table = Vec::new();
         if viewer == Side::Runner {
@@ -75,6 +78,15 @@ impl State {
             }
         }
         deal(&mut rng, table, anywhere);
+        if viewer == Side::Runner && self.other_side.is_some() {
+            let front = self.players[Side::Corp].identity.def.id;
+            let backs = cards::all()
+                .iter()
+                .filter(|card| card.back && (card.other_side == Some(front) || card.id == front));
+            let mut backs: Vec<_> = backs.map(|card| card.id).collect();
+            rng.shuffle(&mut backs);
+            self.other_side = backs.first().copied();
+        }
     }
 }
 

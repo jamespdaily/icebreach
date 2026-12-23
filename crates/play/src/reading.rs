@@ -38,6 +38,22 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
         Count::PointsScoredThisTurn => view.scored_this_turn,
         // Whoever removes any number of tags may as well remove them all.
         Count::TagsJustRemoved => view.tags,
+        Count::Tags => view.tags,
+        Count::IceProtecting(server) => {
+            let server = view.servers.iter().find(|it| it.id == server);
+            server.map_or(0, |server| u32::try_from(server.ice.len()).unwrap_or(0))
+        }
+        Count::GuardedRemotes => {
+            let remotes = view.servers.iter().filter(|server| server.id.is_remote());
+            let guarded = remotes.filter(|it| !it.ice.is_empty() && !it.root.is_empty());
+            u32::try_from(guarded.count()).unwrap_or(0)
+        }
+        Count::OtherUnrezzedIce => {
+            let ice = view.servers.iter().flat_map(|server| &server.ice);
+            let unrezzed = ice.filter(|ice| !ice.faceup).count();
+            let itself = usize::from(on.is_some_and(|on| !on.faceup));
+            u32::try_from(unrezzed.saturating_sub(itself)).unwrap_or(0)
+        }
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
         | Count::ExcessAdvancements
@@ -81,9 +97,11 @@ pub fn trashes_from_rig(effect: &Effect) -> Option<&Filter> {
 /// Whether a filter lets a card through, as far as its printed side goes.
 pub fn fits(filter: &Filter, def: &CardDef) -> bool {
     match filter {
-        Filter::Any | Filter::Unrezzed | Filter::NotInstalledThisTurn => true,
+        Filter::Any | Filter::Rezzed | Filter::Unrezzed | Filter::NotInstalledThisTurn => true,
         Filter::Agenda => matches!(def.card_type, CardType::Agenda { .. }),
         Filter::Asset => matches!(def.card_type, CardType::Asset { .. }),
+        Filter::Upgrade => matches!(def.card_type, CardType::Upgrade { .. }),
+        Filter::Unique => def.unique,
         Filter::Operation => matches!(def.card_type, CardType::Operation { .. }),
         Filter::Event => def.card_type == CardType::Event,
         Filter::Advanceable => def.is_advanceable(),

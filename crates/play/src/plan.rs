@@ -59,7 +59,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
                 using: using(&view, &choices),
                 choices,
                 broken: broken(&view),
-                credits: start.credits - left.credits,
+                credits: start.credits.saturating_sub(left.credits),
                 clicks: start.clicks - left.clicks,
                 virus: start.virus - left.virus,
             });
@@ -128,7 +128,7 @@ fn last_plan(view: &View, choices: Vec<Choice>, events: &[Event], start: Resourc
         using: using(view, &choices),
         choices,
         broken: broken(view),
-        credits: start.credits - left.credits,
+        credits: start.credits.saturating_sub(left.credits),
         clicks: start.clicks - left.clicks,
         virus: start.virus - left.virus,
     };
@@ -216,13 +216,9 @@ pub fn ends_the_run(game: &Game, broken: &[bool]) -> bool {
 
 /// The subroutines of the ice being encountered.
 pub fn encountered(game: &Game) -> Vec<&'static [Effect]> {
-    let view = game.view(Side::Runner);
-    let ice = view.run.and_then(|run| run.ice);
-    let mut ices = view.servers.into_iter().flat_map(|server| server.ice);
-    ices.find(|installed| Some(installed.card.id) == ice)
-        .and_then(|installed| installed.card.known)
-        .map(|card| card.def.subroutines().collect())
-        .unwrap_or_default()
+    let run = game.view(Side::Runner).run;
+    let encounter = run.and_then(|run| run.encounter);
+    encounter.map_or_else(Vec::new, |encounter| encounter.subroutines)
 }
 
 /// Whether the Runner is partway through an encounter.
@@ -373,9 +369,8 @@ struct Resources {
 }
 
 fn resources(view: &View) -> Resources {
-    let hosted: u32 = view.play_area.iter().map(|played| played.credits).sum();
     Resources {
-        credits: view.own.credits + hosted,
+        credits: view.funds,
         clicks: view.own.clicks,
         virus: view
             .rig

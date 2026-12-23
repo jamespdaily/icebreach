@@ -163,7 +163,12 @@ impl Session {
             maximum_hand_size: view.own.maximum_hand_size,
             hand: show::hand(&view),
             rig: show::rig(&view),
-            run_credits: view.play_area.iter().map(|played| played.credits).sum(),
+            run_credits: view
+                .play_area
+                .iter()
+                .map(|played| played.credits)
+                .sum::<u32>()
+                + view.run.as_ref().map_or(0, |run| run.fund),
             board: show::board(&view),
             run: show::run(&view),
             prompt: self.game.decision().map(|decision| Prompt {
@@ -406,11 +411,16 @@ fn fills_a_card(game: &Game) -> bool {
     decision.is_some_and(|decision| picks_to(decision, Do::Host))
 }
 
+/// The card with this ability waiting.
+fn waiting(game: &Game, id: ObjectId) -> Option<&'static CardDef> {
+    let mut waiting = game.decision()?.waiting.iter();
+    waiting.find(|card| card.id == id).map(|card| card.def)
+}
+
 /// Whether the only question is which copy of the same card acts first.
 fn copies_of_one_card(game: &Game, options: &[Choice]) -> bool {
-    let view = game.view(Side::Runner);
     let name = |choice: &Choice| match choice {
-        Choice::Trigger(card) => find(&view, *card).map(|def| def.id),
+        Choice::Trigger(card) => waiting(game, *card).map(|def| def.id),
         _ => None,
     };
     let first = options.first().and_then(name);
@@ -430,7 +440,6 @@ fn comes_to_nothing(game: &Game, card: ObjectId) -> bool {
 /// off. They come to the same in any order, and the Runner has no reason to
 /// decline one.
 fn in_any_order(game: &Game, options: &[Choice]) -> bool {
-    let view = game.view(Side::Runner);
     let small = |effect: &Effect| matches!(effect, Effect::Place(..) | Effect::TakeCredits(_));
     let only_small = |def: &CardDef| {
         def.abilities.iter().all(|ability| match ability {
@@ -439,7 +448,7 @@ fn in_any_order(game: &Game, options: &[Choice]) -> bool {
         })
     };
     options.iter().all(|choice| match choice {
-        Choice::Trigger(card) => find(&view, *card).is_some_and(only_small),
+        Choice::Trigger(card) => waiting(game, *card).is_some_and(only_small),
         choice => *choice == Choice::Pass,
     })
 }
@@ -575,7 +584,7 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
         .filter(|(_, broken)| !**broken);
     let effects: Vec<&Effect> = fires.flat_map(|(effects, _)| effects.iter()).collect();
     let tags = effects.iter().map(|effect| match effect {
-        Effect::GiveTags(amount) => amount.least(),
+        Effect::GiveTags(amount) => reading::amount(view, *amount, None),
         _ => 0,
     });
     let tags: u32 = tags.sum();
@@ -594,7 +603,7 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     let effects: Vec<&Effect> = effects.collect();
     let damage_of = |wanted: DamageKind| {
         let amounts = effects.iter().map(|effect| match effect {
-            Effect::Damage(kind, amount) if *kind == wanted => amount.least(),
+            Effect::Damage(kind, amount) if *kind == wanted => reading::amount(view, *amount, None),
             _ => 0,
         });
         amounts.sum::<u32>()
@@ -641,18 +650,14 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
             None => ends = true,
         }
     }
-    let suffered = effects.iter().find_map(|effect| match effect {
-        Effect::UnlessRunnerPays { costs, .. } => match costs[..] {
-            [Cost::SufferNetDamage(damage)] => Some(damage),
-            _ => None,
-        },
+    lines.extend(effects.iter().filter_map(|effect| match effect {
+        Effect::UnlessRunnerPays { costs, effects } => {
+            let costs: Vec<String> = costs.iter().map(|cost| text::cost(*cost)).collect();
+            let otherwise = text::sentence(&outcome(effects));
+            Some(format!("{otherwise} unless you {}.", costs.join(" or ")))
+        }
         _ => None,
-    });
-    if let Some(damage) = suffered {
-        lines.push(format!(
-            "The run ends unless you suffer {damage} net damage."
-        ));
-    }
+    }));
     let corp_acts = |effect: &&Effect| {
         let from_archives =
             |effect: &Effect| matches!(effect, Effect::Install(i) if i.from == [Zone::Discard]);
@@ -718,7 +723,11 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
 
 fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
     let kind = decision.kind;
-    let def = |card| find(view, card);
+    let def = |id| {
+        let mut waiting = decision.waiting.iter();
+        let waiting = waiting.find(|card| card.id == id);
+        waiting.map(|card| card.def).or_else(|| find(view, id))
+    };
     let title = |card| {
         def(card)
             .map_or("a hidden card", |def| def.title)
@@ -775,6 +784,14 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             )
         },
         Choice::UsePaid { card, .. } => about("rig", card, format!("Use {}", title(card))),
+        Choice::Run(server) if kind == DecisionKind::Detour => Shown {
+            server: Some(text::server(server)),
+            ..shown(
+                "step",
+                &format!("Breach {} instead", text::server(server)),
+                "",
+            )
+        },
         Choice::Run(server) => Shown {
             server: Some(text::server(server)),
             detail: defences(view, server),
@@ -824,6 +841,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             }
         },
         Choice::TrashAccessed => shown("step", "Trash it", ""),
+        Choice::Steal => shown("step", "Steal it", ""),
         Choice::TrashAccessedWith(card) => shown(
             "step",
             &format!("Trash it with {}", title(card)),
@@ -868,6 +886,16 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 &format!("{}.", text::sentence(&otherwise)),
             )
         }
+        Choice::Pass if kind == DecisionKind::Steal => {
+            shown("step", "Don't steal it", "It stays where it is.")
+        }
+        Choice::Pass if kind == DecisionKind::Detour => {
+            let server = view.run.as_ref().map(|run| text::server(run.server));
+            let server = server.unwrap_or_default();
+            shown("step", &format!("Carry on to {server}"), "")
+        }
+        Choice::Pass if kind == DecisionKind::Server => shown("step", "Don't run", ""),
+        Choice::Pass if kind == DecisionKind::Play => shown("step", "Don't play one", ""),
         Choice::Pass if kind == DecisionKind::Window => shown("step", "Not now", ""),
         Choice::Pass if picks_to(decision, Do::Attach) => shown("step", "Leave it where it is", ""),
         Choice::Pass if kind == DecisionKind::Target => shown("step", "None of them", ""),
@@ -890,16 +918,19 @@ fn holds_cards(def: &CardDef) -> bool {
 fn price_of_trashing(def: Option<&CardDef>) -> String {
     let mut abilities = def.into_iter().flat_map(|def| &def.abilities);
     let found = abilities.find_map(|ability| match ability {
-        Ability::TrashAccessed { cost, then, .. } => Some((cost, then)),
+        Ability::TrashAccessed { costs, then, .. } => Some((costs, then)),
         _ => None,
     });
-    let Some((cost, then)) = found else {
+    let Some((costs, then)) = found else {
         return String::new();
     };
-    let cost = match cost {
-        Cost::TrashThis => "It is trashed as well.".to_owned(),
-        Cost::TrashFromHand(cards) => format!("Trash {} from your grip.", count(*cards, "card")),
-        other => format!("{}.", text::sentence(&text::cost(*other))),
+    let cost = match costs[..] {
+        [Cost::TrashThis] => "It is trashed as well.".to_owned(),
+        [Cost::TrashFromHand(cards)] => format!("Trash {} from your grip.", count(cards, "card")),
+        _ => {
+            let costs: Vec<String> = costs.iter().map(|cost| text::cost(*cost)).collect();
+            format!("{}.", text::sentence(&costs.join(" and ")))
+        }
     };
     let then = then.iter().map(|effect| match effect {
         Effect::Draw(cards) => format!(" You draw {}.", count(cards.least() as usize, "card")),
@@ -913,24 +944,35 @@ fn is_ice(view: &View, id: ObjectId) -> bool {
     ice.any(|ice| ice.card.id == id)
 }
 
-/// What happens to a Runner who does not pay, such as "the run ends".
+/// What happens to a Runner who does not pay.
 fn otherwise(decision: &Decision) -> String {
-    let effects = match decision.asked_by.map(|asked| asked.effect) {
-        Some(Effect::UnlessRunnerPays { effects, .. }) => &effects[..],
-        _ => &[],
-    };
+    match decision.asked_by.map(|asked| asked.effect) {
+        Some(Effect::UnlessRunnerPays { effects, .. }) => outcome(effects),
+        _ => outcome(&[]),
+    }
+}
+
+/// What these come to for the Runner, such as "the run ends".
+fn outcome(effects: &[Effect]) -> String {
     match effects {
+        [] | [Effect::EndRun] => "the run ends".to_owned(),
         [Effect::GiveTags(tags)] => {
             format!("you take {}", count(tags.least() as usize, "tag"))
         }
         [Effect::Damage(DamageKind::Meat, amount)] => {
             format!("you take {} meat damage", amount.least())
         }
-        [Effect::MoreClicksNextTurn(clicks)] => {
-            let clicks = count(*clicks as usize, "more click");
+        [Effect::Damage(DamageKind::Net, amount)] => {
+            format!("you take {} net damage", amount.least())
+        }
+        [effect] if reading::trashes_from_rig(effect) == Some(&Filter::Program) => {
+            "the Corp trashes a program".to_owned()
+        }
+        [Effect::ClicksNextTurn(Side::Corp, clicks)] => {
+            let clicks = count(clicks.unsigned_abs() as usize, "more click");
             format!("the Corp gets {clicks} next turn")
         }
-        _ => "the run ends".to_owned(),
+        effects => text::within(&text::subroutine(effects).0),
     }
 }
 
@@ -1014,6 +1056,15 @@ fn question(game: &Game, view: &View) -> (String, String) {
     let ask = |title: &str, detail: String| (title.to_owned(), detail);
     let cards = count(view.own.hand.len(), "card");
     let asker = decision.asked_by.map(|asked| asked.card.def.title);
+    let from_asker = || {
+        let card = asker.unwrap_or_default();
+        let card = card.split(':').next().unwrap_or(card);
+        if card.is_empty() {
+            String::new()
+        } else {
+            format!("{card}.")
+        }
+    };
     match decision.kind {
         DecisionKind::Action => (
             match view.own.clicks {
@@ -1034,9 +1085,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "Not enough memory",
             "Your programs no longer fit. Trash one.".to_owned(),
         ),
-        DecisionKind::TrashFromHand => {
-            ask("Trash 2 cards", "Choose them from your grip.".to_owned())
-        }
+        DecisionKind::TrashFromHand => ask("Trash a card", "Choose it from your grip.".to_owned()),
         DecisionKind::MakeRoom => ask(
             "Not enough memory",
             "Trash a program to make room.".to_owned(),
@@ -1072,7 +1121,23 @@ fn question(game: &Game, view: &View) -> (String, String) {
             }
             _ => ask("Ice passed", format!("Your grip holds {cards}.")),
         },
-        DecisionKind::Server => ask("Run which server?", String::new()),
+        DecisionKind::Server if decision.options.contains(&Choice::Pass) => {
+            ask("Make another run?", from_asker())
+        }
+        DecisionKind::Server => ask("Run which server?", from_asker()),
+        DecisionKind::Detour => ask(
+            "Go to another server?",
+            "You are past the ice. It is not too late to change your mind.".to_owned(),
+        ),
+        DecisionKind::Steal => {
+            let agenda = view.accessing.and_then(|card| card.known);
+            let title = agenda.map_or("the agenda", |card| card.def.title);
+            ask(
+                &format!("Steal {title}?"),
+                "That comes at a price.".to_owned(),
+            )
+        }
+        DecisionKind::Play => ask("Play a card?", from_asker()),
         DecisionKind::Access => ask("Choose a card to access", String::new()),
         DecisionKind::TrashAccessed => {
             let title = view
@@ -1150,14 +1215,16 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "Add a program to the bottom of your stack?",
             "Choose one from your heap.".to_owned(),
         ),
-        DecisionKind::Target if picks_to(decision, Do::Trash) => ask(
-            "Trash one of the Corp's cards?",
-            "You accessed a copy of it in Archives.".to_owned(),
-        ),
         DecisionKind::Target if decision.asked_by.is_none() && trashes_own(decision, view) => ask(
             "Trash which of your cards?",
-            "You gain what it cost and draw a card.".to_owned(),
+            "It is part of the price.".to_owned(),
         ),
+        DecisionKind::Target if decision.asked_by.is_none() && hosts_from_grip(decision, view) => {
+            ask(
+                "Host which card?",
+                "It goes there facedown, from your grip.".to_owned(),
+            )
+        }
         DecisionKind::Target if decision.asked_by.is_none() => ask(
             "Return which card to HQ?",
             "The Corp takes back what it costs to use this.".to_owned(),
@@ -1166,8 +1233,33 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "Derez a card",
             "The Corp has to pay for it again.".to_owned(),
         ),
-        _ => ask("Choose one", String::new()),
+        DecisionKind::Target => match decision.asked_by.map(|asked| asked.effect) {
+            Some(Effect::Pick(pick)) => {
+                let what = text::sentence(&text::picking(pick, Side::Runner));
+                let mark = if decision.options.contains(&Choice::Pass) {
+                    "?"
+                } else {
+                    ""
+                };
+                let detail = match (pick.at_most, pick.at_least) {
+                    (1, _) => from_asker(),
+                    (most, least) if most == least => {
+                        format!("{} This happens {most} times.", from_asker())
+                    }
+                    (most, _) => format!("{} You may pick {most} of them.", from_asker()),
+                };
+                ask(&format!("{what}{mark}"), detail.trim().to_owned())
+            }
+            _ => ask("Choose a card", from_asker()),
+        },
+        _ => ask("Choose one", from_asker()),
     }
+}
+
+/// Whether what is asked for is a card in the Runner's grip.
+fn hosts_from_grip(decision: &Decision, view: &View) -> bool {
+    let mut grip = view.own.hand.iter();
+    grip.any(|card| decision.options.contains(&Choice::Target(card.id)))
 }
 
 /// Whether what is asked for is one of the Runner's installed cards.
@@ -1236,13 +1328,15 @@ fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
     known
         .chain(view.own.hand.iter().chain(&view.own.searching).copied())
         .chain(view.own.discard.iter().copied())
+        .chain(view.own.removed.iter().copied())
+        .chain(view.accessing.and_then(|accessing| accessing.known))
         .chain([view.own.identity, view.opponent.identity])
         .chain(view.play_area.iter().map(|played| played.card))
         .chain(view.opponent.discard.iter().copied())
         .chain(view.opponent.score_area.iter().copied())
         .chain(view.own.score_area.iter().copied())
         .chain(view.revealed.iter().copied())
-        .chain(view.hosted.iter().map(|hosted| hosted.card))
+        .chain(view.hosted.iter().filter_map(|hosted| hosted.card.known))
         .find(|card| card.id == id)
         .map(|card| card.def)
 }
@@ -1251,6 +1345,8 @@ fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
 mod tests {
     use super::*;
     use crate::scenario;
+    use icebreach_engine::ability::Constant;
+    use icebreach_engine::{Deck, Setup, cards};
 
     /// A turn with ice to run at: Brân 1.0 behind Karunā on Server 1.
     fn midgame() -> Session {
@@ -1268,14 +1364,24 @@ mod tests {
     }
 
     /// Plays to the end with random picks, and checks every option on the way.
-    fn play(session: &mut Session, mut random: u64) -> WinReason {
+    fn play(session: &mut Session, random: u64) -> WinReason {
+        play_telling(session, random, &mut |_| ())
+    }
+
+    fn play_telling(
+        session: &mut Session,
+        mut random: u64,
+        tell: &mut dyn FnMut(&Session),
+    ) -> WinReason {
         let mut picks = 0;
         while !session.options.is_empty() {
+            tell(session);
             for offer in &session.options {
                 let Shown { label, detail, .. } = &offer.shown;
                 let raw = |text: &str| {
-                    // One card has brackets in its title.
-                    let text = text.replace("(748 Mod)", "");
+                    let named = cards::all().iter().map(|def| def.title);
+                    let odd = named.filter(|title| title.contains(['{', '(']));
+                    let text = odd.fold(text.to_owned(), |text, title| text.replace(title, ""));
                     text.contains(['{', '(']) || text.contains("hidden card")
                 };
                 assert!(
@@ -1302,6 +1408,51 @@ mod tests {
             for matchup in Matchup::ALL {
                 play(&mut Session::between(matchup, seed), seed * 7_919);
             }
+        }
+    }
+
+    /// Any cards at all, so that every one of them gets to be read.
+    fn anything(random: &mut u64) -> Setup {
+        let mut next = |among: usize| {
+            *random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            usize::try_from((*random >> 33) % among as u64).expect("small")
+        };
+        let mut deck = |side: Side| {
+            let is_identity = |def: &CardDef| matches!(def.card_type, CardType::Identity { .. });
+            let all = || cards::all().iter().filter(move |def| def.side == side);
+            let identities: Vec<_> = all().filter(|c| is_identity(c) && !c.back).collect();
+            let others: Vec<_> = all().filter(|def| !is_identity(def)).collect();
+            let deck = Deck::new(identities[next(identities.len())].id);
+            (0..18).fold(deck, |deck, _| deck.with(others[next(others.len())].id, 3))
+        };
+        Setup {
+            corp: deck(Side::Corp),
+            runner: deck(Side::Runner),
+            points_to_win: 7,
+            seed: 1,
+        }
+    }
+
+    #[test]
+    fn every_card_reads_as_words() {
+        let mut prompts = std::collections::BTreeSet::new();
+        for seed in 1..=400 {
+            let mut random = seed * 7_919;
+            let (game, _) = Game::new(anything(&mut random)).expect("they can be played");
+            let mut session = Session::from_game(game, None);
+            play_telling(&mut session, random, &mut |session| {
+                let decision = session.game.decision().expect("something to pick");
+                let (title, detail) = question(&session.game, &session.game.view(Side::Runner));
+                let labels = session.options.iter().take(3);
+                let labels: Vec<_> = labels.map(|offer| offer.shown.label.clone()).collect();
+                let asker = decision.asked_by.map(|asked| asked.card.def.id);
+                if prompts.insert((format!("{:?}", decision.kind), asker, title.clone())) {
+                    println!(
+                        "{:?} {asker:?} | {title} | {detail} | {labels:?}",
+                        decision.kind
+                    );
+                }
+            });
         }
     }
 
@@ -1338,6 +1489,11 @@ mod tests {
         log
     }
 
+    fn needs_every_central(def: &CardDef) -> bool {
+        let need = Constant::PlayOnlyIf(Condition::RanEveryCentral);
+        def.constants().any(|constant| *constant == need)
+    }
+
     /// A card the Corp never gets to use is one it does not know how to play.
     #[test]
     fn both_sides_get_to_use_all_their_cards() {
@@ -1351,6 +1507,9 @@ mod tests {
                     CardType::Identity { .. } => continue,
                     // It does its work face down.
                     _ if reading::is_trap(def) => continue,
+                    // Nobody gets into all three central servers in one turn
+                    // by picking at random.
+                    _ if needs_every_central(def) => continue,
                     CardType::Agenda { .. } => &["scored"],
                     CardType::Asset { .. } | CardType::Upgrade { .. } | CardType::Ice { .. } => {
                         &["rezzed"]

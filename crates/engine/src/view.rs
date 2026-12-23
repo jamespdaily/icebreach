@@ -1,7 +1,8 @@
+use crate::ongoing::Spending;
 use crate::run::Accessed;
 use crate::server::Installed;
-use crate::state::{HostedCard, State};
-use crate::{Card, Counters, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
+use crate::state::State;
+use crate::{Card, Counters, Destination, Effect, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -30,10 +31,15 @@ pub struct View {
     pub tags: u32,
     /// Core damage the Runner has taken.
     pub core_damage: u32,
+    /// Bad publicity the Corp has.
+    pub bad_publicity: u32,
+    /// Everything the Runner could spend on an ability now: their pool and
+    /// whatever cards give them.
+    pub funds: u32,
     /// Printed points on the agendas the Corp scored this turn.
     pub scored_this_turn: u32,
     /// Cards on other cards that are not installed themselves.
-    pub hosted: Vec<HostedCard>,
+    pub hosted: Vec<HostedView>,
     /// Counters on agendas in score areas and on the Corp's identity.
     pub on_others: Vec<(ObjectId, Counters)>,
     /// Cards from a hand that an operation has both players looking at.
@@ -59,6 +65,8 @@ pub struct RunView {
     pub encounter: Option<EncounterView>,
     /// Whether the run has been successful.
     pub successful: bool,
+    /// What is left of the credits the Runner got for bad publicity.
+    pub fund: u32,
     /// Cards accessed so far, including the current one.
     pub accessed: Vec<SeenCard>,
 }
@@ -66,6 +74,8 @@ pub struct RunView {
 /// An encounter with a piece of ice.
 #[derive(Clone, Debug)]
 pub struct EncounterView {
+    /// The ice's subroutines, with any it gained for the encounter.
+    pub subroutines: Vec<&'static [Effect]>,
     /// Whether each subroutine has been broken.
     pub broken: Vec<bool>,
 }
@@ -96,6 +106,17 @@ pub struct InstalledView {
     pub strength: Option<u32>,
 }
 
+/// A card that sits on another without being installed.
+#[derive(Clone, Copy, Debug)]
+pub struct HostedView {
+    /// Whose card it is.
+    pub side: Side,
+    /// The card.
+    pub card: SeenCard,
+    /// The installed card it is on.
+    pub on: ObjectId,
+}
+
 /// A card partway through being installed.
 #[derive(Clone, Copy, Debug)]
 pub struct InstallingView {
@@ -124,6 +145,8 @@ pub struct OwnView {
     pub removed: Vec<Card>,
     pub score_area: Vec<Card>,
     pub points: u32,
+    /// The side they have secretly given their identity.
+    pub other_side: Option<&'static str>,
 }
 
 /// A player's view of the other side.
@@ -179,7 +202,8 @@ impl View {
                 discard: own.discard.iter().map(|d| d.card).collect(),
                 removed: own.removed.clone(),
                 score_area: own.score_area.clone(),
-                points: own.points(),
+                points: state.points(viewer),
+                other_side: state.other_side.filter(|_| viewer == Side::Corp),
             },
             opponent: OpponentView {
                 identity: opponent.identity,
@@ -191,7 +215,7 @@ impl View {
                 discard: visible,
                 removed: opponent.removed.clone(),
                 score_area: opponent.score_area.clone(),
-                points: opponent.points(),
+                points: state.points(viewer.opponent()),
             },
             play_area: state.play_area.clone(),
             installing: state.installing.map(|installing| InstallingView {
@@ -216,19 +240,35 @@ impl View {
             memory_limit: state.memory_limit(),
             tags: state.tags,
             core_damage: state.core_damage,
+            bad_publicity: state.bad_publicity,
+            funds: state.funds(Side::Runner, Spending::Other),
             scored_this_turn: state.points_scored_this_turn(),
-            hosted: state.hosted.clone(),
+            hosted: state
+                .hosted
+                .iter()
+                .map(|hosted| HostedView {
+                    side: hosted.card.def.side,
+                    card: seen(hosted.card, hosted.faceup || hosted.card.def.side == viewer),
+                    on: hosted.on,
+                })
+                .collect(),
             on_others: state.on_others.clone(),
             revealed: state.revealed.clone(),
             accessing: state.accessing.map(|accessed| accessed.seen_by(viewer)),
             run: state.run.as_ref().map(|run| {
                 let breach = run.breach.as_ref();
                 RunView {
-                    bound_for: run.instead.unwrap_or(run.server),
+                    bound_for: run
+                        .detour
+                        .filter(|(_, detour)| detour.cost.is_none())
+                        .and_then(|(_, detour)| state.servers_to_run(detour.to).first().copied())
+                        .unwrap_or(run.server),
+                    fund: run.fund,
                     server: run.server,
                     ice: run.ice,
                     ice_ahead: run.inward,
                     encounter: run.encounter.as_ref().map(|encounter| EncounterView {
+                        subroutines: encounter.subroutines.clone(),
                         broken: encounter.broken.clone(),
                     }),
                     successful: run.successful,

@@ -18,7 +18,7 @@ use icebreach_engine::{
 
 use crate::reading;
 use crate::scoreboard::Player;
-use crate::tactics::Tactic;
+use crate::tactics::{Tactic, stealth_credits};
 use crate::worth::{self, CARD, CLICK, PROGRAM, Scales, TAG};
 
 /// What being stopped by ice costs beyond what is behind it.
@@ -262,7 +262,21 @@ impl Thinking<'_> {
         match kind {
             DecisionKind::Mulligan => Some(self.mulligan()),
             DecisionKind::Action => self.action(),
-            DecisionKind::Server => self.best_run(f32::MIN).map(|(choice, _)| choice),
+            DecisionKind::Server => {
+                let best = self.best_run(f32::MIN);
+                let optional = self.options.contains(&Choice::Pass);
+                let good = best.filter(|(_, worth)| !optional || *worth > 0.0);
+                good.map(|(choice, _)| choice)
+                    .or_else(|| optional.then_some(Choice::Pass))
+            }
+            DecisionKind::Detour => self.best(|choice| match choice {
+                Choice::Run(server) => self.worth_of_breaching(server, 0) - 1.0,
+                _ => {
+                    let run = self.view.run.as_ref();
+                    run.map_or(0.0, |run| self.worth_of_breaching(run.bound_for, 0))
+                }
+            }),
+            DecisionKind::Steal => Some(Choice::Steal),
             DecisionKind::JackOut => Some(self.jack_out()),
             DecisionKind::Pay => self.pay(),
             DecisionKind::Access => self.access(),
@@ -304,6 +318,7 @@ impl Thinking<'_> {
             | DecisionKind::Break
             | DecisionKind::SplitPayment
             | DecisionKind::Play
+            | DecisionKind::Root
             | DecisionKind::Forfeit => None,
             DecisionKind::Search => self.best(|choice| {
                 let found = self.view.own.searching.iter().find(|card| match choice {
@@ -341,8 +356,16 @@ impl Thinking<'_> {
     /// Cards that can be played and installed: the grip, and any on a card that
     /// treats them as if they were there.
     fn at_hand(&self) -> impl Iterator<Item = Card> + Clone {
-        let hosted = self.view.hosted.iter().map(|hosted| hosted.card);
-        let own = hosted.filter(|card| card.def.side == Side::Runner);
+        let own = self.view.hosted.iter().filter(|hosted| {
+            let installed = self.view.rig.iter().find(|card| card.card.id == hosted.on);
+            let def = installed
+                .and_then(|card| card.card.known)
+                .map(|card| card.def);
+            let as_in_hand = |a: &Ability| matches!(a, Ability::Always(Constant::HostedAsInHand));
+            hosted.side == Side::Runner
+                && def.is_some_and(|def| def.abilities.iter().any(as_in_hand))
+        });
+        let own = own.filter_map(|hosted| hosted.card.known);
         self.view.own.hand.iter().copied().chain(own)
     }
 
@@ -436,6 +459,23 @@ impl Thinking<'_> {
             Effect::Pay { costs, .. } if costs.contains(&Cost::TrashAnother) => self
                 .best_to_sell(|other| other != id)
                 .is_some_and(|(_, gain)| gain > 0.5),
+            // Another tag makes little difference to someone who has one.
+            Effect::Pay { costs, .. }
+                if costs.iter().any(|cost| matches!(cost, Cost::TakeTags(_))) =>
+            {
+                self.view.tags > 0 || self.is_desperate()
+            }
+            Effect::Pay { costs, .. } if costs.contains(&Cost::TrashHardwareFromHand) => false,
+            Effect::Pay { costs, .. }
+                if costs
+                    .iter()
+                    .any(|cost| matches!(cost, Cost::HostFacedown(_))) =>
+            {
+                let hand = self.view.own.hand.iter();
+                hand.map(|card| self.worth_keeping(*card))
+                    .any(|worth| worth < 2.0)
+            }
+            Effect::Pick(pick) if matches!(pick.then, Do::SwapWith(_)) => false,
             _ => true,
         })
     }
@@ -456,16 +496,27 @@ impl Thinking<'_> {
         let Some(asked) = self.game.decision()?.asked_by else {
             // It is what a card costs to use.
             let offered = |id| self.options.contains(&Choice::Target(id));
+            let from_hand = self.view.own.hand.iter().filter(|card| offered(card.id));
+            let missed = |card: &&Card| self.worth_keeping(**card);
+            let least = from_hand.min_by(|a, b| missed(a).total_cmp(&missed(b)));
+            if let Some(card) = least {
+                return Some(Choice::Target(card.id));
+            }
             return self.best_to_sell(offered).map(|(id, _)| Choice::Target(id));
         };
         let Effect::Pick(pick) = asked.effect else {
             return None;
         };
-        if pick.then != Do::Derez {
+        if !matches!(pick.then, Do::Derez | Do::Trash) {
             return None;
         }
-        let dearest = self.rezzed(&pick.like).max_by_key(|(_, cost)| *cost)?;
-        Some(Choice::Target(dearest.0))
+        let rezzed = self
+            .rezzed(&pick.like)
+            .map(|(id, cost)| (Choice::Target(id), cost));
+        let offered = rezzed.filter(|(choice, _)| self.options.contains(choice));
+        offered
+            .max_by_key(|(_, cost)| *cost)
+            .map(|(choice, _)| choice)
     }
 
     fn option(&self) -> Option<Choice> {
@@ -728,8 +779,7 @@ impl Thinking<'_> {
                 _ => true,
             });
             // Some cards take the Runner to another server in the end.
-            let instead = plan.and_then(|plan| plan.instead);
-            let prize = |server: ServerId| self.prize(instead.unwrap_or(server), plan);
+            let prize = |server: ServerId| self.prize(self.goal(server, plan), plan);
             let goals = goals.map(|server| (server, prize(server)));
             let goals: Vec<_> = goals.filter(|(_, prize)| *prize > least(best)).collect();
             if goals.is_empty() {
@@ -763,12 +813,40 @@ impl Thinking<'_> {
         best
     }
 
+    /// Where a run on this server ends up, if a card can take the Runner to
+    /// another.
+    fn goal(&self, server: ServerId, plan: Option<&RunPlan>) -> ServerId {
+        let Some(detour) = plan.and_then(|plan| plan.detour.as_ref()) else {
+            return server;
+        };
+        let affordable = match detour.cost {
+            None => true,
+            Some(Cost::StealthCredits(credits)) => stealth_credits(&self.view) >= credits,
+            Some(_) => false,
+        };
+        let servers = self.view.servers.iter().map(|server| server.id);
+        let reachable = servers.filter(|server| affordable && detour.to.include(*server));
+        let inside = |server: &ServerId| self.worth_of_breaching(*server, 0);
+        reachable
+            .max_by(|a, b| inside(a).total_cmp(&inside(b)))
+            .unwrap_or(server)
+    }
+
     /// What a run would be worth if it cost nothing and nothing went wrong.
     fn prize(&self, server: ServerId, plan: Option<&RunPlan>) -> f32 {
         let mut lost = 0;
         let mut extra = 0.0;
-        for effect in plan.into_iter().flat_map(|plan| &plan.if_successful) {
+        let effects = plan.into_iter().flat_map(|plan| {
+            let afterwards = plan.afterwards.iter().flat_map(Effect::all);
+            plan.if_successful.iter().chain(afterwards)
+        });
+        for effect in effects {
             extra += match effect {
+                Effect::TakeBadPublicity(_) => {
+                    let effect = std::slice::from_ref(effect);
+                    self.scales()
+                        .effects(effect, self.view.own.identity.def, None)
+                }
                 Effect::TakeCredits(amount) => *amount as f32,
                 Effect::Draw(cards) => cards.least() as f32 * CARD,
                 Effect::LoseCredits(Side::Corp, amount) => {
@@ -803,7 +881,7 @@ impl Thinking<'_> {
         start: Game,
         prize: f32,
     ) -> Option<f32> {
-        let goal = plan.and_then(|plan| plan.instead).unwrap_or(server);
+        let goal = self.goal(server, plan);
         let inside = self.worth_of_breaching(goal, more_accesses(plan));
         let during = plan.into_iter().flat_map(|plan| &plan.during);
         let dearer = during.filter(|change| change.stat == Stat::RezCost);
@@ -1057,13 +1135,7 @@ impl Thinking<'_> {
                     }
                 }
                 // Only how many cards are left matters, not which.
-                (Side::Runner, DecisionKind::Pay) => {
-                    let mut options = decision.options.iter();
-                    *options.find(|choice| {
-                        matches!(choice, Choice::Pay(Cost::SufferNetDamage(damage))
-                            if *damage as usize <= view.own.hand.len())
-                    })?
-                }
+                (Side::Runner, DecisionKind::Pay) => way_to_pay(&view, decision)?,
                 (Side::Runner, _) => return None,
             };
             game.choose(next).ok()?;
@@ -1171,6 +1243,9 @@ impl Thinking<'_> {
         self.best(|choice| match choice {
             // Suffering more than the grip holds is the end.
             Choice::Pay(Cost::SufferNetDamage(damage)) if damage as usize > self.grip() => f32::MIN,
+            Choice::Pay(Cost::JackOut) => {
+                run.map_or(0.0, |run| -self.worth_of_breaching(run.bound_for, 0) - 0.5)
+            }
             Choice::Pay(cost) => -worth::price(cost),
             _ => otherwise,
         })
@@ -1228,7 +1303,9 @@ impl Thinking<'_> {
             }
             // Two cards nobody will miss are cheaper than most credits.
             let trouble = card.def.is_ice() || worth > 0.0 || is_economy(card.def);
-            if trouble && self.grip() >= 5 {
+            let from_hand = |cost: &Cost| matches!(cost, Cost::TrashFromHand(_));
+            let uses_cards = self.costs_of(*with).iter().any(from_hand);
+            if trouble && (self.grip() >= 5 || !uses_cards) {
                 return *with;
             }
         }
@@ -1241,22 +1318,22 @@ impl Thinking<'_> {
 
     /// Whether trashing the card being accessed with this trashes this too.
     fn is_used_up_by(&self, choice: Choice) -> bool {
+        self.costs_of(choice).contains(&Cost::TrashThis)
+    }
+
+    /// What it costs to trash the card being accessed this way.
+    fn costs_of(&self, choice: Choice) -> &'static [Cost] {
         let Choice::TrashAccessedWith(id) = choice else {
-            return false;
+            return &[];
         };
         let mut rig = self.view.rig.iter().filter_map(|card| card.card.known);
-        rig.find(|card| card.id == id).is_some_and(|card| {
-            let mut abilities = card.def.abilities.iter();
-            abilities.any(|ability| {
-                matches!(
-                    ability,
-                    Ability::TrashAccessed {
-                        cost: Cost::TrashThis,
-                        ..
-                    }
-                )
-            })
-        })
+        let card = rig.find(|card| card.id == id);
+        let abilities = card.into_iter().flat_map(|card| &card.def.abilities);
+        let mut costs = abilities.filter_map(|ability| match ability {
+            Ability::TrashAccessed { costs, .. } => Some(costs.as_slice()),
+            _ => None,
+        });
+        costs.next().unwrap_or_default()
     }
 
     /// Lets go of whatever is worth least, and only when it has to.
@@ -1310,7 +1387,7 @@ fn worth_bypassing(view: &View, inside: f32) -> bool {
 /// and what it costs. Being stopped costs whatever is `inside`.
 fn best_tactic(view: &View, inside: f32) -> Option<(Tactic, f32)> {
     Tactic::lightest(view, |tactic| {
-        let credits = view.own.credits.saturating_sub(tactic.credits);
+        let credits = view.funds.saturating_sub(tactic.credits);
         let left = unbroken(view, tactic);
         tactic.credits as f32
             + tactic.clicks as f32 * CLICK
@@ -1321,17 +1398,41 @@ fn best_tactic(view: &View, inside: f32) -> Option<(Tactic, f32)> {
     })
 }
 
+/// What to pay to carry on with the run, or whether to take what comes. Nothing
+/// if there is no carrying on.
+fn way_to_pay(view: &View, decision: &Decision) -> Option<Choice> {
+    let affordable = decision.options.iter().filter_map(|choice| match choice {
+        Choice::Pay(Cost::SufferNetDamage(damage)) if *damage as usize > view.own.hand.len() => {
+            None
+        }
+        Choice::Pay(Cost::JackOut) => None,
+        Choice::Pay(cost) => Some((worth::price(*cost), *choice)),
+        _ => None,
+    });
+    let asked = decision.asked_by.map(|asked| asked.effect);
+    let Some(Effect::UnlessRunnerPays { effects, .. }) = asked else {
+        return None;
+    };
+    let harm = if effects.contains(&Effect::EndRun) {
+        f32::INFINITY
+    } else {
+        -Scales::new(view, Side::Runner).effects(effects, view.own.identity.def, None)
+    };
+    let least = affordable.min_by(|(a, _), (b, _)| a.total_cmp(b));
+    match least {
+        Some((price, pay)) if price <= harm => Some(pay),
+        _ if harm.is_infinite() => None,
+        _ => Some(Choice::Pass),
+    }
+}
+
 /// The subroutines that would still fire.
 fn unbroken<'a>(view: &'a View, tactic: &Tactic) -> impl Iterator<Item = &'a [Effect]> {
     let breaks = tactic.breaks;
     let run = view.run.as_ref();
-    let mut ice = view.servers.iter().flat_map(|server| &server.ice);
-    let ice = ice.find(|ice| run.is_some_and(|run| run.ice == Some(ice.card.id)));
-    let subroutines = ice.and_then(|ice| ice.card.known);
-    let subroutines = subroutines.map(|card| card.def.subroutines());
-    let broken = run.and_then(|run| run.encounter.as_ref());
-    let broken = broken.map_or(&[][..], |encounter| &encounter.broken);
-    let subroutines = subroutines.into_iter().flatten().zip(broken).enumerate();
+    let encounter = run.and_then(|run| run.encounter.as_ref()).into_iter();
+    let subroutines = encounter.flat_map(|it| it.subroutines.iter().copied().zip(&it.broken));
+    let subroutines = subroutines.enumerate();
     subroutines
         .filter(move |(index, (_, broken))| !**broken && breaks & (1 << index) == 0)
         .map(|(_, (effects, _))| effects)
@@ -1372,13 +1473,39 @@ fn trouble<'a>(
                 };
                 (suffered as f32 * each).min(stopped)
             }
-            Effect::UnlessRunnerPays { costs, effects } => match effects[..] {
-                [Effect::GiveTags(tags)] => {
-                    let costs = costs.iter().map(|cost| worth::price(*cost));
-                    costs.fold(tags.least() as f32 * TAG, f32::min)
+            Effect::UnlessRunnerPays { costs, effects } => {
+                let harm = match &effects[..] {
+                    [Effect::GiveTags(tags)] => tags.least() as f32 * TAG,
+                    [Effect::Damage(_, amount)] => amount.least() as f32 * CARD,
+                    [effect] if reading::trashes_from_rig(effect).is_some() => {
+                        let like = reading::trashes_from_rig(effect);
+                        like.and_then(trashed).unwrap_or(0.0)
+                    }
+                    _ => stopped,
+                };
+                let asked = costs.iter().filter_map(|cost| match cost {
+                    Cost::Credits(price) if *price > credits => None,
+                    Cost::JackOut => Some((stopped, *cost)),
+                    cost => Some((worth::price(*cost), *cost)),
+                });
+                let least = asked.min_by(|(a, _), (b, _)| a.total_cmp(b));
+                match least.filter(|(price, _)| *price < harm) {
+                    Some((price, Cost::Credits(paid))) => {
+                        credits -= paid;
+                        price
+                    }
+                    Some((price, _)) => price,
+                    None => {
+                        if let [Effect::Damage(_, amount)] = effects[..] {
+                            damage += amount.least() as usize;
+                        }
+                        harm
+                    }
                 }
-                _ => stopped,
-            },
+            }
+            Effect::As(Side::Runner, effects) if matches!(effects[..], [Effect::LoseClicks(_)]) => {
+                CLICK
+            }
             Effect::If { condition, .. } => match condition {
                 Condition::RunnerCreditsAtMost(most) if credits <= *most => stopped,
                 Condition::RunnerCreditsAtMost(_) => 0.0,

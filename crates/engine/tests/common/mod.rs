@@ -350,3 +350,42 @@ pub fn score_one(game: &mut Game, agenda: &str, advanced: usize) -> ObjectId {
 pub fn hand_size(game: &Game, side: Side) -> usize {
     game.view(side).own.hand.len()
 }
+
+/// The Corp's first turn, with decks of these cards and some credits, and one of
+/// each in hand. Name a card twice to have two.
+pub fn table(corp: &[&str], runner: &[&str]) -> Game {
+    table_for(CORP, corp, RUNNER, runner)
+}
+
+/// The same, with these identities.
+pub fn table_for(corp_id: &str, corp: &[&str], runner_id: &str, runner: &[&str]) -> Game {
+    let fill =
+        |deck: Deck, cards: &[&str]| cards.iter().fold(deck, |deck, card| deck.with(*card, 9));
+    let corp_cards = fill(Deck::new(corp_id).with("hedge_fund", 45), corp);
+    let runner_cards = fill(Deck::new(runner_id).with("sure_gamble", 45), runner);
+    started_with(corp_cards, runner_cards, &[corp, runner].concat())
+}
+
+/// Makes the first of these choices that is offered, or else does as little as
+/// possible, until someone's next action.
+pub fn through(game: &mut Game, choices: &[Choice]) -> Vec<Event> {
+    let mut events = Vec::new();
+    while let Some(decision) = game.decision() {
+        if matches!(decision.kind, DecisionKind::Action | DecisionKind::EndTurn) {
+            break;
+        }
+        let least = [Choice::Continue, Choice::Pass, Choice::Done];
+        let mut wanted = choices.iter().chain(&least);
+        let choice = wanted.find(|choice| decision.options.contains(choice));
+        let choice = *choice.unwrap_or(&decision.options[0]);
+        events.extend(choose(game, choice));
+    }
+    events
+}
+
+/// Runs with a click and sees it through.
+pub fn run_through(game: &mut Game, server: ServerId, choices: &[Choice]) -> Vec<Event> {
+    let mut events = run(game, server);
+    events.extend(through(game, choices));
+    events
+}

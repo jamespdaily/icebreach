@@ -2,10 +2,10 @@
 
 use super::effects::Context;
 use super::{Frame, Owed, Pending, Position, WindowKind};
-use crate::ability::{Constant, Do, Timing};
+use crate::ability::{Change, Constant, Do, Filter, Scope, Timing, Zone};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
-use crate::run::{Accessed, AccessedFrom, RunPlan};
+use crate::run::{Accessed, AccessedFrom, Promise, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
     ServerId, Side,
@@ -26,6 +26,8 @@ pub(super) enum RunStep {
     Move,
     /// After the window that follows moving. Holds whether there is ice here.
     Moved(bool),
+    /// Approaching the server.
+    Arrive,
     Succeed,
     Breach,
     Accesses,
@@ -38,13 +40,17 @@ pub(super) enum AccessStep {
     OfferTrash,
     Trash,
     Steal,
+    /// The agenda is stolen, now that it is paid for.
+    Take,
+    /// The card stays where it is.
+    Leave,
 }
 
 impl Position {
     pub(super) fn begin_run(
         &mut self,
         server: ServerId,
-        plan: Option<(Card, &'static RunPlan)>,
+        plan: Option<(Card, Option<ObjectId>, &'static RunPlan)>,
         events: &mut Vec<Event>,
     ) {
         self.state.begin_run(server, plan, events);
@@ -65,11 +71,16 @@ impl Position {
         }
         events.push(Event::IceBypassed { card: ice.id });
         self.frames.push(Frame::Run(RunStep::Pass));
+        self.announce(Happening::Bypassed(ice));
     }
 
     /// Moves the Runner to the outermost position of another server, whatever
     /// they were doing.
     pub(super) fn move_runner(&mut self, server: ServerId, events: &mut Vec<Event>) {
+        if self.state.run.is_none() {
+            return;
+        }
+        let left = self.state.encountered();
         while let Some(frame) = self.frames.pop() {
             if matches!(frame, Frame::Run(_)) {
                 break;
@@ -81,6 +92,34 @@ impl Position {
             RunStep::JackOut
         };
         self.frames.push(Frame::Run(step));
+        if let Some(ice) = left {
+            self.announce(Happening::EncounterEnded(ice));
+        }
+    }
+
+    /// Passes the ice the Runner is at.
+    fn pass_ice(&mut self, events: &mut Vec<Event>) -> Vec<Pending> {
+        let encountered = self.state.encountered();
+        let fully_broken = self.state.has_fully_broken();
+        let run = self.state.run_mut();
+        let rezzed = run.encounter.is_some();
+        let (server, ice) = (run.server, run.ice);
+        self.state.end_encounter();
+        events.push(Event::IcePassed { rezzed });
+        let mut pending = Vec::new();
+        if let Some(ice) = encountered {
+            pending.extend(self.hear(Happening::EncounterEnded(ice)));
+        }
+        if let Some(ice) = ice {
+            let outermost = self.state.server(server).ice.last();
+            let outermost = outermost.is_some_and(|outermost| outermost.card.id == ice);
+            pending.extend(self.hear(Happening::Passed {
+                ice,
+                outermost,
+                fully_broken,
+            }));
+        }
+        pending
     }
 
     pub(super) fn run_step(&mut self, step: RunStep, events: &mut Vec<Event>) {
@@ -134,10 +173,8 @@ impl Position {
                 None => (RunStep::Pass, None),
             },
             RunStep::Pass => {
-                let rezzed = self.state.run_mut().encounter.is_some();
-                self.state.end_encounter();
-                events.push(Event::IcePassed { rezzed });
-                (RunStep::JackOut, None)
+                let pending = self.pass_ice(events);
+                (RunStep::JackOut, Some(Frame::Reaction(pending)))
             }
             RunStep::JackOut => {
                 self.ask_to_jack_out();
@@ -149,21 +186,21 @@ impl Position {
             }
             RunStep::Moved(true) => (RunStep::Approach, None),
             RunStep::Moved(false) => {
-                let run = self.state.run_mut();
-                if let Some(server) = run.instead.take() {
-                    run.server = server;
-                    events.push(Event::RunMoved { server });
-                }
-                let server = run.server;
+                self.take_detour(events);
+                return;
+            }
+            RunStep::Arrive => {
+                let server = self.state.run_mut().server;
                 events.push(Event::ServerApproached { server });
                 let pending = self.hear(Happening::ServerApproached(server));
                 (RunStep::Succeed, Some(Frame::Reaction(pending)))
             }
+            RunStep::Succeed if self.is_denied_success() => (RunStep::Breach, None),
             RunStep::Succeed => {
                 self.state.succeed(events);
                 let run = self.state.run_mut();
                 let (server, if_successful) = (run.server, run.if_successful);
-                let after_subroutine = run.subroutine_resolved;
+                let after_subroutine = self.state.last_run.subroutine_resolved;
                 let mut pending = self.hear(Happening::RunSucceeded {
                     server,
                     after_subroutine,
@@ -171,14 +208,21 @@ impl Position {
                 if let Some((source, effects)) = if_successful
                     && !effects.is_empty()
                 {
-                    pending.push(Pending::promised(source, effects));
+                    pending.push(Pending::promised(Promise {
+                        source,
+                        it: None,
+                        effects,
+                    }));
                 }
                 (RunStep::Breach, Some(Frame::Reaction(pending)))
             }
             RunStep::Breach => {
-                self.state.begin_breach(events);
+                let turned_up = self.state.begin_breach(events);
                 let server = self.state.run_mut().server;
-                let pending = self.hear(Happening::Breached(server));
+                let mut pending = self.hear(Happening::Breached(server));
+                if turned_up > 0 {
+                    pending.extend(self.hear(Happening::ArchivesTurnedUp(turned_up)));
+                }
                 (RunStep::Accesses, Some(Frame::Reaction(pending)))
             }
             RunStep::Accesses => {
@@ -201,11 +245,12 @@ impl Position {
                 }
             }
             RunStep::End => {
+                let left = self.state.encountered();
                 let run = self.state.end_run(events);
-                let after = run.after.into_iter();
-                let mut pending: Vec<_> = after
-                    .map(|(source, effects)| Pending::promised(source, effects))
-                    .collect();
+                let mut pending: Vec<_> = run.after.into_iter().map(Pending::promised).collect();
+                if let Some(ice) = left {
+                    pending.extend(self.hear(Happening::EncounterEnded(ice)));
+                }
                 pending.extend(self.hear(Happening::RunEnded {
                     server: run.server,
                     successful: run.successful,
@@ -219,7 +264,39 @@ impl Position {
         self.frames.extend(first);
     }
 
+    fn is_denied_success(&mut self) -> bool {
+        let server = self.state.run_mut().server;
+        self.state.denies_success(server)
+    }
+
+    /// Takes the Runner to another server if a card does that now, or asks
+    /// whether they would like to pay for it. They arrive next.
+    fn take_detour(&mut self, events: &mut Vec<Event>) {
+        self.frames.push(Frame::Run(RunStep::Arrive));
+        let Some((card, detour)) = self.state.run_mut().detour.take() else {
+            return;
+        };
+        let servers = self.state.servers_to_run(detour.to);
+        match detour.cost {
+            None => {
+                if let Some(server) = servers.first() {
+                    self.state.redirect(*server, events);
+                }
+            }
+            Some(cost) if self.state.can_pay(Side::Runner, cost, card.id) => {
+                self.frames.push(Frame::Detour(card, detour));
+                let options = servers.into_iter().map(Choice::Run);
+                let options = options.chain([Choice::Pass]).collect();
+                self.ask(Side::Runner, DecisionKind::Detour, options);
+            }
+            Some(_) => {}
+        }
+    }
+
     pub(super) fn ask_to_jack_out(&mut self) {
+        if self.state.run.is_none() {
+            return;
+        }
         self.ask(
             Side::Runner,
             DecisionKind::JackOut,
@@ -290,12 +367,11 @@ impl Position {
     }
 
     fn announce_access(&mut self, accessed: Accessed) {
-        if accessed.from != AccessedFrom::Discard {
-            self.announce(Happening::Accessed {
-                card: accessed.card.id,
-                installed: accessed.from == AccessedFrom::Root,
-            });
-        }
+        self.announce(Happening::Accessed {
+            card: accessed.card.id,
+            installed: accessed.from == AccessedFrom::Root,
+            discarded: accessed.from == AccessedFrom::Discard,
+        });
     }
 
     pub(super) fn access_step(&mut self, step: AccessStep, events: &mut Vec<Event>) {
@@ -307,7 +383,7 @@ impl Position {
             AccessStep::OfferTrash => {
                 self.frames.push(Frame::Access(AccessStep::Steal));
                 // Cards in Archives cannot be trashed again [7.1.5b].
-                if accessed.from == AccessedFrom::Discard || !self.state.may_take_corp_cards() {
+                if accessed.from == AccessedFrom::Discard || !self.state.may_take(accessed.card) {
                     return;
                 }
                 let funds = self.state.funds(Side::Runner, Spending::Trashing);
@@ -333,16 +409,31 @@ impl Position {
                 });
             }
             AccessStep::Steal => {
-                if matches!(def.card_type, CardType::Agenda { .. })
-                    && self.state.may_take_corp_cards()
+                let costs = self.state.stealing_costs(accessed.card, accessed.server);
+                let context = Context::new(Side::Runner, accessed.card);
+                let next = if matches!(def.card_type, CardType::Agenda { .. })
+                    && self.state.may_take(accessed.card)
+                    && self.can_pay_all(&costs, context)
                 {
-                    let from = accessed.server;
-                    let card = self.state.steal(events);
-                    self.announce(Happening::Stolen { card, from });
+                    if !costs.is_empty() {
+                        let options = vec![Choice::Steal, Choice::Pass];
+                        self.ask(Side::Runner, DecisionKind::Steal, options);
+                        // Passing goes on to this. Paying takes its place.
+                        self.frames.push(Frame::Access(AccessStep::Leave));
+                        return;
+                    }
+                    AccessStep::Take
                 } else {
-                    self.state.accessing = None;
-                }
+                    AccessStep::Leave
+                };
+                self.frames.push(Frame::Access(next));
             }
+            AccessStep::Take => {
+                let from = accessed.server;
+                let card = self.state.steal(events);
+                self.announce(Happening::Stolen { card, from });
+            }
+            AccessStep::Leave => self.state.accessing = None,
         }
     }
 
@@ -354,7 +445,7 @@ impl Position {
                 return false;
             };
             let Ability::TrashAccessed {
-                cost,
+                costs,
                 like,
                 once_per_turn,
                 ..
@@ -363,7 +454,7 @@ impl Position {
                 return false;
             };
             like.fits(accessed, None, state.turn)
-                && state.can_pay(Side::Runner, *cost, card.id)
+                && self.can_pay_all(costs, Context::new(Side::Runner, *card))
                 && !(*once_per_turn && state.used.contains(&(card.id, index)))
         };
         let cards = state.rig.iter().map(|installed| installed.card);
@@ -375,7 +466,7 @@ impl Position {
 
     pub(super) fn trash_accessed_with(&mut self, id: ObjectId, events: &mut Vec<Event>) {
         let card = self.installed_mut(id).card;
-        let Some((index, Ability::TrashAccessed { cost, then, .. })) = trashes_accessed(card)
+        let Some((index, Ability::TrashAccessed { costs, then, .. })) = trashes_accessed(card)
         else {
             unreachable!("only cards with the ability are offered");
         };
@@ -383,7 +474,16 @@ impl Position {
         let context = Context::new(Side::Runner, card);
         self.use_ability(context, then, events);
         self.frames.push(Frame::Access(AccessStep::Trash));
-        self.pay(*cost, context, events);
+        self.pay_all(costs, context, events);
+    }
+
+    /// Has the Runner pay for the agenda they are accessing, and then steal it.
+    pub(super) fn pay_to_steal(&mut self, events: &mut Vec<Event>) {
+        let accessed = self.state.accessing.expect("a card is being accessed");
+        self.frames.pop();
+        self.frames.push(Frame::Access(AccessStep::Take));
+        let costs = self.state.stealing_costs(accessed.card, accessed.server);
+        self.pay_all(&costs, Context::new(Side::Runner, accessed.card), events);
     }
 
     pub(super) fn trash_from_hand(
@@ -402,6 +502,7 @@ impl Position {
         &mut self,
         side: Side,
         cards: usize,
+        like: &'static Filter,
         revealed: bool,
         chosen: Vec<ObjectId>,
         events: &mut Vec<Event>,
@@ -412,12 +513,13 @@ impl Position {
         }
         let hand = self.state.players[side].hand.iter();
         let options = hand
-            .filter(|card| !chosen.contains(&card.id))
+            .filter(|card| !chosen.contains(&card.id) && like.fits(**card, None, self.state.turn))
             .map(|card| Choice::Discard(card.id))
             .collect();
         self.frames.push(Frame::TrashFromHand {
             side,
             cards,
+            like,
             revealed,
             chosen,
         });
@@ -455,8 +557,24 @@ impl Position {
             Effect::MoveRunner(server) => return state.can_move_runner(*server),
             Effect::Run(plan) => return !state.servers_to_run(plan.servers).is_empty(),
             Effect::Install(install) => return !self.installs(install, context).is_empty(),
-            Effect::Pick(pick) if pick.then == Do::Host => {
-                return !self.candidates(&pick.from, &pick.like, context).is_empty();
+            Effect::Pick(pick)
+                if pick.from.contains(&Zone::RootHere)
+                    || matches!(
+                        pick.then,
+                        Do::Host | Do::Protect | Do::SwapWith(_) | Do::MoveToAnotherRoot
+                    ) =>
+            {
+                return !self.to_pick_from(pick, context).is_empty();
+            }
+            Effect::Change(
+                _,
+                Change {
+                    of: Scope::EncounteredIce(Some(kind)),
+                    ..
+                },
+            ) => {
+                let ice = state.encountered();
+                return ice.is_some_and(|ice| state.is_kind(ice, *kind));
             }
             _ => return true,
         };
@@ -482,6 +600,7 @@ impl Position {
             amount,
             spending,
             ref settled,
+            ..
         } = owed;
         let mut purses = self.state.purses(side, spending);
         purses.retain(|(card, _)| !settled.contains(card));
@@ -490,7 +609,7 @@ impl Position {
             return;
         };
         let elsewhere: u32 = purses.iter().skip(1).map(|(_, credits)| credits).sum();
-        let elsewhere = elsewhere + self.state.players[side].credits;
+        let elsewhere = elsewhere + self.state.pool_for(side, spending);
         let least = amount.saturating_sub(elsewhere);
         let most = amount.min(credits);
         if least == most {
@@ -513,11 +632,35 @@ impl Position {
     ) {
         owed.amount -= credits;
         owed.settled.push(card);
+        // Whatever this sets off waits until all of it is paid.
+        if credits > 0
+            && !std::mem::replace(&mut owed.from_cards, true)
+            && let Some(run) = &self.state.run
+        {
+            self.announce(Happening::SpentFromCards(run.server));
+        }
         self.frames.push(Frame::Pay(owed));
         if credits > 0
             && let Some(emptied) = self.state.spend_hosted(card, credits, events)
         {
             self.announce(Happening::Emptied(emptied));
+        }
+    }
+
+    pub(super) fn break_subroutine(&mut self, index: usize, events: &mut Vec<Event>) {
+        self.state.break_subroutine(index, events);
+        let Some(ice) = self.state.encountered() else {
+            return;
+        };
+        let mut pending = Vec::new();
+        if self.state.strength(ice.id) == Some(0) {
+            pending.extend(self.hear(Happening::WeakIceBroken));
+        }
+        if self.state.has_fully_broken() {
+            pending.extend(self.hear(Happening::FullyBroken(ice)));
+        }
+        if !pending.is_empty() {
+            self.frames.push(Frame::Reaction(pending));
         }
     }
 
@@ -530,7 +673,7 @@ impl Position {
         if let [only] = unbroken[..]
             && !broken_any
         {
-            self.state.break_subroutine(only, events);
+            self.break_subroutine(only, events);
             return;
         }
         self.frames.push(Frame::Break { left, broken_any });

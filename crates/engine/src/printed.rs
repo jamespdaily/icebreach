@@ -11,6 +11,7 @@ static ALL: LazyLock<Vec<Printed>> = LazyLock::new(|| {
     let sets = [
         include_str!("../data/system_gateway.json"),
         include_str!("../data/elevation.json"),
+        include_str!("../data/vantage_point.json"),
     ];
     let cards = |set| -> Vec<Printed> { serde_json::from_str(set).expect("the data is sound") };
     sets.into_iter().flat_map(cards).collect()
@@ -131,8 +132,9 @@ impl Printed {
             _ => None,
         });
         match kinds.collect::<Vec<_>>()[..] {
+            [] => IceKind::Other,
             [kind] => kind,
-            _ => panic!("`{}` is not one kind of ice", self.id),
+            _ => panic!("`{}` is more than one kind of ice", self.id),
         }
     }
 }

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Side;
 use crate::ability::{
-    Ability, Change, Condition, Constant, Cost, Effect, Filter, Limit, Timing, Trigger,
+    Ability, Change, Condition, Constant, Cost, Effect, Filter, Limit, Timing, Trigger, Users,
 };
 use crate::printed::Printed;
 
@@ -134,39 +134,51 @@ pub enum Subtype {
     Chip,
     Clone,
     CodeGate,
+    Companion,
     Connection,
     Console,
     Corp,
     Cyborg,
     Decoder,
     DeepNet,
+    Department,
     Destroyer,
+    Digital,
     Division,
     Double,
+    Enforcer,
     Executive,
     Expansion,
+    Expendable,
+    Facility,
     Fracter,
     GMod,
     Genetics,
     GrayOps,
+    Harmonic,
     Hostile,
     Icebreaker,
     Industrial,
     Initiative,
     Job,
     Killer,
+    Liability,
     Location,
     Megacorp,
     Mod,
     Natural,
     Observer,
+    Public,
     Region,
     Research,
+    Ritzy,
     Run,
     Security,
     Seedy,
     Sentry,
+    Stealth,
     Transaction,
+    Trap,
     Trojan,
     Unsubstantiated,
     Virtual,
@@ -181,6 +193,8 @@ pub enum IceKind {
     Barrier,
     CodeGate,
     Sentry,
+    /// None of those three.
+    Other,
 }
 
 impl CardDef {
@@ -225,16 +239,38 @@ impl CardDef {
         self.with(Ability::Action {
             costs: costs.into(),
             once_per_turn: false,
-            anyone: false,
+            users: Users::Controller,
+            only_if: None,
+            from_hand: false,
             effects: effects.into(),
         })
     }
 
-    /// Lets either player use the action just added.
-    pub(crate) fn for_anyone(mut self) -> Self {
+    /// Lets other players use the action just added.
+    pub(crate) fn used_by(mut self, who: Users) -> Self {
         match self.abilities.last_mut() {
-            Some(Ability::Action { anyone, .. }) => *anyone = true,
+            Some(Ability::Action { users, .. }) => *users = who,
             other => unreachable!("{other:?} is not an action"),
+        }
+        self
+    }
+
+    /// Has the action just added be used from hand.
+    pub(crate) fn while_in_hand(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::Action { from_hand, .. }) => *from_hand = true,
+            other => unreachable!("{other:?} is not an action"),
+        }
+        self
+    }
+
+    /// Lets the ability just added be used only while something is true.
+    pub(crate) fn usable_if(mut self, condition: Condition) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::Action { only_if, .. } | Ability::Paid { only_if, .. }) => {
+                *only_if = Some(condition);
+            }
+            other => unreachable!("{other:?} is not used"),
         }
         self
     }
@@ -322,6 +358,7 @@ impl CardDef {
             cost,
             cheaper: None,
             timing,
+            only_if: None,
             once_per_turn: false,
             effects: effects.into(),
         })
@@ -343,12 +380,12 @@ impl CardDef {
     /// Trashes a card like this while the Runner is accessing it.
     pub(crate) fn trashes_accessed(
         self,
-        cost: Cost,
+        costs: impl Into<Vec<Cost>>,
         like: Filter,
         then: impl Into<Vec<Effect>>,
     ) -> Self {
         self.with(Ability::TrashAccessed {
-            cost,
+            costs: costs.into(),
             like,
             once_per_turn: false,
             then: then.into(),
@@ -376,6 +413,11 @@ impl CardDef {
     pub fn is_advanceable(&self) -> bool {
         matches!(self.card_type, CardType::Agenda { .. })
             || self.constants().any(|c| *c == Constant::Advanceable)
+    }
+
+    /// Whether this agenda goes in face up and works from then on.
+    pub(crate) fn installs_faceup(&self) -> bool {
+        self.constants().any(|c| *c == Constant::InstalledFaceup)
     }
 
     /// Whether the Corp may rez the card in a paid ability window. Ice waits

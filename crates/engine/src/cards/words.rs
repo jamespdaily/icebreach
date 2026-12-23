@@ -31,6 +31,13 @@ pub(super) fn core_damage(amount: u32) -> Effect {
     Effect::Damage(DamageKind::Core, amount.into())
 }
 
+pub(super) const BAD_PUBLICITY: Effect = Effect::TakeBadPublicity(1);
+
+/// The Corp chooses whether to do this.
+pub(super) fn corp_may(effects: impl Into<Vec<Effect>>) -> Effect {
+    one_of(Side::Corp, [effects.into(), Vec::new()])
+}
+
 /// Places counters on this card.
 pub(super) fn place(counter: Counter, amount: u32) -> Effect {
     Effect::Place(counter, amount.into(), Which::This)
@@ -50,8 +57,13 @@ pub(super) fn strengthen(by: impl Into<Amount>) -> Effect {
 
 /// The ice being encountered gets weaker for the rest of the encounter.
 pub(super) fn weaken_ice(by: u32) -> Effect {
+    weaken(None, by)
+}
+
+/// The same, but only if the ice is of this kind.
+pub(super) fn weaken(kind: impl Into<Option<IceKind>>, by: u32) -> Effect {
     let change = Change {
-        of: Scope::EncounteredIce,
+        of: Scope::EncounteredIce(kind.into()),
         ..less(Stat::Strength, by)
     };
     Effect::Change(Duration::Encounter, change)
@@ -93,12 +105,22 @@ pub(super) fn pay(costs: impl Into<Vec<Cost>>, then: impl Into<Vec<Effect>>) -> 
 
 pub(super) fn run(servers: Servers, if_successful: impl Into<Vec<Effect>>) -> Effect {
     Effect::Run(RunPlan {
-        servers,
-        during: Vec::new(),
-        instead: None,
         if_successful: if_successful.into(),
-        holds_out: false,
+        ..plan(servers)
     })
+}
+
+/// A run with nothing special about it yet.
+pub(super) const fn plan(servers: Servers) -> RunPlan {
+    RunPlan {
+        servers,
+        optional: false,
+        during: Vec::new(),
+        detour: None,
+        if_successful: Vec::new(),
+        afterwards: Vec::new(),
+        holds_out: false,
+    }
 }
 
 /// Pick exactly this many cards, if there are that many.
@@ -109,6 +131,7 @@ pub(super) fn pick(cards: usize, like: Filter, from: impl Into<Vec<Zone>>, then:
         at_least: cards,
         at_most: cards,
         then,
+        after: Vec::new(),
     })
 }
 
@@ -125,6 +148,7 @@ pub(super) fn pick_up_to(
         at_least: 0,
         at_most: cards,
         then,
+        after: Vec::new(),
     })
 }
 
@@ -136,7 +160,19 @@ pub(super) fn pick_any(like: Filter, from: impl Into<Vec<Zone>>, then: Do) -> Ef
         at_least: 1,
         at_most: usize::MAX,
         then,
+        after: Vec::new(),
     })
+}
+
+/// Do something more if any cards were picked.
+pub(super) fn and_then(picking: Effect, after: impl Into<Vec<Effect>>) -> Effect {
+    match picking {
+        Effect::Pick(pick) => Effect::Pick(Pick {
+            after: after.into(),
+            ..pick
+        }),
+        other => unreachable!("{other:?} picks nothing"),
+    }
 }
 
 /// You trash an installed card of the Runner's.

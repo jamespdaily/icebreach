@@ -4,13 +4,13 @@ use super::card;
 use super::words::{
     both, break_up_to, core_damage, draw, either, gain, install, less, may_install,
     may_install_free, may_install_it, meat_damage, more, net_damage, not, one_of, pay, pick,
-    pick_any, pick_up_to, place, run, strengthen, tag, trash_from_rig, unless, when_true,
+    pick_any, pick_up_to, place, plan, run, strengthen, tag, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
-use crate::ability::Amount::Each;
+use crate::ability::Amount::{Each, Fixed};
 use crate::ability::Condition::{
     CardsInHqAtMost, CorpCreditsAtLeast, MemoryFull, MemoryUnused, NoActionYet, OnlyIceHere,
     PlayedFromDiscard, PlayedThisTurn, RunEventActive, SuccessfulRunLastTurn, Tagged, TagsAtLeast,
@@ -27,8 +27,8 @@ use crate::ability::Cost::{
 };
 use crate::ability::Counter::{Advancement, Agenda, Credit, Power, Virus};
 use crate::ability::Effect::{
-    AccessHq, AccessMore, Bypass, EndRun, Flip, GainClicks, HostFromHq, HostFromTop, LookAtTop,
-    LoseCredits, MayPlay, MayRez, MoreClicksNextTurn, MoveRunner, MoveToServerOf, Purge,
+    AccessHq, AccessMore, Bypass, ClicksNextTurn, EndRun, Flip, GainClicks, HostFromHq,
+    HostFromTop, LookAtTop, LoseCredits, MayPlay, MayRez, MoveRunner, MoveToServerOf, Purge,
     RemoveAnyTags, RemoveTags, ResolveSubroutine, RevealGrip, Sabotage, Search, SearchToTop,
     TakeCredits, TakeFromTop, TakeLookedAt, TrashFromHq, TrashHosted,
 };
@@ -43,9 +43,9 @@ use crate::ability::Trigger::{
     Stolen, TagsRemoved, TrashedByRunner, TurnBegan, YouDidDamage, YouPlayed, YouTrashedFromHand,
 };
 use crate::ability::{
-    Alternative, Condition, Cost, Count, Do, Effect, Filter, Install, Price, Which, Zone,
+    Alternative, Condition, Cost, Count, Do, Effect, Filter, Install, Price, Users, Which, Zone,
 };
-use crate::{RunPlan, ServerId, Servers, Subtype};
+use crate::{Detour, RunPlan, ServerId, Servers, Subtype};
 
 /// Place this many agenda counters on the agenda for each advancement counter
 /// it had to spare.
@@ -100,18 +100,15 @@ fn anarch() -> Vec<CardDef> {
             pick_up_to(1, Program, [Zone::Discard], Do::PutOnBottom),
         ]),
         card("shred").on_play([Effect::Run(RunPlan {
-            servers: Servers::Any,
-            during: Vec::new(),
-            instead: None,
-            if_successful: Vec::new(),
             holds_out: true,
+            ..plan(Servers::Any)
         })]),
         card("bling")
             .always(more(Memory, 1))
             .may_when([InstalledForNothing], [HostFromTop])
             .always(HostedAsInHand)
             .when([DiscardPhaseEnded], [TrashHosted]),
-        card("gourmand").trashes_accessed(TrashThis, not(Filter::Agenda), [draw(1)]),
+        card("gourmand").trashes_accessed([TrashThis], not(Filter::Agenda), [draw(1)]),
         card("hantu")
             .when([Installed], [place(Virus, 2)])
             .interface(Credits(1), [break_up_to(1, Sentry)])
@@ -222,11 +219,11 @@ fn criminal() -> Vec<CardDef> {
         card("maintenance_access")
             .always(PlayAlsoCosts(Clicks(1)))
             .on_play([Effect::Run(RunPlan {
-                servers: Servers::Archives,
-                during: Vec::new(),
-                instead: Some(ServerId::Hq),
-                if_successful: Vec::new(),
-                holds_out: false,
+                detour: Some(Detour {
+                    to: Servers::Hq,
+                    cost: None,
+                }),
+                ..plan(Servers::Archives)
             })]),
         card("transfer_of_wealth").on_play([run(
             Servers::Hq,
@@ -244,7 +241,7 @@ fn criminal() -> Vec<CardDef> {
                 [ReturnHosted(2)],
                 [one_of(Runner, [vec![AccessHq], Vec::new()])],
             )
-            .for_anyone(),
+            .used_by(Users::Either),
         card("maglectric_rapid_748_mod").may_when(
             [RunSucceeded(Servers::Hq)],
             [pay(
@@ -316,7 +313,7 @@ fn haas_bioroid() -> Vec<CardDef> {
         card("aggressive_trendsetting")
             .when(
                 [RunnerTrashedInstalled],
-                [unless([Clicks(1)], [MoreClicksNextTurn(1)])],
+                [unless([Clicks(1)], [ClicksNextTurn(Corp, 1)])],
             )
             .first_each_turn(),
         card("project_ingatan")
@@ -403,7 +400,7 @@ fn jinteki() -> Vec<CardDef> {
                         1,
                         both([Unrezzed, Filter::Advanceable]),
                         [Zone::Installed(Corp)],
-                        Do::Place(Advancement, 1),
+                        Do::Place(Advancement, Fixed(1)),
                     )],
                 )],
             )],
@@ -421,7 +418,7 @@ fn jinteki() -> Vec<CardDef> {
                         1,
                         Filter::Any,
                         [Zone::Installed(Corp)],
-                        Do::Place(Advancement, 2),
+                        Do::Place(Advancement, Fixed(2)),
                     )],
                 )],
             ),
@@ -562,7 +559,7 @@ fn nbn() -> Vec<CardDef> {
                         1,
                         Filter::Advanceable,
                         [Zone::Installed(Corp)],
-                        Do::Place(Advancement, 2),
+                        Do::Place(Advancement, Fixed(2)),
                     ),
                     one_of(
                         Corp,
@@ -594,7 +591,7 @@ fn weyland() -> Vec<CardDef> {
             1,
             Filter::Advanceable,
             [Zone::Installed(Corp)],
-            Do::Place(Advancement, 1),
+            Do::Place(Advancement, Fixed(1)),
         )
     };
     let or_end_the_run = |like| one_of(Corp, [vec![trash_from_rig(like)], vec![EndRun]]);
@@ -611,7 +608,7 @@ fn weyland() -> Vec<CardDef> {
             1,
             Filter::Advanceable,
             [Zone::Installed(Corp)],
-            Do::Place(Advancement, 1),
+            Do::Place(Advancement, Fixed(1)),
         )],
         vec![gain(2)],
     ];

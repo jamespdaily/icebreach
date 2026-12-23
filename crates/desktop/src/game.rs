@@ -381,7 +381,37 @@ impl Table {
                 self.leave_hand(first);
                 0.8
             }
-            ("put_on_top", _) => 0.8,
+            ("put_on_top", runner) => {
+                if runner {
+                    scene.deck += 1;
+                }
+                0.8
+            }
+            ("taken_back", true) => {
+                if beat.amount == 0 {
+                    self.join_hand(&beat.cards);
+                } else {
+                    scene.deck += 1;
+                }
+                1.0
+            }
+            ("taken_back", false) => 1.0,
+            ("made_agenda", _) => {
+                self.show = first;
+                1.8
+            }
+            ("bad_publicity_taken" | "bad_publicity_removed", _) => 1.0,
+            ("arranged", _) => 0.9,
+            ("looked_at_rd", _) => {
+                self.show = first;
+                1.6
+            }
+            ("subroutine_gained", _) => {
+                if let Some(run) = &mut scene.run {
+                    run.ice.clone_from(&beat.ice);
+                }
+                1.2
+            }
             ("moved" | "swapped_in", _) => {
                 self.show = first;
                 1.2
@@ -487,8 +517,12 @@ impl Table {
     /// Moves cards from the stack to the grip. They get their real ids once the
     /// table catches up.
     fn leave_stack(&mut self, names: &[Name]) {
+        self.scene.deck = self.scene.deck.saturating_sub(names.len());
+        self.join_hand(names);
+    }
+
+    fn join_hand(&mut self, names: &[Name]) {
         let scene = &mut self.scene;
-        scene.deck = scene.deck.saturating_sub(names.len());
         for &name in names {
             scene.hand.push(CardShown {
                 id: format!("drawn {}", scene.hand.len()),

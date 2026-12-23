@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fetches the printed facts of every card in a set from NetrunnerDB's public
+"""Takes the printed facts of every card in a set from Null Signal Games' public
 data, and writes them where the engine reads them. The rules text goes next to the
 tools, for making pictures of cards.
 
-    python3 -I tools/card_data.py system_gateway elevation
+    git clone --depth 1 https://github.com/Null-Signal-Games/netrunner-cards-json
+    python3 -I tools/card_data.py netrunner-cards-json system_gateway elevation
 
 What cards do is not taken from here: that is written in crates/engine/src/cards.
 """
@@ -12,15 +13,13 @@ import json
 import re
 import sys
 import unicodedata
-import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-SOURCE = "https://raw.githubusercontent.com/NetrunnerDB/netrunner-cards-json/main/v2"
+SOURCE = Path(sys.argv[1]) / "v2"
 DATA = Path(__file__).parent.parent / "crates/engine/data"
 TEXT = Path(__file__).parent / "text"
 
-# What the engine calls each fact, and what NetrunnerDB does.
+# What the engine calls each fact, and what the data does.
 FACTS = {
     "id": "id",
     "title": "title",
@@ -42,9 +41,8 @@ FACTS = {
 }
 
 
-def fetch(path):
-    with urllib.request.urlopen(f"{SOURCE}/{path}.json", timeout=30) as answer:
-        return json.load(answer)
+def read(path):
+    return json.loads((SOURCE / f"{path}.json").read_text(encoding="utf-8"))
 
 
 def name_for(title):
@@ -53,18 +51,19 @@ def name_for(title):
 
 
 def printed(printing):
-    """The facts on each side of a card. NetrunnerDB has no name of its own for
-    the back of an identity, so that is made from its title."""
-    front = fetch(f"cards/{printing['card_id']}")
+    """The facts on each side of a card. The data has no name of its own for the
+    back of an identity, so that is made from its title."""
+    front = read(f"cards/{printing['card_id']}")
     sides = [front] + [
         {**front, **face, "id": name_for(face["title"]), "back": True}
         for face in front.get("faces", [])
     ]
     cards = []
-    for card, other in zip(sides, reversed(sides)):
+    for card in sides:
         facts = {ours: card.get(theirs) for ours, theirs in FACTS.items()}
-        if other is not card:
-            facts["other_side"] = other["id"]
+        if len(sides) > 1:
+            # Turned over, any back shows the front. One front has three backs.
+            facts["other_side"] = (sides[1] if card is front else front)["id"]
             facts["back"] = card.get("back")
         facts["artist"] = printing["illustrator"]
         facts["text"] = card.get("text")
@@ -75,11 +74,10 @@ def printed(printing):
     return cards
 
 
-for name in sys.argv[1:]:
+for name in sys.argv[2:]:
     # A card printed twice in a set, for the starter decks, counts once.
-    printings = {p["card_id"]: p for p in reversed(fetch(f"printings/{name}"))}
-    with ThreadPoolExecutor(8) as pool:
-        sides = [side for card in pool.map(printed, printings.values()) for side in card]
+    printings = {p["card_id"]: p for p in reversed(read(f"printings/{name}"))}
+    sides = [side for card in printings.values() for side in printed(card)]
     cards = sorted(sides, key=lambda card: card["id"])
     text = {card["id"]: card.pop("text", "") for card in cards}
     TEXT.mkdir(exist_ok=True)

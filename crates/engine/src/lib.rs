@@ -30,18 +30,19 @@ mod view;
 pub use ability::{Ability, Condition, Cost, Counter, Effect};
 pub use card::{Card, CardDef, CardType, Faction, IceKind, ObjectId, SeenCard, Subtype};
 pub use deck_building::DeckProblem;
-pub use event::{Cards, DamageKind, Event, Origin};
+pub use event::{Cards, DamageKind, Event, Origin, Pile};
 pub use game::{
     Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError,
 };
-pub use run::{Candidate, RunPlan, Servers};
+pub use run::{Candidate, Detour, RunPlan, Servers};
 pub use server::Counters;
 pub use server::{Destination, ServerId};
 pub use setup::{Deck, Setup, SetupError};
 pub use side::Side;
-pub use state::{HostedCard, Outcome, PlayedCard, WinReason};
+pub use state::{Outcome, PlayedCard, WinReason};
 pub use view::{
-    EncounterView, InstalledView, InstallingView, OpponentView, OwnView, RunView, ServerView, View,
+    EncounterView, HostedView, InstalledView, InstallingView, OpponentView, OwnView, RunView,
+    ServerView, View,
 };
 
 /// The Comprehensive Rules version this engine follows.

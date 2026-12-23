@@ -1,0 +1,34 @@
+LEO: the view from Méliès City
+
+LEO Construction: Labor Solutions
+
+Agenda (9)
+1x Luminal Transubstantiation
+3x Méliès City Luxury Line
+1x Offworld Office
+3x Project Ingatan
+1x Superconducting Hub
+
+Asset (8)
+3x Nico Campaign
+3x Regolith Mining License
+2x Synchrocyclotron
+
+ICE (16)
+2x Ansel 2.0
+2x Brân 1.0
+2x Bumi 1.0
+2x Palisade
+3x Reverb
+3x Sleipnir
+2x Vertigo
+
+Operation (11)
+2x Caveat Emptor
+3x Hedge Fund
+2x Retirement Plan
+2x Seamless Launch
+2x realloc()
+
+Upgrade (2)
+2x Perfect Recall

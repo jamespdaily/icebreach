@@ -3,8 +3,8 @@
 use super::card;
 use super::words::{
     both, break_up_to, draw, either, gain, less, may_install, may_install_it, meat_damage, more,
-    net_damage, not, one_of, pay, pick, pick_up_to, place, run, strengthen, tag, trash_from_rig,
-    unless, weaken_ice, when_true,
+    net_damage, not, one_of, pay, pick, pick_up_to, place, plan, run, strengthen, tag,
+    trash_from_rig, unless, weaken_ice, when_true,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
@@ -52,7 +52,7 @@ fn runner() -> Vec<CardDef> {
         card("wildcat_strike").on_play([one_of(Corp, [vec![gain(6)], vec![draw(4)]])]),
         card("carnivore")
             .always(more(Memory, 1))
-            .trashes_accessed(Cost::TrashFromHand(2), Filter::Any, [])
+            .trashes_accessed([Cost::TrashFromHand(2)], Filter::Any, [])
             .once_per_turn(),
         card("botulus")
             .when([Installed, TurnBegan], [virus()])
@@ -85,11 +85,8 @@ fn runner() -> Vec<CardDef> {
             when_true(SuccessfulRunThisTurn, [may_install_it(Price::Full)]),
         ]),
         card("tread_lightly").on_play([Effect::Run(RunPlan {
-            servers: Servers::Any,
             during: vec![more(RezCost, 3).every(Ice)],
-            instead: None,
-            if_successful: Vec::new(),
-            holds_out: false,
+            ..plan(Servers::Any)
         })]),
         card("vrcation").on_play([draw(4), LoseClicks(1)]),
         card("docklands_pass")
@@ -283,7 +280,7 @@ fn corp() -> Vec<CardDef> {
             // The text allows the Runner's cards too, where the counters would
             // do nothing. They are left out.
             [Zone::Installed(Corp)],
-            Do::Place(Advancement, 2),
+            Do::Place(Advancement, 2.into()),
         )]),
         card("sprint").on_play([
             draw(3),

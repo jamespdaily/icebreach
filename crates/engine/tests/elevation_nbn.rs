@@ -318,3 +318,31 @@ fn doomscroll_hurts_more_with_two_tags() {
         until(&mut game, DecisionKind::Action);
     }
 }
+
+#[test]
+fn ip_enforcement_asks_how_many_tags_when_the_agendas_differ() {
+    let corp = ["ip_enforcement", "superconducting_hub", "offworld_office"];
+    let mut game = common::table(&corp, &["borrowed_goods", "borrowed_goods", "rotary"]);
+    install(&mut game, "superconducting_hub", Destination::NewRemote);
+    install(&mut game, "offworld_office", Destination::NewRemote);
+    next_action(&mut game, Side::Runner);
+    let console = install(&mut game, "rotary", common::RIG);
+    // One tag from Borrowed Goods and one from Rotary.
+    install(&mut game, "borrowed_goods", common::RIG);
+    common::run_through(&mut game, ServerId::Hq, &[Choice::Trigger(console)]);
+    common::next_turn(&mut game);
+    next_action(&mut game, Side::Runner);
+    for number in [1, 2] {
+        common::run_through(&mut game, ServerId::Remote(number), &[Choice::Steal]);
+    }
+    let points = game.view(Side::Runner).own.points;
+    assert_eq!(game.view(Side::Runner).tags, 2);
+    next_action(&mut game, Side::Corp);
+    play(&mut game, "ip_enforcement");
+    assert_eq!(kind(&game), Some(DecisionKind::Tags));
+    let most = *game.decision().expect("asked").options.last().expect("one");
+    choose(&mut game, most);
+    common::through(&mut game, &[]);
+    assert_eq!(game.view(Side::Runner).tags, 0);
+    assert_eq!(game.view(Side::Runner).own.points, points - 2);
+}

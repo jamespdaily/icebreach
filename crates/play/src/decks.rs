@@ -107,17 +107,25 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("bangun", include_str!("../decks/bangun.txt")),
         ("baz", include_str!("../decks/baz.txt")),
         ("dewi", include_str!("../decks/dewi.txt")),
+        (
+            "editorial-division",
+            include_str!("../decks/editorial-division.txt"),
+        ),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
+        ("hiram", include_str!("../decks/hiram.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
         ("leo", include_str!("../decks/leo.txt")),
+        ("leo-luxury", include_str!("../decks/leo-luxury.txt")),
         ("loup", include_str!("../decks/loup.txt")),
         ("magdalene", include_str!("../decks/magdalene.txt")),
+        ("melies-u", include_str!("../decks/melies-u.txt")),
         ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
         ("nebula", include_str!("../decks/nebula.txt")),
         ("poetri", include_str!("../decks/poetri.txt")),
         ("pt-untaian", include_str!("../decks/pt-untaian.txt")),
         ("ryo", include_str!("../decks/ryo.txt")),
+        ("ryo-dive", include_str!("../decks/ryo-dive.txt")),
         ("starter-corp", include_str!("../decks/starter-corp.txt")),
         (
             "starter-runner",
@@ -126,9 +134,14 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("synapse", include_str!("../decks/synapse.txt")),
         ("tao", include_str!("../decks/tao.txt")),
         ("topan", include_str!("../decks/topan.txt")),
+        ("vic", include_str!("../decks/vic.txt")),
         ("weyland", include_str!("../decks/weyland.txt")),
         ("zahya", include_str!("../decks/zahya.txt")),
         ("zwicky", include_str!("../decks/zwicky.txt")),
+        (
+            "zwicky-liability",
+            include_str!("../decks/zwicky-liability.txt"),
+        ),
     ];
     let read = |(file, text)| {
         let deck = Decklist::read(text);
@@ -230,8 +243,28 @@ impl Matchup {
         corp: "synapse",
         runner: "magdalene",
     };
+    /// Vic against Méliès U.
+    pub const VIC_AGAINST_MELIES_U: Self = Self {
+        corp: "melies-u",
+        runner: "vic",
+    };
+    /// Hiram against Editorial Division.
+    pub const HIRAM_AGAINST_EDITORIAL_DIVISION: Self = Self {
+        corp: "editorial-division",
+        runner: "hiram",
+    };
+    /// Ryō against the Zwicky Group.
+    pub const RYO_AGAINST_ZWICKY: Self = Self {
+        corp: "zwicky-liability",
+        runner: "ryo-dive",
+    };
+    /// Vic against LEO Construction.
+    pub const VIC_AGAINST_LEO: Self = Self {
+        corp: "leo-luxury",
+        runner: "vic",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -249,6 +282,10 @@ impl Matchup {
         Self::RYO_AGAINST_PT_UNTAIAN,
         Self::MUSLIHAT_AGAINST_NEBULA,
         Self::MAGDALENE_AGAINST_SYNAPSE,
+        Self::VIC_AGAINST_MELIES_U,
+        Self::HIRAM_AGAINST_EDITORIAL_DIVISION,
+        Self::RYO_AGAINST_ZWICKY,
+        Self::VIC_AGAINST_LEO,
     ];
 
     /// The Corp's deck.
