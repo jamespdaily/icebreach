@@ -14,13 +14,18 @@ struct Facedown<'a> {
 
 impl Facedown<'_> {
     fn could_be(&self, def: &CardDef) -> bool {
-        let fits = match def.card_type {
+        match def.card_type {
             CardType::Ice { .. } => self.ice,
             CardType::Agenda { .. } | CardType::Asset { .. } => !self.ice && !self.central,
             CardType::Upgrade { .. } => !self.ice,
             _ => false,
-        };
-        fits && (!self.advanced || def.is_advanceable())
+        }
+    }
+
+    /// Few cards that cannot be advanced have counters on them, but Seamless
+    /// Launch puts them on anything.
+    fn is_likely(&self, def: &CardDef) -> bool {
+        self.could_be(def) && (!self.advanced || def.is_advanceable())
     }
 }
 
@@ -69,18 +74,19 @@ impl State {
     }
 }
 
-/// Deals the cards in all these places out again. The places that few cards
-/// suit are filled first, which are those with advanced cards and the roots of
-/// central servers. Nothing suits both of these, so it always works out.
+/// Deals the cards in all these places out again. The roots of central servers
+/// are filled first, because only upgrades suit them. Everything else on the
+/// table suits every card that they do, so it always works out.
 fn deal(rng: &mut Rng, mut table: Vec<Facedown>, anywhere: Vec<&mut Card>) {
     let places = table.iter().map(|place| place.card.def);
     let mut pool: Vec<_> = places.chain(anywhere.iter().map(|card| card.def)).collect();
     // Sorted first, so that where the cards really are leaves no trace.
     pool.sort_by_key(|def| def.id);
     rng.shuffle(&mut pool);
-    table.sort_by_key(|place| !(place.advanced || place.central && !place.ice));
+    table.sort_by_key(|place| (place.ice || !place.central, !place.advanced));
     for place in table {
-        let suits = pool.iter().position(|def| place.could_be(def));
+        let likely = pool.iter().position(|def| place.is_likely(def));
+        let suits = likely.or_else(|| pool.iter().position(|def| place.could_be(def)));
         place.card.def = pool.swap_remove(suits.expect("the cards there now would do"));
     }
     for (card, def) in anywhere.into_iter().zip(pool) {

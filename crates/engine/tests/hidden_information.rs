@@ -119,3 +119,21 @@ fn an_imagined_game_puts_advanced_ice_where_it_was_advanced() {
         assert_eq!(imagined.card.known.map(|card| card.def.id), Some("pharos"));
     }
 }
+
+/// Seamless Launch puts counters on any card, even one that nothing else can
+/// advance.
+#[test]
+fn an_imagined_game_allows_for_counters_on_anything() {
+    let corp = corp_deck("nico_campaign", 20).with("seamless_launch", 20);
+    let runner = runner_deck("sure_gamble", 40);
+    let mut game = started_with(corp, runner, &["nico_campaign", "seamless_launch"]);
+    let nico = install(&mut game, "nico_campaign", Destination::NewRemote);
+    pass_to(&mut game, Side::Runner);
+    pass_to(&mut game, Side::Corp);
+    play(&mut game, "seamless_launch");
+    choose(&mut game, Choice::Target(nico));
+    pass_to(&mut game, Side::Runner);
+    let advancement = |game: &Game| installed(game, nico).map(|card| card.advancement);
+    assert_eq!(advancement(&game), Some(2));
+    assert_eq!(advancement(&game.imagine(1)), Some(2));
+}
