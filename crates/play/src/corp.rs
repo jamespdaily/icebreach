@@ -2,7 +2,7 @@
 //! matters, then score behind it. It decides from what the Corp can see and
 //! never looks at the Runner's hand. A proper opponent comes later.
 
-use icebreach_engine::ability::{Agendas, Amount, Constant, Count, Do, Trigger, Zone};
+use icebreach_engine::ability::{Agendas, Amount, Constant, Count, Do, Filter, Trigger, Zone};
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Choice, Cost, Counter, DecisionKind, Destination, Effect,
     Game, InstalledView, Instruction, ObjectId, ServerId, ServerView, Side, View,
@@ -47,6 +47,10 @@ pub fn answer(game: &Game) -> Option<Choice> {
         DecisionKind::Rez => corp.rez_for_less(),
         DecisionKind::Subroutine => corp.subroutine(),
         DecisionKind::Tags => corp.tags(),
+        DecisionKind::Bid => {
+            let most = u32::try_from(decision.options.len()).map_or(0, |bids| bids - 1);
+            corp.offered(Choice::Bid(reading::whim(&corp.view, most)))
+        }
         _ => corp.first(|choice| choice != Choice::Pass),
     };
     choice.or_else(|| decision.options.first().copied())
@@ -165,7 +169,8 @@ impl Corp<'_> {
             .or_else(|| self.draw())
             .or_else(|| {
                 self.first(|choice| {
-                    matches!(choice, Choice::Use(id) if self.has_room_for(id) && !self.only_moves(id))
+                    matches!(choice, Choice::Use(id)
+                        if self.has_room_for(id) && !self.only_moves(id) && self.is_ripe(id))
                 })
             })
             .or_else(|| self.advance_ice())
@@ -212,6 +217,47 @@ impl Corp<'_> {
         !effects.is_empty() && effects.iter().all(moves)
     }
 
+    /// Whether now is a good time for an action that is a waste at any other.
+    fn is_ripe(&self, id: ObjectId) -> bool {
+        let Some((costs, effects)) = self.use_of(id) else {
+            return true;
+        };
+        let own = &self.view.own;
+        let agendas = |cards: &[Card]| cards.iter().filter(|card| is_agenda(card.def)).count();
+        let installed = self.installed().find(|card| card.card.id == id);
+        let credits = installed.map_or(0, |card| card.counters[Counter::Credit]);
+        effects
+            .iter()
+            .flat_map(Effect::all)
+            .all(|effect| match effect {
+                // It takes them all, and then has to be installed again.
+                Effect::TakeCredits(u32::MAX) => credits >= 6,
+                Effect::Pick(pick)
+                    if pick.then == Do::ShuffleIntoDeck && pick.like == Filter::Agenda =>
+                {
+                    agendas(&own.discard) > 0 || agendas(&own.hand) > 2
+                }
+                Effect::Pick(pick) if pick.from.contains(&Zone::RootHere) => {
+                    let server = self.view.servers.iter().find(|server| holds(server, id));
+                    let mut agendas = self.agendas();
+                    server.is_some_and(|server| {
+                        agendas.any(|(id, needs)| needs > 0 && holds(server, id))
+                    })
+                }
+                Effect::Install(install)
+                    if install.then.contains(&Effect::RezIt)
+                        && costs.contains(&Cost::RevealAndTrashThis) =>
+                {
+                    own.hand.iter().any(|card| {
+                        card.id != id
+                            && card.def.cost >= 5
+                            && (card.def.is_ice() || Use::of(card.def).is_some())
+                    })
+                }
+                _ => true,
+            })
+    }
+
     /// Uses a card that takes most of a turn, as long as there is that much
     /// left and the hand has room for what it gives.
     fn use_up(&self) -> Option<Choice> {
@@ -221,7 +267,7 @@ impl Corp<'_> {
             };
             let long = |cost: &Cost| matches!(cost, Cost::Clicks(_));
             let costs = self.use_of(id).map_or(&[][..], |(costs, _)| costs);
-            costs.iter().any(long) && self.has_room_for(id)
+            costs.iter().any(long) && self.has_room_for(id) && self.is_ripe(id)
         })
     }
 
@@ -378,7 +424,8 @@ impl Corp<'_> {
         options.min_by(|a, b| loss(a).total_cmp(&loss(b)))
     }
 
-    /// Pays to end the run after all if what is in there matters more.
+    /// Pays for what is worth more than it costs. Ending the run is worth what
+    /// is in there.
     fn pay(&self) -> Option<Choice> {
         self.first(
             |choice| matches!(choice, Choice::Pay(cost) if price(cost) < self.worth_of_ending_the_run()),
@@ -709,7 +756,7 @@ impl Corp<'_> {
         let identity = Some(self.view.own.identity).filter(|card| card.id == id);
         let def = identity.map(|card| card.def).or_else(|| self.def(id));
         let ability = def.and_then(|def| def.abilities.get(ability));
-        let Some(Ability::Paid { cost, effects, .. }) = ability else {
+        let Some(Ability::Paid { costs, effects, .. }) = ability else {
             return false;
         };
         let stops = |effect: &Effect| matches!(effect, Effect::EndRun | Effect::MoveRunner(_));
@@ -721,7 +768,8 @@ impl Corp<'_> {
         if last_chance && effects.iter().any(hides) {
             return run == Some(ServerId::Hq) && hand.any(|card| is_agenda(card.def));
         }
-        last_chance && effects.iter().any(stops) && self.worth_of_ending_the_run() > price(*cost)
+        let price: f32 = costs.iter().map(|cost| price(*cost)).sum();
+        last_chance && effects.iter().any(stops) && self.worth_of_ending_the_run() > price
     }
 
     /// Installs what a card allows: ice in front of whatever has least, an
@@ -879,11 +927,42 @@ impl Corp<'_> {
                 let waits = self.is_a_bomb(id) || self.def(id).is_some_and(pays_by_counters);
                 (!waits || self.hits_hard(id))
                     && self.is_worth_its_cost(id)
+                    && !self.wastes_ice(id)
                     && self.can_spare_cards(id)
             }
             _ => false,
         })
         .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// Whether using this gives up ice the Corp has paid for, or turns up ice
+    /// where there is none to turn up.
+    fn wastes_ice(&self, id: ObjectId) -> bool {
+        let identity = Some(self.view.own.identity).filter(|card| card.id == id);
+        let Some(def) = identity.map(|card| card.def).or_else(|| self.def(id)) else {
+            return false;
+        };
+        let run = self.view.run.as_ref();
+        let server = run.and_then(|run| self.server(run.server));
+        let hidden = server.map_or(0, |server| {
+            server.ice.iter().filter(|ice| !ice.faceup).count()
+        });
+        let optional = def.abilities.iter().filter_map(|ability| match ability {
+            Ability::When {
+                optional: true,
+                effects,
+                ..
+            } => Some(effects),
+            _ => None,
+        });
+        let mut effects = optional.flatten().flat_map(Effect::all);
+        effects.any(|effect| match effect {
+            Effect::Pick(pick) if pick.then == Do::Rez => hidden == 0,
+            Effect::Pick(pick) if pick.then == Do::Derez => {
+                hidden == 0 && pick.from[..] == [Zone::Installed(Side::Corp)]
+            }
+            _ => false,
+        })
     }
 
     /// Whether R&D has enough left for a card that takes several off the top
@@ -934,6 +1013,12 @@ impl Corp<'_> {
             }
             if effects.contains(&Effect::EndRun) {
                 return self.worth_of_ending_the_run();
+            }
+            if let [Effect::Pay { costs, then }] = &effects[..]
+                && then.contains(&Effect::EndRun)
+            {
+                let price: f32 = costs.iter().map(|cost| price(*cost)).sum();
+                return self.worth_of_ending_the_run() - price;
             }
             let worth = Scales::new(&self.view, card.def.side).effects(effects, card.def, None);
             match card.def.side {
@@ -1024,7 +1109,14 @@ impl Corp<'_> {
                 }
                 (_, Do::SwapWithApproached) => return self.better_ice(),
                 (_, Do::Arrange) => return self.next_on_top(),
-                (_, Do::Place(Counter::Advancement, _)) => return self.best_to_advance(),
+                (_, Do::Place(Counter::Advancement, _) | Do::MoveCounter(..)) => {
+                    return self.best_to_advance();
+                }
+                ([Zone::Installed(Side::Corp)], Do::Choose) => return self.least_in_need(),
+                ([Zone::Installed(Side::Corp)] | [Zone::IceWhereRun], Do::Derez) => {
+                    return self.cheapest();
+                }
+                ([Zone::FacedownArchives], Do::TurnUp) => return self.discard(),
                 _ => {}
             },
             _ => {}
@@ -1047,6 +1139,16 @@ impl Corp<'_> {
             _ => u32::MAX,
         };
         self.options.iter().copied().min_by_key(cost)
+    }
+
+    /// A card whose counters would do more good on an agenda, if there is an
+    /// agenda that needs them.
+    fn least_in_need(&self) -> Option<Choice> {
+        let needed = self.agendas().any(|(_, needs)| needs > 0);
+        let spare = self.first(
+            |choice| matches!(choice, Choice::Target(id) if !self.def(id).is_some_and(is_agenda)),
+        );
+        spare.filter(|_| needed).or_else(|| self.no_more())
     }
 
     /// Stops picking.
@@ -1167,17 +1269,15 @@ fn pays_by_counters(def: &CardDef) -> bool {
 /// is used, for nothing but itself.
 fn places_by_itself(def: &CardDef) -> Option<u32> {
     def.abilities.iter().find_map(|ability| match ability {
-        Ability::Paid {
-            cost: Cost::TrashThis,
-            effects,
-            ..
-        } => effects.iter().find_map(|effect| match effect {
-            Effect::Pick(pick) => match pick.then {
-                Do::Place(Counter::Advancement, counters) => Some(counters.least()),
+        Ability::Paid { costs, effects, .. } if costs[..] == [Cost::TrashThis] => {
+            effects.iter().find_map(|effect| match effect {
+                Effect::Pick(pick) => match pick.then {
+                    Do::Place(Counter::Advancement, counters) => Some(counters.least()),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        }),
+            })
+        }
         _ => None,
     })
 }

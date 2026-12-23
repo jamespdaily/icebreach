@@ -311,6 +311,11 @@ impl Thinking<'_> {
             DecisionKind::Target => self.target(),
             DecisionKind::Option => self.option(),
             DecisionKind::Window => Some(self.window()),
+            DecisionKind::Bid => {
+                let most = self.options.len().saturating_sub(1);
+                let most = u32::try_from(most).unwrap_or(0);
+                Some(Choice::Bid(reading::whim(&self.view, most)))
+            }
             DecisionKind::EndTurn
             | DecisionKind::Rez
             | DecisionKind::Subroutine
@@ -447,6 +452,25 @@ impl Thinking<'_> {
             return true;
         };
         let abilities = card.def.abilities.iter();
+        let runs = abilities.clone().filter_map(|ability| match ability {
+            Ability::When { effects, .. } => effects.iter().find_map(|effect| match effect {
+                Effect::Run(plan) => Some(plan),
+                _ => None,
+            }),
+            _ => None,
+        });
+        // A run that costs no click is still only as good as what is there.
+        let mut dull = runs.map(|plan| {
+            let servers = self.view.servers.iter().map(|server| server.id);
+            let servers = servers.filter(|server| plan.servers.include(*server));
+            servers
+                .map(|server| self.worth_of_breaching(server, 0))
+                .fold(0.0, f32::max)
+                < 1.0
+        });
+        if dull.any(|dull| dull) {
+            return false;
+        }
         let mut effects = abilities.flat_map(Ability::effects).flat_map(Effect::all);
         effects.all(|effect| match effect {
             Effect::Bypass => self.view.run.as_ref().is_none_or(|run| {
@@ -1263,6 +1287,8 @@ impl Thinking<'_> {
                     .is_some_and(reading::is_trap);
                 if trap { -1.0 } else { 1.0 }
             }
+            // Out of Archives it can be used again.
+            Choice::HostInstead { .. } => 0.5,
             _ => 0.0,
         })
     }

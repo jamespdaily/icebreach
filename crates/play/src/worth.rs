@@ -9,8 +9,8 @@ use icebreach_engine::ability::{
     Scope, Stat, Trigger, Which, Zone,
 };
 use icebreach_engine::{
-    Ability, CardDef, CardType, Condition, Cost, Counter, DamageKind, Effect, InstalledView,
-    ServerId, Side, View,
+    Ability, CardDef, CardType, Condition, Cost, Counter, DamageKind, Effect, IceKind,
+    InstalledView, ServerId, Side, View,
 };
 
 use crate::reading;
@@ -58,11 +58,19 @@ impl On<'_> {
 pub struct Scales<'a> {
     view: &'a View,
     side: Side,
+    /// Whether this weighs a card that another would bring back from the
+    /// discard pile. What that one would bring back in turn does not count, or
+    /// two of them would go round for ever.
+    brought_back: bool,
 }
 
 impl<'a> Scales<'a> {
     pub const fn new(view: &'a View, side: Side) -> Self {
-        Self { view, side }
+        Self {
+            view,
+            side,
+            brought_back: false,
+        }
     }
 
     fn is_own(self) -> bool {
@@ -172,7 +180,7 @@ impl<'a> Scales<'a> {
             Ability::Action { effects, costs, .. } => {
                 let supply = taken(effects).filter(|_| loaded > 0);
                 let each = match supply {
-                    Some(amount) => amount as f32,
+                    Some(amount) => amount.min(loaded) as f32,
                     None => self.effects(effects, on.def, None),
                 };
                 // Using it takes the click that would have given 1 credit,
@@ -182,7 +190,8 @@ impl<'a> Scales<'a> {
                     .any(|effect| matches!(effect, Effect::Run(_)));
                 let each = if runs { each * 0.8 } else { each - 1.0 };
                 let each = each - costs.iter().map(|cost| price(*cost)).sum::<f32>();
-                let times = supply.map_or(turns * 0.3, |amount| (loaded / amount.max(1)) as f32);
+                let times =
+                    supply.map_or(turns * 0.3, |amount| loaded.div_ceil(amount.max(1)) as f32);
                 (each * times).max(0.0) * 0.8
             }
             Ability::When {
@@ -234,7 +243,8 @@ impl<'a> Scales<'a> {
             }
             Ability::Always(Constant::NoSuccessHere) => 3.0,
             Ability::Always(Constant::AccessesHere(_)) => 2.0 * ACCESS,
-            Ability::Always(Constant::BurdensHaste) => 2.0,
+            Ability::Always(Constant::BurdensHaste | Constant::TrashingTaxed(..)) => 2.0,
+            Ability::Always(Constant::HostsFromArchives) => 3.0,
             Ability::Always(
                 Constant::Advanceable
                 | Constant::PlayOnlyIf(_)
@@ -255,7 +265,8 @@ impl<'a> Scales<'a> {
                 | Constant::StealingAlsoCosts(..)
                 | Constant::WorthLessToRunner(_)
                 | Constant::WorksWhenStolen
-                | Constant::OnlyBrokenBy(_),
+                | Constant::OnlyBrokenBy(_)
+                | Constant::BreaksLimited(_),
             )
             | Ability::Play(_)
             | Ability::Subroutine(_)
@@ -422,7 +433,8 @@ impl<'a> Scales<'a> {
                 worth + self.against_the_runner(if kills { DEATH } else { 0.0 })
             }
             Effect::Place(counter, placed, _) => counted(*counter, amount(*placed)),
-            Effect::Derez(_) => 3.0,
+            Effect::Derez(Which::This) => 0.0,
+            Effect::Derez(_) | Effect::Rez(_) => 3.0,
             Effect::Pick(pick) => self.pick(pick, on),
             Effect::ClicksNextTurn(who, clicks) => {
                 let clicks = *clicks as f32 * CLICK;
@@ -451,7 +463,7 @@ impl<'a> Scales<'a> {
             Effect::RevealGrip => self.against_the_runner(0.4),
             Effect::Search(_) => CARD + 1.0,
             Effect::SearchToTop(_) => CARD,
-            Effect::LookAtTop { cards, then } => *cards as f32 * 0.2 + all(then),
+            Effect::LookAtTop { cards, then, .. } => *cards as f32 * 0.2 + all(then),
             Effect::TakeLookedAt => 2.0 * CARD,
             Effect::MayRez(_, less) => *less as f32,
             Effect::MoveToServerOf(_) => 0.5,
@@ -462,7 +474,8 @@ impl<'a> Scales<'a> {
             Effect::Install(install) if install.price == Price::Free => {
                 let mut hand = self.view.own.hand.iter();
                 let any = hand.any(|card| reading::fits(&install.like, card.def));
-                if install.only_it || !self.is_own() || any {
+                let elsewhere = install.from.contains(&Zone::Deck);
+                if install.only.is_some() || elsewhere || !self.is_own() || any {
                     3.0
                 } else {
                     0.0
@@ -472,7 +485,9 @@ impl<'a> Scales<'a> {
             Effect::Install(install) if install.from.contains(&Zone::StolenForTags) => {
                 self.against_the_runner(12.0)
             }
-            Effect::Install(install) if self.is_own() && install.from[..] == [Zone::Discard] => {
+            Effect::Install(install)
+                if self.is_own() && !self.brought_back && install.from[..] == [Zone::Discard] =>
+            {
                 let discard = self.view.own.discard.iter();
                 let fitting = discard.filter(|card| reading::fits(&install.like, card.def));
                 let worth = fitting.map(|card| self.bringing_back(install, card.def));
@@ -525,9 +540,45 @@ impl<'a> Scales<'a> {
                 Side::Corp => 4.0,
                 Side::Runner => -4.0,
             },
+            // Whoever bids has a third of a chance of matching the other.
+            Effect::Psi { differ, same } => (all(differ) * 2.0 + all(same)) / 3.0,
+            Effect::ShuffleAllIn => 1.0,
+            Effect::RevealAtRandom(side, cards, then) => {
+                let each = match then {
+                    Do::ShuffleIntoDeck => CARD,
+                    Do::PutOnTop => 1.0,
+                    _ => 0.2,
+                };
+                let lost = *cards as f32 * each;
+                match side {
+                    Side::Corp => self.against_the_corp(lost),
+                    Side::Runner => self.against_the_runner(lost),
+                }
+            }
+            Effect::TrashFromHqAtRandom(cards) => self.against_the_corp(*cards as f32 * CARD),
+            Effect::TrashEncountered => self.against_the_corp(PROGRAM),
+            Effect::Breach(_) => self.against_the_corp(ACCESS),
+            Effect::InsteadOfBreach => -self.against_the_corp(ACCESS),
+            Effect::EncounterAgain => self.against_the_runner(2.0),
+            Effect::GainSubroutine(_, effects) => all(effects) * 0.7,
+            Effect::BecomeKind(kind) => {
+                let breakers = self.view.rig.iter().filter_map(|card| card.card.known);
+                let broken = breakers.clone().any(|card| breaks(card.def, *kind));
+                self.against_the_runner(if broken { -3.0 } else { 2.0 })
+            }
+            Effect::Dig { .. } => 6.0,
+            Effect::MoveToAnotherRoot => 0.5,
+            Effect::MoveToOutermost => 1.0,
+            Effect::Win(_) => DEATH,
+            Effect::CannotScore(_) => -0.5,
             Effect::Forbid(..) => 0.0,
             Effect::TakeCredits(_)
             | Effect::TrashThis
+            | Effect::RemoveThis
+            | Effect::Shuffle
+            | Effect::RemoveFromTop(_)
+            | Effect::Reveal(_)
+            | Effect::WhenTurnEnds(_)
             | Effect::TrashHosted
             | Effect::RemoveCounters(..)
             | Effect::PutOnTop(_)
@@ -558,7 +609,13 @@ impl<'a> Scales<'a> {
             // It no longer lies where it is easiest to steal.
             CardType::Agenda { points, .. } => points as f32 * 3.0,
             CardType::Ice { .. } => def.cost as f32 * 0.5 + 1.0,
-            _ => self.having(def, None),
+            _ => {
+                let scales = Self {
+                    brought_back: true,
+                    ..self
+                };
+                scales.having(def, None)
+            }
         };
         let charged = install.then.contains(&Effect::RezIt);
         worth + if charged { saved as f32 } else { 0.0 }
@@ -579,6 +636,7 @@ impl<'a> Scales<'a> {
             ([Zone::Installed(Side::Runner)], Do::ShuffleIntoDeck) => {
                 return self.against_the_runner(3.0);
             }
+            ([Zone::Revealed], _) => return self.against_the_corp(CARD),
             ([Zone::Grip], _) => return self.against_the_runner(pick.at_most as f32 * CARD),
             // Only cards that are not wanted go back.
             ([Zone::Hand], Do::ShuffleIntoDeck) if pick.at_least == 0 => return 0.0,
@@ -586,7 +644,7 @@ impl<'a> Scales<'a> {
         }
         let own_hand = pick.from[..] == [Zone::Hand];
         let mut most = pick.at_most.min(3);
-        if own_hand && pick.then == Do::Host && self.is_own() {
+        if own_hand && matches!(pick.then, Do::Host | Do::Claim) && self.is_own() {
             let hand = self.view.own.hand.iter();
             let fitting = hand.filter(|card| reading::fits(&pick.like, card.def));
             most = most.min(fitting.count());
@@ -605,7 +663,11 @@ impl<'a> Scales<'a> {
                     Do::SwapWithApproached => 2.0,
                     // It saves most of the click that installing each would take.
                     Do::Host => 0.9,
-                    Do::Attach => 1.0,
+                    Do::Attach(_) => 1.0,
+                    Do::Claim => 6.0,
+                    Do::Uncount(..) => self.against_the_runner(2.0),
+                    Do::MoveCounter(..) => 0.5,
+                    Do::TurnUp => -0.3,
                     Do::Rez | Do::Derez | Do::Protect => 3.0,
                     Do::DerezForCost => self.derezzed(&pick.like),
                     Do::Remove => 0.2,
@@ -617,7 +679,7 @@ impl<'a> Scales<'a> {
                     Do::ShuffleIntoDeck => 0.7,
                     Do::InstallInward => 4.0,
                     Do::Swap | Do::SwapWith(_) | Do::MoveToAnotherRoot | Do::Arrange => 0.5,
-                    Do::Reveal => 0.0,
+                    Do::Reveal | Do::Choose => 0.0,
                 }
     }
 
@@ -706,7 +768,11 @@ pub fn price(cost: Cost) -> f32 {
         Cost::HostBadPublicity => -BAD_PUBLICITY * 0.7,
         // The run is as good as lost.
         Cost::JackOut => 3.0,
-        Cost::TrashThis | Cost::RemoveThis => 2.0,
+        Cost::TrashThis | Cost::RemoveThis | Cost::DerezThis => 2.0,
+        Cost::CreditPerSubroutine => 2.5,
+        Cost::AddThisToHand => CLICK,
+        Cost::TrashTopOfDeck => 0.5,
+        Cost::TakeBadPublicity(amount) => amount as f32 * BAD_PUBLICITY,
         Cost::TrashAnother | Cost::TrashResource => 3.0,
         // The Corp gives up what it could have done with them.
         Cost::RemoveTags(tags) => tags as f32 * TAG * 0.5,
@@ -754,7 +820,18 @@ fn times(trigger: &Trigger, turns: f32) -> f32 {
         Trigger::Installed | Trigger::Rezzed | Trigger::Emptied => return 1.0,
         // What waits for ice trashes itself for it.
         Trigger::AnyIceEncountered => return 0.5,
-        Trigger::Forfeited => return 0.2,
+        Trigger::Forfeited | Trigger::Purged => return 0.2,
+        Trigger::InDiscard(inner) => return times(inner, turns) * 0.3,
+        Trigger::InstalledFromElsewhere => return 0.2,
+        Trigger::AnyTurnEnded => 2.0,
+        Trigger::HostEncountered | Trigger::RezzedIcePassed(_) | Trigger::Finished(_) => 0.5,
+        Trigger::FullyBroke(_) | Trigger::AnyRezzed | Trigger::TookActionOn(_) => 0.5,
+        Trigger::RezzedDuringRun(_)
+        | Trigger::BecameTagged
+        | Trigger::YouRemovedTags
+        | Trigger::TrashedFromRd
+        | Trigger::Moved => 0.3,
+        Trigger::RezzedDuringRunOnHere(_) | Trigger::AnyIceBypassed => 0.2,
         Trigger::RunBegan => 1.2,
         Trigger::AnyIceRezzed | Trigger::GainedCreditsFrom(_) => 0.5,
         Trigger::FaceupAgendaAccessed => 0.1,
@@ -802,6 +879,15 @@ fn times(trigger: &Trigger, turns: f32) -> f32 {
         | Trigger::YouTrashedFromHand => 0.1,
     };
     each_turn * turns
+}
+
+/// Whether this breaks that kind of ice.
+fn breaks(def: &CardDef, wanted: IceKind) -> bool {
+    let mut effects = def.abilities.iter().flat_map(Ability::effects);
+    def.is_icebreaker()
+        && effects.any(|effect| {
+            matches!(effect, Effect::Break { kind, .. } if kind.is_none_or(|kind| kind == wanted))
+        })
 }
 
 /// How many credits these take from the card at a time, if they do.
@@ -872,7 +958,7 @@ fn grows(def: &CardDef) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use icebreach_engine::{Game, cards};
+    use icebreach_engine::{Card, Game, cards};
 
     use super::*;
     use crate::decks::Matchup;
@@ -912,6 +998,23 @@ mod tests {
         ] {
             let worth = weigh(card).1;
             assert!((1.0..12.0).contains(&worth), "{card} is worth {worth}");
+        }
+    }
+
+    /// A card that installs itself from the heap must not be weighed for ever.
+    #[test]
+    fn a_card_can_bring_itself_back() {
+        let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("the decks can be played");
+        for side in [Side::Runner, Side::Corp] {
+            let mut view = game.view(side);
+            let id = view.own.identity.id;
+            for def in cards::all().iter().filter(|def| def.side == side) {
+                view.own.discard.push(Card { id, def });
+            }
+            let scales = Scales::new(&view, side);
+            for def in cards::all().iter().filter(|def| def.side == side) {
+                assert!(scales.having(def, None).is_finite(), "{}", def.id);
+            }
         }
     }
 

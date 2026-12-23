@@ -267,10 +267,10 @@ fn anything(seed: u64) -> Setup {
         let is_identity = |card: &CardDef| matches!(card.card_type, CardType::Identity { .. });
         let identities: Vec<_> = all().filter(|c| is_identity(c) && !c.back).collect();
         let others: Vec<_> = all().filter(|card| !is_identity(card)).collect();
-        let newest = &others[others.len() - 30..];
+        let newest = &others[others.len() - 35..];
         let identity = identities[next(&mut random) % identities.len()].id;
         let mut deck = Deck::new(identity);
-        for turn in 0..18 {
+        for turn in 0..20 {
             let from = if turn % 3 == 0 { &others[..] } else { newest };
             let card = from[next(&mut random) % from.len()].id;
             deck = deck.with(card, 2 + turn % 2);

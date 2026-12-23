@@ -460,10 +460,10 @@ fn bran_can_only_be_broken_by_hand_with_clicks_left() {
         .abilities
         .iter()
         .find_map(|a| match a {
-            Ability::Paid { cost, .. } => Some(*cost),
+            Ability::Paid { costs, .. } => Some(costs.clone()),
             _ => None,
         });
-    assert_eq!(cost, Some(Cost::LoseClicks(1)));
+    assert_eq!(cost, Some(vec![Cost::LoseClicks(1)]));
 }
 
 fn first_unbroken(game: &Game) -> usize {

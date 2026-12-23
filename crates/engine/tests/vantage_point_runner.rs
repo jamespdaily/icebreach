@@ -430,7 +430,10 @@ fn aircheck_locks_the_pool_and_may_go_on_to_a_remote() {
         pool - 1,
         "neither lost nor spent"
     );
-    assert_eq!(game.view(Side::Runner).play_area[0].credits, 3);
+    assert_eq!(
+        game.view(Side::Runner).play_area[0].counters[Counter::Credit],
+        3
+    );
     assert!(offers(&game, Choice::Pass));
     choose(&mut game, Choice::Run(ServerId::Remote(1)));
     let view = game.view(Side::Runner);

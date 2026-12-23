@@ -1,6 +1,6 @@
 use crate::ongoing::Spending;
 use crate::run::Accessed;
-use crate::server::Installed;
+use crate::server::{Installed, Kinds};
 use crate::state::State;
 use crate::{Card, Counters, Destination, Effect, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
@@ -104,6 +104,8 @@ pub struct InstalledView {
     pub host: Option<ObjectId>,
     /// Its strength now, if it is known ice or an icebreaker.
     pub strength: Option<u32>,
+    /// Kinds of ice it is beyond what is printed on it.
+    pub became: Kinds,
 }
 
 /// A card that sits on another without being installed.
@@ -138,8 +140,8 @@ pub struct OwnView {
     pub hand: Vec<Card>,
     pub maximum_hand_size: i32,
     pub deck_size: usize,
-    /// The cards they are looking at from the top of their deck, in no order
-    /// that means anything.
+    /// The cards they are looking at from the top of a deck, in no order that
+    /// means anything.
     pub searching: Vec<Card>,
     pub discard: Vec<Card>,
     pub removed: Vec<Card>,
@@ -256,7 +258,7 @@ impl View {
             revealed: state.revealed.clone(),
             accessing: state.accessing.map(|accessed| accessed.seen_by(viewer)),
             run: state.run.as_ref().map(|run| {
-                let breach = run.breach.as_ref();
+                let breach = state.breach.as_ref();
                 RunView {
                     bound_for: run
                         .detour
@@ -288,7 +290,7 @@ fn seen(card: Card, visible: bool) -> SeenCard {
 }
 
 fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledView> {
-    let breach = state.run.as_ref().and_then(|run| run.breach.as_ref());
+    let breach = state.breach.as_ref();
     cards
         .iter()
         .map(|installed| {
@@ -300,6 +302,7 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
                 faceup: installed.is_faceup(),
                 counters: installed.counters,
                 host: installed.host,
+                became: installed.became,
                 strength: if visible { state.strength(id) } else { None },
             }
         })

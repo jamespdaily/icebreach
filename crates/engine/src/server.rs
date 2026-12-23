@@ -2,7 +2,7 @@ use std::ops::{Index, IndexMut};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Card, Counter, ObjectId};
+use crate::{Card, Counter, IceKind, ObjectId};
 
 /// Names a server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -99,6 +99,24 @@ pub(crate) struct Installed {
     pub counters: Counters,
     /// The installed card it is on: ice for a trojan, or an icebreaker.
     pub host: Option<ObjectId>,
+    /// Kinds of ice it is for as long as it is rezzed, beyond what is printed.
+    pub became: Kinds,
+}
+
+/// Some of the kinds of ice.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Kinds([bool; 4]);
+
+impl Kinds {
+    /// Whether this is one of them.
+    #[must_use]
+    pub const fn has(self, kind: IceKind) -> bool {
+        self.0[kind as usize]
+    }
+
+    pub(crate) const fn add(&mut self, kind: IceKind) {
+        self.0[kind as usize] = true;
+    }
 }
 
 impl Installed {

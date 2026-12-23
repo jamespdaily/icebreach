@@ -1,5 +1,7 @@
 //! Numbers and facts that depend on what is in play right now.
 
+use std::mem::discriminant;
+
 use crate::ability::{
     Agendas, Amount, Change, Condition, Constant, Cost, Count, Counter, Duration, Filter,
     Forbidden, Purpose, Scope, Stat,
@@ -105,18 +107,13 @@ impl State {
                 })
             }
             Condition::RanEveryCentral => {
-                let ran = |central: ServerId| {
-                    let mut history = self.history.iter();
-                    history.any(|happening| {
-                        matches!(happening, Happening::RunSucceeded { server, .. } if *server == central)
-                    })
-                };
-                ran(ServerId::Hq) && ran(ServerId::Rd) && ran(ServerId::Archives)
+                let mut centrals = [ServerId::Hq, ServerId::Rd, ServerId::Archives].into_iter();
+                centrals.all(|central| self.has_succeeded_on(central))
             }
             Condition::SubroutineResolvedThisRun => self.last_run.subroutine_resolved,
             Condition::LastRunSuccessful => self.last_run.successful,
             Condition::RezzedIceWhereRun => {
-                let ice = self.ice_where_run().iter();
+                let ice = self.ice_where_run(None).iter();
                 ice.into_iter().any(Installed::is_faceup)
             }
             Condition::Running => self.run.is_some(),
@@ -141,6 +138,67 @@ impl State {
                 |happening| matches!(happening, Happening::Scored { card, .. } if card.id == source),
             ),
             Condition::RunnerOutOfClicks => runner.clicks == 0,
+            Condition::Untagged => self.tags == 0,
+            Condition::TurnOf(side) => self.active == *side,
+            Condition::MoreInHqThanGrip => {
+                self.players[Side::Corp].hand.len() > runner.hand.len()
+            }
+            Condition::FirstPlayed(filter) => {
+                let first = self.history.iter().find_map(|happening| match happening {
+                    Happening::Played(card) if filter.fits(*card, None, self.turn) => Some(card.id),
+                    _ => None,
+                });
+                first == Some(source)
+            }
+            Condition::InstalledFromHqThisTurn => self.history.iter().any(|happening| {
+                matches!(happening, Happening::CorpInstalled { from_hq: true, .. })
+            }),
+            Condition::RobbedLastTurn => self.robbed_last_turn,
+            Condition::TrashedOwnThisTurn => self.history.iter().any(|happening| {
+                matches!(
+                    happening,
+                    Happening::Tossed {
+                        installed: true,
+                        ..
+                    }
+                )
+            }),
+            Condition::NoIceHere => self
+                .whereabouts(source)
+                .is_some_and(|server| self.server(server).ice.is_empty()),
+            Condition::RezzedThisTurn => self.history.iter().any(
+                |happening| matches!(happening, Happening::Rezzed { card, .. } if card.id == source),
+            ),
+            Condition::IsKind(kind) => self
+                .find_installed(source)
+                .is_some_and(|ice| self.is_kind(ice.card, *kind)),
+            Condition::HostIsNot(kind) => {
+                let host = self.host_of(source).and_then(|id| self.find_installed(id));
+                host.is_some_and(|ice| !self.is_kind(ice.card, *kind))
+            }
+            Condition::EncounteredStrengthAtMost(most) => {
+                let strength = self.encountered().and_then(|ice| self.strength(ice.id));
+                strength.is_some_and(|strength| strength <= *most)
+            }
+            Condition::TrashedThisEncounter => {
+                let encounter = self.run.as_ref().and_then(|run| run.encounter.as_ref());
+                encounter.is_some_and(|encounter| encounter.trashed)
+            }
+            Condition::AccessesLeft(cards) => {
+                let breach = self.breach.as_ref();
+                breach.is_some_and(|breach| breach.random_left >= *cards)
+            }
+            Condition::AccessedThisRun(cards) => self.last_run.accessed >= *cards,
+            Condition::HoldsCard => self.hosted_on(source).next().is_some(),
+            Condition::CopiesInScoreArea(id, copies) => {
+                let areas = [Side::Corp, Side::Runner].map(|side| &self.players[side].score_area);
+                let mut counts = areas
+                    .into_iter()
+                    .map(|area| area.iter().filter(|card| card.def.id == *id).count());
+                counts.any(|count| count >= *copies)
+            }
+            Condition::IceWhereRun => !self.ice_where_run(None).is_empty(),
+            Condition::SuccessfulRunOn(server) => self.has_succeeded_on(*server),
             Condition::Hosts(filters) => filters.iter().all(|filter| {
                 let mut on_it = self.rig.iter().filter(|card| card.host == Some(source));
                 on_it.any(|card| filter.fits(card.card, Some(card), self.turn))
@@ -152,11 +210,19 @@ impl State {
         self.run.as_ref().is_some_and(|run| wanted(run.server))
     }
 
-    /// Ice protecting the server that was last run on.
-    pub fn ice_where_run(&self) -> &[Installed] {
+    /// Ice protecting this server, or else the one that was last run on.
+    pub fn ice_where_run(&self, server: Option<ServerId>) -> &[Installed] {
+        let wanted = server.or(self.last_run.server);
         let mut servers = self.servers.iter();
-        let server = servers.find(|server| Some(server.id) == self.last_run.server);
+        let server = servers.find(|server| Some(server.id) == wanted);
         server.map_or(&[], |server| &server.ice)
+    }
+
+    /// Whether the Runner has made a successful run on this server this turn.
+    fn has_succeeded_on(&self, wanted: ServerId) -> bool {
+        self.history.iter().any(|happening| {
+            matches!(happening, Happening::RunSucceeded { server, .. } if *server == wanted)
+        })
     }
 
     pub fn has_run_successfully(&self) -> bool {
@@ -207,6 +273,21 @@ impl State {
                     server.id.is_remote() && !server.ice.is_empty() && !server.root.is_empty()
                 });
                 u32::try_from(guarded.count()).expect("there are never that many servers")
+            }
+            Count::TypesInArchives => {
+                let archives = self.players[Side::Corp].discard.iter();
+                let faceup = archives.filter(|discarded| discarded.faceup);
+                let mut types: Vec<_> = Vec::new();
+                for card in faceup.map(|discarded| discarded.card) {
+                    let this = discriminant(&card.def.card_type);
+                    if !types.contains(&this) {
+                        types.push(this);
+                    }
+                }
+                u32::try_from(types.len()).expect("there are only a few types")
+            }
+            Count::JustPicked => {
+                u32::try_from(self.just_picked).expect("nobody picks that many cards")
             }
             Count::OtherUnrezzedIce => {
                 let ice = self.servers.iter().flat_map(|server| &server.ice);
@@ -327,7 +408,7 @@ impl State {
         let mut purses = Vec::new();
         if side == Side::Runner && self.run.is_some() {
             let played = self.play_area.iter();
-            purses.extend(played.map(|played| (played.card, played.credits)));
+            purses.extend(played.map(|played| (played.card, played.counters[Counter::Credit])));
         }
         if let Some(run) = self.run.as_ref().filter(|_| side == Side::Runner) {
             purses.push((self.players[Side::Corp].identity, run.fund));
@@ -373,7 +454,7 @@ impl State {
     ) -> Option<Card> {
         events.push(Event::HostedCreditsSpent { card: id, amount });
         if let Some(played) = self.play_area.iter_mut().find(|p| p.card.id == id) {
-            played.credits -= amount;
+            played.counters[Counter::Credit] -= amount;
             return None;
         }
         if id == self.players[Side::Corp].identity.id {
@@ -433,10 +514,12 @@ impl State {
         until: Duration,
         change: &'static Change,
         source: ObjectId,
+        cause: Option<ObjectId>,
     ) -> Option<(ObjectId, u32)> {
         let to = match &change.of {
             Scope::This => Changed::One(source),
             Scope::Host => Changed::One(self.host_of(source)?),
+            Scope::Cause => Changed::One(cause?),
             Scope::EncounteredIce(_) => Changed::One(self.encountered()?.id),
             Scope::Every(filter) => Changed::Every(filter),
             Scope::Here(_) => unreachable!("nothing changes a server for a while"),
@@ -475,7 +558,13 @@ impl State {
             let mut on_it = self.rig.iter().filter(|card| card.host == Some(ice.id));
             on_it.any(|card| card.card.def.constants().any(every))
         };
-        matches!(ice.def.card_type, CardType::Ice { kind, .. } if kind == wanted) || disguised()
+        let became = || {
+            let ice = self.find_installed(ice.id);
+            ice.is_some_and(|ice| ice.became.has(wanted))
+        };
+        matches!(ice.def.card_type, CardType::Ice { kind, .. } if kind == wanted)
+            || became()
+            || disguised()
     }
 
     /// Ends everything that lasts only this long.
@@ -500,16 +589,50 @@ impl State {
     /// What a paid ability costs now.
     pub fn discounted(
         &self,
-        cost: Cost,
+        costs: &[Cost],
         cheaper: Option<&(u32, Condition)>,
         source: ObjectId,
-    ) -> Cost {
-        match (cost, cheaper) {
-            (Cost::Credits(amount), Some((less, condition))) if self.holds(condition, source) => {
-                Cost::Credits(amount.saturating_sub(*less))
-            }
-            _ => cost,
-        }
+    ) -> Vec<Cost> {
+        let applies = cheaper.filter(|(_, condition)| self.holds(condition, source));
+        let less = applies.map_or(0, |(less, _)| *less);
+        let now = |cost: &Cost| match *cost {
+            Cost::Credits(amount) => Cost::Credits(amount.saturating_sub(less)),
+            other => other,
+        };
+        costs.iter().map(now).collect()
+    }
+
+    /// How many cards the Corp has to trash from HQ to trash this resource with
+    /// the basic action.
+    pub fn trashing_tax(&self, resource: Card) -> usize {
+        let active = self.active_cards(Side::Runner);
+        let taxes = active.flat_map(|card| card.def.constants().map(move |c| (card, c)));
+        let applies = |(card, constant): &(Card, &Constant)| {
+            let Constant::TrashingTaxed(scope, condition) = constant else {
+                return false;
+            };
+            let about = match scope {
+                Scope::This => card.id == resource.id,
+                Scope::Every(filter) => {
+                    filter.fits(resource, self.find_installed(resource.id), self.turn)
+                }
+                _ => false,
+            };
+            let holds = |condition| self.holds(condition, card.id);
+            about && condition.as_ref().is_none_or(holds)
+        };
+        taxes.filter(applies).count()
+    }
+
+    /// How many subroutines the ice being encountered has.
+    fn subroutines_encountered(&self) -> Option<u32> {
+        let encounter = self.run.as_ref()?.encounter.as_ref()?;
+        u32::try_from(encounter.subroutines.len()).ok()
+    }
+
+    /// What a cost for each subroutine comes to.
+    pub fn credits_for_subroutines(&self) -> u32 {
+        self.subroutines_encountered().unwrap_or(0)
     }
 
     /// Whether a player can pay this for an ability of `source`.
@@ -521,7 +644,9 @@ impl State {
             Cost::Counters(counter, amount) => self
                 .counters(source)
                 .is_some_and(|counters| amount <= counters[counter]),
-            Cost::TrashThis | Cost::RemoveThis => self.find_installed(source).is_some(),
+            Cost::TrashThis | Cost::RemoveThis | Cost::AddThisToHand => {
+                self.find_installed(source).is_some()
+            }
             Cost::TrashAnother => self.installed(side).any(|card| card.card.id != source),
             Cost::TrashResource => self
                 .installed(side)
@@ -547,7 +672,14 @@ impl State {
             Cost::TrashFromHand(cards)
             | Cost::RevealAndTrash(cards)
             | Cost::TrashAtRandom(cards) => cards <= player.hand.len(),
-            Cost::TakeTags(_) | Cost::SufferNetDamage(_) => true,
+            Cost::TakeTags(_) | Cost::SufferNetDamage(_) | Cost::TakeBadPublicity(_) => true,
+            Cost::CreditPerSubroutine => self
+                .subroutines_encountered()
+                .is_some_and(|credits| credits <= self.funds(side, Spending::Other)),
+            Cost::DerezThis => self
+                .find_installed(source)
+                .is_some_and(Installed::is_faceup),
+            Cost::TrashTopOfDeck => !player.deck.is_empty(),
             Cost::RemoveTags(tags) => tags <= self.tags,
             Cost::TagsForStolen => !self.tags_for_stolen().is_empty(),
             Cost::TrashWhereAttacked(subtype) => !self.rezzed_where_attacked(subtype).is_empty(),
@@ -586,10 +718,6 @@ impl State {
         }
         if let Some(counters) = self.counters_mut(id) {
             counters[counter] += amount;
-        } else if let Some(played) = self.play_area.iter_mut().find(|p| p.card.id == id)
-            && counter == Counter::Credit
-        {
-            played.credits += amount;
         } else {
             return;
         }
@@ -677,11 +805,14 @@ impl State {
 }
 
 impl State {
-    /// The counters on a card that is installed or in a score area, or on an
-    /// identity.
+    /// The counters on a card that is installed, being played or in a score
+    /// area, or on an identity.
     pub fn counters(&self, id: ObjectId) -> Option<&Counters> {
         if let Some(installed) = self.find_installed(id) {
             return Some(&installed.counters);
+        }
+        if let Some(played) = self.play_area.iter().find(|p| p.card.id == id) {
+            return Some(&played.counters);
         }
         let mut others = self.on_others.iter();
         others.find(|(card, _)| *card == id).map(|(_, on)| on)
@@ -691,6 +822,9 @@ impl State {
         // Looked up twice, because a borrow cannot be given back once returned.
         if self.find_installed(id).is_some() {
             return Some(&mut self.find_installed_mut(id)?.counters);
+        }
+        if let Some(played) = self.play_area.iter_mut().find(|p| p.card.id == id) {
+            return Some(&mut played.counters);
         }
         let mut others = self.on_others.iter_mut();
         others.find(|(card, _)| *card == id).map(|(_, on)| on)

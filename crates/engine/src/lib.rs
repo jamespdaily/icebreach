@@ -32,11 +32,10 @@ pub use card::{Card, CardDef, CardType, Faction, IceKind, ObjectId, SeenCard, Su
 pub use deck_building::DeckProblem;
 pub use event::{Cards, DamageKind, Event, Origin, Pile};
 pub use game::{
-    Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError,
+    Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError, Waiting,
 };
 pub use run::{Candidate, Detour, RunPlan, Servers};
-pub use server::Counters;
-pub use server::{Destination, ServerId};
+pub use server::{Counters, Destination, Kinds, ServerId};
 pub use setup::{Deck, Setup, SetupError};
 pub use side::Side;
 pub use state::{Outcome, PlayedCard, WinReason};

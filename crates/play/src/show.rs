@@ -862,14 +862,29 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain("put_on_bottom", *side, 0)
         },
         Event::Arranged {
-            side: Side::Corp,
+            side: side @ Side::Corp,
+            deck,
+            cards,
+        }
+        | Event::Arranged {
+            side,
+            deck: deck @ Side::Corp,
             cards,
         } => Beat {
             say: format!(
-                "The Corp arranged the top {} of R&D",
-                text::count(*cards, "card")
+                "{} arranged the top {} of {}",
+                who(*side),
+                text::count(*cards, "card"),
+                match deck {
+                    Side::Corp => "R&D",
+                    Side::Runner => "your stack",
+                }
             ),
-            ..plain("arranged", Side::Corp, u32::try_from(*cards).ok()?)
+            ..plain("arranged", *side, u32::try_from(*cards).ok()?)
+        },
+        Event::BidsRevealed { corp, runner } => Beat {
+            say: format!("The Corp bid {corp} and you bid {runner}"),
+            ..plain("bids", Side::Corp, *corp)
         },
         Event::TakenBack { side, card, to, .. } => Beat {
             cards: name(card).into_iter().collect(),

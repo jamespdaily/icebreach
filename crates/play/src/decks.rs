@@ -113,6 +113,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
         ("hiram", include_str!("../decks/hiram.txt")),
+        ("humanity", include_str!("../decks/humanity.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
         ("leo", include_str!("../decks/leo.txt")),
         ("leo-luxury", include_str!("../decks/leo-luxury.txt")),
@@ -122,10 +123,13 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
         ("nebula", include_str!("../decks/nebula.txt")),
+        ("nuvem", include_str!("../decks/nuvem.txt")),
         ("poetri", include_str!("../decks/poetri.txt")),
         ("pt-untaian", include_str!("../decks/pt-untaian.txt")),
+        ("reality-plus", include_str!("../decks/reality-plus.txt")),
         ("ryo", include_str!("../decks/ryo.txt")),
         ("ryo-dive", include_str!("../decks/ryo-dive.txt")),
+        ("sebastiao", include_str!("../decks/sebastiao.txt")),
         ("starter-corp", include_str!("../decks/starter-corp.txt")),
         (
             "starter-runner",
@@ -133,10 +137,16 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ),
         ("synapse", include_str!("../decks/synapse.txt")),
         ("tao", include_str!("../decks/tao.txt")),
+        ("tao-spree", include_str!("../decks/tao-spree.txt")),
+        ("thunderbolt", include_str!("../decks/thunderbolt.txt")),
         ("topan", include_str!("../decks/topan.txt")),
         ("vic", include_str!("../decks/vic.txt")),
         ("weyland", include_str!("../decks/weyland.txt")),
         ("zahya", include_str!("../decks/zahya.txt")),
+        (
+            "zahya-little-knife",
+            include_str!("../decks/zahya-little-knife.txt"),
+        ),
         ("zwicky", include_str!("../decks/zwicky.txt")),
         (
             "zwicky-liability",
@@ -263,8 +273,28 @@ impl Matchup {
         corp: "leo-luxury",
         runner: "vic",
     };
+    /// Sebastião against Reality Plus.
+    pub const SEBASTIAO_AGAINST_REALITY_PLUS: Self = Self {
+        corp: "reality-plus",
+        runner: "sebastiao",
+    };
+    /// Zahya against Nuvem SA.
+    pub const ZAHYA_AGAINST_NUVEM: Self = Self {
+        corp: "nuvem",
+        runner: "zahya-little-knife",
+    };
+    /// Tao against Thunderbolt Armaments.
+    pub const TAO_AGAINST_THUNDERBOLT: Self = Self {
+        corp: "thunderbolt",
+        runner: "tao-spree",
+    };
+    /// Sebastião against Restoring Humanity.
+    pub const SEBASTIAO_AGAINST_HUMANITY: Self = Self {
+        corp: "humanity",
+        runner: "sebastiao",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 25] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -286,6 +316,10 @@ impl Matchup {
         Self::HIRAM_AGAINST_EDITORIAL_DIVISION,
         Self::RYO_AGAINST_ZWICKY,
         Self::VIC_AGAINST_LEO,
+        Self::SEBASTIAO_AGAINST_REALITY_PLUS,
+        Self::ZAHYA_AGAINST_NUVEM,
+        Self::TAO_AGAINST_THUNDERBOLT,
+        Self::SEBASTIAO_AGAINST_HUMANITY,
     ];
 
     /// The Corp's deck.

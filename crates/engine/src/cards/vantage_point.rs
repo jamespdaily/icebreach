@@ -71,6 +71,7 @@ pub(super) fn cards() -> Vec<CardDef> {
 /// order.
 fn rearrange_top(cards: usize) -> Effect {
     LookAtTop {
+        deck: Corp,
         cards,
         then: vec![pick(cards, Filter::Any, [Zone::LookedAt], Do::Arrange)],
     }
@@ -216,7 +217,7 @@ fn shaper() -> Vec<CardDef> {
         card("beta_build").on_play([
             Search(both([Program, not(Is(Subtype::Virus))])),
             Effect::Install(Install {
-                only_it: true,
+                only: Some(Which::It),
                 price: Price::Free,
                 ..install([Zone::Hand], Program)
             }),
@@ -333,6 +334,7 @@ fn department(id: &str, server: ServerId) -> CardDef {
         .when(
             [FlippedDuringRunOn(server)],
             [LookAtTop {
+                deck: Corp,
                 cards: 1,
                 then: vec![and_then(trash, [retrieve])],
             }],
@@ -385,6 +387,7 @@ fn jinteki() -> Vec<CardDef> {
                 Do::SwapWith(Which::This),
             )])
             .subroutine([LookAtTop {
+                deck: Corp,
                 cards: 1,
                 then: vec![pick_up_to(
                     1,
@@ -416,6 +419,7 @@ fn jinteki() -> Vec<CardDef> {
             ])
             .subroutine([tag(1), Effect::TrashThis]),
         card("cultivate").on_play([LookAtTop {
+            deck: Corp,
             cards: 5,
             then: vec![
                 pick(1, Filter::Any, [Zone::LookedAt], Do::Trash),

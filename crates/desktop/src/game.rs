@@ -235,7 +235,7 @@ impl Table {
                 0.06
             }
             ("clicks_gained", true) => {
-                scene.clicks = beat.amount;
+                scene.clicks += beat.amount;
                 0.0
             }
             ("clicks_spent", true) => {
@@ -402,6 +402,7 @@ impl Table {
             }
             ("bad_publicity_taken" | "bad_publicity_removed", _) => 1.0,
             ("arranged", _) => 0.9,
+            ("bids", _) => 1.8,
             ("looked_at_rd", _) => {
                 self.show = first;
                 1.6

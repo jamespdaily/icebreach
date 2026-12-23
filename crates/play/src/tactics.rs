@@ -4,6 +4,7 @@
 //! wants to choose from but far too slow for a computer player that thinks
 //! about thousands of encounters.
 
+use icebreach_engine::ability::Limit;
 use icebreach_engine::{
     Ability, CardDef, Choice, Cost, Counter, Decision, DecisionKind, Effect, InstalledView,
     ObjectId, Subtype, View,
@@ -41,9 +42,13 @@ struct Breaker {
     strength: u32,
     breaks: usize,
     price: u32,
+    /// Credits on top of the price for each subroutine.
+    each: u32,
     up_to: u32,
+    /// How many subroutines of this ice it can break in all.
+    most: u32,
     trashes: bool,
-    stronger: Option<Stronger>,
+    stronger: Vec<Stronger>,
 }
 
 /// An ability that makes an icebreaker stronger.
@@ -209,22 +214,43 @@ impl Tools {
             weaken: (1, 0),
             on_host: 0,
             on_ice: def.abilities.iter().find_map(|ability| match ability {
-                Ability::Paid { cost, effects, .. } => match effects[..] {
-                    [Effect::Break { up_to, .. }] => Some((*cost, u32::try_from(up_to).ok()?)),
+                Ability::Paid { costs, effects, .. } => match (&costs[..], &effects[..]) {
+                    ([cost], [Effect::Break { up_to, .. }]) => {
+                        Some((*cost, u32::try_from(*up_to).ok()?))
+                    }
                     _ => None,
                 },
                 _ => None,
             }),
         };
         let only = reading::only_broken_by(def);
+        let limited = reading::breaks_limited_to_one_except(def);
         let stealth = stealth_credits(view);
         for (installed, card) in rig() {
             let mut breaks = None;
-            let mut stronger = None;
+            let mut stronger = Vec::new();
             for (index, ability) in card.abilities.iter().enumerate() {
-                let Ability::Paid { cost, effects, .. } = ability else {
+                let Ability::Paid {
+                    costs,
+                    effects,
+                    only_if,
+                    limit,
+                    ..
+                } = ability
+                else {
                     continue;
                 };
+                // What takes more than one thing is for the player to think of.
+                let [cost] = &costs[..] else {
+                    continue;
+                };
+                let closed = |condition| reading::holds(view, condition) == Some(false);
+                let empty = matches!(cost, Cost::Counters(counter, amount)
+                    if installed.counters[*counter] < *amount);
+                if empty || only_if.as_ref().is_some_and(closed) {
+                    continue;
+                }
+                let once = *limit != Limit::None;
                 let price = match cost {
                     Cost::Credits(price) => *price,
                     _ => 0,
@@ -236,12 +262,13 @@ impl Tools {
                             _ => 0,
                         };
                         let counters = installed.counters[Counter::Virus];
-                        stronger = Some(Stronger {
+                        let most = counters.checked_div(virus).unwrap_or(u32::MAX);
+                        stronger.push(Stronger {
                             ability: index,
                             by: reading::amount(view, by, Some(installed)),
                             price,
                             virus,
-                            most: counters.checked_div(virus).unwrap_or(u32::MAX),
+                            most: if once { most.min(1) } else { most },
                         });
                     }
                     // An icebreaker that weakens the ice for itself might as
@@ -250,7 +277,7 @@ impl Tools {
                         (cost, effect.weakens_ice())
                     {
                         if kind.is_none_or(|kind| reading::is_kind(view, ice, kind)) {
-                            stronger = Some(Stronger {
+                            stronger.push(Stronger {
                                 ability: index,
                                 by: reading::amount(view, by, Some(installed)),
                                 price: *price,
@@ -258,16 +285,19 @@ impl Tools {
                                 most: stealth / price,
                             });
                         }
-                    } else if let Some((by, _)) = effect.weakens_ice() {
+                    } else if let (Cost::Counters(Counter::Virus, _), Some((by, _))) =
+                        (cost, effect.weakens_ice())
+                    {
                         let counters = tools.weaken.1 + installed.counters[Counter::Virus];
                         tools.weaken = (reading::amount(view, by, Some(installed)), counters);
                     }
                     match effect {
-                        Effect::Break { up_to, kind }
+                        Effect::Break { up_to, kind, each }
                             if only.is_none_or(|only| card.is(only))
                                 && kind.is_none_or(|kind| reading::is_kind(view, ice, kind)) =>
                         {
-                            breaks = Some((index, price, *up_to));
+                            let many = u32::try_from(*up_to).unwrap_or(u32::MAX);
+                            breaks = Some((index, price, *each, many));
                         }
                         Effect::BreakOnHost
                             if only.is_none() && installed.host == Some(ice.card.id) =>
@@ -278,7 +308,9 @@ impl Tools {
                     }
                 }
             }
-            if let (Some((index, price, up_to)), Some(strength)) = (breaks, installed.strength) {
+            if let (Some((index, price, each, up_to)), Some(strength)) =
+                (breaks, installed.strength)
+            {
                 let trashes_after = |effect: &Effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::TrashThis));
                 let trashes = |ability: &Ability| {
                     matches!(ability, Ability::Paid { effects, .. }
@@ -289,7 +321,12 @@ impl Tools {
                     strength,
                     breaks: index,
                     price,
-                    up_to: u32::try_from(up_to).unwrap_or(1),
+                    each,
+                    up_to,
+                    most: match limited {
+                        Some(except) if !card.is(except) => 1,
+                        _ => u32::MAX,
+                    },
                     trashes: card.abilities.iter().any(trashes),
                     stronger,
                 });
@@ -308,32 +345,37 @@ impl Tools {
         tactic: Tactic,
         consider: &mut impl FnMut(Tactic),
     ) {
+        if left > breaker.most {
+            return;
+        }
         let (by, counters) = self.weaken;
         for weaken in 0..=counters {
             let short = strength
                 .saturating_sub(weaken * by)
                 .saturating_sub(breaker.strength);
-            let (ability, times, price, virus) = match &breaker.stronger {
-                _ if short == 0 => (breaker.breaks, 0, 0, 0),
-                Some(stronger) => {
-                    let times = short.div_ceil(stronger.by);
-                    if times > stronger.most {
-                        continue;
-                    }
-                    (stronger.ability, times, stronger.price, stronger.virus)
-                }
-                None => continue,
+            let mut with = |ability, times, price, virus| {
+                consider(Tactic {
+                    credits: tactic.credits
+                        + times * price
+                        + left.div_ceil(breaker.up_to) * breaker.price
+                        + left * breaker.each,
+                    virus: tactic.virus + weaken + times * virus,
+                    trashes: breaker.trashes,
+                    weaken,
+                    breaker: Some((breaker.card, breaker.breaks, ability, times)),
+                    ..tactic
+                });
             };
-            consider(Tactic {
-                credits: tactic.credits
-                    + times * price
-                    + left.div_ceil(breaker.up_to) * breaker.price,
-                virus: tactic.virus + weaken + times * virus,
-                trashes: breaker.trashes,
-                weaken,
-                breaker: Some((breaker.card, breaker.breaks, ability, times)),
-                ..tactic
-            });
+            if short == 0 {
+                with(breaker.breaks, 0, 0, 0);
+            } else {
+                for stronger in &breaker.stronger {
+                    let times = short.div_ceil(stronger.by.max(1));
+                    if stronger.by > 0 && times <= stronger.most {
+                        with(stronger.ability, times, stronger.price, stronger.virus);
+                    }
+                }
+            }
             if short == 0 {
                 break;
             }
@@ -350,7 +392,8 @@ pub fn stealth_credits(view: &View) -> u32 {
     let rig = rig.map(|installed| installed.counters[Counter::Credit]);
     let played = view.play_area.iter();
     let played = played.filter(|played| played.card.def.is(Subtype::Stealth));
-    rig.chain(played.map(|played| played.credits)).sum()
+    rig.chain(played.map(|played| played.counters[Counter::Credit]))
+        .sum()
 }
 
 #[cfg(test)]

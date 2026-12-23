@@ -43,7 +43,8 @@ use crate::ability::Trigger::{
     Stolen, TagsRemoved, TrashedByRunner, TurnBegan, YouDidDamage, YouPlayed, YouTrashedFromHand,
 };
 use crate::ability::{
-    Alternative, Condition, Cost, Count, Do, Effect, Filter, Install, Price, Users, Which, Zone,
+    Alternative, Condition, Cost, Count, Do, Effect, Filter, Install, Price, Users, Where, Which,
+    Zone,
 };
 use crate::{Detour, RunPlan, ServerId, Servers, Subtype};
 
@@ -163,7 +164,7 @@ fn shaper() -> Vec<CardDef> {
                     1,
                     both([icebreaker(), not(Is(Subtype::Ai))]),
                     [Zone::Installed(Runner)],
-                    Do::Attach,
+                    Do::Attach(Which::This),
                 )],
             )
             .always(more(Strength, 1).host())
@@ -302,6 +303,7 @@ fn haas_bioroid() -> Vec<CardDef> {
             .when(
                 [Scored(Any)],
                 [LookAtTop {
+                    deck: Corp,
                     cards: 3,
                     then: vec![may_install([Zone::LookedAt], not(Filter::Agenda))],
                 }],
@@ -382,6 +384,7 @@ fn jinteki() -> Vec<CardDef> {
                 [pay(
                     [Cost::Counters(Power, 2)],
                     [LookAtTop {
+                        deck: Corp,
                         cards: 3,
                         then: vec![
                             pick(1, Filter::Any, [Zone::LookedAt], Do::Trash),
@@ -441,7 +444,7 @@ fn jinteki() -> Vec<CardDef> {
             gain(7),
             Effect::Install(Install {
                 optional: true,
-                in_remote: true,
+                to: Where::Remote,
                 ..install([Zone::Hand], not(Ice))
             }),
         ]),

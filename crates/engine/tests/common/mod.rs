@@ -246,6 +246,37 @@ pub fn meet(game: &mut Game, ice: ObjectId) {
     );
 }
 
+/// Runs into ice, has it rezzed if it can be, and stops at a window in the
+/// encounter. The Runner needs something to use there, such as Coalescence.
+pub fn face(game: &mut Game, server: ServerId, ice: ObjectId) {
+    run(game, server);
+    loop {
+        let run = game.view(Side::Runner).run.expect("running");
+        if run.encounter.is_some() && kind(game) == Some(DecisionKind::Window) {
+            return;
+        }
+        let wanted = [Choice::Rez(ice), Choice::Continue, Choice::Pass];
+        let choice = wanted.into_iter().find(|choice| offers(game, *choice));
+        choose(game, choice.expect("nothing else to decide"));
+    }
+}
+
+/// The next time `side` acts, with everything optional passed up on the way.
+pub fn quietly(game: &mut Game, side: Side) {
+    while let Some(decision) = game.decision() {
+        if decision.kind == DecisionKind::Action && decision.side == side {
+            return;
+        }
+        let pass = decision.options.contains(&Choice::Pass);
+        let choice = if pass {
+            Choice::Pass
+        } else {
+            decision.options[0]
+        };
+        choose(game, choice);
+    }
+}
+
 /// The number of a card's paid ability, among everything it does.
 pub fn paid(game: &Game, card: ObjectId) -> Option<Choice> {
     let options = &game.decision()?.options;

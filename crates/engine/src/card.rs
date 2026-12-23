@@ -138,7 +138,9 @@ pub enum Subtype {
     Connection,
     Console,
     Corp,
+    Cybernetic,
     Cyborg,
+    Daemon,
     Decoder,
     DeepNet,
     Department,
@@ -164,23 +166,35 @@ pub enum Subtype {
     Killer,
     Liability,
     Location,
+    Lockdown,
+    Mandate,
     Megacorp,
     Mod,
+    Mythic,
     Natural,
     Observer,
+    Political,
+    Priority,
+    Psi,
     Public,
     Region,
     Research,
     Ritzy,
     Run,
+    Sabotage,
     Security,
     Seedy,
     Sentry,
     Stealth,
+    Sysop,
+    Terminal,
+    Tracer,
     Transaction,
     Trap,
+    Triple,
     Trojan,
     Unsubstantiated,
+    Vehicle,
     Virtual,
     Virus,
     Weapon,
@@ -195,6 +209,18 @@ pub enum IceKind {
     Sentry,
     /// None of those three.
     Other,
+}
+
+impl Subtype {
+    /// The kind of ice that has this subtype, if it makes one.
+    pub(crate) const fn ice_kind(self) -> Option<IceKind> {
+        match self {
+            Self::Barrier => Some(IceKind::Barrier),
+            Self::CodeGate => Some(IceKind::CodeGate),
+            Self::Sentry => Some(IceKind::Sentry),
+            _ => None,
+        }
+    }
 }
 
 impl CardDef {
@@ -318,11 +344,20 @@ impl CardDef {
     pub(crate) fn once_per_turn(mut self) -> Self {
         match self.abilities.last_mut() {
             Some(Ability::When { limit, .. }) => *limit = Limit::OncePerTurn,
+            Some(Ability::Paid { limit, .. }) => *limit = Limit::OncePerTurn,
             Some(
                 Ability::Action { once_per_turn, .. }
-                | Ability::Paid { once_per_turn, .. }
                 | Ability::TrashAccessed { once_per_turn, .. },
             ) => *once_per_turn = true,
+            other => unreachable!("{other:?} has no such limit"),
+        }
+        self
+    }
+
+    /// Limits the paid ability just added to once each run.
+    pub(crate) fn once_per_run(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::Paid { limit, .. }) => *limit = Limit::OncePerRun,
             other => unreachable!("{other:?} has no such limit"),
         }
         self
@@ -353,28 +388,45 @@ impl CardDef {
         self.with(Ability::Subroutine(effects.into()))
     }
 
-    fn paid_when(self, timing: Timing, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
+    fn paid_when(
+        self,
+        timing: Timing,
+        costs: impl Into<Vec<Cost>>,
+        effects: impl Into<Vec<Effect>>,
+    ) -> Self {
         self.with(Ability::Paid {
-            cost,
+            costs: costs.into(),
             cheaper: None,
             timing,
             only_if: None,
-            once_per_turn: false,
+            limit: Limit::None,
             effects: effects.into(),
         })
     }
 
-    pub(crate) fn interface(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
-        self.paid_when(Timing::Interface, cost, effects)
+    pub(crate) fn interface(
+        self,
+        costs: impl Into<Vec<Cost>>,
+        effects: impl Into<Vec<Effect>>,
+    ) -> Self {
+        self.paid_when(Timing::Interface, costs, effects)
     }
 
     /// An ability the Runner can use in encounters.
-    pub(crate) fn encounter(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
-        self.paid_when(Timing::Encounter, cost, effects)
+    pub(crate) fn encounter(
+        self,
+        costs: impl Into<Vec<Cost>>,
+        effects: impl Into<Vec<Effect>>,
+    ) -> Self {
+        self.paid_when(Timing::Encounter, costs, effects)
     }
 
-    pub(crate) fn anytime(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
-        self.paid_when(Timing::Anytime, cost, effects)
+    pub(crate) fn anytime(
+        self,
+        costs: impl Into<Vec<Cost>>,
+        effects: impl Into<Vec<Effect>>,
+    ) -> Self {
+        self.paid_when(Timing::Anytime, costs, effects)
     }
 
     /// Trashes a card like this while the Runner is accessing it.
@@ -388,7 +440,19 @@ impl CardDef {
             costs: costs.into(),
             like,
             once_per_turn: false,
+            hosts: false,
             then: then.into(),
+        })
+    }
+
+    /// Puts a card like this on this one while the Runner is accessing it.
+    pub(crate) fn hosts_accessed(self, costs: impl Into<Vec<Cost>>, like: Filter) -> Self {
+        self.with(Ability::TrashAccessed {
+            costs: costs.into(),
+            like,
+            once_per_turn: false,
+            hosts: true,
+            then: Vec::new(),
         })
     }
 

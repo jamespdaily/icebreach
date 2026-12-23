@@ -1,5 +1,7 @@
 //! Reading what a card does from its definition.
 
+use std::collections::HashSet;
+
 use icebreach_engine::ability::{
     Amount, Condition, Constant, Count, Counter, Do, Filter, Pick, Trigger, Zone,
 };
@@ -54,8 +56,20 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
             let itself = usize::from(on.is_some_and(|on| !on.faceup));
             u32::try_from(unrezzed.saturating_sub(itself)).unwrap_or(0)
         }
+        Count::TypesInArchives => {
+            let archives = match view.own.identity.def.side {
+                Side::Corp => &view.own.discard,
+                Side::Runner => &view.opponent.discard,
+            };
+            let types = archives
+                .iter()
+                .map(|card| std::mem::discriminant(&card.def.card_type));
+            let types: HashSet<_> = types.collect();
+            u32::try_from(types.len()).unwrap_or(0)
+        }
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
+        | Count::JustPicked
         | Count::ExcessAdvancements
         | Count::CreditsJustLost
         | Count::CostOfTrashed => 0,
@@ -72,13 +86,30 @@ pub fn is_kind(view: &View, ice: &InstalledView, kind: IceKind) -> bool {
         let mut known = card.card.known.into_iter();
         card.host == Some(ice.card.id) && known.any(|card| makes_every_kind(card.def))
     };
-    printed || view.rig.iter().any(every)
+    printed || ice.became.has(kind) || view.rig.iter().any(every)
 }
 
 /// Whether the ice this is on becomes every kind of ice.
 pub fn makes_every_kind(def: &CardDef) -> bool {
     let every = |ability: &Ability| matches!(ability, Ability::Always(Constant::HostIsEveryKind));
     def.abilities.iter().any(every)
+}
+
+/// Something between 0 and `most` that nobody can guess, but that is the same
+/// every time it is asked.
+pub fn whim(view: &View, most: u32) -> u32 {
+    let own = &view.own;
+    let cards = own.hand.iter().map(|card| u64::from(card.def.cost) + 1);
+    let mixed = [
+        u64::from(view.turn),
+        u64::from(own.credits),
+        own.deck_size as u64,
+        own.discard.len() as u64,
+    ];
+    let mixed = mixed.into_iter().chain(cards).fold(7, |all: u64, next| {
+        (all ^ next).wrapping_mul(0x0100_0000_01b3).rotate_left(23)
+    });
+    u32::try_from((mixed >> 7) % u64::from(most + 1)).unwrap_or(0)
 }
 
 /// The kind of card this has the Corp trash from the Runner's rig, if it does.
@@ -97,7 +128,14 @@ pub fn trashes_from_rig(effect: &Effect) -> Option<&Filter> {
 /// Whether a filter lets a card through, as far as its printed side goes.
 pub fn fits(filter: &Filter, def: &CardDef) -> bool {
     match filter {
-        Filter::Any | Filter::Rezzed | Filter::Unrezzed | Filter::NotInstalledThisTurn => true,
+        Filter::Any
+        | Filter::Rezzed
+        | Filter::Unrezzed
+        | Filter::NotInstalledThisTurn
+        | Filter::With(_) => true,
+        Filter::PointsAtMost(most) => {
+            matches!(def.card_type, CardType::Agenda { points, .. } if points <= *most)
+        }
         Filter::Agenda => matches!(def.card_type, CardType::Agenda { .. }),
         Filter::Asset => matches!(def.card_type, CardType::Asset { .. }),
         Filter::Upgrade => matches!(def.card_type, CardType::Upgrade { .. }),
@@ -174,7 +212,11 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
     let (corp, runner) = match view.own.identity.def.side {
         Side::Corp => (
             (view.own.points, view.own.credits, view.own.hand.len()),
-            (view.opponent.points, view.opponent.credits),
+            (
+                view.opponent.points,
+                view.opponent.credits,
+                view.opponent.hand_size,
+            ),
         ),
         Side::Runner => (
             (
@@ -182,16 +224,27 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
                 view.opponent.credits,
                 view.opponent.hand_size,
             ),
-            (view.own.points, view.own.credits),
+            (view.own.points, view.own.credits, view.own.hand.len()),
         ),
     };
     match condition {
         Condition::Tagged => Some(view.tags > 0),
+        Condition::Untagged => Some(view.tags == 0),
+        Condition::TurnOf(side) => Some(view.active == *side),
+        Condition::MoreInHqThanGrip => Some(corp.2 > runner.2),
         Condition::TagsAtLeast(least) => Some(view.tags >= *least),
         Condition::Threat(level) => Some(corp.0.max(runner.0) >= *level),
         Condition::CorpCreditsAtLeast(least) => Some(corp.1 >= *least),
         Condition::CardsInHqAtMost(most) => Some(corp.2 <= *most),
         Condition::RunnerCreditsAtMost(most) => Some(runner.1 <= *most),
+        Condition::CopiesInScoreArea(card, least) => {
+            let area = match view.own.identity.def.side {
+                Side::Runner => &view.own.score_area,
+                Side::Corp => &view.opponent.score_area,
+            };
+            let copies = area.iter().filter(|other| other.def.id == *card).count();
+            Some(copies >= *least)
+        }
         Condition::MemoryFull => Some(view.memory_used >= view.memory_limit),
         Condition::MemoryUnused => Some(view.memory_used < view.memory_limit),
         Condition::Installed(Side::Runner, like) => Some(in_rig(view, like)),
@@ -209,6 +262,15 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
 pub fn only_broken_by(def: &CardDef) -> Option<Subtype> {
     def.abilities.iter().find_map(|ability| match ability {
         Ability::Always(Constant::OnlyBrokenBy(subtype)) => Some(*subtype),
+        _ => None,
+    })
+}
+
+/// The only subtype that can break more than one of this ice's subroutines, if
+/// it is so particular.
+pub fn breaks_limited_to_one_except(def: &CardDef) -> Option<Subtype> {
+    def.abilities.iter().find_map(|ability| match ability {
+        Ability::Always(Constant::BreaksLimited(subtype)) => Some(*subtype),
         _ => None,
     })
 }
@@ -285,5 +347,8 @@ pub fn stops_runs(def: &CardDef) -> bool {
                 if effects[..] == [Effect::EndRun]
                     && matches!(costs[..], [Cost::SufferNetDamage(_)]))
             || matches!(ends_run_if(effect), Some(Condition::RunnerCreditsAtMost(_)))
+            // It is this kind if the Corp wants it to be.
+            || matches!(effect, Effect::If { condition: Condition::IsKind(_), then, .. }
+                if then.contains(&Effect::EndRun))
     })
 }

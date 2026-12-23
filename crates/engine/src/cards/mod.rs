@@ -1,6 +1,7 @@
 //! Every card the engine can play, grouped by set.
 
 mod elevation;
+mod rebellion_without_rehearsal;
 mod system_gateway;
 mod vantage_point;
 mod words;
@@ -13,6 +14,7 @@ static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
     let mut cards = system_gateway::cards();
     cards.extend(elevation::cards());
     cards.extend(vantage_point::cards());
+    cards.extend(rebellion_without_rehearsal::cards());
     cards
 });
 

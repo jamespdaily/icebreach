@@ -1,4 +1,4 @@
-use icebreach_engine::ability::{Do, Filter, Price, Zone};
+use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
     DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, SeenCard, ServerId,
@@ -166,7 +166,7 @@ impl Session {
             run_credits: view
                 .play_area
                 .iter()
-                .map(|played| played.credits)
+                .map(|played| played.counters[Counter::Credit])
                 .sum::<u32>()
                 + view.run.as_ref().map_or(0, |run| run.fund),
             board: show::board(&view),
@@ -414,7 +414,8 @@ fn fills_a_card(game: &Game) -> bool {
 /// The card with this ability waiting.
 fn waiting(game: &Game, id: ObjectId) -> Option<&'static CardDef> {
     let mut waiting = game.decision()?.waiting.iter();
-    waiting.find(|card| card.id == id).map(|card| card.def)
+    let found = waiting.find(|waiting| waiting.card.id == id);
+    found.map(|waiting| waiting.card.def)
 }
 
 /// Whether the only question is which copy of the same card acts first.
@@ -725,8 +726,9 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
     let kind = decision.kind;
     let def = |id| {
         let mut waiting = decision.waiting.iter();
-        let waiting = waiting.find(|card| card.id == id);
-        waiting.map(|card| card.def).or_else(|| find(view, id))
+        let waiting = waiting.find(|waiting| waiting.card.id == id);
+        let waiting = waiting.map(|waiting| waiting.card.def);
+        waiting.or_else(|| find(view, id))
     };
     let title = |card| {
         def(card)
@@ -840,6 +842,19 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 shown("step", "Access the next card of R&D", "")
             }
         },
+        Choice::HostInstead { card, on } => Shown {
+            detail: "You don't access it.".to_owned(),
+            ..about(
+                "step",
+                card,
+                format!("Host {} on {}", title(card), title(on)),
+            )
+        },
+        Choice::Bid(0) => shown("step", "Bid nothing", ""),
+        Choice::Bid(credits) => {
+            let credits = count(credits as usize, "credit");
+            shown("step", &format!("Bid {credits}"), "")
+        }
         Choice::TrashAccessed => shown("step", "Trash it", ""),
         Choice::Steal => shown("step", "Steal it", ""),
         Choice::TrashAccessedWith(card) => shown(
@@ -897,7 +912,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::Pass if kind == DecisionKind::Server => shown("step", "Don't run", ""),
         Choice::Pass if kind == DecisionKind::Play => shown("step", "Don't play one", ""),
         Choice::Pass if kind == DecisionKind::Window => shown("step", "Not now", ""),
-        Choice::Pass if picks_to(decision, Do::Attach) => shown("step", "Leave it where it is", ""),
+        Choice::Pass if attaches(decision).is_some() => shown("step", "Leave it where it is", ""),
         Choice::Pass if kind == DecisionKind::Target => shown("step", "None of them", ""),
         Choice::Done if kind == DecisionKind::Target => shown("step", "That's all", ""),
         Choice::Pass if kind == DecisionKind::Trigger => shown("step", "Don't use it", ""),
@@ -961,6 +976,9 @@ fn outcome(effects: &[Effect]) -> String {
         }
         [Effect::Damage(DamageKind::Meat, amount)] => {
             format!("you take {} meat damage", amount.least())
+        }
+        [Effect::Damage(DamageKind::Core, amount)] => {
+            format!("you take {} core damage", amount.least())
         }
         [Effect::Damage(DamageKind::Net, amount)] => {
             format!("you take {} net damage", amount.least())
@@ -1137,6 +1155,17 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 "That comes at a price.".to_owned(),
             )
         }
+        DecisionKind::Bid => {
+            let detail = match decision.asked_by.map(|asked| asked.effect) {
+                Some(Effect::Psi { differ, same }) => format!(
+                    "If your bids match, {}. If they differ, {}.",
+                    outcome(same),
+                    outcome(differ)
+                ),
+                _ => String::new(),
+            };
+            ask("Bid credits in secret", detail)
+        }
         DecisionKind::Play => ask("Play a card?", from_asker()),
         DecisionKind::Access => ask("Choose a card to access", String::new()),
         DecisionKind::TrashAccessed => {
@@ -1207,7 +1236,10 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "Host which programs?",
             "They stay faceup there until you install them.".to_owned(),
         ),
-        DecisionKind::Target if picks_to(decision, Do::Attach) => ask(
+        DecisionKind::Target if attaches(decision) == Some(Which::It) => {
+            ask("Move it to which ice?", from_asker())
+        }
+        DecisionKind::Target if attaches(decision).is_some() => ask(
             asker.map_or("Host it", |_| "Host it on which icebreaker?"),
             asker.map_or_else(String::new, |card| format!("{card} makes it stronger.")),
         ),
@@ -1280,6 +1312,17 @@ fn price_of_installing(decision: &Decision) -> String {
     }
 }
 
+/// Which card ends up hosted on the one being picked, if one does.
+fn attaches(decision: &Decision) -> Option<Which> {
+    match decision.asked_by.map(|asked| asked.effect) {
+        Some(Effect::Pick(pick)) => match pick.then {
+            Do::Attach(which) => Some(which),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether this is what happens to the cards being picked.
 fn picks_to(decision: &Decision, then: Do) -> bool {
     let effect = decision.asked_by.map(|asked| asked.effect);
@@ -1298,6 +1341,10 @@ fn ending(game: &Game) -> Option<Ending> {
         (true, WinReason::CorpDeckedOut) => (
             "R&D is empty",
             "The Corp had to draw a card and had none left. You win.".to_owned(),
+        ),
+        (true, WinReason::Assassinations) => (
+            "You win",
+            "Three times you got to someone the Corp could not do without.".to_owned(),
         ),
         (true, _) => (
             "You win",

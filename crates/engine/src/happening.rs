@@ -1,6 +1,6 @@
 //! Things that conditional abilities can be waiting for.
 
-use crate::ability::{Agendas, Filter, Trigger};
+use crate::ability::{Ability, Agendas, Filter, Trigger};
 use crate::server::Installed;
 use crate::state::State;
 use crate::{Card, CardType, ObjectId, ServerId, Side};
@@ -26,11 +26,21 @@ pub(crate) enum Happening {
         /// Whether they spent no credits on it.
         for_nothing: bool,
     },
+    /// The Corp installed this card.
+    CorpInstalled {
+        card: ObjectId,
+        /// Whether it was in HQ.
+        from_hq: bool,
+    },
     /// The Corp rezzed this card, perhaps during a run on its server.
     Rezzed {
         card: Card,
         run_here: bool,
+        /// The server being run on, if any.
+        during: Option<ServerId>,
     },
+    /// This card moved to the root of another server.
+    Moved(Card),
     Emptied(Card),
     /// The Corp advanced this card.
     Advanced {
@@ -53,11 +63,26 @@ pub(crate) enum Happening {
     Forfeited(Card),
     /// An ability of this card gained its controller credits.
     GainedCredits(Card),
-    TagsTaken,
-    TagsRemoved,
+    TagsTaken {
+        /// Whether the Runner had none before.
+        first: bool,
+    },
+    /// This player removed tags.
+    TagsRemoved(Side),
     BadPublicityTaken,
+    /// The Corp purged virus counters.
+    Purged,
+    /// The Corp trashed cards from R&D.
+    TrashedFromRd,
     /// The Runner trashed this card of their own, wherever it was.
-    Tossed(Card),
+    Tossed {
+        card: Card,
+        installed: bool,
+    },
+    /// This card was played and has resolved, or the action on it has.
+    Finished(Card),
+    /// A player took the action on this installed card.
+    TookActionOn(Card),
     /// This player's identity was turned over, perhaps during a run on this
     /// server.
     Flipped(Side, Option<ServerId>),
@@ -72,7 +97,11 @@ pub(crate) enum Happening {
     EncounterEnded(Card),
     /// The Runner broke a subroutine on ice without any strength.
     WeakIceBroken,
-    FullyBroken(Card),
+    FullyBroken {
+        ice: Card,
+        /// The one card that broke all of it, if there is just one.
+        by: Option<Card>,
+    },
     Bypassed(Card),
     /// The Runner passed this ice, which may be face down.
     Passed {
@@ -81,6 +110,8 @@ pub(crate) enum Happening {
         outermost: bool,
         /// Whether they had broken every subroutine.
         fully_broken: bool,
+        /// The ice, if it was rezzed.
+        rezzed: Option<Card>,
     },
     /// The Runner spent credits that were not in their pool during a run on
     /// this server.
@@ -125,12 +156,16 @@ impl Happening {
             | Self::Scored { card, .. }
             | Self::Stolen { card, .. }
             | Self::Forfeited(card)
-            | Self::Tossed(card)
+            | Self::Tossed { card, .. }
+            | Self::Moved(card)
+            | Self::Finished(card)
+            | Self::TookActionOn(card)
             | Self::Encountered(card)
             | Self::EncounterEnded(card)
-            | Self::FullyBroken(card)
+            | Self::FullyBroken { ice: card, .. }
             | Self::Bypassed(card) => Some(card.id),
             Self::Accessed { card, .. }
+            | Self::CorpInstalled { card, .. }
             | Self::Advanced { card, .. }
             | Self::Passed { ice: card, .. } => Some(card),
             Self::RunnerTrashed {
@@ -144,6 +179,16 @@ impl Happening {
 impl State {
     /// Whether `happening` is what an ability of `source` is waiting for.
     pub fn sets_off(&self, trigger: &Trigger, happening: Happening, source: Card) -> bool {
+        // From the discard pile a card hears only what it says it does there.
+        let mut discard = self.players[source.def.side].discard.iter();
+        let in_discard = discard.any(|discarded| discarded.card.id == source.id);
+        if let Trigger::InDiscard(trigger) = trigger {
+            return in_discard && self.is_met(trigger, happening, source);
+        }
+        !in_discard && self.is_met(trigger, happening, source)
+    }
+
+    fn is_met(&self, trigger: &Trigger, happening: Happening, source: Card) -> bool {
         let this = |id: ObjectId| id == source.id;
         let here = |server: ServerId| self.whereabouts(source.id) == Some(server);
         let from = |agendas: Agendas, card: Card, from: ServerId| match agendas {
@@ -159,14 +204,42 @@ impl State {
                 Happening::Rezzed {
                     card,
                     run_here: true,
+                    ..
                 },
             )
             | (Trigger::Emptied, Happening::Emptied(card))
             | (Trigger::Forfeited, Happening::Forfeited(card))
             | (Trigger::Encountered, Happening::Encountered(card))
             | (Trigger::EncounterEnded, Happening::EncounterEnded(card))
-            | (Trigger::FullyBroken, Happening::FullyBroken(card))
+            | (Trigger::FullyBroken, Happening::FullyBroken { ice: card, .. })
+            | (Trigger::Moved, Happening::Moved(card))
             | (Trigger::Bypassed, Happening::Bypassed(card)) => this(card.id),
+            (Trigger::FullyBroke(kind), Happening::FullyBroken { ice, by }) => {
+                by == Some(source) && self.is_kind(ice, *kind)
+            }
+            (Trigger::HostEncountered, Happening::Encountered(ice)) => {
+                self.host_of(source.id) == Some(ice.id)
+            }
+            (Trigger::RezzedIcePassed(kinds), Happening::Passed { rezzed, .. }) => {
+                rezzed.is_some_and(|ice| kinds.iter().any(|kind| self.is_kind(ice, *kind)))
+            }
+            (
+                Trigger::InstalledFromElsewhere,
+                Happening::CorpInstalled {
+                    card,
+                    from_hq: false,
+                },
+            ) => this(card),
+            (Trigger::RezzedDuringRun(filter), Happening::Rezzed { card, during, .. }) => {
+                during.is_some() && filter.fits(card, None, self.turn)
+            }
+            (Trigger::RezzedDuringRunOnHere(filter), Happening::Rezzed { card, during, .. }) => {
+                during.is_some_and(here) && filter.fits(card, None, self.turn)
+            }
+            (Trigger::TookActionOn(filter), Happening::TookActionOn(card))
+            | (Trigger::Finished(filter), Happening::Finished(card)) => {
+                card.def.side == source.def.side && filter.fits(card, None, self.turn)
+            }
             (Trigger::Passed, Happening::Passed { ice, .. }) => this(ice),
             (Trigger::Advanced, Happening::Advanced { card, .. }) => this(card),
             (Trigger::AnyIceRezzed, Happening::Rezzed { card, .. }) => card.def.is_ice(),
@@ -229,6 +302,7 @@ impl State {
             | (Trigger::DiscardedDown, Happening::DiscardedDown(side))
             | (Trigger::YouDidDamage, Happening::DidDamage(side))
             | (Trigger::YouTrashedFromHand, Happening::TrashedFromHand(side))
+            | (Trigger::YouRemovedTags, Happening::TagsRemoved(side))
             | (Trigger::DiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
                 side == source.def.side
             }
@@ -249,7 +323,7 @@ impl State {
                 let host = self.host_of(source.id);
                 host.and_then(|host| self.whereabouts(host)) == Some(server)
             }
-            (Trigger::YouTrashed(filter), Happening::Tossed(card))
+            (Trigger::YouTrashed(filter), Happening::Tossed { card, .. })
             | (Trigger::YouInstalled(filter), Happening::Installed { card, .. })
             | (Trigger::YouPlayed(filter), Happening::Played(card)) => {
                 card.def.side == source.def.side && filter.fits(card, None, self.turn)
@@ -287,8 +361,14 @@ impl State {
                     ..
                 },
             )
-            | (Trigger::TagsTaken, Happening::TagsTaken)
-            | (Trigger::TagsRemoved, Happening::TagsRemoved)
+            | (Trigger::TagsTaken, Happening::TagsTaken { .. })
+            | (Trigger::BecameTagged, Happening::TagsTaken { first: true })
+            | (Trigger::TagsRemoved, Happening::TagsRemoved(_))
+            | (Trigger::Purged, Happening::Purged)
+            | (Trigger::TrashedFromRd, Happening::TrashedFromRd)
+            | (Trigger::AnyRezzed, Happening::Rezzed { .. })
+            | (Trigger::AnyIceBypassed, Happening::Bypassed(_))
+            | (Trigger::AnyTurnEnded, Happening::DiscardPhaseEnded(_))
             | (Trigger::RunBegan, Happening::RunBegan(_))
             | (Trigger::AnyIceEncountered, Happening::Encountered(_))
             | (
@@ -320,6 +400,9 @@ impl State {
                 accessed.filter(|accessed| accessed.id == card)
             }
             Happening::RunnerTrashed { rezzed, .. } => rezzed,
+            Happening::CorpInstalled { card, .. } => {
+                self.find_installed(card).map(|installed| installed.card)
+            }
             _ => None,
         };
         let id = happening.subject();
@@ -330,11 +413,28 @@ impl State {
                 .into_iter()
                 .flat_map(|side| self.active_cards(side))
                 .chain(outlasting)
+                .chain(self.alert_in_discard())
                 .filter(|card| subject.is_none_or(|subject| subject.id != card.id)),
         );
         // Stable, so everything else stays in the order it came into play.
         listeners.sort_by_key(|card| Some(card.id) != id);
         listeners
+    }
+
+    /// Cards in discard piles that wait for something there.
+    fn alert_in_discard(&self) -> impl Iterator<Item = Card> {
+        let piles = [Side::Corp, Side::Runner].into_iter();
+        let cards = piles.flat_map(|side| self.players[side].discard.iter());
+        cards.map(|discarded| discarded.card).filter(|card| {
+            let mut abilities = card.def.abilities.iter();
+            abilities.any(|ability| match ability {
+                Ability::When { triggers, .. } => {
+                    let mut triggers = triggers.iter();
+                    triggers.any(|trigger| matches!(trigger, Trigger::InDiscard(_)))
+                }
+                _ => false,
+            })
+        })
     }
 
     /// The server a card is in or protecting. A card whose abilities outlast
@@ -382,7 +482,16 @@ impl Filter {
             Self::Program => matches!(card.def.card_type, CardType::Program { .. }),
             Self::Hardware => matches!(card.def.card_type, CardType::Hardware { .. }),
             Self::Resource => card.def.card_type == CardType::Resource,
-            Self::Is(subtype) => card.def.is(*subtype),
+            Self::Is(subtype) => {
+                let became = |kind| installed.is_some_and(|installed| installed.became.has(kind));
+                card.def.is(*subtype) || subtype.ice_kind().is_some_and(became)
+            }
+            Self::With(counter) => {
+                installed.is_some_and(|installed| installed.counters[*counter] > 0)
+            }
+            Self::PointsAtMost(most) => {
+                Self::Agenda.fits(card, installed, turn) && card.def.points() <= *most
+            }
             Self::Unrezzed => installed.is_some_and(|installed| !installed.is_faceup()),
             Self::NotInstalledThisTurn => {
                 installed.is_some_and(|installed| installed.installed_on != turn)

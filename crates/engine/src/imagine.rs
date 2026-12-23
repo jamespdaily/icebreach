@@ -36,23 +36,30 @@ impl State {
     pub fn redeal(&mut self, viewer: Side, seed: u64) {
         let mut rng = Rng::new(seed);
         self.rng = Rng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
-        let breach = self.run.as_ref().and_then(|run| run.breach.as_ref());
-        let accessed: Vec<ObjectId> = breach
+        let accessed: Vec<ObjectId> = self
+            .breach
+            .as_ref()
             .map(|breach| breach.accessed.iter().map(|a| a.card.id).collect())
             .unwrap_or_default();
         let revealed: Vec<ObjectId> = self.revealed.iter().map(|card| card.id).collect();
         let hidden =
             |card: &&mut Card| !accessed.contains(&card.id) && !revealed.contains(&card.id);
 
-        let seen = match self.looking {
-            Some((side, cards)) if side == viewer => cards,
-            _ => 0,
+        let looking = self.looking.filter(|looking| looking.by == viewer);
+        let seen = |deck| {
+            let looking = looking.filter(|looking| looking.deck == deck);
+            looking.map_or(0, |looking| looking.cards)
         };
-        let deck = self.players[viewer].deck.iter_mut().rev().skip(seen);
+        let deck = self.players[viewer]
+            .deck
+            .iter_mut()
+            .rev()
+            .skip(seen(viewer));
         deal(&mut rng, Vec::new(), deck.filter(hidden).collect());
         let opponent = &mut self.players[viewer.opponent()];
         let discard = opponent.discard.iter_mut().filter(|card| !card.faceup);
-        let anywhere = opponent.deck.iter_mut().chain(&mut opponent.hand);
+        let deck = opponent.deck.iter_mut().rev().skip(seen(viewer.opponent()));
+        let anywhere = deck.chain(&mut opponent.hand);
         let anywhere = anywhere.chain(discard.map(|discarded| &mut discarded.card));
         let hosted = self.hosted.iter_mut();
         let hosted = hosted.filter(|h| !h.faceup && h.card.def.side != viewer);
@@ -65,7 +72,8 @@ impl State {
                 let ice = server.ice.iter_mut().map(|installed| (installed, true));
                 let root = server.root.iter_mut().map(|installed| (installed, false));
                 for (installed, ice) in ice.chain(root) {
-                    if installed.is_faceup() || accessed.contains(&installed.card.id) {
+                    let id = installed.card.id;
+                    if installed.is_faceup() || accessed.contains(&id) || revealed.contains(&id) {
                         continue;
                     }
                     table.push(Facedown {

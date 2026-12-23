@@ -31,9 +31,18 @@ pub struct Decision {
     pub options: Vec<Choice>,
     /// The instruction that asks for it, if a card does.
     pub asked_by: Option<Instruction>,
-    /// The cards whose abilities wait, when the question is which happens next.
-    /// Some may have left play since.
-    pub waiting: Vec<Card>,
+    /// The abilities that wait, when the question is which happens next. Never
+    /// two of one card.
+    pub waiting: Vec<Waiting>,
+}
+
+/// An ability that waits to happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    /// The card it is on, which may have left play since.
+    pub card: Card,
+    /// What it does.
+    pub effects: &'static [Effect],
 }
 
 /// An instruction being carried out.
@@ -106,10 +115,13 @@ pub enum DecisionKind {
     /// Pick the next card to access. The Runner may pass if every card left was
     /// installed after the breach began.
     Access,
-    /// Trash the accessed card, by paying or with a card, or pass.
+    /// Trash the accessed card, by paying or with a card, or put it on a card,
+    /// or pass.
     TrashAccessed,
     /// Pay what it takes to steal the accessed agenda, or pass.
     Steal,
+    /// Bid credits in secret.
+    Bid,
 }
 
 /// An answer to a decision.
@@ -214,9 +226,20 @@ pub enum Choice {
     },
     /// Access this next.
     Access(Candidate),
+    /// Put this card from Archives on a card of the Runner's, and do not access
+    /// it.
+    HostInstead {
+        /// The card.
+        card: ObjectId,
+        /// What it goes on.
+        on: ObjectId,
+    },
+    /// Bid this many credits.
+    Bid(u32),
     /// Pay to trash the card being accessed.
     TrashAccessed,
-    /// Trash the card being accessed with the ability of this card.
+    /// Use the ability of this card on the one being accessed, to trash it or
+    /// to put it on this one.
     TrashAccessedWith(ObjectId),
     /// Steal the agenda being accessed, for whatever that costs.
     Steal,

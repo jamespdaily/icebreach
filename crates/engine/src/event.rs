@@ -110,8 +110,15 @@ pub enum Event {
         /// Whether both players could see it where it was.
         seen: bool,
     },
-    /// A player put this many cards on top of their deck in a new order.
-    Arranged { side: Side, cards: usize },
+    /// A player put this many cards back on top of a deck in a new order.
+    Arranged {
+        side: Side,
+        /// Whose deck it is.
+        deck: Side,
+        cards: usize,
+    },
+    /// Both players revealed how many credits they bid.
+    BidsRevealed { corp: u32, runner: u32 },
     /// An installed card went back to its owner's hand or deck.
     TakenBack {
         side: Side,
@@ -123,11 +130,12 @@ pub enum Event {
         faceup: bool,
         to: Pile,
     },
-    /// A card in play went to a score area and counts as an agenda there.
+    /// A card in play went to a score area and counts as an agenda there, or
+    /// the Corp added an agenda in HQ to its own.
     MadeAgenda {
         side: Side,
         card: Card,
-        /// What it was in play.
+        /// What it was before.
         was: ObjectId,
         points: i32,
     },
@@ -141,7 +149,8 @@ pub enum Event {
     PutOnTop { side: Side, card: SeenCard },
     /// Cards were revealed where they are.
     Revealed { side: Side, cards: Vec<Card> },
-    /// An upgrade moved to the root of another server.
+    /// An upgrade moved to the root of another server, or ice to its outermost
+    /// position.
     Moved { card: Card, server: ServerId },
     /// An installed piece of ice was swapped with one that was not.
     SwappedIn {
@@ -256,6 +265,10 @@ pub enum Origin {
     Hand,
     /// The top of its owner's deck.
     Deck,
+    /// Its owner's discard pile.
+    Discard,
+    /// It was this installed card.
+    Play(ObjectId),
 }
 
 /// Where a card went.
@@ -451,6 +464,7 @@ impl Event {
                 | Self::Accessed { .. }
                 | Self::LookedAt { .. }
                 | Self::Revealed { .. }
+                | Self::BidsRevealed { .. }
                 | Self::Hosted {
                     side: Side::Corp,
                     ..

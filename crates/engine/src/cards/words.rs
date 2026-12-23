@@ -3,7 +3,7 @@
 
 use crate::ability::{
     Alternative, Amount, Change, Condition, Constant, Cost, Counter, Do, Duration, Effect, Filter,
-    Install, Pick, Price, Scope, Stat, Which, Zone,
+    Install, Pick, Price, Scope, Stat, Where, Which, Zone,
 };
 use crate::{DamageKind, IceKind, RunPlan, Servers, Side};
 
@@ -38,6 +38,11 @@ pub(super) fn corp_may(effects: impl Into<Vec<Effect>>) -> Effect {
     one_of(Side::Corp, [effects.into(), Vec::new()])
 }
 
+/// The Runner chooses whether to do this.
+pub(super) fn runner_may(effects: impl Into<Vec<Effect>>) -> Effect {
+    one_of(Side::Runner, [effects.into(), Vec::new()])
+}
+
 /// Places counters on this card.
 pub(super) fn place(counter: Counter, amount: u32) -> Effect {
     Effect::Place(counter, amount.into(), Which::This)
@@ -47,6 +52,7 @@ pub(super) fn break_up_to(up_to: usize, kind: impl Into<Option<IceKind>>) -> Eff
     Effect::Break {
         up_to,
         kind: kind.into(),
+        each: 0,
     }
 }
 
@@ -116,6 +122,8 @@ pub(super) const fn plan(servers: Servers) -> RunPlan {
         servers,
         optional: false,
         during: Vec::new(),
+        at_first: Vec::new(),
+        on_first_ice: Vec::new(),
         detour: None,
         if_successful: Vec::new(),
         afterwards: Vec::new(),
@@ -128,11 +136,35 @@ pub(super) fn pick(cards: usize, like: Filter, from: impl Into<Vec<Zone>>, then:
     Effect::Pick(Pick {
         from: from.into(),
         like,
+        except: None,
+        revealed: false,
         at_least: cards,
         at_most: cards,
         then,
         after: Vec::new(),
     })
+}
+
+/// Keep one card from being picked.
+pub(super) fn but_not(picking: Effect, except: Which) -> Effect {
+    match picking {
+        Effect::Pick(pick) => Effect::Pick(Pick {
+            except: Some(except),
+            ..pick
+        }),
+        other => unreachable!("{other:?} picks nothing"),
+    }
+}
+
+/// Reveal the cards that are picked.
+pub(super) fn revealing(picking: Effect) -> Effect {
+    match picking {
+        Effect::Pick(pick) => Effect::Pick(Pick {
+            revealed: true,
+            ..pick
+        }),
+        other => unreachable!("{other:?} picks nothing"),
+    }
 }
 
 /// Pick any number of cards up to this many.
@@ -145,6 +177,8 @@ pub(super) fn pick_up_to(
     Effect::Pick(Pick {
         from: from.into(),
         like,
+        except: None,
+        revealed: false,
         at_least: 0,
         at_most: cards,
         then,
@@ -157,6 +191,8 @@ pub(super) fn pick_any(like: Filter, from: impl Into<Vec<Zone>>, then: Do) -> Ef
     Effect::Pick(Pick {
         from: from.into(),
         like,
+        except: None,
+        revealed: false,
         at_least: 1,
         at_most: usize::MAX,
         then,
@@ -185,11 +221,11 @@ pub(super) fn install(from: impl Into<Vec<Zone>>, like: Filter) -> Install {
     Install {
         from: from.into(),
         like,
-        only_it: false,
+        only: None,
         price: Price::Full,
         optional: false,
         up_to: 1,
-        in_remote: false,
+        to: Where::Anywhere,
         revealed: false,
         then: Vec::new(),
     }
@@ -214,7 +250,7 @@ pub(super) fn may_install_free(from: impl Into<Vec<Zone>>, like: Filter) -> Effe
 /// You may install the card just found.
 pub(super) fn may_install_it(price: Price) -> Effect {
     Effect::Install(Install {
-        only_it: true,
+        only: Some(Which::It),
         price,
         optional: true,
         ..install([Zone::Hand], Filter::Any)
@@ -258,6 +294,14 @@ impl Change {
     pub(super) fn only_if(self, condition: Condition) -> Self {
         Self {
             only_if: Some(condition),
+            ..self
+        }
+    }
+
+    /// For the card that set the ability off.
+    pub(super) fn cause(self) -> Self {
+        Self {
+            of: Scope::Cause,
             ..self
         }
     }
