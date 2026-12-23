@@ -1,0 +1,177 @@
+//! Things that conditional abilities can be waiting for.
+
+use crate::ability::{Agendas, Filter, Trigger};
+use crate::server::Installed;
+use crate::state::State;
+use crate::{Card, CardType, ObjectId, ServerId, Side};
+
+/// Something that happened. Those from this turn are remembered, so that
+/// abilities can ask whether it was the first time.
+///
+/// The Runner may not know what the Corp installs or advances, so those cards
+/// are never named here, only their ids.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Happening {
+    TurnBegan(Side),
+    DiscardPhaseEnded(Side),
+    BasicDraw,
+    /// The Runner installed this card.
+    Installed(Card),
+    /// The Corp rezzed this card, perhaps during a run on its server.
+    Rezzed {
+        card: Card,
+        run_here: bool,
+    },
+    Emptied(Card),
+    AdvancedUntouched,
+    Scored {
+        card: Card,
+        from: ServerId,
+    },
+    Stolen {
+        card: Card,
+        from: Option<ServerId>,
+    },
+    TagsTaken,
+    RunBegan(ServerId),
+    Encountered(Card),
+    ServerApproached(ServerId),
+    RunSucceeded(ServerId),
+    Breached(ServerId),
+    AccessedInstalled(ObjectId),
+    TrashedWhileAccessing,
+    RunEnded {
+        server: ServerId,
+        successful: bool,
+    },
+}
+
+impl Happening {
+    /// The card it happened to, if abilities may need to know.
+    pub const fn subject(self) -> Option<ObjectId> {
+        match self {
+            Self::Installed(card)
+            | Self::Rezzed { card, .. }
+            | Self::Emptied(card)
+            | Self::Scored { card, .. }
+            | Self::Stolen { card, .. }
+            | Self::Encountered(card) => Some(card.id),
+            Self::AccessedInstalled(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+impl State {
+    /// Whether `happening` is what an ability of `source` is waiting for.
+    pub fn sets_off(&self, trigger: &Trigger, happening: Happening, source: Card) -> bool {
+        let this = |id: ObjectId| id == source.id;
+        let here = |server: ServerId| self.whereabouts(source.id) == Some(server);
+        let from = |agendas: Agendas, card: Card, from: Option<ServerId>| match agendas {
+            Agendas::This => this(card.id),
+            Agendas::FromHere => from.is_some_and(here),
+            Agendas::Any => true,
+        };
+        match (trigger, happening) {
+            (Trigger::Installed, Happening::Installed(card))
+            | (Trigger::Rezzed, Happening::Rezzed { card, .. })
+            | (
+                Trigger::RezzedDuringRunHere,
+                Happening::Rezzed {
+                    card,
+                    run_here: true,
+                },
+            )
+            | (Trigger::Emptied, Happening::Emptied(card))
+            | (Trigger::Encountered, Happening::Encountered(card)) => this(card.id),
+            (Trigger::AccessedWhileInstalled, Happening::AccessedInstalled(id)) => this(id),
+            (Trigger::Scored(agendas), Happening::Scored { card, from: server }) => {
+                from(*agendas, card, Some(server))
+            }
+            (Trigger::Stolen(agendas), Happening::Stolen { card, from: server }) => {
+                from(*agendas, card, server)
+            }
+            (Trigger::TurnBegan, Happening::TurnBegan(side))
+            | (Trigger::DiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
+                side == source.def.side
+            }
+            (Trigger::YouInstalled(filter), Happening::Installed(card)) => {
+                card.def.side == source.def.side && filter.fits(card, None, self.turn)
+            }
+            (Trigger::ServerApproached, Happening::ServerApproached(server))
+            | (Trigger::RunEndedHere, Happening::RunEnded { server, .. }) => here(server),
+            (Trigger::RunSucceeded(servers), Happening::RunSucceeded(server))
+            | (Trigger::RunEnded(servers), Happening::RunEnded { server, .. })
+            | (
+                Trigger::SuccessfulRunEnded(servers),
+                Happening::RunEnded {
+                    server,
+                    successful: true,
+                },
+            ) => servers.include(server),
+            (Trigger::Breached(wanted), Happening::Breached(server)) => *wanted == server,
+            (Trigger::AdvancedUntouched, Happening::AdvancedUntouched)
+            | (Trigger::TagsTaken, Happening::TagsTaken)
+            | (Trigger::TrashedWhileAccessing, Happening::TrashedWhileAccessing) => true,
+            _ => false,
+        }
+    }
+
+    /// Every card that hears about something, starting with the one it
+    /// happened to. A card being accessed or stolen hears it face down too
+    /// [7.1.3].
+    pub fn listeners(&self, happening: Happening) -> Vec<Card> {
+        let subject = match happening {
+            Happening::Stolen { card, .. } => Some(card),
+            Happening::AccessedInstalled(id) => self.find_installed(id).map(|found| found.card),
+            _ => None,
+        };
+        let id = happening.subject();
+        let outlasting = self.outlasting.iter().map(|(card, _)| *card);
+        let mut listeners: Vec<Card> = subject.into_iter().collect();
+        listeners.extend(
+            [Side::Corp, Side::Runner]
+                .into_iter()
+                .flat_map(|side| self.active_cards(side))
+                .chain(outlasting)
+                .filter(|card| subject.is_none_or(|subject| subject.id != card.id)),
+        );
+        // Stable, so everything else stays in the order it came into play.
+        listeners.sort_by_key(|card| Some(card.id) != id);
+        listeners
+    }
+
+    /// The server a card is in or protecting. A card whose abilities outlast
+    /// it still counts as being where it was [9.12.5].
+    pub fn whereabouts(&self, id: ObjectId) -> Option<ServerId> {
+        let mut servers = self.servers.iter();
+        let holds = servers.find(|server| server.cards().any(|installed| installed.card.id == id));
+        let outlasting = || self.outlasting.iter().find(|(card, _)| card.id == id);
+        holds
+            .map(|server| server.id)
+            .or_else(|| outlasting().map(|(_, server)| *server))
+    }
+}
+
+impl Filter {
+    /// Whether a card is of this kind. `installed` is what is known of it in
+    /// play, if it is there.
+    pub(crate) fn fits(&self, card: Card, installed: Option<&Installed>, turn: u32) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Agenda => matches!(card.def.card_type, CardType::Agenda { .. }),
+            Self::Ice => card.def.is_ice(),
+            Self::Program => matches!(card.def.card_type, CardType::Program { .. }),
+            Self::Hardware => matches!(card.def.card_type, CardType::Hardware { .. }),
+            Self::Resource => card.def.card_type == CardType::Resource,
+            Self::Is(subtype) => card.def.is(*subtype),
+            Self::Unrezzed => installed.is_some_and(|installed| !installed.is_faceup()),
+            Self::NotInstalledThisTurn => {
+                installed.is_some_and(|installed| installed.installed_on != turn)
+            }
+            Self::Not(filter) => !filter.fits(card, installed, turn),
+            Self::Either(filters) => filters.iter().any(|f| f.fits(card, installed, turn)),
+            Self::Both(filters) => filters.iter().all(|f| f.fits(card, installed, turn)),
+        }
+    }
+}

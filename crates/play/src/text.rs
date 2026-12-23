@@ -1,6 +1,9 @@
 //! What things are called, and how amounts are written.
 
-use icebreach_engine::{CardDef, CardType, Condition, Effect, IceKind, ServerId};
+use icebreach_engine::ability::{Amount, Filter};
+use icebreach_engine::{CardDef, CardType, Condition, DamageKind, Effect, IceKind, ServerId};
+
+use crate::reading;
 
 /// The kind of card, as printed on it.
 pub const fn kind(def: &CardDef) -> &'static str {
@@ -66,6 +69,11 @@ pub fn count(amount: usize, one: &str) -> String {
     }
 }
 
+/// The same for an amount printed on a card.
+fn number(amount: Amount, one: &str) -> String {
+    count(amount.least() as usize, one)
+}
+
 /// "No ice", "1 piece of ice", "2 pieces of ice".
 pub fn pieces(ice: usize) -> String {
     match ice {
@@ -78,8 +86,9 @@ pub fn pieces(ice: usize) -> String {
 /// A subroutine: its main point, and a second line when it has more to say.
 pub fn subroutine(effects: &[Effect]) -> (String, String) {
     let mut parts = effects.iter().map(|effect| match effect {
-        Effect::CorpPicks(options) => {
-            let options: Vec<String> = options.iter().map(|o| subroutine(o).0).collect();
+        Effect::OneOf { options, .. } => {
+            let options = options.iter().map(|option| subroutine(&option.effects).0);
+            let options: Vec<String> = options.collect();
             let [first, rest @ ..] = options.as_slice() else {
                 return Default::default();
             };
@@ -87,48 +96,56 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             let all: Vec<String> = [first.clone()].into_iter().chain(rest).collect();
             (all.join(" or "), "the Corp chooses".to_owned())
         }
-        Effect::GiveTags(amount) => (
-            format!("Take {}", count(*amount as usize, "tag")),
-            String::new(),
-        ),
+        Effect::GiveTags(amount) => (format!("Take {}", number(*amount, "tag")), String::new()),
         Effect::EndRun => ("End the run".to_owned(), String::new()),
-        Effect::EndRunIf(condition) => (
-            "End the run".to_owned(),
+        Effect::If {
+            condition, then, ..
+        } => (
+            subroutine(then).0,
             match condition {
                 Condition::RunnerCreditsAtMost(credits) => {
                     format!("if you have {credits} credits or fewer")
                 }
                 Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
+                other => format!("{other:?}"),
             },
         ),
-        Effect::NetDamage(amount) => (
-            format!("{amount} net damage"),
-            format!("trash {} at random", count(*amount as usize, "card")),
-        ),
-        Effect::CoreDamage(amount) => (
-            format!("{amount} core damage"),
-            format!(
-                "trash {} at random, and your maximum hand size drops by {amount}",
-                count(*amount as usize, "card")
-            ),
-        ),
-        Effect::TrashProgram => (
+        Effect::Damage(kind, amount) => {
+            let cards = number(*amount, "card");
+            let amount = amount.least();
+            match kind {
+                DamageKind::Net => (
+                    format!("{amount} net damage"),
+                    format!("trash {cards} at random"),
+                ),
+                DamageKind::Meat => (
+                    format!("{amount} meat damage"),
+                    format!("trash {cards} at random"),
+                ),
+                DamageKind::Core => (
+                    format!("{amount} core damage"),
+                    format!(
+                        "trash {cards} at random, and your maximum hand size drops by {amount}"
+                    ),
+                ),
+            }
+        }
+        effect if reading::trashes_from_rig(effect) == Some(&Filter::Program) => (
             "Trash a program".to_owned(),
             "the Corp chooses which".to_owned(),
         ),
-        Effect::MayJackOut => (String::new(), "then you may jack out".to_owned()),
-        Effect::MayInstallIceInward => (
+        effect if reading::installs_inward(effect) => (
             "Corp may install ice".to_owned(),
             "directly inward, for free".to_owned(),
         ),
+        Effect::MayJackOut => (String::new(), "then you may jack out".to_owned()),
         Effect::GainCredits(amount) => (
-            format!("Corp gains {}", count(*amount as usize, "credit")),
+            format!("Corp gains {}", number(*amount, "credit")),
             String::new(),
         ),
-        Effect::RunnerLosesCredits(amount) => (
-            format!("Lose {}", count(*amount as usize, "credit")),
-            String::new(),
-        ),
+        Effect::RunnerLosesCredits(amount) => {
+            (format!("Lose {}", number(*amount, "credit")), String::new())
+        }
         other => (format!("{other:?}"), String::new()),
     });
     let (main, mut more) = parts.next().unwrap_or_default();

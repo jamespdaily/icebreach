@@ -2,6 +2,7 @@
 
 mod elevation;
 mod system_gateway;
+mod words;
 
 use std::sync::LazyLock;
 

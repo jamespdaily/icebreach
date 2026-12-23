@@ -1,8 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, DecisionKind, Effect, Event, Game, ObjectId, ServerId,
-    Side, View,
+    Ability, CardDef, CardType, Choice, Counter, DecisionKind, Effect, Event, Game, ObjectId,
+    ServerId, Side, View,
 };
 
 /// One way to deal with the ice being encountered: every choice up to letting
@@ -145,7 +145,11 @@ fn last_plan(view: &View, choices: Vec<Choice>, events: &[Event], start: Resourc
                 side: Side::Runner,
                 amount,
             } => plan.clicks += amount,
-            Event::VirusSpent { amount, .. } => plan.virus += amount,
+            Event::CountersSpent {
+                counter: Counter::Virus,
+                amount,
+                ..
+            } => plan.virus += amount,
             _ => {}
         }
     }
@@ -279,14 +283,11 @@ impl Stage {
 }
 
 const fn strengthens(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::AddStrength(_) | Effect::AddStrengthPerIcebreaker
-    )
+    effect.strengthens().is_some()
 }
 
 const fn weakens(effect: &Effect) -> bool {
-    matches!(effect, Effect::WeakenIce(_))
+    effect.weakens_ice().is_some()
 }
 
 /// Whether an ability only makes an icebreaker stronger or the ice weaker, when
@@ -361,7 +362,11 @@ fn resources(view: &View) -> Resources {
     Resources {
         credits: view.own.credits + hosted,
         clicks: view.own.clicks,
-        virus: view.rig.iter().map(|installed| installed.virus).sum(),
+        virus: view
+            .rig
+            .iter()
+            .map(|installed| installed.counters[Counter::Virus])
+            .sum(),
     }
 }
 
@@ -387,7 +392,7 @@ fn position_key(game: &Game, view: &View) -> PositionKey {
         resources(view),
         broken(view),
         ice.chain(&view.rig)
-            .map(|installed| (installed.strength, installed.virus))
+            .map(|installed| (installed.strength, installed.counters[Counter::Virus]))
             .collect(),
         options.unwrap_or_default(),
     )

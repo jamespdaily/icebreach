@@ -6,7 +6,7 @@ use common::{
     choose, corp_deck, install, installed, mixed_setup, pass_to, play, runner_deck, started,
     started_with,
 };
-use icebreach_engine::{Cards, Choice, Destination, Event, Game, ServerId, Side};
+use icebreach_engine::{Cards, Choice, Counter, Destination, Event, Game, ServerId, Side};
 
 fn economy_game() -> Game {
     started(corp_deck("hedge_fund", 30), runner_deck("sure_gamble", 30))
@@ -133,7 +133,8 @@ fn an_imagined_game_allows_for_counters_on_anything() {
     play(&mut game, "seamless_launch");
     choose(&mut game, Choice::Target(nico));
     pass_to(&mut game, Side::Runner);
-    let advancement = |game: &Game| installed(game, nico).map(|card| card.advancement);
+    let advancement =
+        |game: &Game| installed(game, nico).map(|card| card.counters[Counter::Advancement]);
     assert_eq!(advancement(&game), Some(2));
     assert_eq!(advancement(&game.imagine(1)), Some(2));
 }

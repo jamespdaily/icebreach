@@ -9,7 +9,7 @@ use common::{
 };
 use icebreach_engine::Choice::{Access, Continue, JackOut, Pass, PayFromCard, TrashAccessed};
 use icebreach_engine::{
-    Candidate, Choice, DecisionKind, Destination, Event, Game, ServerId, Side, WinReason,
+    Candidate, Choice, Counter, DecisionKind, Destination, Event, Game, ServerId, Side, WinReason,
 };
 
 const HQ: Destination = Destination::Server(ServerId::Hq);
@@ -395,7 +395,10 @@ fn a_successful_run_pays_pennyshaver_and_discounts_carmen() {
     assert!(!offers(&game, install_carmen));
     run(&mut game, ServerId::Archives);
     go_on(&mut game, &[Continue]);
-    assert_eq!(installed(&game, console).expect("installed").credits, 1);
+    assert_eq!(
+        installed(&game, console).expect("installed").counters[Counter::Credit],
+        1
+    );
     assert!(offers(&game, install_carmen));
     install(&mut game, "carmen", Destination::Rig);
     assert_eq!(game.view(Side::Runner).own.credits, 0);

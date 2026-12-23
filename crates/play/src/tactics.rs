@@ -5,8 +5,11 @@
 //! about thousands of encounters.
 
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Cost, Decision, DecisionKind, Effect, ObjectId, View,
+    Ability, CardDef, CardType, Choice, Cost, Counter, Decision, DecisionKind, Effect, ObjectId,
+    View,
 };
+
+use crate::reading;
 
 /// What to do about one piece of ice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,7 +154,7 @@ impl Tactic {
         };
         if self.weaken > 0 {
             self.weaken -= 1;
-            return using(|effect| matches!(effect, Effect::WeakenIce(_)));
+            return using(|effect| effect.weakens_ice().is_some());
         }
         if self.on_host > 0 {
             self.on_host -= 1;
@@ -184,7 +187,6 @@ impl Tools {
             let known = view.rig.iter();
             known.filter_map(|installed| Some((installed, installed.card.known?.def)))
         };
-        let icebreakers = rig().filter(|(_, def)| def.is_icebreaker()).count();
         let mut tools = Self {
             breakers: Vec::new(),
             weaken: (1, 0),
@@ -206,29 +208,29 @@ impl Tools {
                     _ => 0,
                 };
                 for effect in effects {
+                    if let Some(by) = effect.strengthens() {
+                        stronger = Some((index, reading::amount(view, by, installed), price));
+                    }
+                    if let Some(by) = effect.weakens_ice() {
+                        let counters = tools.weaken.1 + installed.counters[Counter::Virus];
+                        tools.weaken = (reading::amount(view, by, installed), counters);
+                    }
                     match effect {
                         Effect::Break { up_to, kind } if suits(def, *kind) => {
                             breaks = Some((index, price, *up_to));
                         }
-                        Effect::AddStrength(by) => stronger = Some((index, *by, price)),
-                        Effect::AddStrengthPerIcebreaker => {
-                            stronger =
-                                Some((index, u32::try_from(icebreakers).unwrap_or(0), price));
-                        }
-                        Effect::WeakenIce(by) => {
-                            tools.weaken = (*by, tools.weaken.1 + installed.virus);
-                        }
                         Effect::BreakOnHost if installed.host == Some(ice) => {
-                            tools.on_host += installed.virus;
+                            tools.on_host += installed.counters[Counter::Virus];
                         }
                         _ => {}
                     }
                 }
             }
             if let (Some((index, price, up_to)), Some(strength)) = (breaks, installed.strength) {
+                let trashes_after = |effect: &Effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::TrashThis));
                 let trashes = |ability: &Ability| {
                     matches!(ability, Ability::Paid { effects, .. }
-                        if effects.contains(&Effect::TrashSelfAfterRun))
+                        if effects.iter().any(trashes_after))
                 };
                 tools.breakers.push(Breaker {
                     card: installed.card.id,
@@ -306,7 +308,8 @@ mod tests {
         let mut game = game.fork();
         let money = |view: &View| {
             let hosted: u32 = view.play_area.iter().map(|played| played.credits).sum();
-            let virus: u32 = view.rig.iter().map(|card| card.virus).sum();
+            let virus = view.rig.iter().map(|card| card.counters[Counter::Virus]);
+            let virus: u32 = virus.sum();
             (view.own.credits + hosted, view.own.clicks, virus)
         };
         let before = money(&game.view(Side::Runner));

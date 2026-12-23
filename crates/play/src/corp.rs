@@ -3,8 +3,8 @@
 //! never looks at the Runner's hand. A proper opponent comes later.
 
 use icebreach_engine::{
-    CardDef, CardType, Choice, DecisionKind, Destination, Game, InstalledView, ObjectId, ServerId,
-    ServerView, Side, View,
+    CardDef, CardType, Choice, Counter, DecisionKind, Destination, Game, InstalledView, ObjectId,
+    ServerId, ServerView, Side, View,
 };
 
 use crate::scoreboard::Player;
@@ -129,7 +129,12 @@ impl Corp<'_> {
     }
 
     fn purge(&self) -> Option<Choice> {
-        let counters: u32 = self.view.rig.iter().map(|card| card.virus).sum();
+        let counters: u32 = self
+            .view
+            .rig
+            .iter()
+            .map(|card| card.counters[Counter::Virus])
+            .sum();
         (counters >= MANY_VIRUSES).then(|| self.offered(Choice::Purge))?
     }
 
@@ -139,7 +144,7 @@ impl Corp<'_> {
         let pays = self.view.own.identity.id == "weyland_consortium_built_to_last";
         let mut ice = self.view.servers.iter().flat_map(|server| &server.ice);
         ice.find_map(|ice| {
-            let wanted = match ice.advancement {
+            let wanted = match ice.counters[Counter::Advancement] {
                 0 if pays => true,
                 counters => counters < 3 && self.credits() >= 10,
             };
@@ -167,7 +172,7 @@ impl Corp<'_> {
             let CardType::Agenda { requirement, .. } = installed.card.known?.def.card_type else {
                 return None;
             };
-            let needs = requirement.saturating_sub(installed.advancement);
+            let needs = requirement.saturating_sub(installed.counters[Counter::Advancement]);
             Some((installed.card.id, needs))
         })
     }
@@ -251,7 +256,9 @@ impl Corp<'_> {
             cards.find(|card| {
                 let name = card.card.known.map(|known| known.def.id);
                 let mut bluffs = BLUFFS.iter();
-                bluffs.any(|(id, most)| name == Some(*id) && card.advancement < *most)
+                bluffs.any(|(id, most)| {
+                    name == Some(*id) && card.counters[Counter::Advancement] < *most
+                })
             })
         };
         let target = agenda
@@ -319,7 +326,7 @@ impl Corp<'_> {
         let counters = self
             .installed()
             .find(|installed| installed.card.id == id)
-            .map_or(0, |installed| installed.advancement);
+            .map_or(0, |installed| installed.counters[Counter::Advancement]);
         counters >= 3 || counters as usize > self.view.opponent.hand_size
     }
 

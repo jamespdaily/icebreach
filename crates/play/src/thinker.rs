@@ -10,7 +10,7 @@ use std::num::NonZero;
 use std::thread;
 
 use icebreach_engine::{
-    CardDef, CardType, Choice, Decision, DecisionKind, Event, Game, ObjectId, Side,
+    CardDef, CardType, Choice, Counter, Decision, DecisionKind, Event, Game, ObjectId, Side,
 };
 
 use crate::corp;
@@ -312,10 +312,10 @@ fn outlook(game: &Game) -> f32 {
         .flat_map(|server| &server.root)
         .filter_map(|card| {
             let def = card.card.known?.def;
-            let advanced = card.advancement as f32 * 1.5;
+            let advanced = card.counters[Counter::Advancement] as f32 * 1.5;
             Some(match def.card_type {
                 CardType::Agenda { points, .. } => points as f32 * 2.0 + advanced,
-                _ => 1.0 + advanced + card.credits as f32 * 0.6,
+                _ => 1.0 + advanced + card.counters[Counter::Credit] as f32 * 0.6,
             })
         })
         .sum();
@@ -335,7 +335,11 @@ fn outlook(game: &Game) -> f32 {
         .filter_map(|card| card.card.known)
         .map(|card| worth_in_rig(card.def))
         .sum();
-    let hosted: u32 = corp.rig.iter().map(|card| card.credits).sum();
+    let hosted: u32 = corp
+        .rig
+        .iter()
+        .map(|card| card.counters[Counter::Credit])
+        .sum();
     points(corp.own.points) - points(corp.opponent.points) + 0.8 * money(corp.own.credits)
         - 0.8 * money(corp.opponent.credits)
         + 0.8 * ice

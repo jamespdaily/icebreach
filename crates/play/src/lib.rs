@@ -4,6 +4,7 @@
 mod corp;
 mod decks;
 mod plan;
+mod reading;
 mod runner;
 #[cfg(test)]
 mod scenario;

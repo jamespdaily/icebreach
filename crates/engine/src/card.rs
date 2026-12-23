@@ -3,8 +3,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::Side;
+use crate::ability::{Ability, Condition, Constant, Cost, Effect, Limit, Timing, Trigger};
 use crate::printed::Printed;
-use crate::run::RunPlan;
 
 /// What a card is and does. Definitions are plain data: the engine carries
 /// them out, and an AI or interface can read them.
@@ -174,232 +174,6 @@ pub enum IceKind {
     Sentry,
 }
 
-/// What an ability costs to use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Cost {
-    /// Pay this many credits.
-    Credits(u32),
-    /// Spend this many clicks.
-    Clicks(u32),
-    /// Lose this many clicks.
-    LoseClicks(u32),
-    /// Remove this many virus counters from the card itself.
-    VirusCounters(u32),
-}
-
-/// One ability on a card [9.3.7].
-#[derive(Debug)]
-pub enum Ability {
-    /// Carried out when an event or operation is played.
-    Play(Vec<Effect>),
-    /// An action its controller may spend a click on. No card has two.
-    Action {
-        /// Whether it can be used only once each turn.
-        once_per_turn: bool,
-        /// What it does.
-        effects: Vec<Effect>,
-    },
-    /// Something the Runner may pay for while encountering ice: with an
-    /// icebreaker, or on the encountered ice itself.
-    Paid {
-        /// What it costs.
-        cost: Cost,
-        /// Whether it needs an icebreaker at least as strong as the ice
-        /// [3.9.5g].
-        interface: bool,
-        /// What it does.
-        effects: Vec<Effect>,
-    },
-    /// Once each turn, while accessing a card, the Runner may trash this many
-    /// cards from their grip to trash the accessed one [7.2.2].
-    TrashAccessed {
-        /// How many cards it takes.
-        from_grip: usize,
-    },
-    /// Resolves when the Runner encounters the ice and does not break it.
-    Subroutine(Vec<Effect>),
-    /// Happens when something else does.
-    When {
-        /// What sets it off.
-        trigger: Trigger,
-        /// Whether its controller may decline it.
-        optional: bool,
-        /// What it does.
-        effects: Vec<Effect>,
-    },
-    /// True for as long as the card is active.
-    Always(Constant),
-}
-
-/// What sets off a conditional ability. Each is about the card it is on, or
-/// about what its controller does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trigger {
-    /// The card was installed face up.
-    Installed,
-    /// The card was rezzed.
-    Rezzed,
-    /// This ice was rezzed during a run on the server it protects.
-    RezzedDuringRunHere,
-    /// The last credit was taken from the card [10.9].
-    Emptied,
-    /// The Corp scored this agenda.
-    Scored,
-    /// The Corp scored an agenda from the root this card is in.
-    ScoredHere,
-    /// The Runner stole this agenda.
-    Stolen,
-    /// Its controller's turn began.
-    TurnBegan,
-    /// The Runner made a successful run.
-    SuccessfulRun,
-    /// The Runner made a successful run on a central server.
-    SuccessfulRunOnCentral,
-    /// The Runner installed a virus program.
-    VirusInstalled,
-    /// The Runner approached the server this card is in the root of.
-    ServerApproached,
-    /// The Runner accessed the card while it was installed. This works even
-    /// face down [7.1.3].
-    AccessedWhileInstalled,
-    /// The Corp advanced a card that had no advancement counters.
-    AdvancedUntouched,
-    /// The Runner trashed a card they were accessing, for the first time this
-    /// turn.
-    FirstTrashedWhileAccessing,
-}
-
-/// Something that is true while a card is active.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Constant {
-    /// The Corp can advance the card, rezzed or not [1.18.3].
-    Advanceable,
-    /// Its controller's maximum hand size is this much larger.
-    HandSize(i32),
-    /// The Runner has this much more memory.
-    Memory(u32),
-    /// Its controller's first basic draw each turn is this many cards.
-    FirstBasicDraw(usize),
-    /// This ice has this much more strength while protecting a remote server.
-    StrengthOnRemote(u32),
-    /// This ice has more strength while it has enough advancement counters.
-    StrengthWhenAdvanced {
-        /// How many counters are enough.
-        counters: u32,
-        /// How much more strength it has.
-        strength: u32,
-    },
-    /// This card can be played only while the Runner is tagged.
-    OnlyIfTagged,
-    /// The Runner accesses this many more cards the first time they breach HQ
-    /// each turn.
-    FirstHqBreach(usize),
-    /// This card costs this much less to install after a successful run this
-    /// turn. It works from the hand.
-    CheaperAfterSuccessfulRun(u32),
-}
-
-/// One instruction [9.3.4]. "You" is the player who controls the card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Effect {
-    /// Gain this many credits.
-    GainCredits(u32),
-    /// Draw this many cards.
-    Draw(usize),
-    /// Lose this many clicks, or as many as remain.
-    LoseClicks(u32),
-    /// Place this many credits on this card.
-    PlaceCredits(u32),
-    /// Take this many credits from this card, or as many as it has.
-    TakeCredits(u32),
-    /// Place this many virus counters on this card.
-    PlaceVirus(u32),
-    /// Place this many virus counters on the card just installed.
-    PlaceVirusOnInstalled(u32),
-    /// Trash this card.
-    TrashSelf,
-    /// Trash this card and gain this many credits for each virus counter that
-    /// was on it.
-    TrashSelfForCredits(u32),
-    /// Trash this card and do 1 meat damage for each advancement counter that
-    /// was on it.
-    TrashSelfForMeatDamage,
-    /// The Corp picks one of these for you to carry out.
-    CorpPicks(&'static [&'static [Effect]]),
-    /// You may take a card that is not an agenda from your deck, reveal it and
-    /// add it to your hand. The deck is shuffled either way.
-    SearchForNonAgenda,
-    /// Choose an installed card you did not install this turn, and place this
-    /// many advancement counters on it.
-    PlaceAdvancement(u32),
-    /// Choose an installed piece of ice and rez it, ignoring all costs.
-    RezIceForFree,
-    /// Choose a server and run it.
-    Run(RunPlan),
-    /// Access this many more cards when this run breaches HQ or R&D.
-    AccessMore(usize),
-    /// The Runner loses this many credits, or as many as they have.
-    RunnerLosesCredits(u32),
-    /// Do this much net damage.
-    NetDamage(u32),
-    /// Do this much net damage, plus 1 for each advancement counter on this
-    /// card, all at once.
-    NetDamagePlusAdvancement(u32),
-    /// End the run.
-    EndRun,
-    /// End the run if this is true.
-    EndRunIf(Condition),
-    /// End the run unless the Runner pays one of these costs.
-    EndRunUnlessPaid(&'static [Cost]),
-    /// The Runner may jack out.
-    MayJackOut,
-    /// You may install ice from hand or discard just inward of the ice being
-    /// encountered, ignoring all costs.
-    MayInstallIceInward,
-    /// Break up to this many subroutines on ice of this kind, or on any ice.
-    Break {
-        /// The most it breaks.
-        up_to: usize,
-        /// The only kind it works on.
-        kind: Option<IceKind>,
-    },
-    /// Break a subroutine, if the ice being encountered hosts this card.
-    BreakOnHost,
-    /// The ice being encountered has this much less strength for the
-    /// encounter.
-    WeakenIce(u32),
-    /// This icebreaker has this much more strength for the encounter.
-    AddStrength(u32),
-    /// This icebreaker has 1 more strength for the encounter for each
-    /// installed icebreaker.
-    AddStrengthPerIcebreaker,
-    /// Trash this card when the run ends.
-    TrashSelfAfterRun,
-    /// Give the Runner this many tags.
-    GiveTags(u32),
-    /// Do this much core damage, which also lowers the Runner's maximum hand
-    /// size for good.
-    CoreDamage(u32),
-    /// The Corp trashes an installed program of its choice.
-    TrashProgram,
-    /// The Corp trashes an installed program or piece of hardware of its
-    /// choice.
-    TrashProgramOrHardware,
-    /// The Corp trashes an installed resource of its choice.
-    TrashResource,
-    /// The Corp trashes an installed trojan of its choice.
-    TrashTrojan,
-}
-
-/// Something an instruction checks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Condition {
-    /// The Runner has at most this many credits in their pool.
-    RunnerCreditsAtMost(u32),
-    /// The last damage trashed a card with an odd printed cost.
-    DamageTrashedOddCost,
-}
-
 impl CardDef {
     /// The card with this id, which does nothing yet beyond what is printed
     /// around its text.
@@ -431,62 +205,121 @@ impl CardDef {
         self.with(Ability::Play(effects.into()))
     }
 
-    pub(crate) fn action(self, effects: impl Into<Vec<Effect>>) -> Self {
+    /// An action that costs a click and these costs.
+    pub(crate) fn action_costing(
+        self,
+        costs: impl Into<Vec<Cost>>,
+        effects: impl Into<Vec<Effect>>,
+    ) -> Self {
         self.with(Ability::Action {
+            costs: costs.into(),
             once_per_turn: false,
             effects: effects.into(),
         })
     }
 
-    pub(crate) fn action_once_per_turn(self, effects: impl Into<Vec<Effect>>) -> Self {
-        self.with(Ability::Action {
-            once_per_turn: true,
-            effects: effects.into(),
-        })
+    pub(crate) fn action(self, effects: impl Into<Vec<Effect>>) -> Self {
+        self.action_costing([], effects)
     }
 
-    pub(crate) fn when(self, trigger: Trigger, effects: impl Into<Vec<Effect>>) -> Self {
+    pub(crate) fn when(
+        self,
+        triggers: impl Into<Vec<Trigger>>,
+        effects: impl Into<Vec<Effect>>,
+    ) -> Self {
         self.with(Ability::When {
-            trigger,
+            triggers: triggers.into(),
+            limit: Limit::None,
             optional: false,
+            persistent: false,
             effects: effects.into(),
         })
     }
 
-    pub(crate) fn may_when(self, trigger: Trigger, effects: impl Into<Vec<Effect>>) -> Self {
-        self.with(Ability::When {
-            trigger,
-            optional: true,
-            effects: effects.into(),
-        })
+    pub(crate) fn may_when(
+        self,
+        triggers: impl Into<Vec<Trigger>>,
+        effects: impl Into<Vec<Effect>>,
+    ) -> Self {
+        let mut card = self.when(triggers, effects);
+        if let Some(Ability::When { optional, .. }) = card.abilities.last_mut() {
+            *optional = true;
+        }
+        card
+    }
+
+    /// Limits the ability just added to the first time each turn.
+    pub(crate) fn first_each_turn(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::When { limit, .. }) => *limit = Limit::FirstEachTurn,
+            other => unreachable!("{other:?} has no first time"),
+        }
+        self
+    }
+
+    /// Limits the ability just added to once each turn.
+    pub(crate) fn once_per_turn(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::When { limit, .. }) => *limit = Limit::OncePerTurn,
+            Some(Ability::Action { once_per_turn, .. }) => *once_per_turn = true,
+            other => unreachable!("{other:?} has no such limit"),
+        }
+        self
+    }
+
+    /// Lets the ability just added outlast the card.
+    #[expect(dead_code, reason = "for the next cards")]
+    pub(crate) fn persistent(mut self) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::When { persistent, .. }) => *persistent = true,
+            other => unreachable!("{other:?} cannot be persistent"),
+        }
+        self
+    }
+
+    /// Makes the paid ability just added cost less while something is true.
+    #[expect(dead_code, reason = "for the next cards")]
+    pub(crate) fn cheaper_if(mut self, by: u32, condition: Condition) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::Paid { cheaper, .. }) => *cheaper = Some((by, condition)),
+            other => unreachable!("{other:?} costs nothing"),
+        }
+        self
     }
 
     pub(crate) fn subroutine(self, effects: impl Into<Vec<Effect>>) -> Self {
         self.with(Ability::Subroutine(effects.into()))
     }
 
-    pub(crate) fn interface(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
+    fn paid_when(self, timing: Timing, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
         self.with(Ability::Paid {
             cost,
-            interface: true,
+            cheaper: None,
+            timing,
             effects: effects.into(),
         })
     }
 
-    pub(crate) fn paid(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
-        self.with(Ability::Paid {
-            cost,
-            interface: false,
-            effects: effects.into(),
-        })
+    pub(crate) fn interface(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
+        self.paid_when(Timing::Interface, cost, effects)
+    }
+
+    /// An ability the Runner can use in encounters.
+    pub(crate) fn encounter(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
+        self.paid_when(Timing::Encounter, cost, effects)
+    }
+
+    #[expect(dead_code, reason = "for the next cards")]
+    pub(crate) fn anytime(self, cost: Cost, effects: impl Into<Vec<Effect>>) -> Self {
+        self.paid_when(Timing::Anytime, cost, effects)
     }
 
     pub(crate) fn trashes_accessed(self, from_grip: usize) -> Self {
         self.with(Ability::TrashAccessed { from_grip })
     }
 
-    pub(crate) fn always(self, constant: Constant) -> Self {
-        self.with(Ability::Always(constant))
+    pub(crate) fn always(self, constant: impl Into<Constant>) -> Self {
+        self.with(Ability::Always(constant.into()))
     }
 
     /// Whether the card has this subtype.
@@ -505,7 +338,7 @@ impl CardDef {
     #[must_use]
     pub fn is_advanceable(&self) -> bool {
         matches!(self.card_type, CardType::Agenda { .. })
-            || self.constants().any(|c| c == Constant::Advanceable)
+            || self.constants().any(|c| *c == Constant::Advanceable)
     }
 
     /// Whether the Corp may rez the card in a paid ability window. Ice waits
@@ -577,9 +410,10 @@ impl CardDef {
         })
     }
 
-    pub(crate) fn constants(&self) -> impl Iterator<Item = Constant> {
+    /// What is true while the card is active.
+    pub fn constants(&self) -> impl Iterator<Item = &Constant> {
         self.abilities.iter().filter_map(|ability| match ability {
-            Ability::Always(constant) => Some(*constant),
+            Ability::Always(constant) => Some(constant),
             _ => None,
         })
     }

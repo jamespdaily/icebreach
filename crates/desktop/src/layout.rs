@@ -176,7 +176,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
 /// Whether the grip is out of the way: during a run, unless cards are to be
 /// picked from it.
 pub fn hand_is_low(scene: &Scene) -> bool {
-    let picking = |prompt: &Prompt| prompt.kind == "TrashFromGrip";
+    let picking = |prompt: &Prompt| prompt.kind == "TrashFromHand";
     scene.run.is_some() && !scene.prompt.as_ref().is_some_and(picking)
 }
 

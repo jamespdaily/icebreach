@@ -1,4 +1,4 @@
-use crate::{Card, ObjectId, Outcome, SeenCard, ServerId, Side};
+use crate::{Card, Counter, ObjectId, Outcome, SeenCard, ServerId, Side};
 
 /// Something that happened, in the order it happened. Animation, sound and the
 /// game log are built from these.
@@ -46,14 +46,20 @@ pub enum Event {
     Rezzed { card: Card },
     /// The Corp advanced a card.
     Advanced { card: ObjectId },
-    /// Advancement counters were placed on a card without advancing it.
-    AdvancementPlaced { card: ObjectId, amount: u32 },
-    /// Credits were placed on a card.
-    CreditsPlaced { card: ObjectId, amount: u32 },
-    /// Virus counters were placed on a card.
-    VirusPlaced { card: ObjectId, amount: u32 },
-    /// Virus counters on a card were spent.
-    VirusSpent { card: ObjectId, amount: u32 },
+    /// The Corp turned an installed card face down.
+    Derezzed { card: Card },
+    /// Counters were placed on a card without advancing it.
+    CountersPlaced {
+        card: ObjectId,
+        counter: Counter,
+        amount: u32,
+    },
+    /// Counters on a card were spent.
+    CountersSpent {
+        card: ObjectId,
+        counter: Counter,
+        amount: u32,
+    },
     /// The Corp purged this many virus counters.
     Purged { amount: u32 },
     /// Credits moved from a card to its controller's pool.
@@ -72,8 +78,21 @@ pub enum Event {
         card: SeenCard,
         faceup: bool,
     },
-    /// The Runner trashed cards from their grip to pay for something.
-    TrashedFromGrip { cards: Vec<Card> },
+    /// A player trashed cards from their hand.
+    TrashedFromHand { side: Side, cards: Cards },
+    /// A card was removed from the game.
+    Removed { side: Side, card: Card },
+    /// A card went from a discard pile or hand to its owner's hand, or to
+    /// their deck to be shuffled in.
+    Returned {
+        side: Side,
+        card: SeenCard,
+        /// Whether both players could see it where it was.
+        faceup: bool,
+        to_deck: bool,
+    },
+    /// Two installed pieces of ice changed places.
+    Swapped { ice: [ObjectId; 2] },
     /// Cards were discarded for being over the maximum hand size.
     Discarded { side: Side, cards: Cards },
     /// Credits were lost to an effect.
@@ -170,6 +189,26 @@ impl Event {
             Self::Drew { side, cards } if *side != viewer => Self::Drew {
                 side: *side,
                 cards: cards.hidden(),
+            },
+            // The Corp trashes cards from HQ face down too [4.4.6b].
+            Self::TrashedFromHand { side, cards }
+                if *side == Side::Corp && viewer == Side::Runner =>
+            {
+                Self::TrashedFromHand {
+                    side: *side,
+                    cards: cards.hidden(),
+                }
+            }
+            Self::Returned {
+                side,
+                card,
+                faceup: false,
+                to_deck,
+            } if *side != viewer => Self::Returned {
+                side: *side,
+                card: card.hidden(),
+                faceup: false,
+                to_deck: *to_deck,
             },
             // The Corp discards face down; the heap is open [5.5.2a, 4.4.7b].
             Self::Discarded { side, cards } if *side == Side::Corp && viewer == Side::Runner => {

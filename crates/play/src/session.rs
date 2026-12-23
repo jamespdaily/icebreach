@@ -1,11 +1,12 @@
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Cost, DecisionKind, Destination, Effect, Event, Game,
-    ObjectId, Replay, ServerId, ServerView, Side, View, WinReason,
+    Ability, CardDef, CardType, Choice, Cost, Counter, DamageKind, DecisionKind, Destination,
+    Effect, Event, Game, ObjectId, Replay, ServerId, ServerView, Side, View, WinReason,
 };
 
 use crate::corp;
 use crate::decks::Matchup;
 use crate::plan::{self, Plan};
+use crate::reading;
 use crate::scoreboard::Player;
 use crate::show::{self, Beat, Ending, Prompt, Scene, Shown, TollShown};
 use crate::text::{self, count};
@@ -299,15 +300,7 @@ fn copies_of_one_card(game: &Game, options: &[Choice]) -> bool {
 /// decline one.
 fn in_any_order(game: &Game, options: &[Choice]) -> bool {
     let view = game.view(Side::Runner);
-    let small = |effect: &Effect| {
-        matches!(
-            effect,
-            Effect::PlaceCredits(_)
-                | Effect::TakeCredits(_)
-                | Effect::PlaceVirus(_)
-                | Effect::PlaceVirusOnInstalled(_)
-        )
-    };
+    let small = |effect: &Effect| matches!(effect, Effect::Place(..) | Effect::TakeCredits(_));
     let only_small = |def: &CardDef| {
         def.abilities.iter().all(|ability| match ability {
             Ability::When { effects, .. } => effects.iter().all(small),
@@ -439,51 +432,56 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
         .iter()
         .zip(broken)
         .filter(|(_, broken)| !**broken);
-    let effects: Vec<Effect> = fires
-        .flat_map(|(effects, _)| effects.iter().copied())
-        .collect();
-    let sum = |amount: fn(&Effect) -> u32| effects.iter().map(amount).sum::<u32>();
-    let net = sum(|effect| match effect {
-        Effect::NetDamage(amount) => *amount,
-        _ => 0,
-    });
-    let core = sum(|effect| match effect {
-        Effect::CoreDamage(amount) => *amount,
-        _ => 0,
-    });
-    let kinds = [(net, "net"), (core, "core")];
+    let effects: Vec<&Effect> = fires.flat_map(|(effects, _)| effects.iter()).collect();
+    let damage_of = |wanted: DamageKind| {
+        let amounts = effects.iter().map(|effect| match effect {
+            Effect::Damage(kind, amount) if *kind == wanted => amount.least(),
+            _ => 0,
+        });
+        amounts.sum::<u32>()
+    };
+    let kinds = [
+        (damage_of(DamageKind::Net), "net"),
+        (damage_of(DamageKind::Meat), "meat"),
+        (damage_of(DamageKind::Core), "core"),
+    ];
+    let damage: u32 = kinds.iter().map(|(amount, _)| amount).sum();
     let kinds = kinds.iter().filter(|(amount, _)| *amount > 0);
     let kinds: Vec<String> = kinds
         .map(|(n, kind)| format!("{n} {kind} damage"))
         .collect();
     let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
-    let damage = net + core;
     let mut lines = Vec::new();
     if damage as usize > view.own.hand.len() {
         lines.push(format!("{} would flatline you.", show::list(&kinds)));
     } else if damage > 0 {
         lines.push(format!("You take {}.", show::list(&kinds)));
     }
-    if effects.contains(&Effect::TrashProgram) && has_program(view) {
+    if effects
+        .iter()
+        .any(|e| reading::trashes_from_rig(e).is_some())
+        && has_program(view)
+    {
         lines.push("The Corp trashes one of your programs.".to_owned());
     }
-    let tags = sum(|effect| match effect {
-        Effect::GiveTags(amount) => *amount,
+    let tags = effects.iter().map(|effect| match effect {
+        Effect::GiveTags(amount) => amount.least(),
         _ => 0,
     });
+    let tags: u32 = tags.sum();
     if tags > 0 {
         lines.push(format!("You take {}.", count(tags as usize, "tag")));
     }
-    let picks = effects.iter().any(|e| matches!(e, Effect::CorpPicks(_)));
+    let picks = effects.iter().any(|e| matches!(e, Effect::OneOf { .. }));
     if picks && has_program(view) {
         lines.push("The Corp trashes one of your programs or ends the run.".to_owned());
     } else if picks {
         lines.push("The run ends.".to_owned());
     }
-    if effects.contains(&Effect::MayInstallIceInward) {
+    if effects.iter().any(|e| reading::installs_inward(e)) {
         lines.push("The Corp may install ice in your path.".to_owned());
     }
-    if effects.contains(&Effect::EndRun) {
+    if effects.contains(&&Effect::EndRun) {
         lines.push("The run ends.".to_owned());
     }
     if !plan::plans(game).iter().any(|plan| !plan.using.is_empty()) {
@@ -619,7 +617,7 @@ fn describe(view: &View, kind: DecisionKind, choice: Choice) -> Shown {
             &format!("Trash it with {}", title(card)),
             "Trash 2 cards from your grip.",
         ),
-        Choice::Discard(card) if kind == DecisionKind::TrashFromGrip => {
+        Choice::Discard(card) if kind == DecisionKind::TrashFromHand => {
             about("hand", card, format!("Trash {}", title(card)))
         }
         Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
@@ -671,7 +669,10 @@ fn defences(view: &View, id: ServerId) -> String {
     };
     let ServerView { ice, root, .. } = server;
     let ice = text::pieces(ice.len());
-    let most = root.iter().map(|card| card.advancement).max();
+    let most = root
+        .iter()
+        .map(|card| card.counters[Counter::Advancement])
+        .max();
     let inside = match most {
         None => String::new(),
         Some(0) => ", 1 card inside".to_owned(),
@@ -713,7 +714,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
             "Not enough memory",
             "Your programs no longer fit. Trash one.".to_owned(),
         ),
-        DecisionKind::TrashFromGrip => {
+        DecisionKind::TrashFromHand => {
             ask("Trash 2 cards", "Choose them from your grip.".to_owned())
         }
         DecisionKind::MakeRoom => ask(
@@ -725,7 +726,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
             let damage = plan::encountered(game)
                 .iter()
                 .flat_map(|effects| effects.iter())
-                .any(|effect| matches!(effect, Effect::NetDamage(_) | Effect::CoreDamage(_)));
+                .any(|effect| matches!(effect, Effect::Damage(..)));
             if damage {
                 ask(
                     "Break subroutines?",

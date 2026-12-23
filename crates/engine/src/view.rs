@@ -1,7 +1,7 @@
 use crate::run::Accessed;
 use crate::server::Installed;
 use crate::state::State;
-use crate::{Card, CardDef, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
+use crate::{Card, CardDef, Counters, Destination, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -45,8 +45,6 @@ pub struct RunView {
     pub ice_ahead: usize,
     /// How the encounter with that ice stands, if it has begun.
     pub encounter: Option<EncounterView>,
-    /// How much more it costs to rez ice during this run.
-    pub rez_cost_increase: u32,
     /// Whether the run has been successful.
     pub successful: bool,
     /// Cards accessed so far, including the current one.
@@ -80,12 +78,8 @@ pub struct InstalledView {
     pub card: SeenCard,
     /// Whether both players can see it.
     pub faceup: bool,
-    /// Advancement counters on it.
-    pub advancement: u32,
-    /// Credits on it.
-    pub credits: u32,
-    /// Virus counters on it.
-    pub virus: u32,
+    /// What is on it.
+    pub counters: Counters,
     /// The ice it is installed on, for a trojan.
     pub host: Option<ObjectId>,
     /// Its strength now, if it is known ice or an icebreaker.
@@ -116,6 +110,7 @@ pub struct OwnView {
     /// The deck in no order that means anything, while it is being searched.
     pub searching: Vec<Card>,
     pub discard: Vec<Card>,
+    pub removed: Vec<Card>,
     pub score_area: Vec<Card>,
     pub points: u32,
 }
@@ -137,6 +132,8 @@ pub struct OpponentView {
     pub discard: Vec<Card>,
     /// How many more cards in their discard pile are face down.
     pub facedown_discards: usize,
+    /// Their cards that are out of the game.
+    pub removed: Vec<Card>,
     /// Agendas they have scored or stolen.
     pub score_area: Vec<Card>,
     /// What those agendas are worth.
@@ -171,6 +168,7 @@ impl View {
                     Vec::new()
                 },
                 discard: own.discard.iter().map(|d| d.card).collect(),
+                removed: own.removed.clone(),
                 score_area: own.score_area.clone(),
                 points: own.points(),
             },
@@ -182,6 +180,7 @@ impl View {
                 deck_size: opponent.deck.len(),
                 facedown_discards: opponent.discard.len() - visible.len(),
                 discard: visible,
+                removed: opponent.removed.clone(),
                 score_area: opponent.score_area.clone(),
                 points: opponent.points(),
             },
@@ -217,7 +216,6 @@ impl View {
                     encounter: run.encounter.as_ref().map(|encounter| EncounterView {
                         broken: encounter.broken.clone(),
                     }),
-                    rez_cost_increase: run.rez_cost_increase,
                     successful: run.successful,
                     accessed: breach.map_or_else(Vec::new, |breach| {
                         let seen = |accessed: &Accessed| accessed.seen_by(viewer);
@@ -246,9 +244,7 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
             InstalledView {
                 card: seen(installed.card, visible),
                 faceup: installed.is_faceup(),
-                advancement: installed.advancement,
-                credits: installed.credits,
-                virus: installed.virus,
+                counters: installed.counters,
                 host: installed.host,
                 strength: if visible { state.strength(id) } else { None },
             }

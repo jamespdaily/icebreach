@@ -1,0 +1,595 @@
+//! What cards can do, in pieces that combine. A new card should need new
+//! pieces only when it does something no other card does.
+
+use serde::{Deserialize, Serialize};
+
+use crate::run::{RunPlan, Servers};
+use crate::{DamageKind, IceKind, ServerId, Side, Subtype};
+
+/// One ability on a card [9.3.7].
+#[derive(Debug)]
+pub enum Ability {
+    /// Carried out when an event or operation is played.
+    Play(Vec<Effect>),
+    /// An action its controller may spend a click on. No card has two.
+    Action {
+        /// What it costs besides the click.
+        costs: Vec<Cost>,
+        /// Whether it can be used only once each turn.
+        once_per_turn: bool,
+        /// What it does.
+        effects: Vec<Effect>,
+    },
+    /// Something a player may pay for outside of actions.
+    Paid {
+        /// What it costs.
+        cost: Cost,
+        /// How many credits less it costs while something is true.
+        cheaper: Option<(u32, Condition)>,
+        /// When it can be used, and by whom.
+        timing: Timing,
+        /// What it does.
+        effects: Vec<Effect>,
+    },
+    /// Once each turn, while accessing a card, the Runner may trash this many
+    /// cards from their grip to trash the accessed one [7.2.2].
+    TrashAccessed {
+        /// How many cards it takes.
+        from_grip: usize,
+    },
+    /// Resolves when the Runner encounters the ice and does not break it.
+    Subroutine(Vec<Effect>),
+    /// Happens when something else does.
+    When {
+        /// What sets it off. Any one of them will do.
+        triggers: Vec<Trigger>,
+        /// How often it can happen.
+        limit: Limit,
+        /// Whether its controller may decline it.
+        optional: bool,
+        /// Whether it still works for the rest of a run in which the Runner
+        /// trashed the card while accessing it [9.1.7a].
+        persistent: bool,
+        /// What it does.
+        effects: Vec<Effect>,
+    },
+    /// True for as long as the card is active.
+    Always(Constant),
+}
+
+/// When a paid ability can be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timing {
+    /// By the Runner while encountering ice, with an icebreaker at least as
+    /// strong as the ice [3.9.5g].
+    Interface,
+    /// By the Runner while encountering ice, or while encountering this ice.
+    Encounter,
+    /// By its controller in any paid ability window.
+    Anytime,
+}
+
+/// How often a conditional ability can happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// Every time.
+    None,
+    /// Only the first time each turn that its condition is met.
+    FirstEachTurn,
+    /// Once each turn, whenever its controller likes.
+    OncePerTurn,
+}
+
+/// What an ability costs to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Cost {
+    /// Pay this many credits.
+    Credits(u32),
+    /// Spend this many clicks.
+    Clicks(u32),
+    /// Lose this many clicks.
+    LoseClicks(u32),
+    /// Remove this many counters of this kind from the card itself.
+    Counters(Counter, u32),
+    /// Trash the card itself.
+    TrashThis,
+    /// Remove the card itself from the game.
+    RemoveThis,
+    /// Trash this many cards from hand.
+    TrashFromHand(usize),
+    /// Take this many tags.
+    TakeTags(u32),
+}
+
+/// The kinds of counter that sit on cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[allow(missing_docs, reason = "the names say what they are")]
+pub enum Counter {
+    Credit,
+    Virus,
+    Advancement,
+    Power,
+    Agenda,
+}
+
+/// How much of something, which may depend on how the game stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Amount {
+    /// Always this much.
+    Fixed(u32),
+    /// This much for each of something.
+    Each(u32, Count),
+    /// This much, plus 1 for each of something.
+    Plus(u32, Count),
+}
+
+/// Something that can be counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Count {
+    /// Counters of this kind on this card, or that were when it left play.
+    Counters(Counter),
+    /// Installed icebreakers.
+    Icebreakers,
+    /// Printed points on agendas the Corp scored this turn.
+    PointsScoredThisTurn,
+    /// Cards accessed in this run, or in the one that just ended.
+    AccessedThisRun,
+}
+
+impl Amount {
+    /// What it comes to, given a way to count things.
+    pub fn count(self, count: impl FnOnce(Count) -> u32) -> u32 {
+        match self {
+            Self::Fixed(amount) => amount,
+            Self::Each(each, of) => each * count(of),
+            Self::Plus(least, of) => least + count(of),
+        }
+    }
+
+    /// The least it could be.
+    #[must_use]
+    pub fn least(self) -> u32 {
+        self.count(|_| 0)
+    }
+}
+
+impl From<u32> for Amount {
+    fn from(amount: u32) -> Self {
+        Self::Fixed(amount)
+    }
+}
+
+/// What sets off a conditional ability. "You" is the player who controls the
+/// card.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Trigger {
+    /// The card was installed face up.
+    Installed,
+    /// The card was rezzed.
+    Rezzed,
+    /// This ice was rezzed during a run on the server it protects.
+    RezzedDuringRunHere,
+    /// The last credit was taken from the card [10.9].
+    Emptied,
+    /// The Runner encountered this ice.
+    Encountered,
+    /// The Runner accessed the card while it was installed. This works even
+    /// face down [7.1.3].
+    AccessedWhileInstalled,
+    /// The Corp scored an agenda.
+    Scored(Agendas),
+    /// The Runner stole an agenda.
+    Stolen(Agendas),
+    /// Your turn began.
+    TurnBegan,
+    /// Your discard phase ended.
+    DiscardPhaseEnded,
+    /// You installed a card like this.
+    YouInstalled(Filter),
+    /// The Corp advanced a card that had no advancement counters.
+    AdvancedUntouched,
+    /// The Runner took one or more tags.
+    TagsTaken,
+    /// The Runner approached the server this card is in the root of.
+    ServerApproached,
+    /// The Runner made a successful run on one of these servers.
+    RunSucceeded(Servers),
+    /// The Runner breached this server.
+    Breached(ServerId),
+    /// A run on one of these servers ended.
+    RunEnded(Servers),
+    /// A successful run on one of these servers ended.
+    SuccessfulRunEnded(Servers),
+    /// A run ended on the server this card is in or protecting.
+    RunEndedHere,
+    /// The Runner trashed a card they were accessing.
+    TrashedWhileAccessing,
+}
+
+/// Which agendas a trigger is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agendas {
+    /// The card itself.
+    This,
+    /// Any in the root this card is in.
+    FromHere,
+    /// Any at all.
+    Any,
+}
+
+/// Something that is true while a card is active.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Constant {
+    /// The Corp can advance the card, rezzed or not [1.18.3].
+    Advanceable,
+    /// This card can be played only while this is true.
+    PlayOnlyIf(Condition),
+    /// Its controller's first basic draw each turn is this many cards.
+    FirstBasicDraw(usize),
+    /// Some number is higher or lower than printed.
+    Change(Change),
+}
+
+/// A number that is higher or lower than it would be.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Change {
+    /// The number.
+    pub stat: Stat,
+    /// Whose it is.
+    pub of: Scope,
+    /// How much higher, or lower if `less`.
+    pub by: Amount,
+    /// Whether it is lower.
+    pub less: bool,
+    /// When it applies, if not always.
+    pub only_if: Option<Condition>,
+}
+
+/// The numbers that cards change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs, reason = "the names say what they are")]
+pub enum Stat {
+    MaximumHandSize,
+    Memory,
+    Strength,
+    InstallCost,
+    RezCost,
+}
+
+/// Which cards a change is about.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// This card. What it costs to install changes even in hand. Numbers that
+    /// belong to a player are its controller's.
+    This,
+    /// The ice being encountered.
+    EncounteredIce,
+    /// Every card like this.
+    Every(Filter),
+}
+
+/// How long something lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Duration {
+    /// Until the encounter ends.
+    Encounter,
+    /// Until the run ends.
+    Run,
+    /// Until the turn ends.
+    Turn,
+}
+
+/// Something a player cannot do for a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forbidden {
+    /// The Corp cannot score agendas.
+    Scoring,
+    /// The Runner cannot steal or trash the Corp's cards.
+    StealingAndTrashing,
+}
+
+/// A card an instruction is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// The card with the ability.
+    This,
+    /// The card that set the ability off, or that it just found.
+    It,
+    /// The ice this card is on.
+    Host,
+}
+
+/// Where cards are picked from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    /// One side's installed cards.
+    Installed(Side),
+    /// Your hand.
+    Hand,
+    /// Your discard pile.
+    Discard,
+}
+
+/// A kind of card.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// Any card.
+    Any,
+    /// An agenda.
+    Agenda,
+    /// A piece of ice.
+    Ice,
+    /// A program.
+    Program,
+    /// A piece of hardware.
+    Hardware,
+    /// A resource.
+    Resource,
+    /// A card with this subtype.
+    Is(Subtype),
+    /// A card that is face down.
+    Unrezzed,
+    /// A card that was installed on an earlier turn.
+    NotInstalledThisTurn,
+    /// Anything but this.
+    Not(Box<Self>),
+    /// Any of these.
+    Either(Vec<Self>),
+    /// All of these at once.
+    Both(Vec<Self>),
+}
+
+/// Cards for you to pick, and what happens to them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Pick {
+    /// Where they are.
+    pub from: Vec<Zone>,
+    /// What they are.
+    pub like: Filter,
+    /// The fewest you may pick, if there are that many.
+    pub at_least: usize,
+    /// The most you may pick.
+    pub at_most: usize,
+    /// What happens to them.
+    pub then: Do,
+}
+
+/// What happens to cards that were picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    /// Trash them.
+    Trash,
+    /// Rez them, ignoring all costs.
+    Rez,
+    /// Place this many counters on each.
+    Place(Counter, u32),
+    /// Add them to your hand.
+    AddToHand,
+    /// Shuffle them into your deck.
+    ShuffleIntoDeck,
+    /// Install them just inward of the ice being encountered, ignoring all
+    /// costs.
+    InstallInward,
+    /// Swap where they are.
+    Swap,
+}
+
+/// A card you may install.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Install {
+    /// Where it comes from.
+    pub from: Vec<Zone>,
+    /// What it is.
+    pub like: Filter,
+    /// Whether it has to be the card just found.
+    pub only_it: bool,
+}
+
+/// One of several things to choose between.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Alternative {
+    /// When it can be chosen, if not always.
+    pub only_if: Option<Condition>,
+    /// What it does.
+    pub effects: Vec<Effect>,
+}
+
+/// One instruction [9.3.4]. "You" is the player who controls the card.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Gain this many credits.
+    GainCredits(Amount),
+    /// The Runner loses this many credits, or as many as they have.
+    RunnerLosesCredits(Amount),
+    /// Draw this many cards.
+    Draw(Amount),
+    /// Gain this many clicks.
+    GainClicks(u32),
+    /// Lose this many clicks, or as many as remain.
+    LoseClicks(u32),
+    /// Give the Runner this many tags.
+    GiveTags(Amount),
+    /// Do this much damage, all at once. Core damage also lowers the Runner's
+    /// maximum hand size for good.
+    Damage(DamageKind, Amount),
+
+    /// Place this many counters on a card.
+    Place(Counter, Amount, Which),
+    /// Take this many credits from this card, or as many as it has.
+    TakeCredits(u32),
+    /// Trash this card.
+    TrashThis,
+    /// Turn a card face down again.
+    Derez(Which),
+    /// Pick some cards and do something to them.
+    Pick(Pick),
+    /// You may take a card like this from your deck, reveal it and add it to
+    /// your hand. The deck is shuffled either way.
+    Search(Filter),
+    /// You may install a card, paying what it costs.
+    MayInstall(Install),
+
+    /// Do something if this is true, and something else if not.
+    If {
+        /// What is checked.
+        condition: Condition,
+        /// What happens if it is true.
+        then: Vec<Self>,
+        /// What happens if it is not.
+        otherwise: Vec<Self>,
+    },
+    /// Someone picks one of these for you to carry out.
+    OneOf {
+        /// Who picks.
+        by: Side,
+        /// What there is to pick from.
+        options: Vec<Alternative>,
+    },
+    /// Pay these costs. If you do, something happens.
+    Pay {
+        /// The costs. Unless all can be paid, none are.
+        costs: Vec<Cost>,
+        /// What happens then.
+        then: Vec<Self>,
+    },
+    /// Something happens unless the Runner pays one of these costs.
+    UnlessRunnerPays {
+        /// The costs to pick from.
+        costs: Vec<Cost>,
+        /// What happens if they do not.
+        effects: Vec<Self>,
+    },
+
+    /// Some number is different for a while.
+    Change(Duration, Change),
+    /// Something cannot be done for a while.
+    Forbid(Duration, Forbidden),
+
+    /// Choose a server and run it.
+    Run(RunPlan),
+    /// Access this many more cards when this run breaches HQ or R&D.
+    AccessMore(Amount),
+    /// End the run.
+    EndRun,
+    /// The Runner may jack out.
+    MayJackOut,
+    /// Break up to this many subroutines on ice of this kind, or on any ice.
+    Break {
+        /// The most it breaks.
+        up_to: usize,
+        /// The only kind it works on.
+        kind: Option<IceKind>,
+    },
+    /// Break a subroutine, if the ice being encountered hosts this card.
+    BreakOnHost,
+    /// When the run ends, do this. However often this card says so in one run,
+    /// it happens once.
+    AfterRun(Vec<Self>),
+}
+
+/// Something an ability checks.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Condition {
+    /// The Runner is tagged.
+    Tagged,
+    /// The Runner made a successful run this turn.
+    SuccessfulRunThisTurn,
+    /// The Runner made a successful run during their last turn.
+    SuccessfulRunLastTurn,
+    /// The Runner has at most this many credits in their pool.
+    RunnerCreditsAtMost(u32),
+    /// The last damage trashed a card with an odd printed cost.
+    DamageTrashedOddCost,
+    /// This ice protects a remote server.
+    ProtectsRemote,
+    /// At least this many counters are on this card.
+    Counters(Counter, u32),
+    /// Archives has a card face down.
+    FacedownInArchives,
+    /// The Runner stole an agenda in this run, or in the one that just ended.
+    StoleThisRun,
+    /// You have installed no card like this yet this turn.
+    NoneInstalledThisTurn(Filter),
+}
+
+impl Effect {
+    /// How much stronger this makes an icebreaker, if that is what it does.
+    #[must_use]
+    pub const fn strengthens(&self) -> Option<Amount> {
+        match self {
+            Self::Change(
+                _,
+                Change {
+                    stat: Stat::Strength,
+                    of: Scope::This,
+                    by,
+                    less: false,
+                    ..
+                },
+            ) => Some(*by),
+            _ => None,
+        }
+    }
+
+    /// How much weaker this makes the ice being encountered, if that is what
+    /// it does.
+    #[must_use]
+    pub const fn weakens_ice(&self) -> Option<Amount> {
+        match self {
+            Self::Change(
+                _,
+                Change {
+                    stat: Stat::Strength,
+                    of: Scope::EncounteredIce,
+                    by,
+                    less: true,
+                    ..
+                },
+            ) => Some(*by),
+            _ => None,
+        }
+    }
+
+    /// This instruction and every one inside it, whatever has to happen first.
+    pub fn all(&self) -> Box<dyn Iterator<Item = &Self> + '_> {
+        let inside: Box<dyn Iterator<Item = &Self>> = match self {
+            Self::If {
+                then, otherwise, ..
+            } => Box::new(then.iter().chain(otherwise)),
+            Self::OneOf { options, .. } => {
+                Box::new(options.iter().flat_map(|option| &option.effects))
+            }
+            Self::Pay { then: effects, .. }
+            | Self::UnlessRunnerPays { effects, .. }
+            | Self::AfterRun(effects) => Box::new(effects.iter()),
+            Self::Run(plan) => Box::new(plan.if_successful.iter()),
+            _ => Box::new(std::iter::empty()),
+        };
+        Box::new(std::iter::once(self).chain(inside.flat_map(Self::all)))
+    }
+}
+
+impl Ability {
+    pub(crate) const fn is_persistent(&self) -> bool {
+        matches!(
+            self,
+            Self::When {
+                persistent: true,
+                ..
+            }
+        )
+    }
+
+    /// What it does, if it does anything by itself.
+    #[must_use]
+    pub fn effects(&self) -> &[Effect] {
+        match self {
+            Self::Play(effects)
+            | Self::Action { effects, .. }
+            | Self::Paid { effects, .. }
+            | Self::Subroutine(effects)
+            | Self::When { effects, .. } => effects,
+            Self::TrashAccessed { .. } | Self::Always(_) => &[],
+        }
+    }
+}

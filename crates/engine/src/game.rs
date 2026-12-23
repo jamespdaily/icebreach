@@ -49,7 +49,8 @@ pub enum DecisionKind {
     /// Pick which of several abilities happens next, or whether an optional
     /// one happens at all.
     Trigger,
-    /// Pick the card an effect applies to.
+    /// Pick a card an effect applies to. Asked once per card. The player may
+    /// pass if it can apply to none, and stop once there are enough.
     Target,
     /// Trash cards the new one would replace, or carry on. Asked until the
     /// player carries on. The Runner is also asked, and cannot carry on, when
@@ -59,8 +60,10 @@ pub enum DecisionKind {
     Option,
     /// Pick a card from the player's own deck, or pass and find nothing.
     Search,
-    /// Trash a card from the grip to pay for something. Asked once per card.
-    TrashFromGrip,
+    /// Trash a card from hand to pay for something. Asked once per card.
+    TrashFromHand,
+    /// Install a card because another card allows it, or pass.
+    Install,
     /// Pick the server a card will run.
     Server,
     /// Break a subroutine, or stop if one is already broken. Asked once per
@@ -68,7 +71,7 @@ pub enum DecisionKind {
     Break,
     /// Jack out or carry on with the run.
     JackOut,
-    /// Pay one of the costs, or pass and let the run end.
+    /// Pay one of the costs, or pass and face what happens otherwise.
     Pay,
     /// Pick how much of a cost to pay with the credits on a card.
     SplitPayment,
@@ -96,7 +99,7 @@ pub enum Choice {
     /// Discard this card from hand, or trash it from there to pay for
     /// something.
     Discard(ObjectId),
-    /// Action: install this card from hand.
+    /// Install this card. From hand it is an action, unless a card allows it.
     Install {
         /// The card.
         card: ObjectId,
@@ -115,7 +118,7 @@ pub enum Choice {
     Use(ObjectId),
     /// Trash this installed card to make room.
     Trash(ObjectId),
-    /// Finish making room or breaking subroutines.
+    /// Finish making room, breaking subroutines or picking cards.
     Done,
     /// Pay to turn this installed card face up.
     Rez(ObjectId),

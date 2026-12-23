@@ -1,29 +1,34 @@
 //! System Gateway. So far, every card in the two starter decks, Ping, and
 //! everything that belongs to Anarch or Weyland.
 
-use crate::Condition::{DamageTrashedOddCost, RunnerCreditsAtMost};
-use crate::Constant::{
-    Advanceable, CheaperAfterSuccessfulRun, FirstBasicDraw, FirstHqBreach, HandSize, Memory,
-    OnlyIfTagged, StrengthOnRemote, StrengthWhenAdvanced,
-};
-use crate::Cost::{Clicks, Credits, LoseClicks as LosingClicks, VirusCounters};
-use crate::Effect::{
-    AccessMore, AddStrength, AddStrengthPerIcebreaker, Break, BreakOnHost, CorpPicks, Draw, EndRun,
-    EndRunIf, EndRunUnlessPaid, GainCredits, GiveTags, LoseClicks, MayInstallIceInward, MayJackOut,
-    NetDamage, NetDamagePlusAdvancement, PlaceAdvancement, PlaceCredits, PlaceVirus,
-    PlaceVirusOnInstalled, RezIceForFree, Run, RunnerLosesCredits, SearchForNonAgenda, TakeCredits,
-    TrashProgram, TrashProgramOrHardware, TrashResource, TrashSelf, TrashSelfAfterRun,
-    TrashSelfForCredits, TrashSelfForMeatDamage, WeakenIce,
+use super::card;
+use super::words::{
+    both, break_up_to, draw, either, gain, less, meat_damage, more, net_damage, not, one_of, pay,
+    pick, pick_up_to, place, run, strengthen, tag, trash_from_rig, unless, weaken_ice, when_true,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
-use crate::Trigger::{
-    AccessedWhileInstalled, AdvancedUntouched, Emptied, FirstTrashedWhileAccessing, Installed,
-    Rezzed, RezzedDuringRunHere, Scored, ScoredHere, ServerApproached, Stolen, SuccessfulRun,
-    SuccessfulRunOnCentral, TurnBegan, VirusInstalled,
+use crate::Side::Corp;
+use crate::ability::Agendas::{FromHere, This};
+use crate::ability::Amount::{Each, Plus};
+use crate::ability::Condition::{
+    DamageTrashedOddCost, ProtectsRemote, RunnerCreditsAtMost, SuccessfulRunThisTurn, Tagged,
 };
-use crate::{CardDef, RunPlan, Servers};
-
-use super::card;
+use crate::ability::Constant::{Advanceable, FirstBasicDraw, PlayOnlyIf};
+use crate::ability::Cost::{Clicks, Credits, LoseClicks as LosingClicks, TrashThis};
+use crate::ability::Counter::{Advancement, Credit, Virus};
+use crate::ability::Effect::{
+    AccessMore, AfterRun, BreakOnHost, EndRun, LoseClicks, MayJackOut, RunnerLosesCredits, Search,
+    TakeCredits,
+};
+use crate::ability::Filter::{Agenda, Hardware, Ice, NotInstalledThisTurn, Program, Unrezzed};
+use crate::ability::Stat::{InstallCost, MaximumHandSize, Memory, RezCost, Strength};
+use crate::ability::Trigger::{
+    AccessedWhileInstalled, AdvancedUntouched, Breached, Emptied, Installed, Rezzed,
+    RezzedDuringRunHere, RunSucceeded, Scored, ServerApproached, Stolen, TrashedWhileAccessing,
+    TurnBegan, YouInstalled,
+};
+use crate::ability::{Condition, Cost, Count, Do, Effect, Filter, Which, Zone};
+use crate::{CardDef, RunPlan, ServerId, Servers, Subtype};
 
 pub(super) fn cards() -> Vec<CardDef> {
     let mut cards = runner();
@@ -32,183 +37,160 @@ pub(super) fn cards() -> Vec<CardDef> {
 }
 
 fn runner() -> Vec<CardDef> {
-    let run = |servers, if_successful| {
-        Run(RunPlan {
-            servers,
-            rez_cost_increase: 0,
-            if_successful,
-        })
-    };
+    let virus = || place(Virus, 1);
+    let viruses = Count::Counters(Virus);
     vec![
         card("the_catalyst_convention_breaker"),
         card("rene_loup_arcemont_party_animal")
-            .when(FirstTrashedWhileAccessing, [GainCredits(1), Draw(1)]),
-        card("wildcat_strike").on_play([CorpPicks(&[&[GainCredits(6)], &[Draw(4)]])]),
-        card("carnivore").always(Memory(1)).trashes_accessed(2),
+            .when([TrashedWhileAccessing], [gain(1), draw(1)])
+            .first_each_turn(),
+        card("wildcat_strike").on_play([one_of(Corp, [vec![gain(6)], vec![draw(4)]])]),
+        card("carnivore")
+            .always(more(Memory, 1))
+            .trashes_accessed(2),
         card("botulus")
-            .when(Installed, [PlaceVirus(1)])
-            .when(TurnBegan, [PlaceVirus(1)])
-            .paid(VirusCounters(1), [BreakOnHost]),
+            .when([Installed, TurnBegan], [virus()])
+            .encounter(Cost::Counters(Virus, 1), [BreakOnHost]),
         card("buzzsaw")
-            .interface(
-                Credits(1),
-                [Break {
-                    up_to: 2,
-                    kind: Some(CodeGate),
-                }],
-            )
-            .paid(Credits(3), [AddStrength(1)]),
+            .interface(Credits(1), [break_up_to(2, CodeGate)])
+            .encounter(Credits(3), [strengthen(1)]),
         card("fermenter")
-            .when(Installed, [PlaceVirus(1)])
-            .when(TurnBegan, [PlaceVirus(1)])
-            .action([TrashSelfForCredits(2)]),
+            .when([Installed, TurnBegan], [virus()])
+            .action_costing([TrashThis], [gain(Each(2, viruses))]),
         card("leech")
-            .when(SuccessfulRunOnCentral, [PlaceVirus(1)])
-            .paid(VirusCounters(1), [WeakenIce(1)]),
-        card("cookbook").may_when(VirusInstalled, [PlaceVirusOnInstalled(1)]),
-        card("creative_commission").on_play([GainCredits(5), LoseClicks(1)]),
-        card("jailbreak").on_play([run(Servers::HqOrRd, &[Draw(1), AccessMore(1)])]),
-        card("overclock").on_play([PlaceCredits(5), run(Servers::Any, &[])]),
-        card("sure_gamble").on_play([GainCredits(9)]),
-        card("tread_lightly").on_play([Run(RunPlan {
+            .when([RunSucceeded(Servers::Central)], [virus()])
+            .encounter(Cost::Counters(Virus, 1), [weaken_ice(1)]),
+        card("cookbook").may_when(
+            [YouInstalled(both([Program, Filter::Is(Subtype::Virus)]))],
+            [Effect::Place(Virus, 1.into(), Which::It)],
+        ),
+        card("creative_commission").on_play([gain(5), LoseClicks(1)]),
+        card("jailbreak").on_play([run(Servers::HqOrRd, [draw(1), AccessMore(1.into())])]),
+        card("overclock").on_play([place(Credit, 5), run(Servers::Any, [])]),
+        card("sure_gamble").on_play([gain(9)]),
+        card("tread_lightly").on_play([Effect::Run(RunPlan {
             servers: Servers::Any,
-            rez_cost_increase: 3,
-            if_successful: &[],
+            during: vec![more(RezCost, 3).every(Ice)],
+            if_successful: Vec::new(),
         })]),
-        card("vrcation").on_play([Draw(4), LoseClicks(1)]),
-        card("docklands_pass").always(FirstHqBreach(1)),
+        card("vrcation").on_play([draw(4), LoseClicks(1)]),
+        card("docklands_pass")
+            .when([Breached(ServerId::Hq)], [AccessMore(1.into())])
+            .first_each_turn(),
         card("pennyshaver")
-            .always(Memory(1))
-            .when(SuccessfulRun, [PlaceCredits(1)])
-            .action([PlaceCredits(1), TakeCredits(u32::MAX)]),
+            .always(more(Memory, 1))
+            .when([RunSucceeded(Servers::Any)], [place(Credit, 1)])
+            .action([place(Credit, 1), TakeCredits(u32::MAX)]),
         card("carmen")
-            .always(CheaperAfterSuccessfulRun(2))
-            .interface(
-                Credits(1),
-                [Break {
-                    up_to: 1,
-                    kind: Some(Sentry),
-                }],
-            )
-            .paid(Credits(2), [AddStrength(3)]),
+            .always(less(InstallCost, 2).only_if(SuccessfulRunThisTurn))
+            .interface(Credits(1), [break_up_to(1, Sentry)])
+            .encounter(Credits(2), [strengthen(3)]),
         card("cleaver")
-            .interface(
-                Credits(1),
-                [Break {
-                    up_to: 2,
-                    kind: Some(Barrier),
-                }],
-            )
-            .paid(Credits(2), [AddStrength(1)]),
+            .interface(Credits(1), [break_up_to(2, Barrier)])
+            .encounter(Credits(2), [strengthen(1)]),
         card("mayfly")
             .interface(
                 Credits(1),
-                [
-                    Break {
-                        up_to: 1,
-                        kind: None,
-                    },
-                    TrashSelfAfterRun,
-                ],
+                [break_up_to(1, None), AfterRun(vec![Effect::TrashThis])],
             )
-            .paid(Credits(1), [AddStrength(1)]),
+            .encounter(Credits(1), [strengthen(1)]),
         card("unity")
-            .interface(
-                Credits(1),
-                [Break {
-                    up_to: 1,
-                    kind: Some(CodeGate),
-                }],
-            )
-            .paid(Credits(1), [AddStrengthPerIcebreaker]),
+            .interface(Credits(1), [break_up_to(1, CodeGate)])
+            .encounter(Credits(1), [strengthen(Each(1, Count::Icebreakers))]),
         card("red_team")
-            .when(Installed, [PlaceCredits(12)])
-            .when(Emptied, [TrashSelf])
-            .action([run(Servers::CentralNotRunThisTurn, &[TakeCredits(3)])]),
+            .when([Installed], [place(Credit, 12)])
+            .when([Emptied], [Effect::TrashThis])
+            .action([run(Servers::CentralNotRunThisTurn, [TakeCredits(3)])]),
         card("smartware_distributor")
-            .action([PlaceCredits(3)])
-            .when(TurnBegan, [TakeCredits(1)]),
+            .action([place(Credit, 3)])
+            .when([TurnBegan], [TakeCredits(1)]),
         card("telework_contract")
-            .when(Installed, [PlaceCredits(9)])
-            .when(Emptied, [TrashSelf])
-            .action_once_per_turn([TakeCredits(3)]),
+            .when([Installed], [place(Credit, 9)])
+            .when([Emptied], [Effect::TrashThis])
+            .action([TakeCredits(3)])
+            .once_per_turn(),
         card("verbal_plasticity").always(FirstBasicDraw(2)),
     ]
 }
 
 fn corp() -> Vec<CardDef> {
+    let end_the_run_if = |condition: Condition| when_true(condition, [EndRun]);
+    let rez_ice_for_free = pick(1, both([Ice, Unrezzed]), [Zone::Installed(Corp)], Do::Rez);
+    let on_this = Count::Counters(Advancement);
     vec![
         card("the_syndicate_profit_over_principle"),
-        card("weyland_consortium_built_to_last").when(AdvancedUntouched, [GainCredits(2)]),
-        card("above_the_law").may_when(Scored, [TrashResource]),
-        card("clearinghouse")
-            .always(Advanceable)
-            .may_when(TurnBegan, [TrashSelfForMeatDamage]),
-        card("ballista").subroutine([CorpPicks(&[&[TrashProgram], &[EndRun]])]),
+        card("weyland_consortium_built_to_last").when([AdvancedUntouched], [gain(2)]),
+        card("above_the_law").may_when([Scored(This)], [trash_from_rig(Filter::Resource)]),
+        card("clearinghouse").always(Advanceable).may_when(
+            [TurnBegan],
+            [pay([TrashThis], [meat_damage(Each(1, on_this))])],
+        ),
+        card("ballista").subroutine([one_of(Corp, [vec![trash_from_rig(Program)], vec![EndRun]])]),
         card("pharos")
             .always(Advanceable)
-            .always(StrengthWhenAdvanced {
-                counters: 3,
-                strength: 5,
-            })
-            .subroutine([GiveTags(1)])
+            .always(more(Strength, 5).only_if(Condition::Counters(Advancement, 3)))
+            .subroutine([tag(1)])
             .subroutine([EndRun])
             .subroutine([EndRun]),
         card("retribution")
-            .always(OnlyIfTagged)
-            .on_play([TrashProgramOrHardware]),
-        card("malapert_data_vault").may_when(ScoredHere, [SearchForNonAgenda]),
-        card("offworld_office").when(Scored, [GainCredits(7)]),
-        card("send_a_message")
-            .may_when(Scored, [RezIceForFree])
-            .may_when(Stolen, [RezIceForFree]),
+            .always(PlayOnlyIf(Tagged))
+            .on_play([trash_from_rig(either([Program, Hardware]))]),
+        card("malapert_data_vault").may_when([Scored(FromHere)], [Search(not(Agenda))]),
+        card("offworld_office").when([Scored(This)], [gain(7)]),
+        card("send_a_message").may_when([Scored(This), Stolen(This)], [rez_ice_for_free]),
         card("superconducting_hub")
-            .may_when(Scored, [Draw(2)])
-            .always(HandSize(2)),
+            .may_when([Scored(This)], [draw(2)])
+            .always(more(MaximumHandSize, 2)),
         card("nico_campaign")
-            .when(Rezzed, [PlaceCredits(9)])
-            .when(Emptied, [TrashSelf, Draw(1)])
-            .when(TurnBegan, [TakeCredits(3)]),
+            .when([Rezzed], [place(Credit, 9)])
+            .when([Emptied], [Effect::TrashThis, draw(1)])
+            .when([TurnBegan], [TakeCredits(3)]),
         card("regolith_mining_license")
-            .when(Rezzed, [PlaceCredits(15)])
-            .when(Emptied, [TrashSelf])
+            .when([Rezzed], [place(Credit, 15)])
+            .when([Emptied], [Effect::TrashThis])
             .action([TakeCredits(3)]),
         card("urtica_cipher")
             .always(Advanceable)
-            .when(AccessedWhileInstalled, [NetDamagePlusAdvancement(2)]),
+            .when([AccessedWhileInstalled], [net_damage(Plus(2, on_this))]),
         card("bran_1_0")
-            .paid(
-                LosingClicks(1),
-                [Break {
-                    up_to: 1,
-                    kind: None,
-                }],
-            )
-            .subroutine([MayInstallIceInward])
+            .encounter(LosingClicks(1), [break_up_to(1, None)])
+            .subroutine([pick_up_to(
+                1,
+                Ice,
+                [Zone::Hand, Zone::Discard],
+                Do::InstallInward,
+            )])
             .subroutine([EndRun])
             .subroutine([EndRun]),
-        card("diviner").subroutine([NetDamage(1), EndRunIf(DamageTrashedOddCost)]),
+        card("diviner").subroutine([net_damage(1), end_the_run_if(DamageTrashedOddCost)]),
         card("karuna")
-            .subroutine([NetDamage(2), MayJackOut])
-            .subroutine([NetDamage(2)]),
+            .subroutine([net_damage(2), MayJackOut])
+            .subroutine([net_damage(2)]),
         card("palisade")
-            .always(StrengthOnRemote(2))
+            .always(more(Strength, 2).only_if(ProtectsRemote))
             .subroutine([EndRun]),
         card("ping")
-            .when(RezzedDuringRunHere, [GiveTags(1)])
+            .when([RezzedDuringRunHere], [tag(1)])
             .subroutine([EndRun]),
         card("tithe")
-            .subroutine([NetDamage(1)])
-            .subroutine([GainCredits(1)]),
+            .subroutine([net_damage(1)])
+            .subroutine([gain(1)]),
         card("whitespace")
-            .subroutine([RunnerLosesCredits(3)])
-            .subroutine([EndRunIf(RunnerCreditsAtMost(6))]),
-        card("government_subsidy").on_play([GainCredits(15)]),
-        card("hedge_fund").on_play([GainCredits(9)]),
-        card("seamless_launch").on_play([PlaceAdvancement(2)]),
+            .subroutine([RunnerLosesCredits(3.into())])
+            .subroutine([end_the_run_if(RunnerCreditsAtMost(6))]),
+        card("government_subsidy").on_play([gain(15)]),
+        card("hedge_fund").on_play([gain(9)]),
+        card("seamless_launch").on_play([pick(
+            1,
+            NotInstalledThisTurn,
+            // The text allows the Runner's cards too, where the counters would
+            // do nothing. They are left out.
+            [Zone::Installed(Corp)],
+            Do::Place(Advancement, 2),
+        )]),
         card("manegarm_skunkworks").when(
-            ServerApproached,
-            [EndRunUnlessPaid(&[Clicks(2), Credits(5)])],
+            [ServerApproached],
+            [unless([Clicks(2), Credits(5)], [EndRun])],
         ),
     ]
 }

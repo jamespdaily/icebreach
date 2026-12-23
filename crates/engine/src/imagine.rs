@@ -2,7 +2,7 @@
 
 use crate::rng::Rng;
 use crate::state::State;
-use crate::{Card, CardDef, CardType, ObjectId, Side};
+use crate::{Card, CardDef, CardType, Counter, ObjectId, Side};
 
 /// A facedown card on the table, which could only be some kinds of card.
 struct Facedown<'a> {
@@ -62,7 +62,7 @@ impl State {
                         continue;
                     }
                     table.push(Facedown {
-                        advanced: installed.advancement > 0,
+                        advanced: installed.counters[Counter::Advancement] > 0,
                         card: &mut installed.card,
                         ice,
                         central,

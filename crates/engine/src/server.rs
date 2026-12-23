@@ -1,6 +1,8 @@
+use std::ops::{Index, IndexMut};
+
 use serde::{Deserialize, Serialize};
 
-use crate::{Card, ObjectId};
+use crate::{Card, Counter, ObjectId};
 
 /// Names a server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,6 +70,24 @@ impl Server {
     }
 }
 
+/// How many counters of each kind are on a card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counters([u32; 5]);
+
+impl Index<Counter> for Counters {
+    type Output = u32;
+
+    fn index(&self, counter: Counter) -> &u32 {
+        &self.0[counter as usize]
+    }
+}
+
+impl IndexMut<Counter> for Counters {
+    fn index_mut(&mut self, counter: Counter) -> &mut u32 {
+        &mut self.0[counter as usize]
+    }
+}
+
 /// A card in the play area and what is on it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Installed {
@@ -76,15 +96,9 @@ pub(crate) struct Installed {
     pub installed_on: u32,
     /// When it became active, counted across the game. `None` while face down.
     pub active_since: Option<u32>,
-    pub advancement: u32,
-    pub credits: u32,
-    pub virus: u32,
+    pub counters: Counters,
     /// The ice it is on, for a trojan.
     pub host: Option<ObjectId>,
-    /// The last turn its action or access ability was used, or 0.
-    pub used_on: u32,
-    /// Strength gained or lost until the current encounter ends.
-    pub boost: i32,
 }
 
 impl Installed {

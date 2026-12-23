@@ -1,11 +1,13 @@
 //! How a run goes, step by step [6.9], and what cards do during one.
 
-use super::{Frame, Position, WindowKind, pending};
-use crate::card::Ability;
+use super::effects::Context;
+use super::{Frame, Pending, Position, WindowKind};
+use crate::ability::Timing;
+use crate::happening::Happening;
 use crate::run::{AccessedFrom, RunPlan};
 use crate::{
-    Candidate, Card, CardType, Choice, Condition, Cost, DamageKind, DecisionKind, Effect, Event,
-    IceKind, ObjectId, ServerId, Side, Trigger,
+    Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, IceKind,
+    ObjectId, ServerId, Side,
 };
 
 /// The steps of a run. Paid ability windows where the Corp cannot rez and
@@ -41,7 +43,7 @@ impl Position {
     pub(super) fn begin_run(
         &mut self,
         server: ServerId,
-        plan: Option<(Card, RunPlan)>,
+        plan: Option<(Card, &'static RunPlan)>,
         events: &mut Vec<Event>,
     ) {
         self.state.begin_run(server, plan, events);
@@ -76,7 +78,10 @@ impl Position {
                 match ice.filter(|ice| ice.is_faceup()).map(|ice| ice.card) {
                     Some(ice) => {
                         self.state.begin_encounter(ice, events);
-                        (RunStep::Subroutines, Some(window(WindowKind::Encounter)))
+                        self.frames.push(Frame::Run(RunStep::Subroutines));
+                        self.frames.push(window(WindowKind::Encounter));
+                        self.announce(Happening::Encountered(ice));
+                        return;
                     }
                     None => (RunStep::Pass, None),
                 }
@@ -84,8 +89,7 @@ impl Position {
             RunStep::Subroutines => match self.state.next_subroutine(events) {
                 Some((ice, effects)) => {
                     let resolve = Frame::Resolve {
-                        side: Side::Corp,
-                        source: ice.id,
+                        context: Context::new(Side::Corp, ice),
                         effects,
                     };
                     (RunStep::Subroutines, Some(resolve))
@@ -110,41 +114,26 @@ impl Position {
             RunStep::Moved(false) => {
                 let server = self.state.run_mut().server;
                 events.push(Event::ServerApproached { server });
-                let root = &self.state.server(server).root;
-                let pending = root
-                    .iter()
-                    .filter(|installed| installed.is_faceup())
-                    .flat_map(|installed| pending(installed.card, Trigger::ServerApproached))
-                    .collect();
+                let pending = self.hear(Happening::ServerApproached(server));
                 (RunStep::Succeed, Some(Frame::Reaction(pending)))
             }
             RunStep::Succeed => {
                 self.state.succeed(events);
-                let central = !self.state.run_mut().server.is_remote();
-                let mut pending: Vec<_> = self
-                    .state
-                    .active_cards(Side::Runner)
-                    .flat_map(|card| {
-                        let on_central = pending(card, Trigger::SuccessfulRunOnCentral);
-                        pending(card, Trigger::SuccessfulRun)
-                            .chain(on_central.filter(move |_| central))
-                    })
-                    .collect();
-                if let Some((source, effects)) = self.state.run_mut().if_successful
+                let run = self.state.run_mut();
+                let (server, if_successful) = (run.server, run.if_successful);
+                let mut pending = self.hear(Happening::RunSucceeded(server));
+                if let Some((source, effects)) = if_successful
                     && !effects.is_empty()
                 {
-                    pending.push(super::Pending {
-                        side: Side::Runner,
-                        source,
-                        optional: false,
-                        effects,
-                    });
+                    pending.push(promised(source, effects));
                 }
                 (RunStep::Breach, Some(Frame::Reaction(pending)))
             }
             RunStep::Breach => {
                 self.state.begin_breach(events);
-                (RunStep::Accesses, None)
+                let server = self.state.run_mut().server;
+                let pending = self.hear(Happening::Breached(server));
+                (RunStep::Accesses, Some(Frame::Reaction(pending)))
             }
             RunStep::Accesses => {
                 let candidates = self.state.candidates();
@@ -162,18 +151,17 @@ impl Position {
                 }
             }
             RunStep::End => {
-                let trash_after = self.state.end_run(events);
-                self.frames.push(Frame::Reaction(
-                    trash_after
-                        .into_iter()
-                        .map(|source| super::Pending {
-                            side: Side::Runner,
-                            source,
-                            optional: false,
-                            effects: &[Effect::TrashSelf],
-                        })
-                        .collect(),
-                ));
+                let run = self.state.end_run(events);
+                let after = run.after.into_iter();
+                let mut pending: Vec<_> = after
+                    .map(|(source, effects)| promised(source, effects))
+                    .collect();
+                pending.extend(self.hear(Happening::RunEnded {
+                    server: run.server,
+                    successful: run.successful,
+                }));
+                self.state.outlasting.clear();
+                self.frames.push(Frame::Reaction(pending));
                 return;
             }
         };
@@ -181,7 +169,7 @@ impl Position {
         self.frames.extend(first);
     }
 
-    fn ask_to_jack_out(&mut self) {
+    pub(super) fn ask_to_jack_out(&mut self) {
         self.ask(
             Side::Runner,
             DecisionKind::JackOut,
@@ -213,7 +201,7 @@ impl Position {
         let accessed = self.state.access(candidate, events);
         self.frames.push(Frame::Access(AccessStep::OfferTrash));
         if accessed.from == AccessedFrom::Root {
-            self.trigger(accessed.card, Trigger::AccessedWhileInstalled);
+            self.announce(Happening::AccessedInstalled(accessed.card.id));
         }
     }
 
@@ -226,13 +214,13 @@ impl Position {
             AccessStep::OfferTrash => {
                 self.frames.push(Frame::Access(AccessStep::Steal));
                 // Cards in Archives cannot be trashed again [7.1.5b].
-                if accessed.from == AccessedFrom::Discard {
+                if accessed.from == AccessedFrom::Discard || !self.state.may_take_corp_cards() {
                     return;
                 }
                 let id = accessed.card.id;
                 let affordable = def
                     .trash_cost()
-                    .is_some_and(|cost| self.state.runner_can_pay(Cost::Credits(cost), id));
+                    .is_some_and(|cost| self.state.can_pay(Side::Runner, Cost::Credits(cost), id));
                 let mut options = self.cards_that_trash_accessed();
                 if affordable {
                     options.insert(0, Choice::TrashAccessed);
@@ -244,16 +232,15 @@ impl Position {
             }
             AccessStep::Trash => {
                 self.state.trash_accessed(events);
-                let turn = self.state.turn;
-                if std::mem::replace(&mut self.state.accessed_trashed_on, turn) != turn {
-                    let identity = self.state.players[Side::Runner].identity;
-                    self.trigger(identity, Trigger::FirstTrashedWhileAccessing);
-                }
+                self.announce(Happening::TrashedWhileAccessing);
             }
             AccessStep::Steal => {
-                if matches!(def.card_type, CardType::Agenda { .. }) {
+                if matches!(def.card_type, CardType::Agenda { .. })
+                    && self.state.may_take_corp_cards()
+                {
+                    let from = self.state.whereabouts(accessed.card.id);
                     let card = self.state.steal(events);
-                    self.trigger(card, Trigger::Stolen);
+                    self.announce(Happening::Stolen { card, from });
                 } else {
                     self.state.end_access();
                 }
@@ -264,52 +251,56 @@ impl Position {
     /// Cards the Runner can use now to trash the one they are accessing.
     fn cards_that_trash_accessed(&self) -> Vec<Choice> {
         let grip = self.state.players[Side::Runner].hand.len();
-        let unused = self
-            .state
-            .rig
-            .iter()
-            .filter(|installed| installed.used_on != self.state.turn);
-        unused
-            .map(|installed| installed.card)
-            .filter(|card| from_grip(*card).is_some_and(|cards| cards <= grip))
+        let cards = self.state.rig.iter().map(|installed| installed.card);
+        cards
+            .filter(|card| {
+                from_grip(*card).is_some_and(|(index, cards)| {
+                    cards <= grip && !self.state.used.contains(&(card.id, index))
+                })
+            })
             .map(|card| Choice::TrashAccessedWith(card.id))
             .collect()
     }
 
     pub(super) fn trash_accessed_with(&mut self, id: ObjectId, events: &mut Vec<Event>) {
-        let turn = self.state.turn;
-        let installed = self.installed_mut(id);
-        installed.used_on = turn;
-        let card = installed.card;
+        let card = self.installed_mut(id).card;
+        let (index, cards) = from_grip(card).expect("only cards with the ability are offered");
+        self.state.used.push((id, index));
         events.push(Event::AbilityUsed {
             side: Side::Runner,
             card,
         });
         self.frames.push(Frame::Access(AccessStep::Trash));
-        self.frames.push(Frame::TrashFromGrip {
-            cards: from_grip(card).expect("only cards with the ability are offered"),
+        self.frames.push(Frame::TrashFromHand {
+            side: Side::Runner,
+            cards,
             chosen: Vec::new(),
         });
     }
 
     /// Asks for one card at a time, then trashes them all.
-    pub(super) fn trash_from_grip_step(
+    pub(super) fn trash_from_hand_step(
         &mut self,
+        side: Side,
         cards: usize,
         chosen: Vec<ObjectId>,
         events: &mut Vec<Event>,
     ) {
         if chosen.len() == cards {
-            self.state.trash_from_grip(&chosen, events);
+            self.state.trash_from_hand(side, &chosen, events);
             return;
         }
-        let grip = self.state.players[Side::Runner].hand.iter();
-        let options = grip
+        let hand = self.state.players[side].hand.iter();
+        let options = hand
             .filter(|card| !chosen.contains(&card.id))
             .map(|card| Choice::Discard(card.id))
             .collect();
-        self.frames.push(Frame::TrashFromGrip { cards, chosen });
-        self.ask(Side::Runner, DecisionKind::TrashFromGrip, options);
+        self.frames.push(Frame::TrashFromHand {
+            side,
+            cards,
+            chosen,
+        });
+        self.ask(side, DecisionKind::TrashFromHand, options);
     }
 
     pub(super) fn pay_to_trash(&mut self) {
@@ -321,75 +312,36 @@ impl Position {
         ));
     }
 
-    /// Paid abilities the Runner can use on the ice they are encountering.
-    pub(super) fn encounter_options(&self) -> Vec<Choice> {
+    /// Whether a paid ability of `card` can be used now, as far as when goes.
+    pub(super) fn is_time_for(&self, timing: Timing, card: Card, side: Side) -> bool {
+        let ice = || self.state.encountered().filter(|_| side == Side::Runner);
+        match timing {
+            Timing::Anytime => card.def.side == side,
+            Timing::Encounter => ice().is_some(),
+            Timing::Interface => {
+                ice().is_some_and(|ice| self.state.strength(card.id) >= self.state.strength(ice.id))
+            }
+        }
+    }
+
+    /// Whether an effect that breaks subroutines has any it could break.
+    pub(super) fn has_target(&self, effect: &Effect, card: Card) -> bool {
         let state = &self.state;
+        let on = match effect {
+            Effect::Break { kind, .. } => *kind,
+            Effect::BreakOnHost => None,
+            _ => return true,
+        };
         let Some(ice) = state.encountered() else {
-            return Vec::new();
+            return false;
         };
         let CardType::Ice { kind, .. } = ice.def.card_type else {
             unreachable!("only ice is encountered");
         };
-        let unbroken = !state.unbroken().is_empty();
-        let ice_strength = state.strength(ice.id);
-        let usable = |card: Card, interface: bool, cost: Cost, effects: &[Effect]| {
-            let has_target = effects.iter().all(|effect| match effect {
-                Effect::Break { kind: only, .. } => {
-                    unbroken && only.is_none_or(|only: IceKind| only == kind)
-                }
-                Effect::BreakOnHost => {
-                    let host = state.find_installed(card.id).and_then(|card| card.host);
-                    unbroken && host == Some(ice.id)
-                }
-                _ => true,
-            });
-            has_target
-                && state.runner_can_pay(cost, card.id)
-                && (!interface || state.strength(card.id) >= ice_strength)
-        };
-        let mut options = Vec::new();
-        for card in state.active_cards(Side::Runner).chain([ice]) {
-            for (index, ability) in card.def.abilities.iter().enumerate() {
-                if let Ability::Paid {
-                    cost,
-                    interface,
-                    effects,
-                } = ability
-                    && usable(card, *interface, *cost, effects)
-                {
-                    options.push(Choice::UsePaid {
-                        card: card.id,
-                        ability: index,
-                    });
-                }
-            }
-        }
-        options
-    }
-
-    pub(super) fn use_paid(&mut self, id: ObjectId, index: usize, events: &mut Vec<Event>) {
-        let card = self.installed_mut(id).card;
-        let Ability::Paid { cost, effects, .. } = &card.def.abilities[index] else {
-            unreachable!("only paid abilities are offered");
-        };
-        self.use_ability(Side::Runner, card, effects, events);
-        self.pay(*cost, id, events);
-    }
-
-    /// Charges the Runner for an ability of `source` during a run. Credits are
-    /// paid once anything already on the stack above them is done, so push the
-    /// result first.
-    pub(super) fn pay(&mut self, cost: Cost, source: ObjectId, events: &mut Vec<Event>) {
-        match cost {
-            Cost::Credits(amount) => self.frames.push(Frame::Pay(amount)),
-            Cost::Clicks(amount) => {
-                for _ in 0..amount {
-                    self.state.spend_click(Side::Runner, events);
-                }
-            }
-            Cost::LoseClicks(amount) => self.state.lose_clicks(Side::Runner, amount, events),
-            Cost::VirusCounters(amount) => self.state.spend_virus(source, amount, events),
-        }
+        let host = || state.find_installed(card.id).and_then(|card| card.host);
+        !state.unbroken().is_empty()
+            && on.is_none_or(|only: IceKind| only == kind)
+            && (*effect != Effect::BreakOnHost || host() == Some(ice.id))
     }
 
     /// Lets the Runner split a cost between their pool and a card such as
@@ -431,113 +383,24 @@ impl Position {
         let options = options.collect();
         self.ask(Side::Runner, DecisionKind::Break, options);
     }
+}
 
-    /// Carries out an instruction about runs, ice or damage.
-    pub(super) fn apply_in_run(
-        &mut self,
-        effect: Effect,
-        source: ObjectId,
-        events: &mut Vec<Event>,
-    ) {
-        match effect {
-            Effect::Run(plan) => {
-                let servers = self.state.servers_to_run(plan.servers);
-                if !servers.is_empty() {
-                    self.frames.push(Frame::ChooseServer { source, plan });
-                    let options = servers.into_iter().map(Choice::Run).collect();
-                    self.ask(Side::Runner, DecisionKind::Server, options);
-                }
-            }
-            Effect::AccessMore(cards) => self.state.run_mut().extra_access += cards,
-            Effect::RunnerLosesCredits(amount) => {
-                self.state.lose_credits(Side::Runner, amount, events);
-            }
-            Effect::NetDamage(amount) => self.state.damage(DamageKind::Net, amount, events),
-            Effect::CoreDamage(amount) => self.state.damage(DamageKind::Core, amount, events),
-            Effect::NetDamagePlusAdvancement(amount) => {
-                let counters = self
-                    .state
-                    .find_installed(source)
-                    .map_or(0, |installed| installed.advancement);
-                self.state
-                    .damage(DamageKind::Net, amount + counters, events);
-            }
-            Effect::EndRun => self.end_the_run(),
-            Effect::EndRunIf(condition) => {
-                if self.holds(condition) {
-                    self.end_the_run();
-                }
-            }
-            Effect::EndRunUnlessPaid(costs) => {
-                let options: Vec<Choice> = costs
-                    .iter()
-                    .filter(|cost| self.state.runner_can_pay(**cost, source))
-                    .map(|cost| Choice::Pay(*cost))
-                    .collect();
-                if options.is_empty() {
-                    self.end_the_run();
-                } else {
-                    self.frames.push(Frame::PayOrEndRun(source));
-                    let options = options.into_iter().chain([Choice::Pass]).collect();
-                    self.ask(Side::Runner, DecisionKind::Pay, options);
-                }
-            }
-            Effect::MayJackOut => self.ask_to_jack_out(),
-            Effect::Break { up_to, .. } => self.frames.push(Frame::Break {
-                left: up_to,
-                broken_any: false,
-            }),
-            Effect::BreakOnHost => self.frames.push(Frame::Break {
-                left: 1,
-                broken_any: false,
-            }),
-            Effect::WeakenIce(amount) => {
-                if let Some(Card { id, .. }) = self.state.encountered() {
-                    self.installed_mut(id).boost -= amount.cast_signed();
-                    events.push(Event::StrengthLost { card: id, amount });
-                }
-            }
-            Effect::AddStrength(amount) => self.boost(source, amount, events),
-            Effect::AddStrengthPerIcebreaker => {
-                let icebreakers = self.state.rig.iter();
-                let count = icebreakers.filter(|c| c.card.def.is_icebreaker()).count();
-                let amount = u32::try_from(count).expect("a rig never has that many cards");
-                self.boost(source, amount, events);
-            }
-            Effect::TrashSelfAfterRun => {
-                let card = self.installed_mut(source).card;
-                let trash_after = &mut self.state.run_mut().trash_after;
-                // Using it twice still trashes it only once.
-                if !trash_after.contains(&card) {
-                    trash_after.push(card);
-                }
-            }
-            _ => unreachable!("{effect:?} is not about runs"),
-        }
-    }
-
-    fn holds(&self, condition: Condition) -> bool {
-        match condition {
-            Condition::RunnerCreditsAtMost(amount) => {
-                self.state.players[Side::Runner].credits <= amount
-            }
-            Condition::DamageTrashedOddCost => {
-                self.state.damaged.iter().any(|card| card.def.cost % 2 == 1)
-            }
-        }
-    }
-
-    fn boost(&mut self, card: ObjectId, amount: u32, events: &mut Vec<Event>) {
-        self.installed_mut(card).boost += amount.cast_signed();
-        events.push(Event::StrengthGained { card, amount });
+/// What the card behind a run said would happen.
+const fn promised(source: Card, effects: &'static [Effect]) -> Pending {
+    Pending {
+        context: Context::new(Side::Runner, source),
+        once: None,
+        optional: false,
+        effects,
     }
 }
 
-/// How many cards from the grip this card takes to trash one being accessed,
-/// if it can.
-fn from_grip(card: Card) -> Option<usize> {
-    card.def.abilities.iter().find_map(|ability| match ability {
-        Ability::TrashAccessed { from_grip } => Some(*from_grip),
+/// Which ability of this card trashes a card being accessed, if any does, and
+/// how many cards from the grip it takes.
+fn from_grip(card: Card) -> Option<(usize, usize)> {
+    let mut abilities = card.def.abilities.iter().enumerate();
+    abilities.find_map(|(index, ability)| match ability {
+        Ability::TrashAccessed { from_grip } => Some((index, *from_grip)),
         _ => None,
     })
 }

@@ -1,0 +1,195 @@
+//! Short words for writing down what cards do, so that a card reads much like
+//! its text.
+
+use crate::ability::{
+    Alternative, Amount, Change, Condition, Constant, Cost, Counter, Do, Duration, Effect, Filter,
+    Install, Pick, Scope, Stat, Which, Zone,
+};
+use crate::{DamageKind, IceKind, RunPlan, Servers, Side};
+
+pub(super) fn gain(credits: impl Into<Amount>) -> Effect {
+    Effect::GainCredits(credits.into())
+}
+
+pub(super) fn draw(cards: impl Into<Amount>) -> Effect {
+    Effect::Draw(cards.into())
+}
+
+pub(super) fn tag(tags: u32) -> Effect {
+    Effect::GiveTags(tags.into())
+}
+
+pub(super) fn net_damage(amount: impl Into<Amount>) -> Effect {
+    Effect::Damage(DamageKind::Net, amount.into())
+}
+
+pub(super) fn meat_damage(amount: impl Into<Amount>) -> Effect {
+    Effect::Damage(DamageKind::Meat, amount.into())
+}
+
+pub(super) fn core_damage(amount: u32) -> Effect {
+    Effect::Damage(DamageKind::Core, amount.into())
+}
+
+/// Places counters on this card.
+pub(super) fn place(counter: Counter, amount: u32) -> Effect {
+    Effect::Place(counter, amount.into(), Which::This)
+}
+
+pub(super) fn break_up_to(up_to: usize, kind: impl Into<Option<IceKind>>) -> Effect {
+    Effect::Break {
+        up_to,
+        kind: kind.into(),
+    }
+}
+
+/// This icebreaker gets stronger for the rest of the encounter.
+pub(super) fn strengthen(by: impl Into<Amount>) -> Effect {
+    Effect::Change(Duration::Encounter, more(Stat::Strength, by))
+}
+
+/// The ice being encountered gets weaker for the rest of the encounter.
+pub(super) fn weaken_ice(by: u32) -> Effect {
+    let change = Change {
+        of: Scope::EncounteredIce,
+        ..less(Stat::Strength, by)
+    };
+    Effect::Change(Duration::Encounter, change)
+}
+
+pub(super) fn when_true(condition: Condition, then: impl Into<Vec<Effect>>) -> Effect {
+    Effect::If {
+        condition,
+        then: then.into(),
+        otherwise: Vec::new(),
+    }
+}
+
+pub(super) fn one_of<const N: usize>(by: Side, options: [Vec<Effect>; N]) -> Effect {
+    let option = |effects| Alternative {
+        only_if: None,
+        effects,
+    };
+    Effect::OneOf {
+        by,
+        options: options.into_iter().map(option).collect(),
+    }
+}
+
+pub(super) fn unless(costs: impl Into<Vec<Cost>>, effects: impl Into<Vec<Effect>>) -> Effect {
+    Effect::UnlessRunnerPays {
+        costs: costs.into(),
+        effects: effects.into(),
+    }
+}
+
+pub(super) fn pay(costs: impl Into<Vec<Cost>>, then: impl Into<Vec<Effect>>) -> Effect {
+    Effect::Pay {
+        costs: costs.into(),
+        then: then.into(),
+    }
+}
+
+pub(super) fn run(servers: Servers, if_successful: impl Into<Vec<Effect>>) -> Effect {
+    Effect::Run(RunPlan {
+        servers,
+        during: Vec::new(),
+        if_successful: if_successful.into(),
+    })
+}
+
+/// Pick exactly this many cards, if there are that many.
+pub(super) fn pick(cards: usize, like: Filter, from: impl Into<Vec<Zone>>, then: Do) -> Effect {
+    Effect::Pick(Pick {
+        from: from.into(),
+        like,
+        at_least: cards,
+        at_most: cards,
+        then,
+    })
+}
+
+/// Pick any number of cards up to this many.
+pub(super) fn pick_up_to(
+    cards: usize,
+    like: Filter,
+    from: impl Into<Vec<Zone>>,
+    then: Do,
+) -> Effect {
+    Effect::Pick(Pick {
+        from: from.into(),
+        like,
+        at_least: 0,
+        at_most: cards,
+        then,
+    })
+}
+
+/// You trash an installed card of the Runner's.
+pub(super) fn trash_from_rig(like: Filter) -> Effect {
+    pick(1, like, [Zone::Installed(Side::Runner)], Do::Trash)
+}
+
+#[expect(dead_code, reason = "for the next cards")]
+pub(super) fn may_install(from: impl Into<Vec<Zone>>, like: Filter) -> Effect {
+    Effect::MayInstall(Install {
+        from: from.into(),
+        like,
+        only_it: false,
+    })
+}
+
+pub(super) fn either(these: impl Into<Vec<Filter>>) -> Filter {
+    Filter::Either(these.into())
+}
+
+pub(super) fn both(these: impl Into<Vec<Filter>>) -> Filter {
+    Filter::Both(these.into())
+}
+
+pub(super) fn not(this: Filter) -> Filter {
+    Filter::Not(Box::new(this))
+}
+
+/// Something about this card or its controller is higher.
+pub(super) fn more(stat: Stat, by: impl Into<Amount>) -> Change {
+    Change {
+        stat,
+        of: Scope::This,
+        by: by.into(),
+        less: false,
+        only_if: None,
+    }
+}
+
+/// Something about this card or its controller is lower.
+pub(super) fn less(stat: Stat, by: impl Into<Amount>) -> Change {
+    Change {
+        less: true,
+        ..more(stat, by)
+    }
+}
+
+impl Change {
+    /// Only while this is true.
+    pub(super) fn only_if(self, condition: Condition) -> Self {
+        Self {
+            only_if: Some(condition),
+            ..self
+        }
+    }
+
+    /// For every card like this.
+    pub(super) fn every(self, like: Filter) -> Self {
+        Self {
+            of: Scope::Every(like),
+            ..self
+        }
+    }
+}
+
+impl From<Change> for Constant {
+    fn from(change: Change) -> Self {
+        Self::Change(change)
+    }
+}

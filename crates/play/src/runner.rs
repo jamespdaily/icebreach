@@ -6,12 +6,14 @@
 
 use std::collections::HashMap;
 
+use icebreach_engine::ability::{Change, Constant, Stat};
 use icebreach_engine::{
-    Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Constant, Cost,
-    Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView, ObjectId,
-    RunPlan, ServerId, ServerView, Side, Subtype, View,
+    Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Cost, Counter,
+    DamageKind, Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView,
+    ObjectId, RunPlan, ServerId, ServerView, Side, Subtype, View,
 };
 
+use crate::reading;
 use crate::scoreboard::Player;
 use crate::tactics::Tactic;
 
@@ -271,7 +273,7 @@ impl Thinking<'_> {
             DecisionKind::Pay => self.pay(),
             DecisionKind::Access => self.access(),
             DecisionKind::TrashAccessed => Some(self.trash_accessed()),
-            DecisionKind::Discard | DecisionKind::TrashFromGrip => self.best(|choice| {
+            DecisionKind::Discard | DecisionKind::TrashFromHand => self.best(|choice| {
                 let card = self.view.own.hand.iter().find(|card| match choice {
                     Choice::Discard(id) => card.id == id,
                     _ => false,
@@ -279,6 +281,13 @@ impl Thinking<'_> {
                 card.map_or(0.0, |card| -self.worth_keeping(*card))
             }),
             DecisionKind::MakeRoom => self.make_room(),
+            DecisionKind::Install => self.best(|choice| match choice {
+                Choice::Install { card: id, at } => {
+                    let card = self.view.own.hand.iter().find(|card| card.id == id);
+                    card.map_or(0.0, |card| self.worth_of_installing(card.def, at))
+                }
+                _ => 0.5,
+            }),
             DecisionKind::Trigger => self
                 .options
                 .iter()
@@ -418,14 +427,13 @@ impl Thinking<'_> {
         let Some(card) = installed.card.known else {
             return 0.0;
         };
+        let virus = installed.counters[Counter::Virus];
         match card.def.id {
             "telework_contract" => 3.2,
-            "pennyshaver" => installed.credits as f32 + 1.0,
-            "smartware_distributor" if installed.credits < 4 => 2.0,
+            "pennyshaver" => installed.counters[Counter::Credit] as f32 + 1.0,
+            "smartware_distributor" if installed.counters[Counter::Credit] < 4 => 2.0,
             // Every turn it waits is worth 2 credits, until the Corp purges.
-            "fermenter" if installed.virus >= 4 || self.credits() < 3 => {
-                2.0 * installed.virus as f32 - 2.0
-            }
+            "fermenter" if virus >= 4 || self.credits() < 3 => 2.0 * virus as f32 - 2.0,
             _ => 0.0,
         }
     }
@@ -551,7 +559,7 @@ impl Thinking<'_> {
                 Choice::Run(id) => id == server,
                 _ => true,
             });
-            let goals = goals.map(|server| (server, self.prize(server, plan.as_ref())));
+            let goals = goals.map(|server| (server, self.prize(server, plan)));
             let goals: Vec<_> = goals.filter(|(_, prize)| *prize > least(best)).collect();
             if goals.is_empty() {
                 continue;
@@ -575,7 +583,7 @@ impl Thinking<'_> {
                 if run.is_none_or(|run| run.server != server) {
                     continue;
                 }
-                let worth = self.worth_of_running(server, plan.as_ref(), start, prize);
+                let worth = self.worth_of_running(server, plan, start, prize);
                 if let Some(worth) = worth.filter(|worth| *worth > least(best)) {
                     best = Some((*choice, worth));
                 }
@@ -586,11 +594,11 @@ impl Thinking<'_> {
 
     /// What a run would be worth if it cost nothing and nothing went wrong.
     fn prize(&self, server: ServerId, plan: Option<&RunPlan>) -> f32 {
-        let effects = || plan.into_iter().flat_map(|plan| plan.if_successful);
+        let effects = || plan.into_iter().flat_map(|plan| &plan.if_successful);
         let extra: f32 = effects()
             .map(|effect| match effect {
                 Effect::TakeCredits(amount) => *amount as f32,
-                Effect::Draw(cards) => *cards as f32 * CARD,
+                Effect::Draw(cards) => cards.least() as f32 * CARD,
                 _ => 0.0,
             })
             .sum();
@@ -614,7 +622,9 @@ impl Thinking<'_> {
         prize: f32,
     ) -> Option<f32> {
         let inside = self.worth_of_breaching(server, more_accesses(plan));
-        let dearer = plan.map_or(0, |plan| plan.rez_cost_increase);
+        let during = plan.into_iter().flat_map(|plan| &plan.during);
+        let dearer = during.filter(|change| change.stat == Stat::RezCost);
+        let dearer = dearer.map(|change| change.by.least()).sum();
         let way = self.way_in(start, inside)?;
         let (through, trouble) = self.unknown_ice(self.server(server)?, &way, dearer)?;
         if self.might_be_flatlined(server, way.grip) {
@@ -630,13 +640,7 @@ impl Thinking<'_> {
     }
 
     fn is_playing_a_card(&self, plan: Option<&RunPlan>) -> bool {
-        plan.is_some_and(|plan| {
-            self.view
-                .own
-                .hand
-                .iter()
-                .any(|c| run_plan(c) == Some(*plan))
-        })
+        plan.is_some_and(|plan| self.view.own.hand.iter().any(|c| run_plan(c) == Some(plan)))
     }
 
     /// What the Runner's own cards give for getting in at all.
@@ -652,7 +656,11 @@ impl Thinking<'_> {
             let cheaper = |ability: &Ability| {
                 matches!(
                     ability,
-                    Ability::Always(Constant::CheaperAfterSuccessfulRun(_))
+                    Ability::Always(Constant::Change(Change {
+                        stat: Stat::InstallCost,
+                        only_if: Some(Condition::SuccessfulRunThisTurn),
+                        ..
+                    }))
                 )
             };
             card.def.abilities.iter().any(cheaper) && self.worth_of_a_breaker(card.def) > 0.0
@@ -698,7 +706,7 @@ impl Thinking<'_> {
         let urgent = if self.is_desperate() { 2.0 } else { 1.0 };
         let Some(def) = self.known(card) else {
             // Most Corps only advance or hide away what matters.
-            let agenda = match (card.advancement, guarded) {
+            let agenda = match (card.counters[Counter::Advancement], guarded) {
                 (1.., _) => 0.75,
                 (0, true) => 0.5,
                 (0, false) => 0.2,
@@ -709,7 +717,7 @@ impl Thinking<'_> {
         if let Some(points) = points(def) {
             return points as f32 * self.memory.habits.point * urgent;
         }
-        self.worth_of_trashing(def, card.credits, card.faceup)
+        self.worth_of_trashing(def, card.counters[Counter::Credit], card.faceup)
     }
 
     /// What it is worth to be rid of a Corp card, after paying to trash it.
@@ -738,11 +746,14 @@ impl Thinking<'_> {
         let Some(server) = self.server(server).filter(|server| server.id.is_remote()) else {
             return false;
         };
-        let damage = |card: &InstalledView| match self.known(card) {
-            Some(def) if def.id == "urtica_cipher" => 2 + card.advancement as usize,
-            Some(_) => 0,
-            None if self.is_desperate() => 0,
-            None => 2 + card.advancement as usize,
+        let damage = |card: &InstalledView| {
+            let advanced = 2 + card.counters[Counter::Advancement] as usize;
+            match self.known(card) {
+                Some(def) if def.id == "urtica_cipher" => advanced,
+                Some(_) => 0,
+                None if self.is_desperate() => 0,
+                None => advanced,
+            }
         };
         server.root.iter().any(|card| damage(card) > grip)
     }
@@ -789,7 +800,10 @@ impl Thinking<'_> {
     fn arrival(&self, view: &View) -> Way {
         let lost = |before: u32, after: u32| before.saturating_sub(after) as f32;
         let programs = |view: &View| view.rig.len() as f32;
-        let virus = |view: &View| view.rig.iter().map(|card| card.virus).sum::<u32>();
+        let virus = |view: &View| {
+            let counters = view.rig.iter().map(|card| card.counters[Counter::Virus]);
+            counters.sum::<u32>()
+        };
         let in_action = self.view.run.is_none();
         // The first click is what every action costs.
         let clicks = lost(self.view.own.clicks, view.own.clicks) - f32::from(u8::from(in_action));
@@ -876,7 +890,10 @@ impl Thinking<'_> {
         let price = |cost: Cost| match cost {
             Cost::Credits(amount) => amount as f32,
             Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount as f32 * CLICK,
-            Cost::VirusCounters(amount) => amount as f32,
+            Cost::Counters(_, amount) => amount as f32,
+            Cost::TakeTags(amount) => amount as f32 * TAG,
+            Cost::TrashFromHand(cards) => cards as f32 * CARD,
+            Cost::TrashThis | Cost::RemoveThis => CARD,
         };
         self.best(|choice| match choice {
             Choice::Pay(cost) => inside - price(cost),
@@ -911,7 +928,8 @@ impl Thinking<'_> {
         }
         let installed = self.view.servers.iter().flat_map(|server| &server.root);
         let installed = installed.clone().find(|i| i.card.id == card.id);
-        let (credits, faceup) = installed.map_or((0, false), |i| (i.credits, i.faceup));
+        let (credits, faceup) =
+            installed.map_or((0, false), |i| (i.counters[Counter::Credit], i.faceup));
         let worth = self.worth_of_trashing(card.def, credits, faceup);
         let with = self
             .options
@@ -1020,33 +1038,30 @@ fn trouble<'a>(
     let mut cost = 0.0;
     for effect in subroutines.flatten() {
         cost += match effect {
-            Effect::EndRun | Effect::EndRunUnlessPaid(_) => stopped,
-            Effect::EndRunIf(Condition::RunnerCreditsAtMost(most)) => {
-                if credits <= *most {
-                    stopped
-                } else {
-                    0.0
-                }
-            }
-            Effect::EndRunIf(_) => stopped / 2.0,
-            Effect::CorpPicks(_) => stopped.min(if has_program { PROGRAM } else { stopped }),
+            Effect::EndRun | Effect::UnlessRunnerPays { .. } => stopped,
+            Effect::If { condition, .. } => match condition {
+                Condition::RunnerCreditsAtMost(most) if credits <= *most => stopped,
+                Condition::RunnerCreditsAtMost(_) => 0.0,
+                _ => stopped / 2.0,
+            },
+            Effect::OneOf { .. } => stopped.min(if has_program { PROGRAM } else { stopped }),
             Effect::RunnerLosesCredits(amount) => {
-                let lost = credits.min(*amount);
+                let lost = credits.min(amount.least());
                 credits -= lost;
                 lost as f32
             }
-            Effect::NetDamage(amount) => {
-                damage += *amount as usize;
-                *amount as f32 * CARD
+            Effect::Damage(kind, amount) => {
+                damage += amount.least() as usize;
+                let each = match kind {
+                    DamageKind::Net | DamageKind::Meat => CARD,
+                    DamageKind::Core => 6.0,
+                };
+                amount.least() as f32 * each
             }
-            Effect::CoreDamage(amount) => {
-                damage += *amount as usize;
-                *amount as f32 * 6.0
-            }
-            Effect::GiveTags(amount) => *amount as f32 * TAG,
-            Effect::TrashProgram | Effect::TrashProgramOrHardware if has_program => PROGRAM,
-            Effect::MayInstallIceInward => 5.0,
-            Effect::GainCredits(amount) => *amount as f32 * 0.7,
+            Effect::GiveTags(amount) => amount.least() as f32 * TAG,
+            Effect::GainCredits(amount) => amount.least() as f32 * 0.7,
+            effect if reading::installs_inward(effect) => 5.0,
+            effect if reading::trashes_from_rig(effect).is_some() && has_program => PROGRAM,
             _ => 0.0,
         };
     }
@@ -1062,33 +1077,29 @@ fn trouble<'a>(
 fn leaves_it_to_chance(view: &View, tactic: &Tactic) -> bool {
     unbroken(view, tactic).any(|effects| {
         effects.iter().any(|effect| {
-            matches!(
-                effect,
-                Effect::EndRun
-                    | Effect::CorpPicks(_)
-                    | Effect::EndRunIf(Condition::DamageTrashedOddCost)
-            )
+            matches!(effect, Effect::EndRun | Effect::OneOf { .. })
+                || reading::ends_run_if(effect) == Some(&Condition::DamageTrashedOddCost)
         })
     })
 }
 
 /// How many more cards a card lets the Runner access in the run it starts.
 fn more_accesses(plan: Option<&RunPlan>) -> usize {
-    let effects = plan.into_iter().flat_map(|plan| plan.if_successful);
+    let effects = plan.into_iter().flat_map(|plan| &plan.if_successful);
     let more = effects.map(|effect| match effect {
-        Effect::AccessMore(cards) => *cards,
+        Effect::AccessMore(cards) => cards.least() as usize,
         _ => 0,
     });
     more.sum()
 }
 
 /// The run a card starts, if it does.
-fn run_plan(card: &Card) -> Option<RunPlan> {
-    let effects = card.def.abilities.iter().flat_map(|ability| match ability {
+fn run_plan(card: &Card) -> Option<&'static RunPlan> {
+    let mut effects = card.def.abilities.iter().flat_map(|ability| match ability {
         Ability::Play(effects) | Ability::Action { effects, .. } => effects.as_slice(),
         _ => &[],
     });
-    effects.copied().find_map(|effect| match effect {
+    effects.find_map(|effect| match effect {
         Effect::Run(plan) => Some(plan),
         _ => None,
     })
@@ -1132,10 +1143,10 @@ const fn points(def: &CardDef) -> Option<u32> {
 /// Whether a card is there to make money.
 fn is_economy(def: &CardDef) -> bool {
     let pays = |effect: &Effect| match effect {
-        Effect::GainCredits(_) | Effect::TakeCredits(_) | Effect::TrashSelfForCredits(_) => true,
-        Effect::CorpPicks(options) => options
+        Effect::GainCredits(_) | Effect::TakeCredits(_) => true,
+        Effect::OneOf { options, .. } => options
             .iter()
-            .any(|effects| matches!(effects, [Effect::GainCredits(_)])),
+            .any(|option| matches!(option.effects[..], [Effect::GainCredits(_)])),
         _ => false,
     };
     def.abilities.iter().any(|ability| match ability {

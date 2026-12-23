@@ -7,7 +7,7 @@ use common::{
     ready_to_act, run, runner_deck, started_with, until,
 };
 use icebreach_engine::{
-    Choice, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Side,
+    Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Side,
 };
 
 const HQ: Destination = Destination::Server(ServerId::Hq);
@@ -26,7 +26,7 @@ fn facing(corp: &str, at: Destination, runner: Deck, needed: &[&str]) -> (Game, 
 }
 
 fn virus(game: &Game, card: ObjectId) -> u32 {
-    installed(game, card).expect("still installed").virus
+    installed(game, card).expect("still installed").counters[Counter::Virus]
 }
 
 /// Has the ice at the Runner's position rezzed, and stops at the encounter.
@@ -259,7 +259,7 @@ fn carnivore_trades_two_cards_for_any_accessed_card() {
     );
     choose(&mut game, Choice::TrashAccessedWith(carnivore));
     for _ in 0..2 {
-        assert_eq!(kind(&game), Some(DecisionKind::TrashFromGrip));
+        assert_eq!(kind(&game), Some(DecisionKind::TrashFromHand));
         let choice = game.decision().expect("a card to trash").options[0];
         choose(&mut game, choice);
     }

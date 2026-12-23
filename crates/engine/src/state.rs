@@ -1,18 +1,19 @@
 use std::ops::{Index, IndexMut};
 
+use crate::ability::{Duration, Forbidden};
+use crate::happening::Happening;
+use crate::ongoing::Lasting;
 use crate::rng::Rng;
-use crate::run::Run;
-use crate::server::{Installed, Server};
+use crate::run::{LastRun, Run};
+use crate::server::{Counters, Installed, Server};
 use crate::setup::ResolvedDeck;
 use crate::{
-    Card, CardDef, CardType, Cards, Constant, DamageKind, Destination, Event, ObjectId, ServerId,
+    Card, CardDef, CardType, Cards, Counter, DamageKind, Destination, Event, ObjectId, ServerId,
     Side,
 };
 
 pub(crate) const STARTING_CREDITS: u32 = 5;
 pub(crate) const STARTING_HAND: usize = 5;
-const MAXIMUM_HAND_SIZE: i32 = 5;
-const MEMORY_LIMIT: u32 = 4;
 
 /// How a finished game ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,17 +46,13 @@ pub(crate) struct Player {
     pub hand: Vec<Card>,
     pub discard: Vec<DiscardedCard>,
     pub score_area: Vec<Card>,
-    /// The last turn they took the basic action to draw, or 0.
-    pub basic_draw_on: u32,
+    /// Cards of theirs that are out of the game.
+    pub removed: Vec<Card>,
 }
 
 impl Player {
     pub fn points(&self) -> u32 {
-        let points = |card: &Card| match card.def.card_type {
-            CardType::Agenda { points, .. } => points,
-            _ => 0,
-        };
-        self.score_area.iter().map(points).sum()
+        self.score_area.iter().map(|card| card.def.points()).sum()
     }
 }
 
@@ -117,8 +114,6 @@ pub(crate) struct State {
     pub players: Players,
     pub play_area: Vec<PlayedCard>,
     pub installing: Option<Installing>,
-    /// The last card the Runner installed.
-    pub just_installed: Option<ObjectId>,
     /// Who is looking through their deck.
     pub searching: Option<Side>,
     /// The three central servers, then remotes from oldest to newest.
@@ -126,14 +121,25 @@ pub(crate) struct State {
     /// The Runner's installed cards, oldest first.
     pub rig: Vec<Installed>,
     pub run: Option<Run>,
-    /// Servers the Runner has run this turn.
-    pub run_this_turn: Vec<ServerId>,
-    /// The last turn the Runner trashed a card they were accessing, or 0.
-    pub accessed_trashed_on: u32,
-    /// The last turn with a successful run, or 0.
-    pub successful_run_on: u32,
-    /// The last turn the Runner breached HQ, or 0.
-    pub hq_breached_on: u32,
+    /// What has come of the run in progress, or of the last one.
+    pub last_run: LastRun,
+    /// What has happened this turn that abilities may ask about.
+    pub history: Vec<Happening>,
+    /// Abilities that have had their one use this turn, by card and place on
+    /// the card.
+    pub used: Vec<(ObjectId, usize)>,
+    /// Whether the Runner made a successful run during their last turn.
+    pub successful_last_turn: bool,
+    /// Counters that were on cards when they left play this turn. Abilities
+    /// may still count them.
+    pub departed: Vec<(ObjectId, Counters)>,
+    /// Cards trashed in this run whose persistent abilities still work, and
+    /// the servers they were in [9.12.5].
+    pub outlasting: Vec<(Card, ServerId)>,
+    /// Numbers that are different for a while.
+    pub lasting: Vec<Lasting>,
+    /// What nobody can do for a while.
+    pub forbidden: Vec<(Duration, Forbidden)>,
     /// What the last damage trashed.
     pub damaged: Vec<Card>,
     /// Tags on the Runner. With any at all they are tagged [10.5.2].
@@ -165,7 +171,7 @@ impl State {
             hand: Vec::new(),
             discard: Vec::new(),
             score_area: Vec::new(),
-            basic_draw_on: 0,
+            removed: Vec::new(),
         };
         let players = Players {
             corp: player(corp),
@@ -175,17 +181,20 @@ impl State {
             players,
             play_area: Vec::new(),
             installing: None,
-            just_installed: None,
             searching: None,
             servers: [ServerId::Hq, ServerId::Rd, ServerId::Archives]
                 .map(Server::new)
                 .into(),
             rig: Vec::new(),
             run: None,
-            run_this_turn: Vec::new(),
-            accessed_trashed_on: 0,
-            successful_run_on: 0,
-            hq_breached_on: 0,
+            last_run: LastRun::default(),
+            history: Vec::new(),
+            used: Vec::new(),
+            successful_last_turn: false,
+            departed: Vec::new(),
+            outlasting: Vec::new(),
+            lasting: Vec::new(),
+            forbidden: Vec::new(),
             damaged: Vec::new(),
             tags: 0,
             core_damage: 0,
@@ -198,6 +207,18 @@ impl State {
             next_remote: 1,
             next_activation: 0,
         }
+    }
+
+    /// Forgets whatever only mattered during the turn that just ended.
+    pub fn begin_turn(&mut self, side: Side) {
+        if self.active == Side::Runner && self.turn > 0 {
+            self.successful_last_turn = self.has_run_successfully();
+        }
+        self.active = side;
+        self.turn += 1;
+        self.history.clear();
+        self.used.clear();
+        self.departed.clear();
     }
 
     pub fn shuffle(&mut self, side: Side, events: &mut Vec<Event>) {
@@ -249,8 +270,10 @@ impl State {
     }
 
     pub fn gain_credits(&mut self, side: Side, amount: u32, events: &mut Vec<Event>) {
-        self.players[side].credits += amount;
-        events.push(Event::CreditsGained { side, amount });
+        if amount > 0 {
+            self.players[side].credits += amount;
+            events.push(Event::CreditsGained { side, amount });
+        }
     }
 
     pub fn spend_credits(&mut self, side: Side, amount: u32, events: &mut Vec<Event>) {
@@ -353,39 +376,6 @@ impl State {
             .chain([self.players[side].identity])
     }
 
-    pub fn constants(&self, side: Side) -> impl Iterator<Item = Constant> {
-        self.active_cards(side)
-            .flat_map(|card| card.def.constants())
-    }
-
-    /// Core damage can take this below 0 [5.5.3b].
-    pub fn maximum_hand_size(&self, side: Side) -> i32 {
-        let bonus = |constant| match constant {
-            Constant::HandSize(cards) => cards,
-            _ => 0,
-        };
-        let lost = match side {
-            Side::Corp => 0,
-            Side::Runner => self.core_damage.cast_signed(),
-        };
-        MAXIMUM_HAND_SIZE + self.constants(side).map(bonus).sum::<i32>() - lost
-    }
-
-    pub fn memory_limit(&self) -> u32 {
-        let bonus = |constant| match constant {
-            Constant::Memory(units) => units,
-            _ => 0,
-        };
-        MEMORY_LIMIT + self.constants(Side::Runner).map(bonus).sum::<u32>()
-    }
-
-    pub fn memory_used(&self) -> u32 {
-        self.rig
-            .iter()
-            .map(|program| program.card.def.memory())
-            .sum()
-    }
-
     pub fn give_tags(&mut self, amount: u32, events: &mut Vec<Event>) {
         self.tags += amount;
         events.push(Event::TagsTaken { amount });
@@ -432,12 +422,10 @@ impl State {
 
     /// Takes the basic action's draw, which some cards make larger.
     pub fn basic_draw(&mut self, side: Side, events: &mut Vec<Event>) {
-        let first = self.players[side].basic_draw_on != self.turn;
-        self.players[side].basic_draw_on = self.turn;
-        let larger = self.constants(side).find_map(|constant| match constant {
-            Constant::FirstBasicDraw(cards) if first => Some(cards),
-            _ => None,
-        });
+        let drew = |happening: &Happening| matches!(happening, Happening::BasicDraw);
+        let first = !self.history.iter().any(drew);
+        self.history.push(Happening::BasicDraw);
+        let larger = self.first_basic_draw(side).filter(|_| first);
         self.draw(side, larger.unwrap_or(1), events);
     }
 
@@ -448,35 +436,66 @@ impl State {
             .expect("cards are installed only in servers that exist")
     }
 
-    /// Takes a card out of hand to be installed.
-    pub fn begin_install(&mut self, side: Side, id: ObjectId, at: Destination) {
-        let from_hand = take(&mut self.players[side].hand, id);
-        let card = new_object(&mut self.next_object, from_hand.def);
+    /// Takes a card out of a hand or discard pile. Returns whether both players
+    /// could see it there.
+    fn take_out(&mut self, side: Side, id: ObjectId) -> (&'static CardDef, bool) {
+        let player = &mut self.players[side];
+        match player.discard.iter().position(|d| d.card.id == id) {
+            Some(index) => {
+                let discarded = player.discard.remove(index);
+                (discarded.card.def, discarded.faceup)
+            }
+            None => (take(&mut player.hand, id).def, false),
+        }
+    }
+
+    /// Takes a card out of a hand or discard pile to be installed, perhaps just
+    /// inward of the Runner's position.
+    pub fn begin_install(&mut self, side: Side, id: ObjectId, at: Destination, inward: bool) {
+        let (def, _) = self.take_out(side, id);
+        let card = new_object(&mut self.next_object, def);
         self.installing = Some(Installing {
             side,
             card,
             at,
-            inward: false,
+            inward,
         });
     }
 
-    /// Takes ice out of HQ or Archives to be installed just inward of the
-    /// Runner's position.
-    pub fn begin_inward_install(&mut self, id: ObjectId) {
-        let corp = &mut self.players[Side::Corp];
-        let discarded = corp.discard.iter().position(|d| d.card.id == id);
-        let from = match discarded {
-            Some(index) => corp.discard.remove(index).card,
-            None => take(&mut corp.hand, id),
-        };
-        let card = new_object(&mut self.next_object, from.def);
-        let server = self.run_mut().server;
-        self.installing = Some(Installing {
-            side: Side::Corp,
-            card,
-            at: Destination::Server(server),
-            inward: true,
+    /// Moves a card from a hand or discard pile to its owner's hand or deck. A
+    /// deck still needs shuffling after.
+    pub fn put_back(&mut self, side: Side, id: ObjectId, to_deck: bool, events: &mut Vec<Event>) {
+        let (def, faceup) = self.take_out(side, id);
+        let card = new_object(&mut self.next_object, def);
+        let player = &mut self.players[side];
+        if to_deck {
+            player.deck.push(card);
+        } else {
+            player.hand.push(card);
+        }
+        events.push(Event::Returned {
+            side,
+            card: card.into(),
+            faceup,
+            to_deck,
         });
+    }
+
+    /// Exchanges two installed pieces of ice [8.8.3].
+    pub fn swap_ice(&mut self, ice: [ObjectId; 2], events: &mut Vec<Event>) {
+        let [Some(a), Some(b)] = ice.map(|id| self.find_installed(id).copied()) else {
+            return;
+        };
+        for server in &mut self.servers {
+            for place in &mut server.ice {
+                if place.card.id == ice[0] {
+                    *place = b;
+                } else if place.card.id == ice[1] {
+                    *place = a;
+                }
+            }
+        }
+        events.push(Event::Swapped { ice });
     }
 
     /// Puts the card being installed in its place, creating a server if needed.
@@ -508,12 +527,8 @@ impl State {
             card,
             installed_on: self.turn,
             active_since,
-            advancement: 0,
-            credits: 0,
-            virus: 0,
+            counters: Counters::default(),
             host,
-            used_on: 0,
-            boost: 0,
         };
         let place = match server {
             None => &mut self.rig,
@@ -536,9 +551,6 @@ impl State {
             run.inward += 1;
         } else {
             place.push(installed);
-        }
-        if side == Side::Runner {
-            self.just_installed = Some(card.id);
         }
         events.push(Event::Installed {
             side,
@@ -565,15 +577,25 @@ impl State {
         events.push(Event::Rezzed { card });
     }
 
+    /// Turns an installed Corp card face down again.
+    pub fn derez(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+        if let Some(installed) = self.find_installed_mut(id)
+            && installed.active_since.take().is_some()
+        {
+            let card = installed.card;
+            events.push(Event::Derezzed { card });
+        }
+    }
+
     /// Moves an installed agenda to the Corp's score area as a new object.
     pub fn score(&mut self, id: ObjectId, events: &mut Vec<Event>) -> Card {
         let agenda = self.uninstall(id);
         let card = new_object(&mut self.next_object, agenda.card.def);
-        let CardType::Agenda { points, .. } = card.def.card_type else {
-            unreachable!("only agendas are scored");
-        };
         self.players[Side::Corp].score_area.push(card);
-        events.push(Event::Scored { card, points });
+        events.push(Event::Scored {
+            card,
+            points: card.def.points(),
+        });
         card
     }
 
@@ -592,6 +614,17 @@ impl State {
         });
     }
 
+    /// Takes an installed card out of the game for good.
+    pub fn remove_from_game(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+        let def = self.uninstall(id).card.def;
+        let card = new_object(&mut self.next_object, def);
+        self.players[def.side].removed.push(card);
+        events.push(Event::Removed {
+            side: def.side,
+            card,
+        });
+    }
+
     pub fn uninstall(&mut self, id: ObjectId) -> Installed {
         if let Some(run) = &mut self.run {
             let attacked = self.servers.iter().find(|server| server.id == run.server);
@@ -603,7 +636,8 @@ impl State {
                 run.inward -= 1;
             }
         }
-        self.servers
+        let uninstalled = self
+            .servers
             .iter_mut()
             .flat_map(|server| [&mut server.ice, &mut server.root])
             .chain([&mut self.rig])
@@ -611,7 +645,9 @@ impl State {
                 let index = place.iter().position(|i| i.card.id == id)?;
                 Some(place.remove(index))
             })
-            .expect("only installed cards leave play this way")
+            .expect("only installed cards leave play this way");
+        self.departed.push((id, uninstalled.counters));
+        uninstalled
     }
 
     /// Puts right anything the rules do not allow to stand, and ends the game
@@ -673,21 +709,24 @@ impl State {
         })
     }
 
-    /// Puts virus counters on an installed card, if it is still there.
-    pub fn place_virus(&mut self, id: ObjectId, amount: u32, events: &mut Vec<Event>) {
-        if let Some(installed) = self.find_installed_mut(id) {
-            installed.virus += amount;
-            events.push(Event::VirusPlaced { card: id, amount });
-        }
-    }
-
-    pub fn spend_virus(&mut self, id: ObjectId, amount: u32, events: &mut Vec<Event>) {
+    /// Removes counters from a card to pay for something.
+    pub fn spend_counters(
+        &mut self,
+        id: ObjectId,
+        counter: Counter,
+        amount: u32,
+        events: &mut Vec<Event>,
+    ) {
         let installed = self.find_installed_mut(id);
-        let virus = &mut installed.expect("only installed cards are used").virus;
-        *virus = virus
+        let counters = &mut installed.expect("only installed cards are used").counters;
+        counters[counter] = counters[counter]
             .checked_sub(amount)
             .expect("only affordable abilities are offered");
-        events.push(Event::VirusSpent { card: id, amount });
+        events.push(Event::CountersSpent {
+            card: id,
+            counter,
+            amount,
+        });
     }
 
     /// Removes every virus counter [10.1.2]. Only the Runner's cards get any.
@@ -695,53 +734,54 @@ impl State {
         let counters = self
             .rig
             .iter_mut()
-            .map(|card| std::mem::take(&mut card.virus));
+            .map(|card| std::mem::take(&mut card.counters[Counter::Virus]));
         let amount = counters.sum();
         events.push(Event::Purged { amount });
     }
 
     /// Finishes searching a deck. The card found, if any, is revealed and
     /// added to hand once the rest is shuffled [8.7.3].
-    pub fn finish_search(&mut self, side: Side, id: Option<ObjectId>, events: &mut Vec<Event>) {
+    pub fn finish_search(
+        &mut self,
+        side: Side,
+        id: Option<ObjectId>,
+        events: &mut Vec<Event>,
+    ) -> Option<Card> {
         self.searching = None;
         let found = id.map(|id| take(&mut self.players[side].deck, id));
         self.shuffle(side, events);
-        if let Some(found) = found {
+        found.map(|found| {
             let card = new_object(&mut self.next_object, found.def);
             self.players[side].hand.push(card);
             events.push(Event::Found { side, card });
-        }
+            card
+        })
     }
 
-    /// Trashes cards from the Runner's grip.
-    pub fn trash_from_grip(&mut self, ids: &[ObjectId], events: &mut Vec<Event>) {
-        let runner = &mut self.players[Side::Runner];
-        let mut cards = Vec::with_capacity(ids.len());
-        for &id in ids {
-            let from_grip = take(&mut runner.hand, id);
-            let card = new_object(&mut self.next_object, from_grip.def);
-            runner.discard.push(DiscardedCard { card, faceup: true });
-            cards.push(card);
-        }
-        events.push(Event::TrashedFromGrip { cards });
+    /// Trashes cards from a player's hand. The Corp's go face down, because the
+    /// Runner has not seen them [4.4.6b].
+    pub fn trash_from_hand(&mut self, side: Side, ids: &[ObjectId], events: &mut Vec<Event>) {
+        let cards = Cards::Known(self.discard_all(side, ids));
+        events.push(Event::TrashedFromHand { side, cards });
+    }
+
+    fn discard_all(&mut self, side: Side, ids: &[ObjectId]) -> Vec<Card> {
+        let faceup = side == Side::Runner;
+        let player = &mut self.players[side];
+        ids.iter()
+            .map(|&id| {
+                let from_hand = take(&mut player.hand, id);
+                let card = new_object(&mut self.next_object, from_hand.def);
+                player.discard.push(DiscardedCard { card, faceup });
+                card
+            })
+            .collect()
     }
 
     /// Discards cards from hand, all at once [5.5.4c].
     pub fn discard(&mut self, side: Side, ids: &[ObjectId], events: &mut Vec<Event>) {
-        let mut cards = Vec::with_capacity(ids.len());
-        for &id in ids {
-            let from_hand = take(&mut self.players[side].hand, id);
-            let card = new_object(&mut self.next_object, from_hand.def);
-            self.players[side].discard.push(DiscardedCard {
-                card,
-                faceup: side == Side::Runner,
-            });
-            cards.push(card);
-        }
-        events.push(Event::Discarded {
-            side,
-            cards: Cards::Known(cards),
-        });
+        let cards = Cards::Known(self.discard_all(side, ids));
+        events.push(Event::Discarded { side, cards });
     }
 }
 

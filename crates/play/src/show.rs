@@ -6,7 +6,7 @@
 )]
 
 use icebreach_engine::{
-    Card, CardType, Cards, DamageKind, Event, InstalledView, ObjectId, SeenCard, ServerId,
+    Card, CardType, Cards, Counter, DamageKind, Event, InstalledView, ObjectId, SeenCard, ServerId,
     ServerView, Side, View,
 };
 use serde::Serialize;
@@ -241,8 +241,8 @@ pub fn card(card: Card) -> CardShown {
 pub fn installed(installed: &InstalledView) -> Option<CardShown> {
     let shown = card(installed.card.known?);
     Some(CardShown {
-        credits: installed.credits,
-        virus: installed.virus,
+        credits: installed.counters[Counter::Credit],
+        virus: installed.counters[Counter::Virus],
         host: installed.host.map(id),
         strength: installed.strength,
         ..shown
@@ -282,7 +282,7 @@ pub fn board(view: &View) -> Board {
             .map(|installed| PieceShown {
                 id: id(installed.card.id),
                 ice: ice(installed),
-                advancement: installed.advancement,
+                advancement: installed.counters[Counter::Advancement],
             })
             .collect(),
         root: server
@@ -291,8 +291,8 @@ pub fn board(view: &View) -> Board {
             .map(|installed| RootShown {
                 id: id(installed.card.id),
                 name: installed.card.known.map(|card| card.def.id),
-                credits: installed.credits,
-                advancement: installed.advancement,
+                credits: installed.counters[Counter::Credit],
+                advancement: installed.counters[Counter::Advancement],
             })
             .collect(),
     };
@@ -336,7 +336,14 @@ pub const fn changes_board(event: &Event) -> bool {
         Event::Installed { .. }
             | Event::Rezzed { .. }
             | Event::Advanced { .. }
-            | Event::AdvancementPlaced { .. }
+            | Event::Derezzed { .. }
+            | Event::Returned { .. }
+            | Event::Removed { .. }
+            | Event::Swapped { .. }
+            | Event::CountersPlaced {
+                counter: Counter::Advancement,
+                ..
+            }
             | Event::Scored { .. }
             | Event::Stolen { .. }
             | Event::Trashed { .. }
@@ -366,9 +373,13 @@ fn in_order(servers: &[ServerView]) -> Vec<&ServerView> {
 pub const fn changes_rig(event: &Event) -> bool {
     matches!(
         event,
-        Event::VirusPlaced { .. }
-            | Event::VirusSpent { .. }
-            | Event::Purged { .. }
+        Event::CountersPlaced {
+            counter: Counter::Virus,
+            ..
+        } | Event::CountersSpent {
+            counter: Counter::Virus,
+            ..
+        } | Event::Purged { .. }
             | Event::Trashed {
                 side: Side::Runner,
                 ..
@@ -499,7 +510,12 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             server: holding(view, card.id).unwrap_or_default(),
             ..plain("rezzed", Side::Corp, 0)
         },
-        Event::Advanced { card } | Event::AdvancementPlaced { card, .. } => {
+        Event::Advanced { card }
+        | Event::CountersPlaced {
+            card,
+            counter: Counter::Advancement,
+            ..
+        } => {
             let place = holding(view, *card).unwrap_or_default();
             let mut ices = view.servers.iter().flat_map(|server| &server.ice);
             let what = if ices.any(|ice| ice.card.id == *card) {
@@ -542,11 +558,19 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 .and_then(ice),
             ..plain("strength_lost", Side::Runner, *amount)
         },
-        Event::VirusPlaced { card, amount } => Beat {
+        Event::CountersPlaced {
+            card,
+            counter: Counter::Virus,
+            amount,
+        } => Beat {
             cards: in_rig(view, *card),
             ..plain("virus_placed", Side::Runner, *amount)
         },
-        Event::VirusSpent { card, amount } => Beat {
+        Event::CountersSpent {
+            card,
+            counter: Counter::Virus,
+            amount,
+        } => Beat {
             cards: in_rig(view, *card),
             ..plain("virus_spent", Side::Runner, *amount)
         },
@@ -614,10 +638,16 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             },
             ..plain("trashed", *side, 0)
         },
-        Event::TrashedFromGrip { cards } => Beat {
-            cards: names(cards),
-            say: format!("You trashed {}", list(&titles(cards))),
-            ..plain("discarded", Side::Runner, u32::try_from(cards.len()).ok()?)
+        Event::TrashedFromHand { side, cards } => Beat {
+            cards: names_of(cards),
+            say: match cards {
+                Cards::Known(cards) => format!("{} trashed {}", who(*side), list(&titles(cards))),
+                Cards::Hidden(cards) => {
+                    let cards = text::count(*cards, "card");
+                    format!("{} trashed {cards} from HQ", who(*side))
+                }
+            },
+            ..plain("discarded", *side, u32::try_from(amount_of(cards)).ok()?)
         },
         Event::Damaged {
             kind,

@@ -8,11 +8,14 @@
 //! Numbers in square brackets are rules in the Comprehensive Rules, version
 //! [`RULES_VERSION`].
 
+pub mod ability;
 mod card;
 pub mod cards;
 mod event;
 mod game;
+mod happening;
 mod imagine;
+mod ongoing;
 mod position;
 mod printed;
 mod rng;
@@ -23,13 +26,12 @@ mod side;
 mod state;
 mod view;
 
-pub use card::{
-    Ability, Card, CardDef, CardType, Condition, Constant, Cost, Effect, Faction, IceKind,
-    ObjectId, SeenCard, Subtype, Trigger,
-};
+pub use ability::{Ability, Condition, Cost, Counter, Effect};
+pub use card::{Card, CardDef, CardType, Faction, IceKind, ObjectId, SeenCard, Subtype};
 pub use event::{Cards, DamageKind, Event};
 pub use game::{Choice, Decision, DecisionKind, Game, IllegalChoice, Replay, ReplayError};
 pub use run::{Candidate, RunPlan, Servers};
+pub use server::Counters;
 pub use server::{Destination, ServerId};
 pub use setup::{Deck, Setup, SetupError};
 pub use side::Side;

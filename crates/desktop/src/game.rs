@@ -191,7 +191,7 @@ impl Table {
     pub fn picked_in_place(&self) -> bool {
         matches!(
             self.asking(),
-            "Action" | "EndTurn" | "Discard" | "Server" | "TrashFromGrip"
+            "Action" | "EndTurn" | "Discard" | "Server" | "TrashFromHand"
         )
     }
 
