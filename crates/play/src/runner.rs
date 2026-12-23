@@ -6,31 +6,23 @@
 
 use std::collections::HashMap;
 
-use icebreach_engine::ability::{Change, Constant, Stat};
+use icebreach_engine::ability::{Change, Constant, Limit, Stat, Trigger};
 use icebreach_engine::{
-    Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Cost, Counter,
-    DamageKind, Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView,
-    ObjectId, RunPlan, ServerId, ServerView, Side, Subtype, View,
+    Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Counter, DamageKind,
+    Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView, ObjectId,
+    RunPlan, ServerId, ServerView, Side, Subtype, View,
 };
 
 use crate::reading;
 use crate::scoreboard::Player;
 use crate::tactics::Tactic;
+use crate::worth::{self, CARD, CLICK, PROGRAM, Scales, TAG};
 
 /// What being stopped by ice costs beyond what is behind it.
 const STOPPED: f32 = 6.0;
 /// Agenda points on an average Corp card. Decks must hold about this many
 /// [1.4.6a].
 const POINTS_PER_CARD: f32 = 0.42;
-/// What a card in the grip is worth.
-const CARD: f32 = 1.5;
-/// What a click is worth beyond the one an action always takes.
-const CLICK: f32 = 1.5;
-/// What it costs to live with a tag.
-const TAG: f32 = 3.5;
-/// What an installed program is worth.
-const PROGRAM: f32 = 5.0;
-
 /// What kind of Runner this is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Habits {
@@ -89,8 +81,8 @@ pub struct Runner {
     seen_in_hq: usize,
     /// The server being breached, and how many cards it accessed from R&D.
     breach: Option<(ServerId, usize)>,
-    /// Whether it breached HQ this turn.
-    been_to_hq: bool,
+    /// The servers it breached this turn.
+    breached: Vec<ServerId>,
     /// What it has made up its mind to do about the ice it is at.
     tactic: Option<Tactic>,
 }
@@ -121,11 +113,11 @@ impl Player for Runner {
 
     fn saw(&mut self, event: &Event) {
         match event {
-            Event::TurnBegan { .. } => self.been_to_hq = false,
+            Event::TurnBegan { .. } => self.breached.clear(),
             Event::IceEncountered { .. } => self.tactic = None,
             Event::Breached { server } => {
                 self.breach = Some((*server, 0));
-                self.been_to_hq |= *server == ServerId::Hq;
+                self.breached.push(*server);
             }
             Event::RunEnded { .. } => {
                 self.breach = None;
@@ -317,14 +309,20 @@ impl Thinking<'_> {
         self.view.own.hand.len()
     }
 
-    fn installed(&self, card: &str) -> Option<&InstalledView> {
-        let mut rig = self.view.rig.iter();
-        rig.find(|installed| {
-            installed
-                .card
-                .known
-                .is_some_and(|known| known.def.id == card)
-        })
+    const fn scales(&self) -> Scales<'_> {
+        Scales::new(&self.view, Side::Runner)
+    }
+
+    /// Whether a card by this name is installed.
+    fn has(&self, def: &CardDef) -> bool {
+        self.rig().any(|installed| installed.id == def.id)
+    }
+
+    /// Every ability on the Runner's side of the table.
+    fn abilities(&self) -> impl Iterator<Item = &'static Ability> {
+        let identity = self.view.own.identity;
+        let cards = self.rig().chain([identity]);
+        cards.flat_map(|def| &def.abilities)
     }
 
     fn rig(&self) -> impl Iterator<Item = &'static CardDef> {
@@ -368,18 +366,23 @@ impl Thinking<'_> {
     /// What an action that is not a run is worth.
     fn worth(&self, choice: Choice) -> f32 {
         let in_grip = |id| self.view.own.hand.iter().find(|card| card.id == id);
+        // Cards that start a run are weighed along with the other runs.
+        let is_run = |card: &Card| run_plan(card).is_some();
         match choice {
             Choice::GainCredit => 1.0,
             Choice::Draw => self.worth_of_drawing(),
             Choice::RemoveTag => 3.5,
-            Choice::Play(id) => in_grip(id).map_or(0.0, |card| self.worth_of_playing(card.def)),
+            Choice::Play(id) => in_grip(id)
+                .filter(|card| !is_run(card))
+                .map_or(0.0, |card| self.scales().playing(card.def)),
             Choice::Install { card, at } => in_grip(card).map_or(0.0, |card| {
                 self.worth_of_installing(card.def, at) * self.memory.habits.building
             }),
             Choice::Use(id) => {
                 let mut rig = self.view.rig.iter();
                 rig.find(|installed| installed.card.id == id)
-                    .map_or(0.0, |installed| self.worth_of_using(installed))
+                    .filter(|installed| !installed.card.known.as_ref().is_some_and(is_run))
+                    .map_or(0.0, |installed| self.scales().using(installed))
             }
             _ => 0.0,
         }
@@ -397,49 +400,20 @@ impl Thinking<'_> {
             4 => 1.1,
             _ => 0.3,
         };
-        // Verbal Plasticity draws 2 the first time each turn, and drawing
-        // first is as good a guess as any at whether it has been used.
-        let doubled = self.installed("verbal_plasticity").is_some() && self.view.own.clicks == 4;
-        if doubled { each * 1.7 } else { each }
-    }
-
-    /// Whether this many more cards would still fit in the hand.
-    fn has_space(&self, cards: usize) -> bool {
-        let limit = usize::try_from(self.view.own.maximum_hand_size).unwrap_or(0);
-        self.grip() - 1 + cards <= limit + 1
-    }
-
-    fn worth_of_playing(&self, def: &CardDef) -> f32 {
-        let last_click = self.view.own.clicks == 1;
-        match def.id {
-            "sure_gamble" => 5.0,
-            "wildcat_strike" if self.has_space(4) => 4.0,
-            "wildcat_strike" => 2.5,
-            "creative_commission" if last_click => 4.0,
-            "creative_commission" => 2.6,
-            "vrcation" if self.has_space(4) && last_click => 4.5,
-            "vrcation" if self.has_space(4) => 3.0,
-            _ => 0.0,
-        }
-    }
-
-    fn worth_of_using(&self, installed: &InstalledView) -> f32 {
-        let Some(card) = installed.card.known else {
-            return 0.0;
-        };
-        let virus = installed.counters[Counter::Virus];
-        match card.def.id {
-            "telework_contract" => 3.2,
-            "pennyshaver" => installed.counters[Counter::Credit] as f32 + 1.0,
-            "smartware_distributor" if installed.counters[Counter::Credit] < 4 => 2.0,
-            // Every turn it waits is worth 2 credits, until the Corp purges.
-            "fermenter" if virus >= 4 || self.credits() < 3 => 2.0 * virus as f32 - 2.0,
-            _ => 0.0,
+        // A card may draw more the first time each turn, and drawing first is as
+        // good a guess as any at whether that has been used.
+        let first = self.abilities().find_map(|ability| match ability {
+            Ability::Always(Constant::FirstBasicDraw(cards)) => Some(*cards),
+            _ => None,
+        });
+        match first {
+            Some(cards) if self.view.own.clicks == 4 => each * (0.3 + 0.7 * cards as f32),
+            _ => each,
         }
     }
 
     fn worth_of_installing(&self, def: &CardDef, at: Destination) -> f32 {
-        if def.unique && self.installed(def.id).is_some() {
+        if def.unique && self.has(def) {
             return 0.0;
         }
         let memory = match def.card_type {
@@ -452,29 +426,18 @@ impl Thinking<'_> {
         if def.is_icebreaker() {
             return self.worth_of_a_breaker(def);
         }
-        let turns_left = if self.view.turn < 16 { 1.0 } else { 0.5 };
-        match def.id {
-            "telework_contract" => 4.0,
-            "smartware_distributor" => 2.6 * turns_left,
-            "red_team" => 4.0 * turns_left,
-            "fermenter" => 3.0,
-            "cookbook" => 2.0 * turns_left,
-            "verbal_plasticity" => 3.0 * turns_left,
-            "docklands_pass" => 2.8 * turns_left,
-            "pennyshaver" => 4.0 * turns_left,
-            "carnivore" => 2.2 * turns_left,
-            "leech" => 2.4 * turns_left,
-            "botulus" => self.worth_of_a_trojan(at),
-            _ => 1.5,
+        if def.is(Subtype::Trojan) {
+            return self.worth_of_a_trojan(at);
         }
+        self.scales().installing(def)
     }
 
     fn worth_of_a_breaker(&self, def: &CardDef) -> f32 {
         let mut rig = self.rig().filter(|def| def.is_icebreaker());
         let kinds = broken_kinds(def);
         let [kind] = kinds[..] else {
-            // Mayfly breaks anything, but only once. It waits for a run that
-            // needs it now.
+            // What breaks anything does it badly. It waits for a run that needs
+            // it now.
             let has_one = rig.any(|other| broken_kinds(other).len() > 1);
             let stuck = self.stuck_at().is_some();
             return if stuck && !has_one && self.credits() >= 5 {
@@ -492,11 +455,10 @@ impl Thinking<'_> {
                 .known
                 .is_some_and(|card| ice_kind(card.def) == kind)
         });
-        // Carmen is cheaper after a successful run, so it can wait a little.
         3.0 + 2.0 * met.count().min(3) as f32
     }
 
-    /// Botulus belongs on ice that nothing else can break.
+    /// A trojan belongs on ice that nothing else can break.
     fn worth_of_a_trojan(&self, at: Destination) -> f32 {
         let Destination::On(id) = at else {
             return 0.0;
@@ -645,13 +607,23 @@ impl Thinking<'_> {
 
     /// What the Runner's own cards give for getting in at all.
     fn worth_of_success(&self, server: ServerId) -> f32 {
-        let mut worth = 0.0;
-        if self.installed("pennyshaver").is_some() {
-            worth += 1.0;
-        }
-        if self.installed("leech").is_some() && !server.is_remote() {
-            worth += 1.0;
-        }
+        let helps = |trigger: &Trigger| match trigger {
+            Trigger::RunSucceeded(servers)
+            | Trigger::RunEnded(servers)
+            | Trigger::SuccessfulRunEnded(servers) => servers.include(server),
+            _ => false,
+        };
+        let scales = self.scales();
+        let cards = self.rig().chain([self.view.own.identity]);
+        let mut worth: f32 = cards
+            .flat_map(|def| def.abilities.iter().map(move |ability| (def, ability)))
+            .filter_map(|(def, ability)| match ability {
+                Ability::When {
+                    triggers, effects, ..
+                } if triggers.iter().any(helps) => Some(scales.effects(effects, def, None)),
+                _ => None,
+            })
+            .sum();
         let waiting = self.view.own.hand.iter().any(|card| {
             let cheaper = |ability: &Ability| {
                 matches!(
@@ -677,14 +649,13 @@ impl Thinking<'_> {
         match server {
             ServerId::Hq if opponent.hand_size == 0 => 0.0,
             ServerId::Hq => {
-                let pass = self.installed("docklands_pass").is_some() && !self.memory.been_to_hq;
-                let cards = (1 + extra + usize::from(pass)).min(opponent.hand_size) as f32;
+                let cards = (1 + extra + self.more_in(server)).min(opponent.hand_size) as f32;
                 let hand = opponent.hand_size as f32;
                 let unseen = (hand - self.memory.seen_in_hq as f32).max(0.0) / hand;
                 cards * unseen * POINTS_PER_CARD * self.memory.habits.point
             }
             ServerId::Rd => {
-                let cards = (1 + extra).min(opponent.deck_size);
+                let cards = (1 + extra + self.more_in(server)).min(opponent.deck_size);
                 let unseen = cards.saturating_sub(self.memory.seen_in_rd);
                 unseen as f32 * POINTS_PER_CARD * self.memory.habits.point
             }
@@ -702,6 +673,23 @@ impl Thinking<'_> {
         }
     }
 
+    /// How many more cards the Runner's own cards let them access there.
+    fn more_in(&self, server: ServerId) -> usize {
+        let abilities = self.abilities().filter_map(|ability| match ability {
+            Ability::When {
+                triggers,
+                effects,
+                limit,
+                ..
+            } if triggers.contains(&Trigger::Breached(server)) => {
+                let used = *limit != Limit::None && self.memory.breached.contains(&server);
+                (!used).then_some(effects)
+            }
+            _ => None,
+        });
+        abilities.map(|effects| accesses(effects)).sum()
+    }
+
     fn worth_in_remote(&self, card: &InstalledView, guarded: bool) -> f32 {
         let urgent = if self.is_desperate() { 2.0 } else { 1.0 };
         let Some(def) = self.known(card) else {
@@ -717,11 +705,11 @@ impl Thinking<'_> {
         if let Some(points) = points(def) {
             return points as f32 * self.memory.habits.point * urgent;
         }
-        self.worth_of_trashing(def, card.counters[Counter::Credit], card.faceup)
+        self.worth_of_trashing(def, Some(card))
     }
 
     /// What it is worth to be rid of a Corp card, after paying to trash it.
-    fn worth_of_trashing(&self, def: &CardDef, credits: u32, faceup: bool) -> f32 {
+    fn worth_of_trashing(&self, def: &CardDef, installed: Option<&InstalledView>) -> f32 {
         let (CardType::Asset { trash_cost } | CardType::Upgrade { trash_cost }) = def.card_type
         else {
             return 0.0;
@@ -729,14 +717,11 @@ impl Thinking<'_> {
         if trash_cost > self.credits() {
             return 0.0;
         }
-        let gone = match def.id {
-            "nico_campaign" | "regolith_mining_license" if faceup => credits as f32 * 0.8,
-            "nico_campaign" | "regolith_mining_license" => 6.0,
-            "clearinghouse" => 6.0,
-            "manegarm_skunkworks" => 5.0,
-            "malapert_data_vault" => 3.5,
-            _ => 2.0,
-        };
+        let corp = Scales::new(&self.view, Side::Corp);
+        let rezzed = installed.is_some_and(|card| card.faceup);
+        let cost = if rezzed { 0.0 } else { def.cost as f32 };
+        // Even a card that seems to do nothing was put there for a reason.
+        let gone = (corp.having(def, installed) - cost).max(2.0);
         (gone - trash_cost as f32).max(0.0)
     }
 
@@ -749,8 +734,7 @@ impl Thinking<'_> {
         let damage = |card: &InstalledView| {
             let advanced = 2 + card.counters[Counter::Advancement] as usize;
             match self.known(card) {
-                Some(def) if def.id == "urtica_cipher" => advanced,
-                Some(_) => 0,
+                Some(def) => reading::trap(&self.view, def, card) as usize,
                 None if self.is_desperate() => 0,
                 None => advanced,
             }
@@ -808,7 +792,8 @@ impl Thinking<'_> {
         // The first click is what every action costs.
         let clicks = lost(self.view.own.clicks, view.own.clicks) - f32::from(u8::from(in_action));
         let grip = self.grip().saturating_sub(view.own.hand.len()) as f32;
-        let mayfly = self.installed("mayfly").is_some() && self.stuck_at().is_some();
+        // Only what trashes itself gets past this ice.
+        let last_resort = self.stuck_at().is_some() && self.rig().any(reading::wears_out);
         Way {
             cost: self.credits() as f32 - view.own.credits as f32
                 + clicks.max(0.0) * CLICK
@@ -816,7 +801,7 @@ impl Thinking<'_> {
                 + (programs(&self.view) - programs(view)).max(0.0) * PROGRAM
                 + lost(virus(&self.view), virus(view)) * 0.7
                 + (view.tags.saturating_sub(self.view.tags)) as f32 * TAG
-                + if mayfly { 2.0 } else { 0.0 },
+                + if last_resort { 2.0 } else { 0.0 },
             credits: view.own.credits,
             grip: view.own.hand.len(),
         }
@@ -887,16 +872,8 @@ impl Thinking<'_> {
     fn pay(&self) -> Option<Choice> {
         let run = self.view.run.as_ref()?;
         let inside = self.worth_of_breaching(run.server, 0);
-        let price = |cost: Cost| match cost {
-            Cost::Credits(amount) => amount as f32,
-            Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount as f32 * CLICK,
-            Cost::Counters(_, amount) => amount as f32,
-            Cost::TakeTags(amount) => amount as f32 * TAG,
-            Cost::TrashFromHand(cards) => cards as f32 * CARD,
-            Cost::TrashThis | Cost::RemoveThis => CARD,
-        };
         self.best(|choice| match choice {
-            Choice::Pay(cost) => inside - price(cost),
+            Choice::Pay(cost) => inside - worth::price(cost),
             _ => 0.0,
         })
     }
@@ -910,7 +887,7 @@ impl Thinking<'_> {
                 let card = installed.iter().find(|card| card.card.id == id);
                 let trap = card
                     .and_then(|card| self.known(card))
-                    .is_some_and(|def| def.id == "urtica_cipher");
+                    .is_some_and(reading::is_trap);
                 if trap { -1.0 } else { 1.0 }
             }
             _ => 0.0,
@@ -928,9 +905,7 @@ impl Thinking<'_> {
         }
         let installed = self.view.servers.iter().flat_map(|server| &server.root);
         let installed = installed.clone().find(|i| i.card.id == card.id);
-        let (credits, faceup) =
-            installed.map_or((0, false), |i| (i.counters[Counter::Credit], i.faceup));
-        let worth = self.worth_of_trashing(card.def, credits, faceup);
+        let worth = self.worth_of_trashing(card.def, installed);
         let with = self
             .options
             .iter()
@@ -973,7 +948,7 @@ impl Thinking<'_> {
         let def = card.def;
         let same = |other: &&Card| other.def.id == def.id && other.id != card.id;
         let copies = self.view.own.hand.iter().filter(same).count() as f32;
-        let useless = def.unique && self.installed(def.id).is_some();
+        let useless = def.unique && self.has(def);
         let spare = def.is_icebreaker()
             && self
                 .rig()
@@ -981,7 +956,7 @@ impl Thinking<'_> {
         let worth = match def.card_type {
             _ if useless || spare => 0.0,
             CardType::Program { .. } if def.is_icebreaker() => 5.0,
-            _ if def.id == "sure_gamble" => 5.0,
+            _ if gains(def) >= 4.0 => 5.0,
             _ if is_economy(def) => 4.0,
             CardType::Event => 3.0,
             _ => 2.5,
@@ -1085,12 +1060,28 @@ fn leaves_it_to_chance(view: &View, tactic: &Tactic) -> bool {
 
 /// How many more cards a card lets the Runner access in the run it starts.
 fn more_accesses(plan: Option<&RunPlan>) -> usize {
-    let effects = plan.into_iter().flat_map(|plan| &plan.if_successful);
-    let more = effects.map(|effect| match effect {
+    plan.map_or(0, |plan| accesses(&plan.if_successful))
+}
+
+fn accesses(effects: &[Effect]) -> usize {
+    let more = effects.iter().map(|effect| match effect {
         Effect::AccessMore(cards) => cards.least() as usize,
         _ => 0,
     });
     more.sum()
+}
+
+/// The credits an event is good for, after paying for it.
+fn gains(def: &CardDef) -> f32 {
+    let effects = def.abilities.iter().flat_map(|ability| match ability {
+        Ability::Play(effects) => effects.as_slice(),
+        _ => &[],
+    });
+    let credits = effects.map(|effect| match effect {
+        Effect::GainCredits(amount) => amount.least() as f32,
+        _ => 0.0,
+    });
+    credits.sum::<f32>() - def.cost as f32
 }
 
 /// The run a card starts, if it does.

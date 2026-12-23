@@ -5,8 +5,8 @@ use thiserror::Error;
 
 use crate::position::Position;
 use crate::{
-    Candidate, Cost, Destination, Event, ObjectId, Outcome, RULES_VERSION, ServerId, Setup,
-    SetupError, Side, View,
+    Candidate, Card, Cost, Destination, Effect, Event, ObjectId, Outcome, RULES_VERSION, ServerId,
+    Setup, SetupError, Side, View,
 };
 
 /// A game in progress or finished.
@@ -29,6 +29,17 @@ pub struct Decision {
     pub kind: DecisionKind,
     /// Every legal answer. Never empty.
     pub options: Vec<Choice>,
+    /// The instruction that asks for it, if a card does.
+    pub asked_by: Option<Instruction>,
+}
+
+/// An instruction being carried out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Instruction {
+    /// The card it is on.
+    pub card: Card,
+    /// What it says.
+    pub effect: &'static Effect,
 }
 
 /// The kinds of decision.

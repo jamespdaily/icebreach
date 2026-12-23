@@ -9,6 +9,7 @@ name = "icebreach"
 path = "src/main.rs"
 
 [dependencies]
+icebreach-engine = { path = "../engine" }
 icebreach-play = { path = "../play" }
 half = "2"
 bevy = { version = "0.20.1", default-features = false, features = [

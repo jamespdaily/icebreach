@@ -10,8 +10,8 @@ use crate::server::Installed;
 use crate::setup::ResolvedDeck;
 use crate::state::{Installing, STARTING_HAND, State};
 use crate::{
-    Ability, Card, CardType, Choice, Decision, DecisionKind, Destination, Effect, Event, ObjectId,
-    Side, Subtype, WinReason,
+    Ability, Card, CardType, Choice, Decision, DecisionKind, Destination, Effect, Event,
+    Instruction, ObjectId, Side, Subtype, WinReason,
 };
 
 /// What either player's basic action about tags costs, on top of a click
@@ -67,6 +67,7 @@ enum Frame {
     /// Cards to pick before something happens to them all.
     Pick {
         context: Context,
+        effect: &'static Effect,
         pick: &'static Pick,
         chosen: Vec<ObjectId>,
     },
@@ -248,9 +249,10 @@ impl Position {
             }
             Frame::Pick {
                 context,
+                effect,
                 pick,
                 chosen,
-            } => self.pick_step(context, pick, chosen, events),
+            } => self.pick_step(context, effect, pick, chosen, events),
             Frame::Run(step) => self.run_step(step, events),
             Frame::Access(step) => self.access_step(step, events),
             Frame::Pay(amount) => self.pay_step(amount, events),
@@ -664,6 +666,24 @@ impl Position {
             side,
             kind,
             options,
+            asked_by: None,
+        });
+    }
+
+    /// Asks for something that an instruction needs to know.
+    fn ask_for(
+        &mut self,
+        card: Card,
+        effect: &'static Effect,
+        side: Side,
+        kind: DecisionKind,
+        options: Vec<Choice>,
+    ) {
+        self.decision = Some(Decision {
+            side,
+            kind,
+            options,
+            asked_by: Some(Instruction { card, effect }),
         });
     }
 

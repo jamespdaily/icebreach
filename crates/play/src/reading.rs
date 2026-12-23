@@ -1,7 +1,7 @@
 //! Reading what a card does from its definition.
 
-use icebreach_engine::ability::{Amount, Condition, Count, Do, Filter, Pick, Zone};
-use icebreach_engine::{Effect, InstalledView, Side, View};
+use icebreach_engine::ability::{Amount, Condition, Count, Do, Filter, Pick, Trigger, Zone};
+use icebreach_engine::{Ability, CardDef, Effect, InstalledView, Side, View};
 
 /// What an amount on this card comes to now, as far as a player can tell.
 pub fn amount(view: &View, amount: Amount, on: &InstalledView) -> u32 {
@@ -51,4 +51,73 @@ pub fn ends_run_if(effect: &Effect) -> Option<&Condition> {
         } if then[..] == [Effect::EndRun] && otherwise.is_empty() => Some(condition),
         _ => None,
     }
+}
+
+/// Whether accessing this where it is installed hurts the Runner.
+pub fn is_trap(def: &CardDef) -> bool {
+    springs(def).next().is_some()
+}
+
+/// How much damage accessing this now does.
+pub fn trap(view: &View, def: &CardDef, installed: &InstalledView) -> u32 {
+    let damage = springs(def).map(|damage| amount(view, damage, installed));
+    damage.sum()
+}
+
+fn springs(def: &CardDef) -> impl Iterator<Item = Amount> {
+    set_off_by(def, &Trigger::AccessedWhileInstalled).filter_map(|effect| match effect {
+        Effect::Damage(_, amount) => Some(*amount),
+        _ => None,
+    })
+}
+
+/// Whether the card is trashed at the end of a run in which it was used.
+pub fn wears_out(def: &CardDef) -> bool {
+    let mut effects = def.abilities.iter().flat_map(Ability::effects);
+    effects.any(
+        |effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::TrashThis)),
+    )
+}
+
+/// What an event or operation does.
+pub fn played(def: &CardDef) -> &[Effect] {
+    let mut abilities = def.abilities.iter();
+    let effects = abilities.find_map(|ability| match ability {
+        Ability::Play(effects) => Some(effects.as_slice()),
+        _ => None,
+    });
+    effects.unwrap_or_default()
+}
+
+/// Everything that sets off one of the card's abilities.
+pub fn triggers(def: &CardDef) -> impl Iterator<Item = &Trigger> {
+    let abilities = def.abilities.iter().filter_map(|ability| match ability {
+        Ability::When { triggers, .. } => Some(triggers),
+        _ => None,
+    });
+    abilities.flatten()
+}
+
+/// What the card does when this happens.
+pub fn set_off_by<'a>(def: &'a CardDef, by: &'a Trigger) -> impl Iterator<Item = &'a Effect> {
+    let abilities = def
+        .abilities
+        .iter()
+        .filter_map(move |ability| match ability {
+            Ability::When {
+                triggers, effects, ..
+            } if triggers.contains(by) => Some(effects),
+            _ => None,
+        });
+    abilities.flatten()
+}
+
+/// Whether ice can keep out a Runner who breaks nothing, whatever the Corp
+/// picks and whichever card damage hits.
+pub fn stops_runs(def: &CardDef) -> bool {
+    let mut effects = def.subroutines().flatten();
+    effects.any(|effect| {
+        *effect == Effect::EndRun
+            || matches!(ends_run_if(effect), Some(Condition::RunnerCreditsAtMost(_)))
+    })
 }

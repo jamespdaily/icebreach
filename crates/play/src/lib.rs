@@ -14,6 +14,7 @@ pub mod show;
 mod tactics;
 pub mod text;
 mod thinker;
+mod worth;
 
 pub use corp::Scripted;
 pub use decks::Matchup;

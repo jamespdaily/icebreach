@@ -87,9 +87,10 @@ pub fn plans(game: &Game) -> Vec<Plan> {
                 continue;
             }
             let view = next.view(Side::Runner);
-            if deciding(&next, &view) && seen.insert((stage, position_key(&next, &view))) {
-                let mut choices = choices.clone();
-                choices.push(choice);
+            let mut choices = choices.clone();
+            choices.push(choice);
+            if deciding(&next, &view) && seen.insert((stage, position_key(&next, &view, &choices)))
+            {
                 queue.push_back((next, view, choices, stage));
             }
         }
@@ -383,12 +384,24 @@ fn using(view: &View, choices: &[Choice]) -> Vec<(ObjectId, Option<u32>)> {
     used
 }
 
-type PositionKey = (Resources, Vec<bool>, Vec<(Option<u32>, u32)>, Vec<Choice>);
+type PositionKey = (
+    Option<Choice>,
+    Resources,
+    Vec<bool>,
+    Vec<(Option<u32>, u32)>,
+    Vec<Choice>,
+);
 
-fn position_key(game: &Game, view: &View) -> PositionKey {
+fn position_key(game: &Game, view: &View, choices: &[Choice]) -> PositionKey {
     let ice = view.servers.iter().flat_map(|server| &server.ice);
     let options = game.decision().map(|d| d.options.clone());
+    // Partway through breaking, it matters with what: some icebreakers go on
+    // to break more for the same price.
+    let breaking = game.decision().filter(|d| d.kind != DecisionKind::Window);
+    let mut used = choices.iter().rev().copied();
+    let with = breaking.and_then(|_| used.find(|c| matches!(c, Choice::UsePaid { .. })));
     (
+        with,
         resources(view),
         broken(view),
         ice.chain(&view.rig)

@@ -1,7 +1,9 @@
 //! What things are called, and how amounts are written.
 
 use icebreach_engine::ability::{Amount, Filter};
-use icebreach_engine::{CardDef, CardType, Condition, DamageKind, Effect, IceKind, ServerId};
+use icebreach_engine::{
+    CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Subtype,
+};
 
 use crate::reading;
 
@@ -29,24 +31,27 @@ pub const fn kind(def: &CardDef) -> &'static str {
 }
 
 /// Whose style breaks the ice.
-pub fn style(def: &CardDef) -> &'static str {
-    match def.id {
-        "cleaver" | "buzzsaw" | "botulus" => "anarch",
-        "carmen" => "criminal",
-        "unity" => "shaper",
+pub const fn style(def: &CardDef) -> &'static str {
+    match def.faction {
+        Faction::Anarch => "anarch",
+        Faction::Criminal => "criminal",
+        Faction::Shaper => "shaper",
         _ => "plain",
     }
 }
 
 /// Which place stands for this ice.
 pub fn place(def: &CardDef) -> &'static str {
-    match def.id {
-        "bran_1_0" | "pharos" => "gatekeeper",
-        "karuna" | "tithe" | "bumi_1_0" => "lotus",
-        "palisade" | "ping" => "wall",
-        "diviner" | "ballista" => "eye",
-        "whitespace" => "arch",
-        _ => "gate",
+    let CardType::Ice { kind, strength } = def.card_type else {
+        return "gate";
+    };
+    match kind {
+        IceKind::Barrier if strength >= 5 => "gatekeeper",
+        IceKind::Barrier => "wall",
+        IceKind::Sentry if def.is(Subtype::Destroyer) => "eye",
+        IceKind::Sentry => "lotus",
+        IceKind::CodeGate if def.is(Subtype::Ap) => "eye",
+        IceKind::CodeGate => "arch",
     }
 }
 

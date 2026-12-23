@@ -29,7 +29,9 @@ mod view;
 pub use ability::{Ability, Condition, Cost, Counter, Effect};
 pub use card::{Card, CardDef, CardType, Faction, IceKind, ObjectId, SeenCard, Subtype};
 pub use event::{Cards, DamageKind, Event};
-pub use game::{Choice, Decision, DecisionKind, Game, IllegalChoice, Replay, ReplayError};
+pub use game::{
+    Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError,
+};
 pub use run::{Candidate, RunPlan, Servers};
 pub use server::Counters;
 pub use server::{Destination, ServerId};

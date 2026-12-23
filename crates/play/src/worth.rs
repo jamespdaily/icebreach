@@ -1,0 +1,582 @@
+//! What cards are worth to whoever plays them, worked out from what they do, so
+//! that a player can make sense of a card it has never been told about.
+//!
+//! Everything is weighed in credits. These are rough guesses. A player that
+//! thinks ahead uses them only to play on from what it is really trying out.
+
+use icebreach_engine::ability::{
+    Agendas, Alternative, Amount, Change, Constant, Do, Filter, Limit, Pick, Scope, Stat, Trigger,
+    Which, Zone,
+};
+use icebreach_engine::{
+    Ability, CardDef, CardType, Condition, Cost, Counter, DamageKind, Effect, InstalledView,
+    ServerId, Side, View,
+};
+
+use crate::reading;
+
+/// What a card in hand is worth.
+pub const CARD: f32 = 1.5;
+/// What a click is worth beyond the one an action always takes.
+pub const CLICK: f32 = 1.5;
+/// What it costs to live with a tag.
+pub const TAG: f32 = 3.5;
+/// What an installed program is worth.
+pub const PROGRAM: f32 = 5.0;
+/// What seeing one more Corp card is worth.
+const ACCESS: f32 = 2.5;
+/// What a virus or power counter is worth on a card that uses it.
+const USEFUL_COUNTER: f32 = 0.9;
+/// How many such counters a card is likely to use up at once.
+const MOST_COUNTERS: f32 = 4.0;
+/// What an advancement counter is worth: a click and a credit.
+const ADVANCEMENT: f32 = 2.0;
+/// Turns that something installed early has to pay for itself.
+const LONG: f32 = 6.0;
+
+/// What an instruction may refer to.
+#[derive(Clone, Copy)]
+struct On<'a> {
+    def: &'a CardDef,
+    installed: Option<&'a InstalledView>,
+}
+
+impl On<'_> {
+    fn counters(self, counter: Counter) -> u32 {
+        self.installed
+            .map_or(0, |installed| installed.counters[counter])
+    }
+}
+
+/// Weighs things for one side, from what can be seen.
+#[derive(Clone, Copy)]
+pub struct Scales<'a> {
+    view: &'a View,
+    side: Side,
+}
+
+impl<'a> Scales<'a> {
+    pub const fn new(view: &'a View, side: Side) -> Self {
+        Self { view, side }
+    }
+
+    fn is_own(self) -> bool {
+        self.view.own.identity.side == self.side
+    }
+
+    fn credits(self) -> u32 {
+        if self.is_own() {
+            self.view.own.credits
+        } else {
+            self.view.opponent.credits
+        }
+    }
+
+    fn runner_credits(self) -> u32 {
+        Scales::new(self.view, Side::Runner).credits()
+    }
+
+    fn clicks(self) -> u32 {
+        if self.is_own() {
+            self.view.own.clicks
+        } else {
+            self.view.opponent.clicks
+        }
+    }
+
+    /// Cards that can be drawn now and still be there next turn.
+    fn space(self) -> usize {
+        if !self.is_own() {
+            return 5_usize.saturating_sub(self.view.opponent.hand_size);
+        }
+        let limit = usize::try_from(self.view.own.maximum_hand_size).unwrap_or(0);
+        // The card that draws them leaves, and there is usually a click left
+        // to use one of them.
+        (limit + 2).saturating_sub(self.view.own.hand.len())
+    }
+
+    /// The part of the game that is left to get something back from what is
+    /// installed now, in turns.
+    fn turns_left(self) -> f32 {
+        if self.view.turn < 16 {
+            LONG
+        } else {
+            LONG / 2.0
+        }
+    }
+
+    fn amount(self, amount: Amount, on: On<'_>) -> u32 {
+        on.installed.map_or_else(
+            || amount.least(),
+            |installed| reading::amount(self.view, amount, installed),
+        )
+    }
+
+    /// What a card in hand gives when it is played, less what it costs. Any
+    /// run it starts is not counted.
+    pub fn playing(self, def: &CardDef) -> f32 {
+        let effects = def.abilities.iter().filter_map(|ability| match ability {
+            Ability::Play(effects) => Some(self.effects(effects, def, None)),
+            _ => None,
+        });
+        effects.sum::<f32>() - def.cost as f32
+    }
+
+    /// What the action on an installed card gives, less what it costs beyond
+    /// the click.
+    pub fn using(self, installed: &InstalledView) -> f32 {
+        let Some(card) = installed.card.known else {
+            return 0.0;
+        };
+        let action = card.def.abilities.iter().find_map(|ability| match ability {
+            Ability::Action { costs, effects, .. } => Some((costs, effects)),
+            _ => None,
+        });
+        let Some((costs, effects)) = action else {
+            return 0.0;
+        };
+        let gives = self.effects(effects, card.def, Some(installed));
+        // Something that grows every turn can be used only once. Unless money
+        // is tight, it is worth waiting for.
+        let gone = costs.contains(&Cost::TrashThis);
+        if gone && grows(card.def) && gives < 8.0 && self.credits() >= 3 {
+            return 0.0;
+        }
+        gives - costs.iter().map(|cost| price(*cost)).sum::<f32>()
+    }
+
+    /// What a card gives over the rest of the game once it is installed or
+    /// rezzed, less what that costs.
+    pub fn installing(self, def: &CardDef) -> f32 {
+        self.having(def, None) - def.cost as f32
+    }
+
+    /// What an installed card still has to give.
+    pub fn having(self, def: &CardDef, installed: Option<&InstalledView>) -> f32 {
+        let on = On { def, installed };
+        let loaded = if installed.is_some_and(|installed| installed.faceup) {
+            on.counters(Counter::Credit)
+        } else {
+            load(def)
+        };
+        let abilities = def.abilities.iter();
+        let each = abilities.map(|ability| self.over_time(ability, on, loaded));
+        each.sum()
+    }
+
+    fn over_time(self, ability: &Ability, on: On<'_>, loaded: u32) -> f32 {
+        let turns = self.turns_left();
+        match ability {
+            Ability::Action { effects, costs, .. } => {
+                let supply = taken(effects).filter(|_| loaded > 0);
+                let each = match supply {
+                    Some(amount) => amount as f32,
+                    None => self.effects(effects, on.def, None),
+                };
+                // Using it takes the click that would have given 1 credit,
+                // unless it is spent on a run that was wanted anyway.
+                let runs = effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Run(_)));
+                let each = if runs { each * 0.8 } else { each - 1.0 };
+                let each = each - costs.iter().map(|cost| price(*cost)).sum::<f32>();
+                let times = supply.map_or(turns * 0.3, |amount| (loaded / amount.max(1)) as f32);
+                (each * times).max(0.0) * 0.8
+            }
+            Ability::When {
+                triggers, effects, ..
+            } => {
+                let mut worth = 0.0;
+                // What it arrives with is counted as it is taken off.
+                let triggers = triggers.iter().filter(|trigger| {
+                    loaded == 0 || !matches!(trigger, Trigger::Installed | Trigger::Rezzed)
+                });
+                for trigger in triggers {
+                    let times = times(trigger, turns);
+                    worth += match taken(effects) {
+                        Some(_) if loaded > 0 => loaded as f32 * 0.8,
+                        // Whatever fills it up is what is worth something.
+                        Some(_) => 0.0,
+                        None => self.effects(effects, on.def, None) * times,
+                    };
+                }
+                let counters = effects.iter().any(|effect| {
+                    matches!(effect, Effect::Place(Counter::Virus | Counter::Power, ..))
+                });
+                if counters {
+                    worth.min(USEFUL_COUNTER * MOST_COUNTERS)
+                } else {
+                    worth
+                }
+            }
+            Ability::TrashAccessed { .. } => 0.9 * turns,
+            Ability::Always(Constant::FirstBasicDraw(cards)) => {
+                (cards.saturating_sub(1)) as f32 * CARD * 0.6 * turns
+            }
+            Ability::Always(Constant::Change(change)) => self.change(change, turns),
+            Ability::Always(Constant::Advanceable | Constant::PlayOnlyIf(_))
+            | Ability::Play(_)
+            | Ability::Subroutine(_)
+            | Ability::Paid { .. } => 0.0,
+        }
+    }
+
+    fn change(self, change: &Change, turns: f32) -> f32 {
+        let by = change.by.least() as f32;
+        let worth = match change.stat {
+            Stat::Memory => 1.0,
+            Stat::MaximumHandSize => 0.8,
+            Stat::InstallCost | Stat::RezCost => 0.4 * turns,
+            Stat::Strength => 0.5,
+        };
+        // What makes a card itself cheaper shows in its cost.
+        let is_own_cost = change.stat == Stat::InstallCost && change.of == Scope::This;
+        if is_own_cost { 0.0 } else { by * worth }
+    }
+
+    /// What it gives this side to carry out these instructions now.
+    pub fn effects(
+        self,
+        effects: &[Effect],
+        def: &CardDef,
+        installed: Option<&InstalledView>,
+    ) -> f32 {
+        let on = On { def, installed };
+        let mut credits = on.counters(Counter::Credit);
+        let mut worth = 0.0;
+        for effect in effects {
+            worth += match effect {
+                Effect::Place(Counter::Credit, amount, Which::This) => {
+                    let amount = self.amount(*amount, on);
+                    credits += amount;
+                    // They are counted when they are taken.
+                    if taken(effects).is_some() {
+                        0.0
+                    } else {
+                        stored(def, credits, amount)
+                    }
+                }
+                Effect::TakeCredits(most) => credits.min(*most) as f32,
+                effect => self.effect(effect, on),
+            };
+        }
+        worth
+    }
+
+    /// What this side gains from a tag on the Runner, or loses.
+    fn against_the_runner(self, worth: f32) -> f32 {
+        match self.side {
+            Side::Corp => worth * 0.8,
+            Side::Runner => -worth,
+        }
+    }
+
+    fn effect(self, effect: &Effect, on: On<'_>) -> f32 {
+        let all = |effects: &[Effect]| self.effects(effects, on.def, on.installed);
+        let amount = |amount: Amount| self.amount(amount, on) as f32;
+        match effect {
+            Effect::GainCredits(gained) => amount(*gained),
+            Effect::RunnerLosesCredits(lost) => {
+                self.against_the_runner(amount(*lost).min(self.runner_credits() as f32))
+            }
+            Effect::Draw(cards) => {
+                let cards = amount(*cards);
+                let kept = cards.min(self.space() as f32);
+                kept * CARD + (cards - kept) * 0.2
+            }
+            Effect::GainClicks(clicks) => *clicks as f32 * CLICK,
+            // The click that pays for the action is already gone by then.
+            Effect::LoseClicks(clicks) => {
+                -(self.clicks().saturating_sub(1).min(*clicks) as f32 * CLICK)
+            }
+            Effect::GiveTags(tags) => self.against_the_runner(amount(*tags) * TAG),
+            Effect::Damage(kind, damage) => {
+                let each = match kind {
+                    DamageKind::Net | DamageKind::Meat => CARD,
+                    DamageKind::Core => 6.0,
+                };
+                self.against_the_runner(amount(*damage) * each)
+            }
+            Effect::Place(counter, placed, _) => counted(*counter, amount(*placed)),
+            Effect::Derez(_) => 3.0,
+            Effect::Pick(pick) => self.pick(pick),
+            Effect::Search(_) => CARD + 1.0,
+            Effect::MayInstall(_) => 1.0,
+            Effect::If {
+                condition,
+                then,
+                otherwise,
+            } => match self.holds(condition, on) {
+                Some(true) => all(then),
+                Some(false) => all(otherwise),
+                None => f32::midpoint(all(then), all(otherwise)),
+            },
+            Effect::OneOf { by, options } => self.one_of(*by, options, on),
+            Effect::Pay { costs, then } => {
+                let costs: f32 = costs.iter().map(|cost| price(*cost)).sum();
+                (all(then) - costs).max(0.0)
+            }
+            Effect::UnlessRunnerPays { costs, effects } => {
+                let costs = costs.iter().map(|cost| price(*cost));
+                let least = self.against_the_runner(costs.fold(f32::INFINITY, f32::min));
+                match self.side {
+                    Side::Corp => all(effects).min(least),
+                    Side::Runner => all(effects).max(least),
+                }
+            }
+            Effect::AccessMore(cards) => amount(*cards) * ACCESS,
+            Effect::EndRun => match self.side {
+                Side::Corp => 4.0,
+                Side::Runner => -4.0,
+            },
+            Effect::Forbid(..) => 0.0,
+            Effect::TakeCredits(_)
+            | Effect::TrashThis
+            | Effect::Change(..)
+            | Effect::Run(_)
+            | Effect::MayJackOut
+            | Effect::Break { .. }
+            | Effect::BreakOnHost
+            | Effect::AfterRun(_) => 0.0,
+        }
+    }
+
+    fn pick(self, pick: &Pick) -> f32 {
+        let cards = pick.at_most.min(3) as f32;
+        let own_hand = pick.from[..] == [Zone::Hand];
+        cards
+            * match pick.then {
+                Do::Trash if own_hand => -CARD * 0.7,
+                Do::Trash => self.best_target(pick),
+                Do::Rez => 3.0,
+                Do::Place(counter, amount) => counted(counter, amount as f32),
+                Do::AddToHand => CARD,
+                Do::ShuffleIntoDeck if own_hand => -CARD * 0.5,
+                Do::ShuffleIntoDeck => 0.7,
+                Do::InstallInward => 4.0,
+                Do::Swap => 0.5,
+            }
+    }
+
+    /// What it is worth to trash the best thing it could be used on.
+    fn best_target(self, pick: &Pick) -> f32 {
+        let rig = self.view.rig.iter().filter_map(|card| card.card.known);
+        let found = rig.filter(|card| fits(&pick.like, card.def));
+        let worth = found.map(|card| in_rig(card.def));
+        worth.fold(0.0, f32::max)
+    }
+
+    fn one_of(self, by: Side, options: &[Alternative], on: On<'_>) -> f32 {
+        let open = options.iter().filter(|option| {
+            let condition = option.only_if.as_ref();
+            condition.is_none_or(|condition| self.holds(condition, on) != Some(false))
+        });
+        let worth = open.map(|option| self.effects(&option.effects, on.def, on.installed));
+        if by == self.side {
+            worth.fold(f32::NEG_INFINITY, f32::max)
+        } else {
+            worth.fold(f32::INFINITY, f32::min)
+        }
+    }
+
+    /// Whether something is true, as far as can be told.
+    fn holds(self, condition: &Condition, on: On<'_>) -> Option<bool> {
+        match condition {
+            Condition::Tagged => Some(self.view.tags > 0),
+            Condition::RunnerCreditsAtMost(most) => Some(self.runner_credits() <= *most),
+            Condition::Counters(counter, least) => Some(on.counters(*counter) >= *least),
+            _ => None,
+        }
+    }
+}
+
+/// What a cost is worth to whoever pays it.
+pub fn price(cost: Cost) -> f32 {
+    match cost {
+        Cost::Credits(amount) | Cost::Counters(_, amount) => amount as f32,
+        Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount as f32 * CLICK,
+        Cost::TakeTags(amount) => amount as f32 * TAG,
+        Cost::TrashFromHand(cards) => cards as f32 * CARD,
+        Cost::TrashThis | Cost::RemoveThis => 2.0,
+    }
+}
+
+/// What an installed Runner card is worth to the Runner.
+pub fn in_rig(def: &CardDef) -> f32 {
+    if def.is_icebreaker() {
+        2.0 + def.cost as f32
+    } else {
+        1.0 + def.cost as f32 * 0.5
+    }
+}
+
+fn counted(counter: Counter, amount: f32) -> f32 {
+    amount
+        * match counter {
+            Counter::Advancement => ADVANCEMENT,
+            Counter::Credit | Counter::Virus | Counter::Power | Counter::Agenda => USEFUL_COUNTER,
+        }
+}
+
+/// Whether a filter lets a card through, as far as its printed side goes.
+pub fn fits(filter: &Filter, def: &CardDef) -> bool {
+    match filter {
+        Filter::Any | Filter::Unrezzed | Filter::NotInstalledThisTurn => true,
+        Filter::Agenda => matches!(def.card_type, CardType::Agenda { .. }),
+        Filter::Ice => def.is_ice(),
+        Filter::Program => matches!(def.card_type, CardType::Program { .. }),
+        Filter::Hardware => matches!(def.card_type, CardType::Hardware { .. }),
+        Filter::Resource => matches!(def.card_type, CardType::Resource),
+        Filter::Is(subtype) => def.is(*subtype),
+        Filter::Not(filter) => !fits(filter, def),
+        Filter::Either(filters) => filters.iter().any(|filter| fits(filter, def)),
+        Filter::Both(filters) => filters.iter().all(|filter| fits(filter, def)),
+    }
+}
+
+/// How many times something happens in this many turns.
+fn times(trigger: &Trigger, turns: f32) -> f32 {
+    let each_turn = match trigger {
+        Trigger::Installed | Trigger::Rezzed | Trigger::Emptied => return 1.0,
+        Trigger::Scored(Agendas::This) | Trigger::Stolen(Agendas::This) => return 1.0,
+        Trigger::TurnBegan | Trigger::DiscardPhaseEnded => 1.0,
+        Trigger::RunSucceeded(servers) => {
+            if servers.include(ServerId::Remote(1)) {
+                0.9
+            } else {
+                0.7
+            }
+        }
+        Trigger::YouInstalled(_) => 0.5,
+        Trigger::RunEnded(_) | Trigger::SuccessfulRunEnded(_) => 0.5,
+        Trigger::Breached(_) => 0.35,
+        Trigger::ServerApproached | Trigger::RunEndedHere => 0.3,
+        Trigger::TrashedWhileAccessing | Trigger::AdvancedUntouched => 0.4,
+        Trigger::Scored(_) | Trigger::Stolen(_) | Trigger::TagsTaken => 0.2,
+        Trigger::RezzedDuringRunHere | Trigger::Encountered | Trigger::AccessedWhileInstalled => {
+            0.1
+        }
+    };
+    each_turn * turns
+}
+
+/// How many credits these take from the card at a time, if they do.
+fn taken(effects: &[Effect]) -> Option<u32> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::TakeCredits(amount) => Some(*amount),
+        Effect::Run(plan) => taken(&plan.if_successful),
+        _ => None,
+    })
+}
+
+/// How many credits are put on the card when it arrives.
+fn load(def: &CardDef) -> u32 {
+    let loads = def.abilities.iter().filter_map(|ability| match ability {
+        Ability::When {
+            triggers, effects, ..
+        } if triggers
+            .iter()
+            .any(|t| matches!(t, Trigger::Installed | Trigger::Rezzed)) =>
+        {
+            Some(effects)
+        }
+        _ => None,
+    });
+    let credits = loads.flatten().map(|effect| match effect {
+        Effect::Place(Counter::Credit, amount, Which::This) => amount.least(),
+        _ => 0,
+    });
+    credits.sum()
+}
+
+/// What putting credits on a card is worth, given how they come off again.
+/// `credits` counts the ones just added.
+fn stored(def: &CardDef, credits: u32, added: u32) -> f32 {
+    let trickle = def.abilities.iter().find_map(|ability| match ability {
+        Ability::When {
+            triggers, effects, ..
+        } if triggers.contains(&Trigger::TurnBegan) => taken(effects),
+        _ => None,
+    });
+    match trickle {
+        // Only what is taken in the next few turns is any use.
+        Some(each) => {
+            let useful = (each as f32 * LONG - (credits - added) as f32).max(0.0);
+            useful.min(added as f32) * 0.7
+        }
+        None => added as f32 * USEFUL_COUNTER,
+    }
+}
+
+/// Whether the card gathers counters every turn.
+fn grows(def: &CardDef) -> bool {
+    def.abilities.iter().any(|ability| match ability {
+        Ability::When {
+            triggers,
+            effects,
+            limit: Limit::None,
+            ..
+        } => {
+            triggers.contains(&Trigger::TurnBegan)
+                && effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Place(_, _, Which::This)))
+        }
+        _ => false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use icebreach_engine::{Game, cards};
+
+    use super::*;
+    use crate::decks::Matchup;
+
+    /// What the card is worth played, and installed.
+    fn weigh(card: &str) -> (f32, f32) {
+        let (game, _) = Game::new(Matchup::Starter.setup(1)).expect("the decks can be played");
+        let def = cards::find(card).expect("a real card");
+        let view = game.view(def.side);
+        let scales = Scales::new(&view, def.side);
+        (scales.playing(def), scales.installing(def))
+    }
+
+    #[test]
+    fn events_that_pay_are_worth_what_they_leave() {
+        let playing = |card| weigh(card).0;
+        assert!((playing("sure_gamble") - 4.0).abs() < 0.01);
+        assert!((playing("hedge_fund") - 4.0).abs() < 0.01);
+        assert!((playing("government_subsidy") - 5.0).abs() < 0.01);
+        assert!(
+            playing("wildcat_strike") < 4.0,
+            "the Corp picks the worse half"
+        );
+    }
+
+    #[test]
+    fn what_pays_over_time_is_worth_a_click_but_not_a_fortune() {
+        for card in [
+            "telework_contract",
+            "red_team",
+            "smartware_distributor",
+            "pennyshaver",
+            "verbal_plasticity",
+            "docklands_pass",
+            "nico_campaign",
+            "regolith_mining_license",
+        ] {
+            let worth = weigh(card).1;
+            assert!((1.0..12.0).contains(&worth), "{card} is worth {worth}");
+        }
+    }
+
+    #[test]
+    fn every_card_can_be_weighed() {
+        for def in cards::all() {
+            let (played, installed) = weigh(def.id);
+            assert!(played.abs() < 40.0, "{} is worth {played}", def.id);
+            assert!(installed.abs() < 40.0, "{} is worth {installed}", def.id);
+        }
+    }
+}

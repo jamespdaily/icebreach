@@ -3,6 +3,7 @@
 //! same whoever is playing.
 
 use bevy::prelude::*;
+use icebreach_engine::{Faction, cards};
 use icebreach_play::show::Name;
 
 use crate::game::Table;
@@ -114,17 +115,21 @@ impl Theme {
 }
 
 fn runner(identity: Name) -> &'static RunnerLook {
-    match identity {
-        "rene_loup_arcemont_party_animal" => &ANARCH,
+    match faction(identity) {
+        Some(Faction::Anarch) => &ANARCH,
         _ => &LONER,
     }
 }
 
 fn corp(identity: Name) -> &'static CorpLook {
-    match identity {
-        "weyland_consortium_built_to_last" => &WEYLAND,
+    match faction(identity) {
+        Some(Faction::WeylandConsortium) => &WEYLAND,
         _ => &MEGACORP,
     }
+}
+
+fn faction(card: Name) -> Option<Faction> {
+    cards::find(card).map(|def| def.faction)
 }
 
 /// Changes the look when other people sit down to play.

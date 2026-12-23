@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn it_is_as_cheap_as_trying_everything() {
         let (mut compared, mut dearer) = (0, 0);
-        for seed in 1..=6 {
+        for seed in 1..=10 {
             let matchup = Matchup::AnarchAgainstWeyland;
             let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
             let mut runner = Runner::default();

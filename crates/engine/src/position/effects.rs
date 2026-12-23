@@ -164,6 +164,7 @@ impl Position {
             }
             Effect::Pick(pick) => self.frames.push(Frame::Pick {
                 context,
+                effect,
                 pick,
                 chosen: Vec::new(),
             }),
@@ -176,14 +177,14 @@ impl Position {
                 let options = found.map(|card| Choice::Target(card.id));
                 let options = options.chain([Choice::Pass]).collect();
                 self.frames.push(Frame::Search);
-                self.ask(side, DecisionKind::Search, options);
+                self.ask_for(source, effect, side, DecisionKind::Search, options);
             }
             Effect::MayInstall(install) => {
                 let mut options = self.installs(install, context);
                 if !options.is_empty() {
                     options.push(Choice::Pass);
                     self.frames.push(Frame::MayInstall);
-                    self.ask(side, DecisionKind::Install, options);
+                    self.ask_for(source, effect, side, DecisionKind::Install, options);
                 }
             }
             Effect::If {
@@ -204,7 +205,7 @@ impl Position {
                 let open = (0..options.len()).filter(|index| open(&options[*index]));
                 let choices = open.map(Choice::Option).collect();
                 self.frames.push(Frame::Options { context, options });
-                self.ask(*by, DecisionKind::Option, choices);
+                self.ask_for(source, effect, *by, DecisionKind::Option, choices);
             }
             Effect::Pay { costs, then } => {
                 if self.can_pay_all(costs, context) {
@@ -223,7 +224,7 @@ impl Position {
                 } else {
                     self.frames.push(Frame::Unless { context, effects });
                     let options = options.into_iter().chain([Choice::Pass]).collect();
-                    self.ask(Side::Runner, DecisionKind::Pay, options);
+                    self.ask_for(source, effect, Side::Runner, DecisionKind::Pay, options);
                 }
             }
             Effect::Change(until, change) => {
@@ -242,7 +243,7 @@ impl Position {
                 if !servers.is_empty() {
                     self.frames.push(Frame::ChooseServer { source, plan });
                     let options = servers.into_iter().map(Choice::Run).collect();
-                    self.ask(Side::Runner, DecisionKind::Server, options);
+                    self.ask_for(source, effect, Side::Runner, DecisionKind::Server, options);
                 }
             }
             Effect::AccessMore(amount) => {
@@ -304,6 +305,7 @@ impl Position {
     pub(super) fn pick_step(
         &mut self,
         context: Context,
+        effect: &'static Effect,
         pick: &'static Pick,
         chosen: Vec<ObjectId>,
         events: &mut Vec<Event>,
@@ -327,10 +329,17 @@ impl Position {
         let options = options.chain(stop).collect();
         self.frames.push(Frame::Pick {
             context,
+            effect,
             pick,
             chosen,
         });
-        self.ask(context.side, DecisionKind::Target, options);
+        self.ask_for(
+            context.source,
+            effect,
+            context.side,
+            DecisionKind::Target,
+            options,
+        );
     }
 
     /// The cards in these places that are like this.
