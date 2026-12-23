@@ -276,6 +276,15 @@ impl Thinking<'_> {
                     run.map_or(0.0, |run| self.worth_of_breaching(run.bound_for, 0))
                 }
             }),
+            // It softens ice, so it belongs where there is some.
+            DecisionKind::NameServer => self.best(|choice| match choice {
+                Choice::Server(id) => {
+                    let server = self.view.servers.iter().find(|server| server.id == id);
+                    let ice = server.map_or(0, |server| server.ice.len().min(3));
+                    self.worth_of_breaching(id, 0) + ice as f32
+                }
+                _ => 0.0,
+            }),
             DecisionKind::Steal => Some(Choice::Steal),
             DecisionKind::JackOut => Some(self.jack_out()),
             DecisionKind::Pay => self.pay(),
@@ -644,7 +653,7 @@ impl Thinking<'_> {
 
     /// Whether the Corp is about to win unless something is done.
     fn is_desperate(&self) -> bool {
-        self.view.opponent.points + 2 >= self.game.points_to_win()
+        self.view.opponent.points + 2 >= self.view.opponent.points_to_win
     }
 
     /// Keeps a hand that can pay for itself.
@@ -1351,7 +1360,7 @@ impl Thinking<'_> {
         };
         self.best(|choice| match choice {
             // Suffering more than the grip holds is the end.
-            Choice::Pay(Cost::SufferNetDamage(damage)) if damage as usize > self.grip() => f32::MIN,
+            Choice::Pay(Cost::Suffer(_, damage)) if damage as usize > self.grip() => f32::MIN,
             Choice::Pay(Cost::JackOut) => {
                 run.map_or(0.0, |run| -self.worth_of_breaching(run.bound_for, 0) - 0.5)
             }
@@ -1513,9 +1522,7 @@ fn best_tactic(view: &View, inside: f32) -> Option<(Tactic, f32)> {
 /// if there is no carrying on.
 fn way_to_pay(view: &View, decision: &Decision) -> Option<Choice> {
     let affordable = decision.options.iter().filter_map(|choice| match choice {
-        Choice::Pay(Cost::SufferNetDamage(damage)) if *damage as usize > view.own.hand.len() => {
-            None
-        }
+        Choice::Pay(Cost::Suffer(_, damage)) if *damage as usize > view.own.hand.len() => None,
         Choice::Pay(Cost::JackOut) => None,
         Choice::Pay(cost) => Some((worth::price(*cost), *choice)),
         _ => None,
@@ -1572,10 +1579,8 @@ fn trouble<'a>(
     for effect in subroutines.flatten() {
         cost += match effect {
             Effect::EndRun => stopped,
-            Effect::UnlessRunnerPays { costs, .. }
-                if matches!(costs[..], [Cost::SufferNetDamage(_)]) =>
-            {
-                let [Cost::SufferNetDamage(suffered)] = costs[..] else {
+            Effect::UnlessRunnerPays { costs, .. } if matches!(costs[..], [Cost::Suffer(..)]) => {
+                let [Cost::Suffer(_, suffered)] = costs[..] else {
                     unreachable!("it was just seen to be that");
                 };
                 // They can always be stopped instead.

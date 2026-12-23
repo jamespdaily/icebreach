@@ -59,6 +59,8 @@ pub(crate) enum Happening {
         from: ServerId,
         /// Whether the Corp installed it this turn.
         fresh: bool,
+        /// Whether the Corp has advanced it this turn.
+        advanced: bool,
         /// Advancement counters on it beyond what it needed.
         excess: u32,
     },
@@ -111,6 +113,12 @@ pub(crate) enum Happening {
     IceApproached(ServerId),
     Encountered(Card),
     EncounterEnded(Card),
+    /// The Runner broke a subroutine on this ice.
+    SubroutineBroken {
+        ice: Card,
+        /// Whether it was the first in this encounter.
+        first: bool,
+    },
     /// The Runner broke a subroutine on ice without any strength.
     WeakIceBroken,
     FullyBroken {
@@ -156,9 +164,18 @@ pub(crate) enum Happening {
         /// The card, if it was rezzed.
         rezzed: Option<Card>,
     },
+    /// Someone trashed a card of the Corp's in or protecting this server, and
+    /// not to install another.
+    TrashedFrom {
+        server: ServerId,
+        /// The card, if it was rezzed.
+        rezzed: Option<Card>,
+    },
     RunEnded {
         server: ServerId,
         successful: bool,
+        /// Whether the server was the Runner's mark.
+        marked: bool,
     },
 }
 
@@ -186,6 +203,9 @@ impl Happening {
             | Self::Advanced { card, .. }
             | Self::Passed { ice: card, .. } => Some(card),
             Self::RunnerTrashed {
+                rezzed: Some(card), ..
+            }
+            | Self::TrashedFrom {
                 rezzed: Some(card), ..
             } => Some(card.id),
             _ => None,
@@ -232,7 +252,17 @@ impl State {
             | (Trigger::Moved, Happening::Moved(card))
             | (Trigger::Bypassed, Happening::Bypassed(card)) => this(card.id),
             (Trigger::FullyBroke(kind), Happening::FullyBroken { ice, by }) => {
-                by == Some(source) && self.is_kind(ice, *kind)
+                by == Some(source) && kind.is_none_or(|kind| self.is_kind(ice, kind))
+            }
+            (Trigger::HostFirstBroken, Happening::SubroutineBroken { ice, first: true }) => {
+                self.host_of(source.id) == Some(ice.id)
+            }
+            // The ice has this ability, so it goes with its others.
+            (Trigger::IceEncounteredHere, Happening::Encountered(ice)) => {
+                self.whereabouts(ice.id).is_some_and(here) && !self.is_blank(ice.id)
+            }
+            (Trigger::TrashedHere, Happening::TrashedFrom { server, .. }) => {
+                self.last_whereabouts(source.id) == Some(server)
             }
             (Trigger::HostEncountered, Happening::Encountered(ice))
             | (Trigger::HostRezzed, Happening::Rezzed { card: ice, .. })
@@ -384,6 +414,7 @@ impl State {
                 Happening::RunEnded {
                     server,
                     successful: true,
+                    ..
                 },
             ) => servers.include(server),
             (Trigger::Breached(wanted), Happening::Breached(server)) => *wanted == server,
@@ -391,6 +422,21 @@ impl State {
             (Trigger::BadPublicityTaken, Happening::BadPublicityTaken)
             | (Trigger::WeakIceBroken, Happening::WeakIceBroken)
             | (Trigger::ScoredAfterWaiting, Happening::Scored { fresh: false, .. })
+            | (
+                Trigger::ScoredUntouched,
+                Happening::Scored {
+                    fresh: false,
+                    advanced: false,
+                    ..
+                },
+            )
+            | (Trigger::RunOnMarkEnded, Happening::RunEnded { marked: true, .. })
+            | (
+                Trigger::RunnerTrashedAnyInstalled,
+                Happening::RunnerTrashed {
+                    installed: true, ..
+                },
+            )
             | (
                 Trigger::OutermostIceBeaten,
                 Happening::Passed {
@@ -443,7 +489,9 @@ impl State {
                 let accessed = self.accessing.map(|accessed| accessed.card);
                 accessed.filter(|accessed| accessed.id == card)
             }
-            Happening::RunnerTrashed { rezzed, .. } => rezzed,
+            Happening::RunnerTrashed { rezzed, .. } | Happening::TrashedFrom { rezzed, .. } => {
+                rezzed
+            }
             Happening::CorpInstalled { card, .. } => {
                 self.find_installed(card).map(|installed| installed.card)
             }
@@ -523,6 +571,7 @@ impl Filter {
             Self::Unique => card.def.unique,
             Self::Rezzed => installed.is_some_and(Installed::is_faceup),
             Self::Ice => card.def.is_ice(),
+            Self::Called(id) => card.def.id == *id,
             Self::Program => matches!(card.def.card_type, CardType::Program { .. }),
             Self::Hardware => matches!(card.def.card_type, CardType::Hardware { .. }),
             Self::Resource => card.def.card_type == CardType::Resource,

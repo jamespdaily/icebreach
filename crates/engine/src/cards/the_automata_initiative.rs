@@ -194,7 +194,7 @@ fn criminal() -> Vec<CardDef> {
                     [pay(Cost::Counters(Power, 3), [Bypass])],
                 )],
             )
-            .when([FullyBroke(Barrier)], [place(Power, 1)])
+            .when([FullyBroke(Some(Barrier))], [place(Power, 1)])
             .interface(Credits(1), [break_up_to(1, Barrier)])
             .encounter(Credits(1), [strengthen(1)]),
         card("laser_pointer").may_when(

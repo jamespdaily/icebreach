@@ -72,6 +72,9 @@ pub struct Board {
     pub scored: Vec<Name>,
     /// Agenda counters on each of those.
     pub on_scored: Vec<u32>,
+    pub points_to_win: u32,
+    /// The server that is the Runner's mark, by its name.
+    pub mark: Option<String>,
     pub servers: Vec<ServerShown>,
 }
 
@@ -91,6 +94,8 @@ pub struct CardShown {
     /// Cards on it that are not installed, the Corp's or the Runner's own.
     pub hosted: Vec<Self>,
     pub strength: Option<u32>,
+    /// Anything unusual about it, in a word or two.
+    pub note: String,
     pub style: &'static str,
 }
 
@@ -111,6 +116,8 @@ pub struct PieceShown {
     pub advancement: u32,
     /// Virus counters on it.
     pub virus: u32,
+    /// Anything unusual about it, in a word or two.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -121,6 +128,7 @@ pub struct RootShown {
     pub power: u32,
     pub virus: u32,
     pub advancement: u32,
+    pub bad_publicity: u32,
 }
 
 /// What it would take to break all of a piece of ice.
@@ -281,6 +289,7 @@ pub fn card(card: Card) -> CardShown {
         host: None,
         hosted: Vec::new(),
         strength: card.def.strength(),
+        note: String::new(),
         style: text::style(card.def),
     }
 }
@@ -301,12 +310,28 @@ pub fn installed(installed: &InstalledView) -> Option<CardShown> {
 pub fn rig(view: &View) -> Vec<CardShown> {
     let on = |host: ObjectId| {
         let hosted = view.hosted.iter().filter(move |hosted| hosted.on == host);
-        let known = hosted.filter_map(|hosted| hosted.card.known);
-        known.map(card).collect()
+        let shown = hosted.filter_map(|hosted| {
+            let note = if hosted.turned_down { "facedown" } else { "" };
+            Some(CardShown {
+                note: note.to_owned(),
+                ..card(hosted.card.known?)
+            })
+        });
+        shown.collect()
+    };
+    let note = |on_table: &InstalledView| {
+        let mut chosen = view.chosen_servers.iter();
+        let chosen = chosen.find(|(card, _)| *card == on_table.card.id);
+        match chosen {
+            _ if on_table.blank => "silenced".to_owned(),
+            Some((_, server)) => text::server(*server),
+            None => String::new(),
+        }
     };
     let cards = view.rig.iter().filter_map(|on_table| {
         Some(CardShown {
             hosted: on(on_table.card.id),
+            note: note(on_table),
             ..installed(on_table)?
         })
     });
@@ -354,6 +379,11 @@ pub fn board(view: &View) -> Board {
                 ice: ice(view, installed),
                 advancement: installed.counters[Counter::Advancement],
                 virus: installed.counters[Counter::Virus],
+                note: if installed.blank && installed.faceup {
+                    "silenced".to_owned()
+                } else {
+                    String::new()
+                },
             })
             .collect(),
         root: server
@@ -366,6 +396,7 @@ pub fn board(view: &View) -> Board {
                 power: installed.counters[Counter::Power],
                 virus: installed.counters[Counter::Virus],
                 advancement: installed.counters[Counter::Advancement],
+                bad_publicity: installed.counters[Counter::BadPublicity],
             })
             .collect(),
     };
@@ -380,6 +411,8 @@ pub fn board(view: &View) -> Board {
         deck: corp.deck_size,
         archives: (names(&corp.discard), corp.facedown_discards),
         points: corp.points,
+        points_to_win: corp.points_to_win,
+        mark: view.mark.map(text::server),
         scored: names(&corp.score_area),
         on_scored: corp
             .score_area
@@ -436,6 +469,7 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::BadPublicityTaken { .. }
             | Event::BadPublicityRemoved { .. }
             | Event::Flipped { .. }
+            | Event::Marked { .. }
             | Event::CountersPlaced {
                 counter: Counter::Advancement,
                 ..
@@ -453,11 +487,11 @@ pub const fn changes_board(event: &Event) -> bool {
             | Event::TrashedFromHand { .. }
             | Event::TrashedFromDeck { .. }
             | Event::CountersPlaced {
-                counter: Counter::Agenda | Counter::Power,
+                counter: Counter::Agenda | Counter::Power | Counter::BadPublicity,
                 ..
             }
             | Event::CountersSpent {
-                counter: Counter::Agenda | Counter::Power,
+                counter: Counter::Agenda | Counter::Power | Counter::BadPublicity,
                 ..
             }
     )
@@ -490,6 +524,8 @@ pub const fn changes_rig(event: &Event) -> bool {
         } | Event::Purged { .. }
             | Event::Hosted { .. }
             | Event::Attached { .. }
+            | Event::ServerChosen { .. }
+            | Event::HostedTurned { .. }
             | Event::Removed { .. }
             | Event::Trashed {
                 side: Side::Runner,
@@ -974,6 +1010,22 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             }),
             ..plain("shuffled_in", Side::Runner, 0)
         },
+        // Only a card from the stack was unseen where it was.
+        Event::Returned {
+            side: Side::Runner,
+            card,
+            faceup,
+            to_deck: false,
+        } => {
+            let kind = if *faceup { "recovered" } else { "looked_up" };
+            Beat {
+                cards: name(card).into_iter().collect(),
+                say: card.known.map_or_else(String::new, |card| {
+                    format!("{} was added to your grip", card.def.title)
+                }),
+                ..plain(kind, Side::Runner, 0)
+            }
+        }
         Event::Removed { side, card } => Beat {
             cards: vec![card.def.id],
             say: format!("{} was removed from the game", card.def.title),
@@ -995,6 +1047,26 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             cards: names(cards),
             say: format!("{} revealed {}", who(*side), list(&titles(cards))),
             ..plain("revealed", *side, u32::try_from(cards.len()).ok()?)
+        },
+        Event::Marked { server } => Beat {
+            say: format!("Your mark is {}", named(*server)),
+            server: named(*server),
+            ..plain("marked", Side::Runner, 0)
+        },
+        Event::ServerChosen { card, server } => Beat {
+            cards: vec![card.def.id],
+            say: format!("You chose {} for {}", named(*server), card.def.title),
+            server: named(*server),
+            ..plain("server_chosen", Side::Runner, 0)
+        },
+        Event::HostedTurned { down, .. } => Beat {
+            say: if *down {
+                ""
+            } else {
+                "Your copies are ready again"
+            }
+            .to_owned(),
+            ..plain("hosted_turned", Side::Runner, 0)
         },
         Event::Moved { card, server } => Beat {
             cards: vec![card.def.id],

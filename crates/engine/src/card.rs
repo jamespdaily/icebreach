@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Side;
 use crate::ability::{
-    Ability, Change, Condition, Constant, Cost, Effect, Filter, Limit, Preventable, Timing,
+    Ability, Amount, Change, Condition, Constant, Cost, Effect, Filter, Limit, Preventable, Timing,
     Trigger, Users,
 };
 use crate::printed::Printed;
@@ -95,7 +95,8 @@ pub enum CardType {
     },
     /// Protects a server.
     Ice {
-        /// Which icebreakers work on it.
+        /// Which icebreakers work on it. A few pieces are of two kinds, which
+        /// [`CardDef::is_kind`] knows about.
         kind: IceKind,
         /// Printed strength.
         strength: u32,
@@ -390,9 +391,18 @@ impl CardDef {
     }
 
     /// Makes the paid ability just added cost less while something is true.
-    pub(crate) fn cheaper_if(mut self, by: u32, condition: Condition) -> Self {
+    pub(crate) fn cheaper_if(self, by: u32, condition: Condition) -> Self {
+        self.discount((by.into(), Some(condition)))
+    }
+
+    /// Makes the paid ability just added cost this much less.
+    pub(crate) fn cheaper_by(self, by: Amount) -> Self {
+        self.discount((by, None))
+    }
+
+    fn discount(mut self, by: (Amount, Option<Condition>)) -> Self {
         match self.abilities.last_mut() {
-            Some(Ability::Paid { cheaper, .. }) => *cheaper = Some((by, condition)),
+            Some(Ability::Paid { cheaper, .. }) => *cheaper = Some(by),
             other => unreachable!("{other:?} costs nothing"),
         }
         self
@@ -535,6 +545,14 @@ impl CardDef {
     #[must_use]
     pub const fn is_ice(&self) -> bool {
         matches!(self.card_type, CardType::Ice { .. })
+    }
+
+    /// Whether the card is ice of this kind, as printed.
+    #[must_use]
+    pub fn is_kind(&self, wanted: IceKind) -> bool {
+        let printed = matches!(self.card_type, CardType::Ice { kind, .. } if kind == wanted);
+        let mut subtypes = self.subtypes.iter();
+        printed || (self.is_ice() && subtypes.any(|s| s.ice_kind() == Some(wanted)))
     }
 
     /// Whether the card is an icebreaker.

@@ -225,11 +225,12 @@ impl Tools {
             let known = view.rig.iter();
             known.filter_map(|installed| Some((installed, installed.card.known?.def)))
         };
+        let abilities = if ice.blank { &[] } else { &def.abilities[..] };
         let mut tools = Self {
             breakers: Vec::new(),
             weaken: (1, 0),
             on_host: 0,
-            on_ice: def.abilities.iter().find_map(|ability| match ability {
+            on_ice: abilities.iter().find_map(|ability| match ability {
                 Ability::Paid { costs, effects, .. } => match (&costs[..], &effects[..]) {
                     ([cost], [Effect::Break { up_to, .. }]) => {
                         Some((*cost, u32::try_from(*up_to).ok()?))
@@ -240,9 +241,14 @@ impl Tools {
             }),
         };
         let only = reading::only_broken_by(def);
-        let limited = reading::breaks_limited_to_one_except(def);
+        let limited = reading::breaks_limited_to_one_except(def).filter(|_| !ice.blank);
+        let run = view.run.as_ref();
+        let allowed = run
+            .and_then(|run| run.encounter.as_ref()?.most_to_break)
+            .map_or(u32::MAX, |most| u32::try_from(most).unwrap_or(u32::MAX));
+        let silenced = |card: ObjectId| run.is_some_and(|run| run.cannot_break.contains(&card));
         let stealth = stealth_credits(view);
-        for (installed, card) in rig() {
+        for (installed, card) in rig().filter(|(installed, _)| !silenced(installed.card.id)) {
             let mut breaks = None;
             let mut blunts = false;
             // How often it may be used on one piece of ice.
@@ -254,6 +260,7 @@ impl Tools {
                     effects,
                     only_if,
                     limit,
+                    cheaper,
                     ..
                 } = ability
                 else {
@@ -267,13 +274,23 @@ impl Tools {
                 let elsewhere = *only_if == Some(Condition::RunOnHostServer)
                     && !reading::is_run_past(view, installed);
                 let empty = matches!(cost, Cost::Counters(counter, amount)
-                    if installed.counters[*counter] < *amount);
+                    if installed.counters[*counter] < *amount)
+                    || (*cost == Cost::TurnHostedDown
+                        && !view
+                            .hosted
+                            .iter()
+                            .any(|hosted| hosted.on == installed.card.id && !hosted.turned_down));
                 if empty || elsewhere || only_if.as_ref().is_some_and(closed) {
                     continue;
                 }
                 let once = *limit != Limit::None;
+                let less = cheaper.as_ref().filter(|(_, condition)| {
+                    let holds = |condition| reading::holds(view, condition) == Some(true);
+                    condition.as_ref().is_none_or(holds)
+                });
+                let less = less.map_or(0, |(by, _)| reading::amount(view, *by, Some(installed)));
                 let price = match cost {
-                    Cost::Credits(price) => *price,
+                    Cost::Credits(price) => price.saturating_sub(less),
                     _ => 0,
                 };
                 if let Some(kind) = reading::blunts(ability)
@@ -356,10 +373,10 @@ impl Tools {
                     price,
                     each,
                     up_to,
-                    most: match limited {
+                    most: allowed.min(match limited {
                         Some(except) if !card.is(except) => 1,
                         _ => uses.saturating_mul(up_to),
-                    },
+                    }),
                     blunts,
                     trashes: card.abilities.iter().any(trashes),
                     stronger,

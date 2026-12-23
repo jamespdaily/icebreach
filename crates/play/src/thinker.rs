@@ -14,6 +14,7 @@ use icebreach_engine::{
 };
 
 use crate::corp;
+use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
 
@@ -288,10 +289,9 @@ fn outlook(game: &Game) -> f32 {
         };
     }
     let corp = game.view(Side::Corp);
-    let to_win = game.points_to_win() as f32;
     // The last points count for more than the first.
-    let points = |points: u32| {
-        let share = points as f32 / to_win;
+    let points = |points: u32, to_win: u32| {
+        let share = points as f32 / to_win.max(1) as f32;
         WIN * 0.6 * (share + share * share) / 2.0
     };
     let money = |credits: u32| {
@@ -320,6 +320,10 @@ fn outlook(game: &Game) -> f32 {
         .filter_map(|card| {
             let def = card.card.known?.def;
             let advanced = card.counters[Counter::Advancement] as f32 * 1.5;
+            if card.faceup && reading::wins_when_empty(def) {
+                let left = card.counters[Counter::BadPublicity];
+                return Some(8.0 + WIN * 0.3 / left.max(1) as f32);
+            }
             Some(match def.card_type {
                 CardType::Agenda { points, .. } => points as f32 * 2.0 + advanced,
                 _ => 1.0 + advanced + card.counters[Counter::Credit] as f32 * 0.6,
@@ -347,7 +351,9 @@ fn outlook(game: &Game) -> f32 {
         .iter()
         .map(|card| card.counters[Counter::Credit])
         .sum();
-    points(corp.own.points) - points(corp.opponent.points) + 0.8 * money(corp.own.credits)
+    points(corp.own.points, corp.own.points_to_win)
+        - points(corp.opponent.points, corp.opponent.points_to_win)
+        + 0.8 * money(corp.own.credits)
         - 0.8 * money(corp.opponent.credits)
         + 0.8 * ice
         + root

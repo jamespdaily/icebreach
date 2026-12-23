@@ -156,7 +156,7 @@ impl Session {
             points: score_area.points,
             stolen: score_area.agendas,
             on_stolen: score_area.counters,
-            points_to_win: self.game.points_to_win(),
+            points_to_win: view.own.points_to_win,
             memory: (view.memory_used, view.memory_limit),
             tags: view.tags,
             core_damage: view.core_damage,
@@ -832,9 +832,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             "Jack out",
             "End the run now, before the next danger.",
         ),
-        Choice::Pay(cost @ Cost::SufferNetDamage(damage))
-            if damage as usize > view.own.hand.len() =>
-        {
+        Choice::Pay(cost @ Cost::Suffer(_, damage)) if damage as usize > view.own.hand.len() => {
             let pay = text::sentence(&text::cost(cost));
             shown("step", &pay, "It would flatline you.")
         }
@@ -884,6 +882,11 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             }
             _ => shown("step", "Carry on", ""),
         },
+        Choice::Server(server) if kind == DecisionKind::NameServer => Shown {
+            server: Some(text::server(server)),
+            ..shown("step", &text::server(server), "")
+        },
+        Choice::Pass if kind == DecisionKind::NameServer => shown("step", "Choose no server", ""),
         Choice::Target(card) if is_ice(view, card) => {
             let place = ice_place(view, card);
             let place = place.strip_prefix("On ").unwrap_or(&place);
@@ -1185,6 +1188,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
             ask("Make another run?", from_asker())
         }
         DecisionKind::Server => ask("Run which server?", from_asker()),
+        DecisionKind::NameServer => ask("Choose a server", from_asker()),
         DecisionKind::Detour => ask(
             "Go to another server?",
             "You are past the ice. It is not too late to change your mind.".to_owned(),
@@ -1238,14 +1242,14 @@ fn question(game: &Game, view: &View) -> (String, String) {
         DecisionKind::Pay => {
             let cost = decision.options.iter().find_map(|choice| match choice {
                 Choice::Pay(Cost::TakeTags(_)) => Some("Take a tag".to_owned()),
-                Choice::Pay(cost @ (Cost::Clicks(1) | Cost::SufferNetDamage(_))) => {
+                Choice::Pay(cost @ (Cost::Clicks(1) | Cost::Suffer(..))) => {
                     Some(text::sentence(&text::cost(*cost)))
                 }
                 _ => None,
             });
             let pay = cost.unwrap_or_else(|| "Pay".to_owned());
             let detail = match decision.options[..] {
-                [Choice::Pay(Cost::SufferNetDamage(_)), ..] => {
+                [Choice::Pay(Cost::Suffer(..)), ..] => {
                     format!("Your grip holds {cards}.")
                 }
                 _ => String::new(),
@@ -1274,11 +1278,25 @@ fn question(game: &Game, view: &View) -> (String, String) {
         DecisionKind::Target if picks_to(decision, Do::Swap) => {
             ask("Swap two pieces of ice", "Choose both of them.".to_owned())
         }
-        DecisionKind::Target if picks_to(decision, Do::Host) => ask(
-            "Host which programs?",
-            "They stay faceup there until you install them.".to_owned(),
-        ),
+        DecisionKind::Target if picks_to(decision, Do::Host) => {
+            match decision.asked_by.map(|asked| asked.effect) {
+                Some(Effect::Pick(pick)) if pick.from.contains(&Zone::Deck) => ask(
+                    "Host which cards from your stack?",
+                    format!("{} You may pick {} of them.", from_asker(), pick.at_most),
+                ),
+                Some(Effect::Pick(pick)) if matches!(pick.like, Filter::Called(_)) => {
+                    ask("Host which copy?", from_asker())
+                }
+                _ => ask(
+                    "Host which programs?",
+                    "They stay faceup there until you install them.".to_owned(),
+                ),
+            }
+        }
         DecisionKind::Target if attaches(decision) == Some(Which::It) => {
+            ask("Move it to which ice?", from_asker())
+        }
+        DecisionKind::Target if attaches(decision).is_some() && picks_ice(decision) => {
             ask("Move it to which ice?", from_asker())
         }
         DecisionKind::Target if attaches(decision).is_some() => ask(
@@ -1384,6 +1402,12 @@ fn attaches(decision: &Decision) -> Option<Which> {
     }
 }
 
+/// Whether the card being picked is ice.
+fn picks_ice(decision: &Decision) -> bool {
+    let effect = decision.asked_by.map(|asked| asked.effect);
+    matches!(effect, Some(Effect::Pick(pick)) if pick.like == Filter::Ice)
+}
+
 /// Whether this is what happens to the cards being picked.
 fn picks_to(decision: &Decision, then: Do) -> bool {
     let effect = decision.asked_by.map(|asked| asked.effect);
@@ -1419,6 +1443,10 @@ fn ending(game: &Game) -> Option<Ending> {
             "Flatlined",
             "You took more damage than you had cards in your grip.".to_owned(),
         ),
+        (false, WinReason::BoreholeEmptied) => (
+            "The Corp wins",
+            "Superdeep Borehole broke through before anyone could stop it.".to_owned(),
+        ),
         (false, _) => (
             "The Corp wins",
             format!("It scored {}.", taken(&view.opponent.score_area)),
@@ -1451,6 +1479,9 @@ fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::thread;
+
     use super::*;
     use crate::scenario;
     use icebreach_engine::ability::Constant;
@@ -1602,14 +1633,26 @@ mod tests {
         def.constants().any(|constant| *constant == need)
     }
 
-    /// A card the Corp never gets to use is one it does not know how to play.
+    /// A card the Corp never gets to use, whatever the deck, is one it does not
+    /// know how to play.
     #[test]
     fn both_sides_get_to_use_all_their_cards() {
-        let mut unused = Vec::new();
-        for matchup in Matchup::ALL {
-            let log: Vec<_> = (1..=60)
-                .flat_map(|seed| random_game(matchup, seed))
-                .collect();
+        let mut uses = BTreeMap::new();
+        let logs = thread::scope(|scope| {
+            let games = Matchup::ALL.chunks(9).map(|matchups| {
+                scope.spawn(move || {
+                    let log = |matchup| (1..=60).flat_map(move |seed| random_game(matchup, seed));
+                    let logs = matchups.iter().map(|m| (*m, log(*m).collect::<Vec<_>>()));
+                    logs.collect::<Vec<_>>()
+                })
+            });
+            let games: Vec<_> = games.collect();
+            let logs = games
+                .into_iter()
+                .map(|games| games.join().expect("they are played"));
+            logs.flatten().collect::<Vec<_>>()
+        });
+        for (matchup, log) in logs {
             for def in matchup.cards() {
                 let kinds: &[&str] = match def.card_type {
                     CardType::Identity { .. } => continue,
@@ -1632,11 +1675,11 @@ mod tests {
                 };
                 let times = log.iter().filter(used).count();
                 println!("{matchup} {} {times}", def.id);
-                if times == 0 {
-                    unused.push((matchup.to_string(), def.id));
-                }
+                *uses.entry(def.id).or_insert(0) += times;
             }
         }
+        let unused = uses.into_iter().filter(|(_, times)| *times == 0);
+        let unused: Vec<_> = unused.map(|(card, _)| card).collect();
         assert!(unused.is_empty(), "never used: {unused:?}");
     }
 

@@ -75,9 +75,29 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
             };
             u32::try_from(cards).unwrap_or(0)
         }
+        Count::HardwareInRig(subtype) => {
+            let known = view.rig.iter().filter_map(|installed| installed.card.known);
+            let like_it = known.filter(|card| {
+                matches!(card.def.card_type, CardType::Hardware { .. }) && card.def.is(subtype)
+            });
+            u32::try_from(like_it.count()).unwrap_or(0)
+        }
+        Count::RezzedIce(subtype) => {
+            let ice = view.servers.iter().flat_map(|server| &server.ice);
+            let known = ice
+                .filter(|ice| ice.faceup)
+                .filter_map(|ice| ice.card.known);
+            let like_it = known.filter(|card| card.def.is(subtype)).count();
+            u32::try_from(like_it).unwrap_or(0)
+        }
+        Count::CoreDamage => view.core_damage,
+        Count::BadPublicity => view.bad_publicity,
+        // Few cards cost more or less than this.
+        Count::CostOfLookedAt => 2,
+        // As many as anyone is likely to pick.
+        Count::JustPicked => 3,
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
-        | Count::JustPicked
         | Count::ExcessAdvancements
         | Count::CreditsJustLost
         | Count::CostOfTrashed => 0,
@@ -86,10 +106,7 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
 
 /// Whether this ice is of this kind, as printed or because of what is on it.
 pub fn is_kind(view: &View, ice: &InstalledView, kind: IceKind) -> bool {
-    let printed = ice.card.known.is_some_and(|card| match card.def.card_type {
-        CardType::Ice { kind: printed, .. } => printed == kind,
-        _ => false,
-    });
+    let printed = ice.card.known.is_some_and(|card| card.def.is_kind(kind));
     let every = |card: &InstalledView| {
         let mut known = card.card.known.into_iter();
         card.host == Some(ice.card.id) && known.any(|card| makes_every_kind(card.def))
@@ -148,6 +165,7 @@ pub fn fits(filter: &Filter, def: &CardDef) -> bool {
         Filter::Asset => matches!(def.card_type, CardType::Asset { .. }),
         Filter::Upgrade => matches!(def.card_type, CardType::Upgrade { .. }),
         Filter::Unique => def.unique,
+        Filter::Called(id) => def.id == *id,
         Filter::Operation => matches!(def.card_type, CardType::Operation { .. }),
         Filter::Event => def.card_type == CardType::Event,
         Filter::Advanceable => def.is_advanceable(),
@@ -254,6 +272,14 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
             Some(copies >= *least)
         }
         Condition::CorpRicher => Some(corp.1 > runner.1),
+        Condition::RunOnMark => {
+            let run = view.run.as_ref()?;
+            Some(view.mark == Some(run.server))
+        }
+        Condition::BrokeThisEncounter => {
+            let encounter = view.run.as_ref()?.encounter.as_ref()?;
+            Some(encounter.broken.contains(&true))
+        }
         Condition::GripAtLeast(least) => Some(runner.2 >= *least),
         Condition::Encountering(like) => {
             let ice = encountered(view)?;
@@ -331,6 +357,16 @@ pub fn breaks_limited_to_one_except(def: &CardDef) -> Option<Subtype> {
     })
 }
 
+/// Whether its owner wins the game once nothing is left on this.
+pub fn wins_when_empty(def: &CardDef) -> bool {
+    let wins = |ability: &Ability| {
+        matches!(ability, Ability::When { triggers, effects, .. }
+            if triggers.contains(&Trigger::Emptied)
+                && effects.iter().any(|effect| matches!(effect, Effect::Win(_))))
+    };
+    def.abilities.iter().any(wins)
+}
+
 /// Whether accessing this where it is installed hurts the Runner.
 pub fn is_trap(def: &CardDef) -> bool {
     springs(def).next().is_some()
@@ -401,7 +437,7 @@ pub fn stops_runs(def: &CardDef) -> bool {
         *effect == Effect::EndRun
             || matches!(effect, Effect::UnlessRunnerPays { costs, effects }
                 if effects[..] == [Effect::EndRun]
-                    && matches!(costs[..], [Cost::SufferNetDamage(_)]))
+                    && matches!(costs[..], [Cost::Suffer(..)]))
             || matches!(ends_run_if(effect), Some(Condition::RunnerCreditsAtMost(_)))
             // It is this kind if the Corp wants it to be.
             || matches!(effect, Effect::If { condition: Condition::IsKind(_), then, .. }

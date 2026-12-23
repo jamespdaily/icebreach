@@ -3,6 +3,7 @@
 
 use thiserror::Error;
 
+use crate::ability::Constant;
 use crate::setup::Deck;
 use crate::{CardDef, CardType, Faction, cards};
 
@@ -77,16 +78,25 @@ impl Deck {
         let is_neutral = |faction| matches!(faction, Faction::NeutralCorp | Faction::NeutralRunner);
         let mut spent = 0;
         let mut points = 0;
+        let singles = identity
+            .constants()
+            .any(|constant| *constant == Constant::Singletons);
+        let agendas_from_each = identity.constants().find_map(|constant| match constant {
+            Constant::AgendasFromEachFaction(agendas) => Some(*agendas),
+            _ => None,
+        });
+        let mut agendas: Vec<Faction> = Vec::new();
         for (card, copies) in &deck {
             let copies = *copies;
+            let most = if singles { 1 } else { card.deck_limit };
             if card.side != identity.side {
                 problems.push(DeckProblem::WrongSide(card.title));
             }
-            if copies > card.deck_limit {
+            if copies > most {
                 problems.push(DeckProblem::TooManyCopies {
                     card: card.title,
                     copies,
-                    limit: card.deck_limit,
+                    limit: most,
                 });
             }
             let count = u32::try_from(copies).unwrap_or(u32::MAX);
@@ -96,7 +106,10 @@ impl Deck {
             }
             if let CardType::Agenda { points: each, .. } = card.card_type {
                 points += each * count;
-                if foreign {
+                let from_there = agendas.iter().filter(|faction| **faction == card.faction);
+                let allowed = agendas_from_each.is_some_and(|most| from_there.count() < most);
+                agendas.push(card.faction);
+                if foreign && !allowed {
                     problems.push(DeckProblem::ForeignAgenda(card.title));
                 }
             }
@@ -110,7 +123,7 @@ impl Deck {
                 minimum: minimum_deck_size,
             });
         }
-        // The starter identities have no limit.
+        // The starter identities and neutral ones have no limit.
         if let Some(limit) = identity.influence_limit.filter(|limit| spent > *limit) {
             problems.push(DeckProblem::TooMuchInfluence { spent, limit });
         }

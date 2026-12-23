@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ability::{Change, Constant, Cost, Duration};
+use crate::ability::{Change, Constant, Cost, Counter, Duration, Forbidden};
 use crate::server::Counters;
 use crate::state::{DiscardedCard, State, new_object, take};
 use crate::{Ability, Card, CardDef, Effect, Event, ObjectId, Origin, SeenCard, ServerId, Side};
@@ -69,6 +69,8 @@ pub(crate) struct LastRun {
     pub broken: bool,
     /// Whether any ice was derezzed.
     pub derezzed_ice: bool,
+    /// Whether they breached the attacked server.
+    pub breached: bool,
 }
 
 /// Some of the servers.
@@ -158,6 +160,11 @@ pub(crate) struct Run {
     pub on_ice: Option<(Card, &'static [Vec<Effect>])>,
     /// Subroutines that ice has gained for the run.
     pub gained: Vec<(ObjectId, &'static [Effect])>,
+    /// Ice of which the Runner cannot break more than one printed subroutine in
+    /// each encounter.
+    pub limited: Vec<ObjectId>,
+    /// Cards that cannot break subroutines.
+    pub cannot_break: Vec<ObjectId>,
     /// What cards said to do when the run ends.
     pub after: Vec<Promise>,
 }
@@ -176,6 +183,8 @@ pub(crate) struct Encounter {
     pub breaks: Vec<(usize, Card)>,
     /// Whether the ice has trashed an installed card of the Runner's.
     pub trashed: bool,
+    /// The card whose subroutine resolves instead of each of these, if any.
+    pub softened_by: Option<Card>,
 }
 
 #[derive(Clone, Debug)]
@@ -265,6 +274,8 @@ impl State {
             on_ice: plan.map(|(card, _, plan)| (card, plan.on_ice.as_slice())),
             by: plan.map(|(card, ..)| card.id),
             gained: Vec::new(),
+            limited: Vec::new(),
+            cannot_break: Vec::new(),
             meant_for: plan.map_or(Servers::Any, |(_, _, plan)| plan.servers),
             if_successful: plan.map(|(card, _, plan)| (card, plan.if_successful.as_slice())),
             successful: false,
@@ -363,8 +374,10 @@ impl State {
     pub fn begin_encounter(&mut self, ice: Card, events: &mut Vec<Event>) {
         let mut subroutines: Vec<_> = ice.def.subroutines().collect();
         let printed = 0..subroutines.len();
+        let blank = self.is_blank(ice.id);
+        let softened_by = self.softener();
         let run = self.run_mut();
-        let gained = run.gained.iter().filter(|(id, _)| *id == ice.id);
+        let gained = run.gained.iter().filter(|(id, _)| *id == ice.id && !blank);
         subroutines.extend(gained.map(|(_, effects)| *effects));
         run.encounter = Some(Encounter {
             broken: vec![false; subroutines.len()],
@@ -373,9 +386,49 @@ impl State {
             printed,
             breaks: Vec::new(),
             trashed: false,
+            softened_by,
         });
         self.used_this_encounter.clear();
         events.push(Event::IceEncountered { card: ice });
+    }
+
+    /// The card that this encounter is the first for at the server chosen for
+    /// it. Later encounters there are not.
+    fn softener(&mut self) -> Option<Card> {
+        let here = self.run.as_ref()?.server;
+        let chosen = self.chosen_servers.iter().filter(|(_, at)| *at == here);
+        let ids: Vec<ObjectId> = chosen.map(|(card, _)| *card).collect();
+        self.chosen_servers.retain(|(_, at)| *at != here);
+        self.active_cards(Side::Runner)
+            .find(|card| ids.contains(&card.id))
+    }
+
+    /// The subroutine that resolves instead of any of the encountered ice's.
+    pub fn softened(&self) -> Option<&'static [Effect]> {
+        let encounter = self.run.as_ref()?.encounter.as_ref()?;
+        let card = encounter.softened_by?;
+        self.find_installed(card.id)?;
+        self.constants_of(card).find_map(|constant| match constant {
+            Constant::SoftensEncounters(effects) => Some(effects.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// Notes that a subroutine is resolving during the run.
+    pub fn note_subroutine(&mut self, events: &mut Vec<Event>) {
+        if self.run.is_none() {
+            return;
+        }
+        self.last_run.subroutine_resolved = true;
+        let tallies = |card: &Card| {
+            let mut constants = card.def.constants();
+            constants.any(|constant| *constant == Constant::TalliesSubroutines)
+        };
+        let played = self.play_area.iter().map(|played| played.card);
+        let tallying: Vec<Card> = played.filter(tallies).collect();
+        for card in tallying {
+            self.place(card.id, Counter::Power, 1, events);
+        }
     }
 
     /// Gives ice a subroutine after its others for the rest of the run.
@@ -385,6 +438,9 @@ impl State {
         effects: &'static [Effect],
         events: &mut Vec<Event>,
     ) {
+        if self.is_blank(ice) {
+            return;
+        }
         let encountered = self.encountered().filter(|card| card.id == ice);
         let Some(run) = &mut self.run else {
             return;
@@ -409,7 +465,7 @@ impl State {
 
     /// Gives the ice being encountered a subroutine before its others.
     pub fn gain_subroutine(&mut self, effects: &'static [Effect], events: &mut Vec<Event>) {
-        if let Some(card) = self.encountered()
+        if let Some(card) = self.encountered().filter(|ice| !self.is_blank(ice.id))
             && let Some(encounter) = &mut self.run_mut().encounter
         {
             encounter.subroutines.insert(0, effects);
@@ -448,13 +504,31 @@ impl State {
         breaks.iter().all(|(_, by)| *by == first).then_some(first)
     }
 
+    /// How many more printed subroutines of the encountered ice can be broken,
+    /// if the Corp has put a limit on that.
+    pub fn most_to_break(&self) -> Option<usize> {
+        if self.is_forbidden(Forbidden::BreakingPrinted) {
+            return Some(0);
+        }
+        let run = self.run.as_ref()?;
+        let encounter = run.encounter.as_ref()?;
+        let is_limited = run.limited.contains(&self.encountered()?.id);
+        let printed = |(index, _): &&(usize, Card)| encounter.printed.contains(index);
+        let broken = encounter.breaks.iter().filter(printed).count();
+        is_limited.then(|| 1_usize.saturating_sub(broken))
+    }
+
     /// The subroutines that this card could break next.
     pub fn unbroken(&self, by: Card) -> Vec<usize> {
         let encounter = self.run.as_ref().and_then(|run| run.encounter.as_ref());
         let (Some(encounter), Some(ice)) = (encounter, self.encountered()) else {
             return Vec::new();
         };
-        let but = ice.def.constants().find_map(|constant| match constant {
+        let run = self.run.as_ref();
+        if run.is_some_and(|run| run.cannot_break.contains(&by.id)) {
+            return Vec::new();
+        }
+        let but = self.constants_of(ice).find_map(|constant| match constant {
             Constant::BreaksLimited(but) => Some(*but),
             _ => None,
         });
@@ -462,6 +536,7 @@ impl State {
         let mut breaks = encounter.breaks.iter();
         let full = is_limited(&by)
             && breaks.any(|(index, with)| encounter.printed.contains(index) && is_limited(with));
+        let full = full || self.most_to_break() == Some(0);
         (0..encounter.broken.len())
             .filter(|index| !encounter.broken[*index])
             .filter(|index| !(full && encounter.printed.contains(index)))
@@ -489,8 +564,9 @@ impl State {
             (encounter.next..encounter.broken.len()).find(|index| !encounter.broken[*index])?;
         encounter.next = index + 1;
         let effects = encounter.subroutines[index];
-        self.last_run.subroutine_resolved = true;
+        let effects = self.softened().unwrap_or(effects);
         events.push(Event::SubroutineResolved { card: ice, index });
+        self.note_subroutine(events);
         Some((ice, effects))
     }
 
@@ -713,8 +789,13 @@ impl State {
         breach.expect("a server is being breached")
     }
 
+    pub fn is_accessing(&self, id: ObjectId) -> bool {
+        self.accessing
+            .is_some_and(|accessed| accessed.card.id == id)
+    }
+
     /// Takes the accessed card from wherever it is.
-    fn remove_accessed(&mut self) -> &'static CardDef {
+    pub fn remove_accessed(&mut self) -> &'static CardDef {
         let accessed = self.accessing.take().expect("a card is being accessed");
         let id = accessed.card.id;
         let corp = &mut self.players[Side::Corp];
@@ -741,6 +822,7 @@ impl State {
         if let (true, Some(server)) = (persists, self.whereabouts(accessed.id)) {
             self.outlasting.push((accessed, server));
         }
+        self.note_trashed(accessed.id);
         let def = self.remove_accessed();
         let card = new_object(&mut self.next_object, def);
         self.players[Side::Corp]

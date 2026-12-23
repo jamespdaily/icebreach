@@ -38,6 +38,10 @@ pub struct View {
     pub funds: u32,
     /// Printed points on the agendas the Corp scored this turn.
     pub scored_this_turn: u32,
+    /// The Runner's mark, if they have one this turn.
+    pub mark: Option<ServerId>,
+    /// Servers chosen for cards this turn.
+    pub chosen_servers: Vec<(ObjectId, ServerId)>,
     /// Cards on other cards that are not installed themselves.
     pub hosted: Vec<HostedView>,
     /// Counters on agendas in score areas and on the Corp's identity.
@@ -61,6 +65,8 @@ pub struct RunView {
     pub ice: Option<ObjectId>,
     /// How many more pieces of ice are ahead.
     pub ice_ahead: usize,
+    /// Runner cards that cannot break subroutines for the rest of the run.
+    pub cannot_break: Vec<ObjectId>,
     /// How the encounter with that ice stands, if it has begun.
     pub encounter: Option<EncounterView>,
     /// Whether the run has been successful.
@@ -74,10 +80,14 @@ pub struct RunView {
 /// An encounter with a piece of ice.
 #[derive(Clone, Debug)]
 pub struct EncounterView {
-    /// The ice's subroutines, with any it gained for the encounter.
+    /// The ice's subroutines, with any it gained for the encounter, or what
+    /// resolves instead of each.
     pub subroutines: Vec<&'static [Effect]>,
     /// Whether each subroutine has been broken.
     pub broken: Vec<bool>,
+    /// How many more printed subroutines can be broken, if the Corp has put a
+    /// limit on that.
+    pub most_to_break: Option<usize>,
 }
 
 /// A server as a player sees it.
@@ -106,6 +116,11 @@ pub struct InstalledView {
     pub strength: Option<u32>,
     /// Kinds of ice it is beyond what is printed on it.
     pub became: Kinds,
+    /// Whether it has lost its abilities. Ice keeps its printed subroutines.
+    pub blank: bool,
+    /// How many advancement counters it takes to score it now, if it is a
+    /// known agenda.
+    pub requirement: Option<u32>,
 }
 
 /// A card that sits on another without being installed.
@@ -117,6 +132,8 @@ pub struct HostedView {
     pub card: SeenCard,
     /// The installed card it is on.
     pub on: ObjectId,
+    /// Whether it has been used by turning it face down.
+    pub turned_down: bool,
 }
 
 /// A card partway through being installed.
@@ -147,6 +164,7 @@ pub struct OwnView {
     pub removed: Vec<Card>,
     pub score_area: Vec<Card>,
     pub points: u32,
+    pub points_to_win: u32,
     /// The side they have secretly given their identity.
     pub other_side: Option<&'static str>,
 }
@@ -174,6 +192,8 @@ pub struct OpponentView {
     pub score_area: Vec<Card>,
     /// What those agendas are worth.
     pub points: u32,
+    /// The agenda points they need to win.
+    pub points_to_win: u32,
 }
 
 impl View {
@@ -205,6 +225,7 @@ impl View {
                 removed: own.removed.clone(),
                 score_area: own.score_area.clone(),
                 points: state.points(viewer),
+                points_to_win: state.points_to_win(viewer),
                 other_side: state.other_side.filter(|_| viewer == Side::Corp),
             },
             opponent: OpponentView {
@@ -218,6 +239,7 @@ impl View {
                 removed: opponent.removed.clone(),
                 score_area: opponent.score_area.clone(),
                 points: state.points(viewer.opponent()),
+                points_to_win: state.points_to_win(viewer.opponent()),
             },
             play_area: state.play_area.clone(),
             installing: state.installing.map(|installing| InstallingView {
@@ -245,6 +267,8 @@ impl View {
             bad_publicity: state.bad_publicity,
             funds: state.funds(Side::Runner, Spending::Other),
             scored_this_turn: state.points_scored_this_turn(),
+            mark: state.mark,
+            chosen_servers: state.chosen_servers.clone(),
             hosted: state
                 .hosted
                 .iter()
@@ -252,6 +276,7 @@ impl View {
                     side: hosted.card.def.side,
                     card: seen(hosted.card, hosted.faceup || hosted.card.def.side == viewer),
                     on: hosted.on,
+                    turned_down: hosted.turned_down,
                 })
                 .collect(),
             on_others: state.on_others.clone(),
@@ -270,9 +295,14 @@ impl View {
                     server: run.server,
                     ice: run.ice,
                     ice_ahead: run.inward,
+                    cannot_break: run.cannot_break.clone(),
                     encounter: run.encounter.as_ref().map(|encounter| EncounterView {
-                        subroutines: encounter.subroutines.clone(),
+                        subroutines: match state.softened() {
+                            Some(instead) => vec![instead; encounter.subroutines.len()],
+                            None => encounter.subroutines.clone(),
+                        },
                         broken: encounter.broken.clone(),
+                        most_to_break: state.most_to_break(),
                     }),
                     successful: run.successful,
                     accessed: breach.map_or_else(Vec::new, |breach| {
@@ -305,6 +335,12 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
                 host: installed.host,
                 became: installed.became,
                 strength: if visible { state.strength(id) } else { None },
+                blank: state.is_blank(id),
+                requirement: if visible {
+                    state.requirement(installed.card)
+                } else {
+                    None
+                },
             }
         })
         .collect()

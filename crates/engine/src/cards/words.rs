@@ -2,8 +2,8 @@
 //! its text.
 
 use crate::ability::{
-    Alternative, Amount, Change, Condition, Constant, Cost, Counter, Do, Duration, Effect, Filter,
-    Install, Pick, Price, Scope, Stat, Where, Which, Zone,
+    Alternative, Amount, Change, Condition, Constant, Cost, Count, Counter, Do, Duration, Effect,
+    Filter, Install, Pick, Price, Scope, Stat, Where, Which, Zone,
 };
 use crate::{DamageKind, IceKind, RunPlan, Servers, Side};
 
@@ -140,6 +140,8 @@ pub(super) fn pick(cards: usize, like: Filter, from: impl Into<Vec<Zone>>, then:
         revealed: false,
         at_least: cards,
         at_most: cards,
+        exactly: None,
+        distinct: false,
         then,
         after: Vec::new(),
     })
@@ -181,6 +183,8 @@ pub(super) fn pick_up_to(
         revealed: false,
         at_least: 0,
         at_most: cards,
+        exactly: None,
+        distinct: false,
         then,
         after: Vec::new(),
     })
@@ -195,9 +199,41 @@ pub(super) fn pick_any(like: Filter, from: impl Into<Vec<Zone>>, then: Do) -> Ef
         revealed: false,
         at_least: 1,
         at_most: usize::MAX,
+        exactly: None,
+        distinct: false,
         then,
         after: Vec::new(),
     })
+}
+
+/// Pick as many cards as were picked last, if there are that many.
+pub(super) fn pick_as_many(like: Filter, from: impl Into<Vec<Zone>>, then: Do) -> Effect {
+    match pick(0, like, from, then) {
+        Effect::Pick(pick) => Effect::Pick(Pick {
+            exactly: Some(Count::JustPicked),
+            ..pick
+        }),
+        other => unreachable!("{other:?} picks nothing"),
+    }
+}
+
+/// Pick no two cards with the same name.
+pub(super) fn all_different(picking: Effect) -> Effect {
+    match picking {
+        Effect::Pick(pick) => Effect::Pick(Pick {
+            distinct: true,
+            ..pick
+        }),
+        other => unreachable!("{other:?} picks nothing"),
+    }
+}
+
+/// You may charge one of your installed cards, which has a power counter to
+/// begin with [10.10].
+pub(super) fn charge() -> Effect {
+    let charged = Filter::With(Counter::Power);
+    let then = Do::Place(Counter::Power, 1.into());
+    pick_up_to(1, charged, [Zone::Installed(Side::Runner)], then)
 }
 
 /// Do something more if any cards were picked.
@@ -310,6 +346,14 @@ impl Change {
     pub(super) fn host(self) -> Self {
         Self {
             of: Scope::Host,
+            ..self
+        }
+    }
+
+    /// For the other player.
+    pub(super) fn opponent(self) -> Self {
+        Self {
+            of: Scope::Opponent,
             ..self
         }
     }

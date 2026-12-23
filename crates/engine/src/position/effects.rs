@@ -4,7 +4,7 @@ use super::run::RunStep;
 use super::{Frame, Pending, Position, Threat};
 use crate::ability::{
     Ability, Alternative, Amount, Condition, Constant, Counter, Do, Duration, Filter, Forbidden,
-    Install, Limit, Pick, Preventable, Price, Stat, Where, Which, Zone,
+    Install, Limit, Pick, Preventable, Price, Stat, Trigger, Where, Which, Zone,
 };
 use crate::happening::Happening;
 use crate::ongoing::Spending;
@@ -93,6 +93,7 @@ impl Position {
                         on_encounter: matches!(
                             happening,
                             Happening::Encountered(ice) if ice.id == source.id
+                                || triggers.contains(&Trigger::IceEncounteredHere)
                         ),
                         effects,
                     });
@@ -233,7 +234,9 @@ impl Position {
                 self.do_to(*what, &ids, context, events);
             }
             Effect::RemoveThis => {
-                if self.state.find_installed(source.id).is_some() {
+                if self.state.find_installed(source.id).is_some()
+                    || self.state.is_accessing(source.id)
+                {
                     self.state.remove_from_game(source.id, events);
                 }
             }
@@ -349,15 +352,42 @@ impl Position {
                     self.resolve(context, then);
                 }
             }
-            Effect::MayResolveOn(which) => {
+            Effect::ResolveOn { which, optional } => {
                 let card = self.which(*which, context);
-                let card = card.and_then(|card| self.state.find_installed(card));
-                let mut options = card.map_or_else(Vec::new, |ice| subroutines_of(ice.card));
+                let card = card.and_then(|id| self.installed_or_in_archives(id));
+                let mut options = card.map_or_else(Vec::new, subroutines_of);
                 if !options.is_empty() {
-                    options.push(Choice::Pass);
-                    self.frames.push(Frame::ChooseSubroutine);
+                    options.extend(optional.then_some(Choice::Pass));
+                    self.frames
+                        .push(Frame::ChooseSubroutine { trash_first: false });
                     self.ask_for(source, effect, side, DecisionKind::Subroutine, options);
                 }
+            }
+            Effect::TrashToResolve => {
+                let ice = self.state.encountered();
+                let mut options = ice.map_or_else(Vec::new, subroutines_of);
+                if !options.is_empty() {
+                    options.push(Choice::Pass);
+                    self.frames
+                        .push(Frame::ChooseSubroutine { trash_first: true });
+                    self.ask_for(source, effect, side, DecisionKind::Subroutine, options);
+                }
+            }
+            Effect::LimitBreaks => {
+                if let Some(run) = &mut self.state.run {
+                    run.limited.push(source.id);
+                }
+            }
+            Effect::IdentifyMark => self.state.identify_mark(events),
+            Effect::ChooseServer => {
+                let servers = self.state.servers.iter().map(|server| server.id);
+                let options = servers.map(Choice::Server).chain([Choice::Pass]).collect();
+                self.frames.push(Frame::NameServer(source));
+                self.ask_for(source, effect, side, DecisionKind::NameServer, options);
+            }
+            Effect::TurnHostedUp => {
+                let hosted: Vec<ObjectId> = self.state.hosted_on(source.id).map(|c| c.id).collect();
+                self.state.turn_hosted(&hosted, false, events);
             }
             Effect::IceGains(effects) => self.state.gain_subroutine(effects, events),
             Effect::GiveTags(amount) => {
@@ -630,7 +660,8 @@ impl Position {
             Effect::ResolveSubroutine(kind) => {
                 let options = self.subroutines_on(*kind, source.id);
                 if !options.is_empty() {
-                    self.frames.push(Frame::ChooseSubroutine);
+                    self.frames
+                        .push(Frame::ChooseSubroutine { trash_first: false });
                     self.ask_for(source, effect, side, DecisionKind::Subroutine, options);
                 }
             }
@@ -850,6 +881,13 @@ impl Position {
         let holds = |condition: &Condition| self.state.holds(condition, context.source.id);
         let affordable = match option.effects.first() {
             Some(Effect::Pay { costs, .. }) => self.can_pay_all(costs, context),
+            Some(Effect::As(side, effects)) => match effects.first() {
+                Some(Effect::Pay { costs, .. }) => {
+                    let side = *side;
+                    self.can_pay_all(costs, Context { side, ..context })
+                }
+                _ => true,
+            },
             _ => true,
         };
         affordable && option.only_if.as_ref().is_none_or(holds)
@@ -1093,20 +1131,51 @@ impl Position {
             .collect()
     }
 
-    /// Resolves a subroutine outside of any encounter with its ice.
+    fn installed_or_in_archives(&self, id: ObjectId) -> Option<Card> {
+        let installed = self.state.find_installed(id).map(|found| found.card);
+        installed.or_else(|| self.in_hand_or_discard(Side::Corp, id))
+    }
+
+    /// Resolves a subroutine out of turn, on ice that is installed or in
+    /// Archives. The ice may have to be trashed for that.
     pub(super) fn resolve_subroutine(
         &mut self,
         ice: ObjectId,
         index: usize,
+        trash_first: bool,
         events: &mut Vec<Event>,
     ) {
-        let card = self.installed_mut(ice).card;
+        let card = self.installed_or_in_archives(ice);
+        let card = card.expect("only ice that is there is offered");
         let effects = card.def.subroutines().nth(index);
+        let effects = effects.expect("only subroutines on the ice are offered");
+        let effects = self.state.softened().unwrap_or(effects);
+        let context = Context::new(Side::Corp, card);
+        self.resolve(context, effects);
+        if trash_first {
+            self.do_to(Do::Trash, &[ice], context, events);
+        }
         events.push(Event::SubroutineResolved { card, index });
-        self.resolve(
-            Context::new(Side::Corp, card),
-            effects.expect("only subroutines on the ice are offered"),
-        );
+        self.state.note_subroutine(events);
+    }
+
+    /// The Corp derezzes another piece of ice with this subtype, and picks
+    /// which if there are several.
+    pub(super) fn derez_other_step(
+        &mut self,
+        subtype: Subtype,
+        but: ObjectId,
+        events: &mut Vec<Event>,
+    ) {
+        let ice = self.state.rezzed_ice(subtype).map(|ice| ice.id);
+        let ice: Vec<ObjectId> = ice.filter(|id| *id != but).collect();
+        if let [only] = ice[..] {
+            self.state.derez(only, events);
+        } else {
+            self.frames.push(Frame::DerezOther { subtype, but });
+            let options = ice.into_iter().map(Choice::Target).collect();
+            self.ask(Side::Corp, DecisionKind::Target, options);
+        }
     }
 
     /// The Corp trashes a rezzed card like this where the run is, and picks
@@ -1180,12 +1249,27 @@ impl Position {
         chosen: Vec<ObjectId>,
         events: &mut Vec<Event>,
     ) {
-        let mut options = if chosen.len() < pick.at_most {
+        // Nobody else sees a deck that is being searched.
+        if pick.from.contains(&Zone::Deck) {
+            self.state.looking = Some(Looking {
+                by: context.side,
+                deck: context.side,
+                cards: self.state.players[context.side].deck.len(),
+            });
+        }
+        let exactly = pick.exactly.map(|count| Amount::Each(1, count));
+        let exactly = exactly.map(|amount| self.cards(amount, context));
+        let at_least = exactly.unwrap_or(pick.at_least);
+        let mut options = if chosen.len() < exactly.unwrap_or(pick.at_most) {
             self.to_pick_from(pick, context)
         } else {
             Vec::new()
         };
-        options.retain(|card| !chosen.contains(&card.id));
+        let names = options.iter().filter(|card| chosen.contains(&card.id));
+        let names: Vec<&str> = names.map(|card| card.def.id).collect();
+        options.retain(|card| {
+            !chosen.contains(&card.id) && !(pick.distinct && names.contains(&card.def.id))
+        });
         if let (Do::Arrange, [last]) = (pick.then, &options[..]) {
             let chosen: Vec<_> = chosen.into_iter().chain([last.id]).collect();
             self.finish_pick(pick, &chosen, context, events);
@@ -1195,7 +1279,7 @@ impl Position {
             self.finish_pick(pick, &chosen, context, events);
             return;
         }
-        let stop = (chosen.len() >= pick.at_least).then_some(if chosen.is_empty() {
+        let stop = (chosen.len() >= at_least).then_some(if chosen.is_empty() {
             Choice::Pass
         } else {
             Choice::Done
@@ -1268,6 +1352,10 @@ impl Position {
             self.resolve(Context { it, ..context }, &pick.after);
         }
         self.do_to(pick.then, chosen, context, events);
+        if pick.from.contains(&Zone::Deck) {
+            self.state.looking = None;
+            self.state.shuffle(context.side, events);
+        }
     }
 
     /// The cards in these places that are like this.
@@ -1336,6 +1424,10 @@ impl Position {
                     }
                 }
                 Zone::OnThis => cards.extend(state.hosted_on(context.source.id)),
+                Zone::RigWithinTrashed => {
+                    let rig = state.rig.iter().map(|installed| installed.card);
+                    cards.extend(rig.filter(|card| card.def.cost <= state.cost_of_trashed));
+                }
                 Zone::CopiesOfAccessed => {
                     let accessed = &state.accessed_in_archives;
                     let rezzed = state.installed(Side::Corp).filter(|card| card.is_faceup());
@@ -1400,7 +1492,9 @@ impl Position {
                 for id in installed {
                     let robbed = side == Side::Runner && self.state.whereabouts(id).is_some();
                     let card = self.state.find_installed(id);
+                    let cost = card.map_or(0, |card| card.card.def.cost);
                     let rezzed = card.filter(|card| card.is_faceup()).map(|card| card.card);
+                    self.state.cost_of_trashed = cost;
                     if side == Side::Corp
                         && self.state.owner(id) == Side::Runner
                         && self.state.encountered() == Some(source)
@@ -1427,8 +1521,16 @@ impl Position {
                     }
                     self.announce(Happening::TrashedFromRd);
                 }
-                if !in_hand.is_empty() {
-                    self.trash_from_hand(side, &in_hand, false, events);
+                let (own, theirs): (Vec<_>, Vec<_>) = in_hand
+                    .into_iter()
+                    .partition(|id| self.state.owner(*id) == side);
+                if !theirs.is_empty() {
+                    let owner = side.opponent();
+                    self.state
+                        .trash_from_hand(owner, side, &theirs, false, events);
+                }
+                if !own.is_empty() {
+                    self.trash_from_hand(side, &own, false, events);
                 }
             }
             Do::Remove => {
@@ -1525,8 +1627,13 @@ impl Position {
             }
             Do::Host => {
                 for id in cards {
-                    self.state
-                        .host_from_hand(side, *id, source.id, true, events);
+                    let mut hand = self.state.players[side].hand.iter();
+                    let on = source.id;
+                    if hand.any(|card| card.id == *id) {
+                        self.state.host_from_hand(side, *id, on, true, events);
+                    } else {
+                        self.state.host_from_deck(side, *id, on, events);
+                    }
                 }
             }
             Do::Attach(which) => {
@@ -1558,6 +1665,20 @@ impl Position {
             Do::MoveToAnotherRoot => {
                 self.frames
                     .extend(cards.iter().map(|id| Frame::MoveToRoot(*id)));
+            }
+            Do::Blank => {
+                // The Corp's next turn is the next one, or the one after that.
+                let until = match self.state.active {
+                    Side::Corp => self.state.turn + 2,
+                    Side::Runner => self.state.turn + 1,
+                };
+                let blank = cards.iter().map(|id| (*id, until));
+                self.state.blank.extend(blank);
+            }
+            Do::CannotBreak => {
+                if let Some(run) = &mut self.state.run {
+                    run.cannot_break.extend(cards);
+                }
             }
             Do::Protect => {
                 let hand = self.state.players[side].hand.iter();
@@ -1803,8 +1924,17 @@ impl Position {
                 let tags = self.state.tags_for_stolen();
                 self.choose_tags(tags, None, events);
             }
-            (Cost::SufferNetDamage(amount), _) => {
-                self.state.damage(side, DamageKind::Net, amount, events);
+            (Cost::Suffer(kind, amount), _) => {
+                self.state.damage(side, kind, amount, events);
+            }
+            (Cost::TurnHostedDown, _) => {
+                let faceup = self.state.hosted_faceup(source.id);
+                let first = &faceup[..faceup.len().min(1)];
+                self.state.turn_hosted(first, true, events);
+            }
+            (Cost::DerezOther(subtype), _) => {
+                let but = source.id;
+                self.frames.push(Frame::DerezOther { subtype, but });
             }
             (Cost::TrashWhereAttacked(subtype), _) => {
                 self.frames.push(Frame::TrashWhereAttacked(subtype));
@@ -1869,6 +1999,7 @@ impl Position {
     pub(super) fn paid_options(&self, side: Side) -> Vec<Choice> {
         let state = &self.state;
         let ice = state.encountered().filter(|_| side == Side::Runner);
+        let ice = ice.filter(|ice| !state.is_blank(ice.id));
         let mut options = Vec::new();
         let played = state.play_area.iter().map(|played| played.card);
         let played = played.filter(|card| card.def.side == side);

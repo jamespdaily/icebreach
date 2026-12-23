@@ -7,6 +7,7 @@ use super::words::{
     pick_any, pick_up_to, place, plan, run, strengthen, tag, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
+use crate::DamageKind::Net;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
@@ -22,8 +23,8 @@ use crate::ability::Constant::{
     RezForLess, RunnerCannotTrash, WorksWhenStolen,
 };
 use crate::ability::Cost::{
-    Clicks, Credits, Forfeit, LoseClicks, ReturnHosted, RevealAndTrash, SufferNetDamage,
-    TagsForStolen, TrashAnother, TrashThis, TrashWhereAttacked,
+    Clicks, Credits, Forfeit, LoseClicks, ReturnHosted, RevealAndTrash, Suffer, TagsForStolen,
+    TrashAnother, TrashThis, TrashWhereAttacked,
 };
 use crate::ability::Counter::{Advancement, Agenda, Credit, Power, Virus};
 use crate::ability::Effect::{
@@ -472,7 +473,7 @@ fn jinteki() -> Vec<CardDef> {
             .subroutine([ResolveSubroutine(CodeGate)]),
         card("semak_samun")
             .always(OnlyBrokenBy(Subtype::Fracter))
-            .subroutine([unless([SufferNetDamage(3)], [EndRun])]),
+            .subroutine([unless([Suffer(Net, 3)], [EndRun])]),
     ]
 }
 

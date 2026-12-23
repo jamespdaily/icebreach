@@ -331,6 +331,9 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
                     row.spawn(l.symbol(symbol, 23.0, colour));
                 }
                 row.spawn(l.text(&server.name, 20.0, colour));
+                if board.mark.as_ref() == Some(&server.name) {
+                    row.spawn(l.text("your mark", 18.0, LIME));
+                }
                 if let Some((_, count)) = central
                     && here
                 {
@@ -370,7 +373,8 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
                 screen.spawn(l.text(&publicity, 16.0, SCANDAL));
             }
         });
-    score(commands, scored, l, "Scored", board.points, table, theirs);
+    let points = (board.points, board.points_to_win);
+    score(commands, scored, l, "Scored", points, theirs);
 }
 
 /// How close someone is to winning.
@@ -379,15 +383,14 @@ fn score(
     spot: Vec3,
     l: &Letters,
     word: &str,
-    points: u32,
-    table: &Table,
+    (points, to_win): (u32, u32),
     colour: Color,
 ) {
     commands.spawn(pinned(spot)).with_children(|row| {
         row.spawn(l.text(word, 18.0, SOFT));
         row.spawn(l.symbol(&l.agenda, 27.0, colour));
         row.spawn(l.text(&points.to_string(), 28.0, INK));
-        let of = format!("/ {}", table.scene.points_to_win);
+        let of = format!("/ {to_win}");
         row.spawn(l.text(&of, 20.0, SOFT));
     });
 }
@@ -416,10 +419,17 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
             card.advancement,
             card.virus,
             card.power,
+            match card.bad_publicity {
+                0 => String::new(),
+                left => format!("{left} bad publicity"),
+            },
         )
     });
     let ice = servers().flat_map(|server| &server.ice);
-    let ice = ice.map(|piece| (&piece.id, 0, piece.advancement, piece.virus, 0));
+    let ice = ice.map(|piece| {
+        let note = piece.note.clone();
+        (&piece.id, 0, piece.advancement, piece.virus, 0, note)
+    });
     let in_reach = |card: &&CardShown| {
         let protected = |server: &ServerShown| {
             let mut ice = server.ice.iter();
@@ -429,9 +439,13 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         !servers.any(|server| protected(server) && !in_sight(&server))
     };
     let rig = scene.rig.iter().filter(in_reach);
-    let rig = rig.map(|card| (&card.id, card.credits, 0, card.virus, card.power));
+    let rig = rig.flat_map(|card| std::iter::once(card).chain(&card.hosted));
+    let rig = rig.map(|card| {
+        let note = card.note.clone();
+        (&card.id, card.credits, 0, card.virus, card.power, note)
+    });
     let counts = roots.chain(ice).chain(rig);
-    let counts = counts.map(|(id, credits, advancement, virus, power)| {
+    let counts = counts.map(|(id, credits, advancement, virus, power, note)| {
         let amber = Color::srgb(1.0, 0.72, 0.2);
         let on = [
             (credits, Some(&l.credit), INK),
@@ -440,13 +454,13 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
             // The game has no symbol for these.
             (power, None, POWER),
         ];
-        (id.clone(), on.to_vec())
+        (id.clone(), on.to_vec(), note)
     });
     let on_agendas = |zone: &'static str, on: &[u32]| {
         let agendas = on.iter().enumerate();
         let agendas = agendas.map(|(i, &agenda)| {
             let on = vec![(agenda, Some(&l.agenda), INK)];
-            (format!("{zone} {i}"), on)
+            (format!("{zone} {i}"), on, String::new())
         });
         agendas.collect::<Vec<_>>()
     };
@@ -454,14 +468,14 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     let counts: Vec<_> = counts
         .chain(on_agendas("scored", &scene.board.on_scored))
         .chain(on_agendas("stolen", &scene.on_stolen))
-        .chain([("corp".to_owned(), identity)])
-        .filter(|(_, on)| on.iter().any(|(count, ..)| *count > 0))
+        .chain([("corp".to_owned(), identity, String::new())])
+        .filter(|(_, on, note)| !note.is_empty() || on.iter().any(|(count, ..)| *count > 0))
         .collect();
     if counts.is_empty() {
         return;
     }
     let places = places(scene, None);
-    for (id, on) in counts {
+    for (id, on, note) in counts {
         let Some(place) = places.iter().find(|place| place.key == id) else {
             continue;
         };
@@ -490,6 +504,9 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
                             row.spawn(l.text("power", 15.0, colour));
                         }
                     }
+                }
+                if !note.is_empty() {
+                    row.spawn(l.text(&note, 16.0, SOFT));
                 }
             });
     }
@@ -538,7 +555,8 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, readi
         .with_child(l.text(&format!("{used}/{limit}"), 20.0, INK));
 
     let stolen = at(5.36, -1.62, 0.0);
-    score(commands, stolen, l, "Stolen", scene.points, table, INK);
+    let points = (scene.points, scene.points_to_win);
+    score(commands, stolen, l, "Stolen", points, INK);
     for (spot, name, count) in [
         (STACK, "Stack", scene.deck),
         (HEAP, "Heap", scene.heap.len()),

@@ -386,6 +386,18 @@ impl Table {
                 self.leave_hand(first);
                 0.8
             }
+            ("looked_up", _) => {
+                self.leave_stack(&beat.cards);
+                0.8
+            }
+            ("recovered", _) => {
+                let heap = &mut self.scene.heap;
+                if let Some(at) = heap.iter().position(|card| Some(*card) == first) {
+                    heap.remove(at);
+                }
+                self.join_hand(&beat.cards);
+                0.8
+            }
             ("put_on_top", runner) => {
                 if runner {
                     scene.deck += 1;
@@ -541,6 +553,7 @@ impl Table {
                 host: None,
                 hosted: Vec::new(),
                 strength: None,
+                note: String::new(),
                 style: "",
             });
         }

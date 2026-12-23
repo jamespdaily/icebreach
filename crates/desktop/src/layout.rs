@@ -414,6 +414,7 @@ mod tests {
             host: None,
             hosted: Vec::new(),
             strength: None,
+            note: String::new(),
             style: "",
         }
     }

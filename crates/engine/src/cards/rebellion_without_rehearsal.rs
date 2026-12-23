@@ -8,6 +8,7 @@ use super::words::{
     when_true,
 };
 use crate::CardDef;
+use crate::DamageKind::Net;
 use crate::IceKind::{self, Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, This};
@@ -23,9 +24,8 @@ use crate::ability::Constant::{
     RezAlsoCosts, TrashingTaxed,
 };
 use crate::ability::Cost::{
-    AddThisToHand, Clicks, CreditPerSubroutine, Credits, DerezThis, RevealAndTrashThis,
-    SufferNetDamage, TakeBadPublicity, TakeTags, TrashAnother, TrashFromHand, TrashThis,
-    TrashTopOfDeck,
+    AddThisToHand, Clicks, CreditPerSubroutine, Credits, DerezThis, RevealAndTrashThis, Suffer,
+    TakeBadPublicity, TakeTags, TrashAnother, TrashFromHand, TrashThis, TrashTopOfDeck,
 };
 use crate::ability::Counter::{Advancement, Agenda, Credit, Power, Virus};
 use crate::ability::Effect::{
@@ -354,13 +354,13 @@ fn shaper() -> Vec<CardDef> {
                 )],
             )
             .action_costing(Cost::Counters(Power, 1), [Breach(ServerId::Rd)])
-            .usable_if(SuccessfulRunOn(ServerId::Rd)),
+            .usable_if(SuccessfulRunOn(Servers::Rd)),
         card("coalescence")
             .when([Installed], [place(Power, 2)])
             .anytime(Cost::Counters(Power, 1), [gain(2)])
             .usable_if(TurnOf(Runner)),
         card("lobisomem")
-            .when([Installed, FullyBroke(CodeGate)], [place(Power, 1)])
+            .when([Installed, FullyBroke(Some(CodeGate))], [place(Power, 1)])
             .interface(Credits(1), [break_up_to(1, CodeGate)])
             .interface(
                 Cost::Counters(Power, 1),
@@ -613,7 +613,7 @@ fn jinteki() -> Vec<CardDef> {
                 [when_true(
                     RezzedThisTurn,
                     [unless(
-                        [TakeTags(2), SufferNetDamage(3)],
+                        [TakeTags(2), Suffer(Net, 3)],
                         [trash_from_rig(Filter::Any)],
                     )],
                 )],
@@ -706,7 +706,7 @@ fn nbn() -> Vec<CardDef> {
             .when(
                 [Encountered],
                 [unless(
-                    [SufferNetDamage(2), TakeTags(1)],
+                    [Suffer(Net, 2), TakeTags(1)],
                     [LoseCredits(Runner, 3.into())],
                 )],
             )

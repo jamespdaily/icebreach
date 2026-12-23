@@ -30,8 +30,8 @@ pub enum Ability {
     Paid {
         /// What it costs, all of it.
         costs: Vec<Cost>,
-        /// How many credits less it costs while something is true.
-        cheaper: Option<(u32, Condition)>,
+        /// How many credits less it costs, and what has to be true for that.
+        cheaper: Option<(Amount, Option<Condition>)>,
         /// When it can be used, and by whom.
         timing: Timing,
         /// What else has to be true to use it, if anything.
@@ -196,12 +196,15 @@ pub enum Cost {
     RemoveTags(u32),
     /// Remove as many tags as some agenda the Runner stole is worth.
     TagsForStolen,
-    /// The Runner suffers this much net damage. They do it to themselves
-    /// [10.4.1].
-    SufferNetDamage(u32),
+    /// The Runner suffers this much damage. They do it to themselves [10.4.1].
+    Suffer(DamageKind, u32),
     /// During a run, trash a rezzed card with this subtype in or protecting
     /// the attacked server.
     TrashWhereAttacked(Subtype),
+    /// Turn a faceup card on this one face down.
+    TurnHostedDown,
+    /// Derez another rezzed piece of ice with this subtype.
+    DerezOther(Subtype),
 }
 
 impl From<Cost> for Vec<Cost> {
@@ -273,6 +276,16 @@ pub enum Count {
     JustPicked,
     /// Cards in HQ.
     CardsInHq,
+    /// Credits printed as the cost of the top card you are looking at.
+    CostOfLookedAt,
+    /// Installed pieces of hardware with this subtype.
+    HardwareInRig(Subtype),
+    /// Rezzed pieces of ice with this subtype.
+    RezzedIce(Subtype),
+    /// Core damage the Runner has taken this game.
+    CoreDamage,
+    /// Bad publicity the Corp has.
+    BadPublicity,
 }
 
 impl Amount {
@@ -315,12 +328,19 @@ pub enum Trigger {
     Encountered,
     /// The Runner encountered any ice.
     AnyIceEncountered,
+    /// The Runner encountered ice protecting the server this card is in. The
+    /// ice itself has the ability.
+    IceEncounteredHere,
     /// An encounter with this ice ended.
     EncounterEnded,
     /// The Runner broke the last subroutine on this ice [6.5.7].
     FullyBroken,
-    /// This card broke every subroutine on ice of this kind [6.5.7b].
-    FullyBroke(IceKind),
+    /// This card broke every subroutine on ice of this kind, or on any ice
+    /// [6.5.7b].
+    FullyBroke(Option<IceKind>),
+    /// The Runner broke the first subroutine of an encounter with the ice this
+    /// card is on.
+    HostFirstBroken,
     /// The Runner bypassed this ice.
     Bypassed,
     /// The Runner passed this ice.
@@ -379,6 +399,9 @@ pub enum Trigger {
     Scored(Agendas),
     /// The Corp scored an agenda that it had not installed that turn.
     ScoredAfterWaiting,
+    /// The Corp scored an agenda that it had neither installed nor advanced
+    /// that turn.
+    ScoredUntouched,
     /// The Runner stole an agenda.
     Stolen(Agendas),
     /// Your turn began.
@@ -456,6 +479,8 @@ pub enum Trigger {
     RunEnded(Servers),
     /// A successful run on one of these servers ended.
     SuccessfulRunEnded(Servers),
+    /// A run on the Runner's mark ended.
+    RunOnMarkEnded,
     /// A run ended on the server this card is in or protecting.
     RunEndedHere,
     /// The Runner trashed a card they were accessing.
@@ -464,6 +489,12 @@ pub enum Trigger {
     RunnerTrashed,
     /// The Runner trashed an installed card of the Corp's on their own turn.
     RunnerTrashedInstalled,
+    /// The Runner trashed an installed card of the Corp's, whoever's turn it
+    /// was.
+    RunnerTrashedAnyInstalled,
+    /// Someone trashed a card in or protecting the server this card is in, and
+    /// not to install another.
+    TrashedHere,
     /// The Runner trashed this card while it was rezzed.
     TrashedByRunner,
     /// You installed a card without spending credits.
@@ -576,6 +607,26 @@ pub enum Constant {
     OnlyBrokenBy(Subtype),
     /// Its controller's first basic draw each turn is this many cards.
     FirstBasicDraw(usize),
+    /// The ice this card is on has no abilities but its printed subroutines,
+    /// and cannot gain any.
+    HostIsBlank,
+    /// Whenever a subroutine resolves during a run, this card in the play area
+    /// gets a power counter.
+    TalliesSubroutines,
+    /// This card can be installed only while this is true.
+    InstallOnlyIf(Condition),
+    /// The Corp takes the bad publicity on this card when it is uninstalled.
+    ReturnsBadPublicity,
+    /// This card is removed from the game when it is uninstalled.
+    RemovedWhenUninstalled,
+    /// In the first encounter each turn with ice protecting the server chosen
+    /// for this card, every subroutine that would resolve is this one instead.
+    SoftensEncounters(Vec<Effect>),
+    /// This identity's deck has no more than one copy of any card.
+    Singletons,
+    /// This identity's deck can have this many different agendas from each
+    /// faction.
+    AgendasFromEachFaction(usize),
     /// Some number is higher or lower than printed.
     Change(Change),
 }
@@ -624,6 +675,12 @@ pub enum Stat {
     InstallCost,
     RezCost,
     TrashCost,
+    /// Advancement counters it takes to score an agenda.
+    Requirement,
+    /// Clicks a player is allotted each turn.
+    Clicks,
+    /// Agenda points a player needs to win.
+    PointsToWin,
 }
 
 /// Which cards a change is about.
@@ -632,6 +689,8 @@ pub enum Scope {
     /// This card. What it costs to install changes even in hand. Numbers that
     /// belong to a player are its controller's.
     This,
+    /// The other player, for numbers that belong to one.
+    Opponent,
     /// The card this one is on.
     Host,
     /// The card that set the ability off.
@@ -666,6 +725,9 @@ pub enum Forbidden {
     StealingAndTrashing,
     /// Subroutines on the ice being encountered cannot end the run.
     EndingTheRunHere,
+    /// The Runner cannot break printed subroutines on the ice being
+    /// encountered.
+    BreakingPrinted,
 }
 
 /// A card an instruction is about.
@@ -721,6 +783,9 @@ pub enum Zone {
     /// Rezzed cards that are copies of ones the Runner accessed in Archives
     /// during the last run.
     CopiesOfAccessed,
+    /// The Runner's installed cards that cost no more to install than the
+    /// card just trashed cost.
+    RigWithinTrashed,
 }
 
 /// A kind of card.
@@ -750,6 +815,8 @@ pub enum Filter {
     Resource,
     /// A card with this subtype.
     Is(Subtype),
+    /// A copy of the card with this id.
+    Called(&'static str),
     /// A unique card.
     Unique,
     /// An installed card that is face up.
@@ -785,6 +852,10 @@ pub struct Pick {
     pub at_least: usize,
     /// The most you may pick.
     pub at_most: usize,
+    /// How many you pick instead, as near as there are, if it depends.
+    pub exactly: Option<Count>,
+    /// Whether no two may have the same name.
+    pub distinct: bool,
     /// What happens to them.
     pub then: Do,
     /// What happens after that, if you picked any. The first of them is
@@ -853,6 +924,10 @@ pub enum Do {
     /// Reveal them. The Runner cannot steal or trash copies of them for the
     /// rest of the run.
     Protect,
+    /// They lose every ability until the Corp's next turn ends.
+    Blank,
+    /// They cannot break subroutines for the rest of the run.
+    CannotBreak,
 }
 
 /// What a card costs to install.
@@ -1147,8 +1222,26 @@ pub enum Effect {
     MoveRunner(ServerId),
     /// Resolve a subroutine on another rezzed piece of ice of this kind.
     ResolveSubroutine(IceKind),
-    /// You may resolve a subroutine on this card.
-    MayResolveOn(Which),
+    /// Resolve a subroutine on this card, which may be in Archives.
+    ResolveOn {
+        /// The card.
+        which: Which,
+        /// Whether you may choose not to.
+        optional: bool,
+    },
+    /// You may trash the ice being encountered to resolve one of its
+    /// subroutines.
+    TrashToResolve,
+    /// For the rest of the run the Runner cannot break more than one printed
+    /// subroutine of this ice in each encounter.
+    LimitBreaks,
+    /// A random central server is the Runner's mark for the turn, unless they
+    /// have one [10.11].
+    IdentifyMark,
+    /// You may choose a server for this card.
+    ChooseServer,
+    /// Turn every card on this one face up.
+    TurnHostedUp,
     /// The ice being encountered gains this subroutine before its others, for
     /// the rest of the encounter.
     IceGains(Vec<Self>),
@@ -1248,14 +1341,27 @@ pub enum Condition {
     /// Someone has at least this many copies of the card with this id in their
     /// score area.
     CopiesInScoreArea(&'static str, usize),
-    /// The Runner made a successful run on this server this turn.
-    SuccessfulRunOn(ServerId),
+    /// The Runner made a successful run on one of these servers this turn.
+    SuccessfulRunOn(Servers),
+    /// The attacked server is the Runner's mark.
+    RunOnMark,
+    /// The Runner breached the attacked server in this run, or in the one that
+    /// just ended.
+    BreachedThisRun,
+    /// The Runner has stolen an agenda this turn.
+    StoleThisTurn,
+    /// The Runner stole an agenda during their last turn.
+    StoleLastTurn,
+    /// The Runner has broken a subroutine during this encounter.
+    BrokeThisEncounter,
     /// Ice protects the attacked server.
     IceWhereRun,
     /// This is the only ice protecting its server.
     OnlyIceHere,
     /// This side has a card like this installed.
     Installed(Side, Filter),
+    /// This side has a card like this installed besides this one.
+    OtherInstalled(Side, Filter),
     /// The Runner made a successful run this turn.
     SuccessfulRunThisTurn,
     /// The Runner made a successful run during their last turn.

@@ -1,6 +1,6 @@
 use std::ops::{Index, IndexMut};
 
-use crate::ability::{Constant, Duration, Forbidden, Price};
+use crate::ability::{Constant, Duration, Forbidden, Price, Stat};
 use crate::happening::Happening;
 use crate::ongoing::Lasting;
 use crate::rng::Rng;
@@ -37,6 +37,8 @@ pub enum WinReason {
     /// The Runner has three assassinations in their score area. Jeitinho says
     /// so.
     Assassinations,
+    /// The Corp emptied a Superdeep Borehole of its bad publicity.
+    BoreholeEmptied,
 }
 
 /// Someone looking at the top of a deck, their own or not.
@@ -108,8 +110,10 @@ pub struct HostedCard {
     pub card: Card,
     /// The installed card it is on.
     pub on: ObjectId,
-    /// Whether both players can see it.
+    /// Whether both players know what it is.
     pub faceup: bool,
+    /// Whether it has been used by turning it face down.
+    pub turned_down: bool,
 }
 
 /// A card of the Runner's that has just been trashed.
@@ -221,6 +225,16 @@ pub(crate) struct State {
     pub tossed: Vec<Tossed>,
     /// The same for cards of the Corp's that were turned face down again.
     pub derezzed: Vec<Card>,
+    /// The servers that cards of the Corp's were trashed from, with those that
+    /// were rezzed, which abilities have yet to hear about too.
+    pub trashed_from: Vec<(ServerId, Option<Card>)>,
+    /// The Runner's mark, if they have one this turn [10.11].
+    pub mark: Option<ServerId>,
+    /// Servers chosen for cards this turn, until the Runner encounters ice
+    /// there.
+    pub chosen_servers: Vec<(ObjectId, ServerId)>,
+    /// Installed cards without their abilities, and the last turn of that.
+    pub blank: Vec<(ObjectId, u32)>,
     /// Cards that count as agendas because a card says so.
     pub made_agendas: Vec<MadeAgenda>,
     /// The other side the Corp has secretly given its identity.
@@ -234,6 +248,8 @@ pub(crate) struct State {
     pub set_aside_from: Option<ObjectId>,
     /// Whether the Runner made a successful run during their last turn.
     pub successful_last_turn: bool,
+    /// Whether the Runner stole an agenda then.
+    pub stole_last_turn: bool,
     /// Whether the Runner stole or trashed a card of the Corp's then.
     pub robbed_last_turn: bool,
     /// Counters that were on cards when they left play this turn, and the
@@ -251,9 +267,7 @@ pub(crate) struct State {
     /// What was last discarded for being over a maximum hand size, or trashed
     /// from the top of the stack.
     pub just_discarded: Vec<Card>,
-    /// What the card last trashed as a [`Cost::TrashAnother`] cost.
-    ///
-    /// [`Cost::TrashAnother`]: crate::Cost::TrashAnother
+    /// What the installed card last trashed for an ability cost.
     pub cost_of_trashed: u32,
     /// Tags on the Runner. With any at all they are tagged [10.5.2].
     pub tags: u32,
@@ -326,12 +340,17 @@ impl State {
             returning_publicity: 0,
             tossed: Vec::new(),
             derezzed: Vec::new(),
+            trashed_from: Vec::new(),
+            mark: None,
+            chosen_servers: Vec::new(),
+            blank: Vec::new(),
             made_agendas: Vec::new(),
             other_side: None,
             protected: Vec::new(),
             spare: 0,
             set_aside_from: None,
             successful_last_turn: false,
+            stole_last_turn: false,
             robbed_last_turn: false,
             departed: Vec::new(),
             outlasting: Vec::new(),
@@ -353,10 +372,23 @@ impl State {
         }
     }
 
+    /// Makes a random central server the Runner's mark for the rest of the turn,
+    /// unless they have one [10.11].
+    pub fn identify_mark(&mut self, events: &mut Vec<Event>) {
+        if self.mark.is_none() {
+            let centrals = [ServerId::Hq, ServerId::Rd, ServerId::Archives];
+            let server = centrals[self.rng.index(centrals.len())];
+            self.mark = Some(server);
+            events.push(Event::Marked { server });
+        }
+    }
+
     /// Forgets whatever only mattered during the turn that just ended.
     pub fn begin_turn(&mut self, side: Side) {
         if self.active == Side::Runner && self.turn > 0 {
             self.successful_last_turn = self.has_run_successfully();
+            let stole = |happening: &Happening| matches!(happening, Happening::Stolen { .. });
+            self.stole_last_turn = self.history.iter().any(stole);
             self.robbed_last_turn = self.history.iter().any(|happening| {
                 matches!(
                     happening,
@@ -373,6 +405,9 @@ impl State {
         self.finished_action = false;
         self.action_phase_over = false;
         self.unscorable.clear();
+        self.mark = None;
+        self.chosen_servers.clear();
+        self.blank.retain(|(_, until)| *until >= self.turn);
     }
 
     pub fn shuffle(&mut self, side: Side, events: &mut Vec<Event>) {
@@ -478,9 +513,10 @@ impl State {
     /// The clicks a player is allotted for the turn they are beginning.
     pub fn allotment(&mut self, side: Side) -> u32 {
         let more = self.more_clicks.iter().filter(|(whose, _)| *whose == side);
-        let more = more.map(|(_, clicks)| clicks).sum();
+        let more: i32 = more.map(|(_, clicks)| clicks).sum();
         self.more_clicks.retain(|(whose, _)| *whose != side);
-        side.clicks_per_turn().saturating_add_signed(more)
+        let always = self.change_to_player(Stat::Clicks, side);
+        side.clicks_per_turn().saturating_add_signed(always + more)
     }
 
     /// What a card in a score area is worth there.
@@ -511,11 +547,19 @@ impl State {
         area.filter(|agenda| self.worth(*agenda) >= 0).collect()
     }
 
-    /// Moves a card in play to a score area, as an agenda worth this much.
+    /// The agenda points a player needs to win.
+    pub fn points_to_win(&self, side: Side) -> u32 {
+        let change = self.change_to_player(Stat::PointsToWin, side);
+        self.points_to_win.saturating_add_signed(change)
+    }
+
+    /// Moves a card in play, or being accessed, to a score area, as an agenda
+    /// worth this much.
     pub fn make_agenda(&mut self, id: ObjectId, side: Side, points: i32, events: &mut Vec<Event>) {
         let played = self.play_area.iter().position(|p| p.card.id == id);
         let def = match played {
             Some(index) => self.play_area.remove(index).card.def,
+            None if self.is_accessing(id) => self.remove_accessed(),
             None => self.uninstall(id).card.def,
         };
         let card = new_object(&mut self.next_object, def);
@@ -640,7 +684,7 @@ impl State {
         self.installed(side)
             .filter(|installed| installed.is_faceup())
             .map(|installed| installed.card)
-            .filter(move |card| !waits(card))
+            .filter(move |card| !waits(card) && !self.is_blank(card.id))
             .chain(scored.iter().copied().filter(is_agenda))
             .chain(stolen)
             .chain([self.players[side].identity])
@@ -866,6 +910,10 @@ impl State {
     /// Moves an installed card to its owner's hand or deck. A deck may still
     /// need shuffling after.
     pub fn take_back(&mut self, id: ObjectId, to: Pile, events: &mut Vec<Event>) {
+        if self.goes_for_good(id) {
+            self.remove_from_game(id, events);
+            return;
+        }
         let taken = self.uninstall(id);
         let side = taken.card.def.side;
         let card = new_object(&mut self.next_object, taken.card.def);
@@ -1157,14 +1205,12 @@ impl State {
     /// Moves an installed agenda to the Corp's score area as a new object.
     /// Returns it, and how many advancement counters it had to spare.
     pub fn score(&mut self, id: ObjectId, events: &mut Vec<Event>) -> (Card, u32) {
+        let agenda = self.find_installed(id).map(|agenda| agenda.card);
+        let requirement = agenda.and_then(|agenda| self.requirement(agenda));
         let agenda = self.uninstall(id);
         let card = new_object(&mut self.next_object, agenda.card.def);
-        let excess = match card.def.card_type {
-            CardType::Agenda { requirement, .. } => {
-                agenda.counters[Counter::Advancement].saturating_sub(requirement)
-            }
-            _ => 0,
-        };
+        let advanced = agenda.counters[Counter::Advancement];
+        let excess = advanced.saturating_sub(requirement.unwrap_or(advanced));
         self.players[Side::Corp].score_area.push(card);
         self.on_others.push((card.id, Counters::default()));
         let points = self.worth(card);
@@ -1183,11 +1229,39 @@ impl State {
         card
     }
 
-    pub fn trash_installed(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+    /// Whether an installed card leaves the game when it leaves play.
+    fn goes_for_good(&self, id: ObjectId) -> bool {
+        self.find_installed(id).is_some_and(|installed| {
+            let mut constants = self.constants_of(installed.card);
+            constants.any(|constant| *constant == Constant::RemovedWhenUninstalled)
+        })
+    }
+
+    /// Notes where a card of the Corp's is about to be trashed from.
+    pub fn note_trashed(&mut self, id: ObjectId) {
+        let installed = self.find_installed(id);
+        let rezzed = installed.filter(|card| card.is_faceup());
+        let rezzed = rezzed.map(|installed| installed.card);
+        if self.installing.is_none()
+            && let Some(server) = self.whereabouts(id)
+        {
+            self.trashed_from.push((server, rezzed));
+        }
+    }
+
+    /// Trashes an installed card and returns what it became.
+    pub fn trash_installed(&mut self, id: ObjectId, events: &mut Vec<Event>) -> Card {
+        let for_good = self.goes_for_good(id);
+        self.note_trashed(id);
         let trashed = self.uninstall(id);
         let side = trashed.card.def.side;
         let faceup = trashed.is_faceup();
         let card = new_object(&mut self.next_object, trashed.card.def);
+        if for_good {
+            self.players[side].removed.push(card);
+            events.push(Event::Removed { side, card });
+            return card;
+        }
         self.players[side]
             .discard
             .push(DiscardedCard { card, faceup });
@@ -1196,28 +1270,30 @@ impl State {
             card: card.into(),
             faceup,
         });
+        card
     }
 
     /// Trashes an installed card on its controller's own account, which some
     /// of the Runner's cards like to hear about.
     pub fn trash_own(&mut self, id: ObjectId, events: &mut Vec<Event>) {
-        self.trash_installed(id, events);
-        let trashed = self.players[Side::Runner].discard.last();
-        if let (Some(DiscardedCard { card, .. }), Some(Event::Trashed { side, .. })) =
-            (trashed, events.last())
-            && *side == Side::Runner
-        {
+        let card = self.trash_installed(id, events);
+        if card.def.side == Side::Runner {
             self.tossed.push(Tossed {
-                card: *card,
+                card,
                 installed: true,
                 by: Side::Runner,
             });
         }
     }
 
-    /// Takes an installed card out of the game for good.
+    /// Takes an installed card, or the one being accessed, out of the game for
+    /// good.
     pub fn remove_from_game(&mut self, id: ObjectId, events: &mut Vec<Event>) {
-        let def = self.uninstall(id).card.def;
+        let def = if self.is_accessing(id) {
+            self.remove_accessed()
+        } else {
+            self.uninstall(id).card.def
+        };
         let card = new_object(&mut self.next_object, def);
         self.players[def.side].removed.push(card);
         events.push(Event::Removed {
@@ -1249,7 +1325,12 @@ impl State {
             })
             .expect("only installed cards leave play this way");
         self.departed.push((id, uninstalled.counters, server));
-        self.returning_publicity += uninstalled.counters[Counter::BadPublicity];
+        let returns = self
+            .constants_of(uninstalled.card)
+            .any(|constant| *constant == Constant::ReturnsBadPublicity);
+        if returns {
+            self.returning_publicity += uninstalled.counters[Counter::BadPublicity];
+        }
         uninstalled
     }
 
@@ -1260,7 +1341,7 @@ impl State {
     /// Runner picks which, so the caller asks them.
     pub fn checkpoint(&mut self, events: &mut Vec<Event>) {
         for side in [Side::Corp, Side::Runner] {
-            if self.points(side) >= self.points_to_win {
+            if self.points(side) >= self.points_to_win(side) {
                 self.end(side, WinReason::AgendaPoints, events);
                 return;
             }
@@ -1440,6 +1521,29 @@ impl State {
         self.host(taken.def, on, Origin::Hand, faceup, events);
     }
 
+    /// Puts a card from a deck that someone is looking at on a card, face up.
+    pub fn host_from_deck(
+        &mut self,
+        side: Side,
+        id: ObjectId,
+        on: ObjectId,
+        events: &mut Vec<Event>,
+    ) {
+        let (def, _) = self.take_out(side, id);
+        self.host(def, on, Origin::Deck, true, events);
+    }
+
+    /// Turns cards on others face up or down, where everyone still knows them.
+    pub fn turn_hosted(&mut self, ids: &[ObjectId], down: bool, events: &mut Vec<Event>) {
+        for hosted in &mut self.hosted {
+            if ids.contains(&hosted.card.id) && hosted.turned_down != down {
+                hosted.turned_down = down;
+                let card = hosted.card;
+                events.push(Event::HostedTurned { card, down });
+            }
+        }
+    }
+
     pub fn host(
         &mut self,
         def: &'static CardDef,
@@ -1449,7 +1553,12 @@ impl State {
         events: &mut Vec<Event>,
     ) {
         let card = new_object(&mut self.next_object, def);
-        self.hosted.push(HostedCard { card, on, faceup });
+        self.hosted.push(HostedCard {
+            card,
+            on,
+            faceup,
+            turned_down: false,
+        });
         events.push(Event::Hosted {
             side: def.side,
             card: card.into(),
@@ -1487,18 +1596,19 @@ impl State {
         });
     }
 
-    /// Trashes cards from a player's hand. The Corp's go face down, unless the
-    /// Runner has just been shown them [4.4.6b].
+    /// Has a player trash cards from someone's hand. The Corp's go face down,
+    /// unless the Runner has just been shown them [4.4.6b].
     pub fn trash_from_hand(
         &mut self,
         side: Side,
+        by: Side,
         ids: &[ObjectId],
         revealed: bool,
         events: &mut Vec<Event>,
     ) {
         let cards = self.discard_all(side, ids, revealed);
         if side == Side::Runner {
-            self.toss(&cards, side);
+            self.toss(&cards, by);
         }
         let cards = Cards::Known(cards);
         events.push(Event::TrashedFromHand {
@@ -1603,7 +1713,7 @@ impl State {
     /// of R&D, all face down [10.12.2].
     pub fn sabotage(&mut self, from_hq: &[ObjectId], from_rd: usize, events: &mut Vec<Event>) {
         if !from_hq.is_empty() {
-            self.trash_from_hand(Side::Corp, from_hq, false, events);
+            self.trash_from_hand(Side::Corp, Side::Corp, from_hq, false, events);
         }
         if from_rd == 0 {
             return;

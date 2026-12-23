@@ -521,9 +521,8 @@ impl Corp<'_> {
     /// Unscored agendas in remotes, with how many counters each still needs.
     fn agendas(&self) -> impl Iterator<Item = (ObjectId, u32)> {
         self.installed().filter_map(|installed| {
-            let CardType::Agenda { requirement, .. } = installed.card.known?.def.card_type else {
-                return None;
-            };
+            // Some need fewer than what is printed on them.
+            let requirement = installed.requirement?;
             let needs = requirement.saturating_sub(installed.counters[Counter::Advancement]);
             Some((installed.card.id, needs))
         })
@@ -1354,6 +1353,8 @@ fn works_early(def: &CardDef) -> bool {
                 trigger,
                 Trigger::ActionPhaseEnded
                     | Trigger::IceApproachedHere
+                    | Trigger::IceEncounteredHere
+                    | Trigger::TrashedHere
                     | Trigger::SpentFromCardsHere
                     | Trigger::Scored(Agendas::Any)
                     | Trigger::Stolen(Agendas::Any)

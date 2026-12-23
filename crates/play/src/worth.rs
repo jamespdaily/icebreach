@@ -252,6 +252,8 @@ impl<'a> Scales<'a> {
             Ability::Always(Constant::AccessesHere(_)) => 2.0 * ACCESS,
             Ability::Always(Constant::BurdensHaste | Constant::TrashingTaxed(..)) => 2.0,
             Ability::Always(Constant::HostsFromArchives) => 3.0,
+            Ability::Always(Constant::HostIsBlank) => 1.5,
+            Ability::Always(Constant::SoftensEncounters(_)) => 0.8 * turns,
             Ability::Always(
                 Constant::Advanceable
                 | Constant::PlayOnlyIf(_)
@@ -276,7 +278,13 @@ impl<'a> Scales<'a> {
                 | Constant::BreaksLimited(_)
                 | Constant::RezOnlyIf(_)
                 | Constant::RemoteLimit(_)
-                | Constant::FreezesCredits(_),
+                | Constant::FreezesCredits(_)
+                | Constant::TalliesSubroutines
+                | Constant::InstallOnlyIf(_)
+                | Constant::ReturnsBadPublicity
+                | Constant::RemovedWhenUninstalled
+                | Constant::Singletons
+                | Constant::AgendasFromEachFaction(_),
             )
             // The counters it takes are what is worth something.
             | Ability::Prevents { .. }
@@ -295,11 +303,14 @@ impl<'a> Scales<'a> {
             Stat::Strength => 0.5,
             Stat::TrashCost => 0.3,
             Stat::PlayCost => 0.7,
+            Stat::Requirement => ADVANCEMENT,
+            Stat::Clicks => CLICK * turns,
+            Stat::PointsToWin => 6.0,
         };
         // What makes a card itself cheaper shows in its cost.
         let is_cost = matches!(
             change.stat,
-            Stat::InstallCost | Stat::PlayCost | Stat::RezCost
+            Stat::InstallCost | Stat::PlayCost | Stat::RezCost | Stat::Requirement
         );
         match (&change.of, change.less) {
             (Scope::This, _) if is_cost => 0.0,
@@ -470,7 +481,11 @@ impl<'a> Scales<'a> {
                 if *who == self.side { worth } else { -worth }
             }
             Effect::IfIt(_, effects) => all(effects) * 0.7,
-            Effect::MayResolveOn(_) => 2.0,
+            Effect::ResolveOn { .. } => 2.0,
+            Effect::TrashToResolve => 1.0,
+            Effect::LimitBreaks => 2.0,
+            Effect::IdentifyMark | Effect::ChooseServer => 0.3,
+            Effect::TurnHostedUp => 0.5,
             Effect::RemoveAnyTags => -self.against_the_runner(self.view.tags as f32 * TAG),
             Effect::RevealGrip => self.against_the_runner(0.4),
             Effect::Search(_) => CARD + 1.0,
@@ -670,7 +685,10 @@ impl<'a> Scales<'a> {
             _ => {}
         }
         let own_hand = pick.from[..] == [Zone::Hand];
-        let mut most = pick.at_most.min(3);
+        let mut most = match pick.exactly {
+            Some(count) => self.amount(Amount::Each(1, count), on) as usize,
+            None => pick.at_most.min(3),
+        };
         if own_hand && matches!(pick.then, Do::Host | Do::Claim) && self.is_own() {
             let hand = self.view.own.hand.iter();
             let fitting = hand.filter(|card| reading::fits(&pick.like, card.def));
@@ -698,6 +716,8 @@ impl<'a> Scales<'a> {
                     Do::MoveCounter(..) => 0.5,
                     Do::TurnUp => -0.3,
                     Do::Rez | Do::Derez | Do::Protect => 3.0,
+                    Do::Blank => 2.0,
+                    Do::CannotBreak => 3.0,
                     Do::DerezForCost => self.derezzed(&pick.like),
                     Do::Remove => 0.2,
                     Do::Place(counter, amount) => {
@@ -807,7 +827,11 @@ pub fn price(cost: Cost) -> f32 {
         // The Corp gives up what it could have done with them.
         Cost::RemoveTags(tags) => tags as f32 * TAG * 0.5,
         Cost::TagsForStolen => TAG,
-        Cost::SufferNetDamage(damage) => damage as f32 * CARD,
+        // Core damage is felt for the rest of the game.
+        Cost::Suffer(DamageKind::Core, damage) => damage as f32 * (CARD + 1.5),
+        Cost::Suffer(_, damage) => damage as f32 * CARD,
+        Cost::TurnHostedDown => 0.3,
+        Cost::DerezOther(_) => 2.0,
         Cost::TrashWhereAttacked(_) => 5.0,
     }
 }
@@ -855,6 +879,10 @@ fn times(trigger: &Trigger, turns: f32) -> f32 {
         Trigger::InstalledFromElsewhere => return 0.2,
         Trigger::AnyTurnEnded => 2.0,
         Trigger::HostEncountered | Trigger::RezzedIcePassed(_) | Trigger::Finished(_) => 0.5,
+        Trigger::HostFirstBroken | Trigger::IceEncounteredHere => 0.4,
+        Trigger::TrashedHere | Trigger::RunnerTrashedAnyInstalled => 0.4,
+        Trigger::ScoredUntouched => 0.2,
+        Trigger::RunOnMarkEnded => 0.5,
         Trigger::FullyBroke(_) | Trigger::AnyRezzed | Trigger::TookActionOn(_) => 0.5,
         Trigger::RezzedDuringRun(_)
         | Trigger::BecameTagged

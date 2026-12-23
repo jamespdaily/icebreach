@@ -18,8 +18,8 @@ use crate::ability::Condition::{
 };
 use crate::ability::Constant::{
     AccessesHere, BurdensHaste, FirstDoubleCheaper, HostsInstalls, InstalledFaceup, NoSuccessHere,
-    OnlyIn, PaysFor, PlayAlsoCosts, PlayOnlyIf, PoolLocked, RemovedAfterPlay, RevealedInRd,
-    StealingAlsoCosts, WorthLessToRunner,
+    OnlyIn, PaysFor, PlayAlsoCosts, PlayOnlyIf, PoolLocked, RemovedAfterPlay, ReturnsBadPublicity,
+    RevealedInRd, StealingAlsoCosts, WorthLessToRunner,
 };
 use crate::ability::Cost::{
     Clicks, Credits, HostBadPublicity, HostFacedown, JackOut, LoseClicks, RevealAndTrashThis,
@@ -28,9 +28,8 @@ use crate::ability::Cost::{
 use crate::ability::Counter::{Advancement, Agenda, Credit, Power, Virus};
 use crate::ability::Effect::{
     AccessMore, AddToHand, AddToScoreArea, As, ClicksNextTurn, Derez, EndRun, Flip, GainClicks,
-    GiveTags, IceGains, IfIt, LookAtRd, LookAtTop, LoseCredits, MayResolveOn, Purge, PutOnBottom,
-    PutOnTop, RemoveBadPublicity, RemoveCounters, RemoveTags, RezIt, Search, SetOtherSide,
-    ShuffleHostedIn,
+    GiveTags, IceGains, IfIt, LookAtRd, LookAtTop, LoseCredits, Purge, PutOnBottom, PutOnTop,
+    RemoveBadPublicity, RemoveCounters, RemoveTags, RezIt, Search, SetOtherSide, ShuffleHostedIn,
 };
 use crate::ability::Filter::{
     Advanceable, Asset, Hardware, Ice, Is, Program, Resource, Rezzed, Unique, Unrezzed, Upgrade,
@@ -431,7 +430,10 @@ fn jinteki() -> Vec<CardDef> {
             .always(PlayAlsoCosts(Cost::RemoveTags(1)))
             .on_play([and_then(
                 pick(1, both([Ice, Unrezzed]), [Zone::Installed(Corp)], Do::Rez),
-                [MayResolveOn(Which::It)],
+                [Effect::ResolveOn {
+                    which: Which::It,
+                    optional: true,
+                }],
             )]),
         card("the_red_room")
             .always(OnlyIn(Servers::Central))
@@ -552,7 +554,9 @@ fn weyland() -> Vec<CardDef> {
                 [pay([Cost::Counters(Advancement, 1)], [meat_damage(1)])],
             )
             .once_per_turn(),
-        card("luana_campos").may_when([TurnBegan], [pay([HostBadPublicity], [gain(3), draw(1)])]),
+        card("luana_campos")
+            .may_when([TurnBegan], [pay([HostBadPublicity], [gain(3), draw(1)])])
+            .always(ReturnsBadPublicity),
         card("event_horizon")
             .anytime(TrashThis, [EndRun])
             .usable_if(RunHere)

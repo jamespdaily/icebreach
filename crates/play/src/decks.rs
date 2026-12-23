@@ -104,6 +104,7 @@ fn plain(title: &str) -> String {
 static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
     let files = [
         ("a-teia", include_str!("../decks/a-teia.txt")),
+        ("ampere", include_str!("../decks/ampere.txt")),
         ("arissana", include_str!("../decks/arissana.txt")),
         ("au-co", include_str!("../decks/au-co.txt")),
         ("bangun", include_str!("../decks/bangun.txt")),
@@ -118,22 +119,33 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("haas-overtime", include_str!("../decks/haas-overtime.txt")),
         ("hiram", include_str!("../decks/hiram.txt")),
         ("humanity", include_str!("../decks/humanity.txt")),
+        ("issuaq", include_str!("../decks/issuaq.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
         ("leo", include_str!("../decks/leo.txt")),
         ("leo-luxury", include_str!("../decks/leo-luxury.txt")),
         ("loup", include_str!("../decks/loup.txt")),
         ("loup-wheels", include_str!("../decks/loup-wheels.txt")),
         ("magdalene", include_str!("../decks/magdalene.txt")),
+        (
+            "magdalene-doll",
+            include_str!("../decks/magdalene-doll.txt"),
+        ),
         ("melies-u", include_str!("../decks/melies-u.txt")),
         ("mercury", include_str!("../decks/mercury.txt")),
         ("muslihat", include_str!("../decks/muslihat.txt")),
         ("nbn", include_str!("../decks/nbn.txt")),
         ("nebula", include_str!("../decks/nebula.txt")),
+        ("nova", include_str!("../decks/nova.txt")),
         ("nuvem", include_str!("../decks/nuvem.txt")),
         ("poetri", include_str!("../decks/poetri.txt")),
         ("pt-untaian", include_str!("../decks/pt-untaian.txt")),
         ("reality-plus", include_str!("../decks/reality-plus.txt")),
+        (
+            "reality-plus-tags",
+            include_str!("../decks/reality-plus-tags.txt"),
+        ),
         ("ryo", include_str!("../decks/ryo.txt")),
+        ("ryo-bomb", include_str!("../decks/ryo-bomb.txt")),
         ("ryo-dive", include_str!("../decks/ryo-dive.txt")),
         ("sebastiao", include_str!("../decks/sebastiao.txt")),
         ("starter-corp", include_str!("../decks/starter-corp.txt")),
@@ -144,6 +156,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("synapse", include_str!("../decks/synapse.txt")),
         ("tao", include_str!("../decks/tao.txt")),
         ("tao-spree", include_str!("../decks/tao-spree.txt")),
+        ("thule", include_str!("../decks/thule.txt")),
         ("thunderbolt", include_str!("../decks/thunderbolt.txt")),
         ("topan", include_str!("../decks/topan.txt")),
         ("vic", include_str!("../decks/vic.txt")),
@@ -157,7 +170,12 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
             "zahya-little-knife",
             include_str!("../decks/zahya-little-knife.txt"),
         ),
+        ("zahya-mark", include_str!("../decks/zahya-mark.txt")),
         ("zwicky", include_str!("../decks/zwicky.txt")),
+        (
+            "zwicky-borehole",
+            include_str!("../decks/zwicky-borehole.txt"),
+        ),
         (
             "zwicky-liability",
             include_str!("../decks/zwicky-liability.txt"),
@@ -323,8 +341,33 @@ impl Matchup {
         corp: "haas-overtime",
         runner: "loup-wheels",
     };
+    /// Nova against Ampère.
+    pub const NOVA_AGAINST_AMPERE: Self = Self {
+        corp: "ampere",
+        runner: "nova",
+    };
+    /// Ryō against Thule Subsea.
+    pub const RYO_AGAINST_THULE: Self = Self {
+        corp: "thule",
+        runner: "ryo-bomb",
+    };
+    /// Zahya against Reality Plus.
+    pub const ZAHYA_AGAINST_REALITY_PLUS: Self = Self {
+        corp: "reality-plus-tags",
+        runner: "zahya-mark",
+    };
+    /// Magdalene against Issuaq Adaptics.
+    pub const MAGDALENE_AGAINST_ISSUAQ: Self = Self {
+        corp: "issuaq",
+        runner: "magdalene-doll",
+    };
+    /// Zahya against the Zwicky Group.
+    pub const ZAHYA_AGAINST_ZWICKY: Self = Self {
+        corp: "zwicky-borehole",
+        runner: "zahya-mark",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 34] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -354,6 +397,11 @@ impl Matchup {
         Self::MERCURY_AGAINST_WEYLAND,
         Self::LOUP_AGAINST_EPIPHANY,
         Self::LOUP_AGAINST_HAAS_BIOROID,
+        Self::NOVA_AGAINST_AMPERE,
+        Self::RYO_AGAINST_THULE,
+        Self::ZAHYA_AGAINST_REALITY_PLUS,
+        Self::MAGDALENE_AGAINST_ISSUAQ,
+        Self::ZAHYA_AGAINST_ZWICKY,
     ];
 
     /// The Corp's deck.

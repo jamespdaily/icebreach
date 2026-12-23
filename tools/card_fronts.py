@@ -52,9 +52,12 @@ pictures = {
     card["attributes"]["card_id"]: card["attributes"]["images"]["nrdb_classic"]["xlarge"]
     for card in found["data"]
 }
-# The other side of a card has a name of its own, but no id.
+# The other side of a card has a name of its own, but no id. One that is only
+# another picture of the same card has neither.
 for card in found["data"]:
     for face in card["attributes"].get("faces") or []:
+        if "stripped_title" not in face:
+            continue
         name = re.sub(r"[^a-z0-9]+", "_", face["stripped_title"].lower())
         pictures[name] = face["images"]["nrdb_classic"]["xlarge"]
 names = names or [card["id"] for card in cards]

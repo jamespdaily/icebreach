@@ -264,6 +264,7 @@ impl Position {
                 pending.extend(self.hear(Happening::RunEnded {
                     server: run.server,
                     successful: run.successful,
+                    marked: self.state.mark == Some(run.server),
                 }));
                 self.state.outlasting.clear();
                 self.frames.push(Frame::Reaction(pending));
@@ -276,6 +277,8 @@ impl Position {
 
     pub(super) fn breach_step(&mut self, server: ServerId, events: &mut Vec<Event>) {
         let turned_up = self.state.begin_breach(server, events);
+        let run = self.state.run.as_ref();
+        self.state.last_run.breached |= run.is_some_and(|run| run.server == server);
         let mut pending = self.hear(Happening::Breached(server));
         if turned_up > 0 {
             pending.extend(self.hear(Happening::ArchivesTurnedUp(turned_up)));
@@ -541,6 +544,7 @@ impl Position {
                 && !(*once_per_turn && state.used.contains(&(card.id, index)))
         };
         let cards = state.rig.iter().map(|installed| installed.card);
+        let cards = cards.filter(|card| !state.is_blank(card.id));
         let played = state.play_area.iter().map(|played| played.card);
         cards
             .chain(played)
@@ -590,7 +594,8 @@ impl Position {
         revealed: bool,
         events: &mut Vec<Event>,
     ) {
-        self.state.trash_from_hand(side, cards, revealed, events);
+        self.state
+            .trash_from_hand(side, side, cards, revealed, events);
         self.announce(Happening::TrashedFromHand(side));
     }
 
@@ -672,6 +677,7 @@ impl Position {
                     || matches!(
                         pick.then,
                         Do::Choose
+                            | Do::Attach(_)
                             | Do::Host
                             | Do::Protect
                             | Do::SwapWith(_)
@@ -695,7 +701,7 @@ impl Position {
         let Some(ice) = state.encountered() else {
             return false;
         };
-        let only_by = ice.def.constants().find_map(|constant| match constant {
+        let only_by = state.constants_of(ice).find_map(|constant| match constant {
             Constant::OnlyBrokenBy(subtype) => Some(*subtype),
             _ => None,
         });
@@ -782,7 +788,9 @@ impl Position {
         let Some(ice) = self.state.encountered() else {
             return;
         };
-        let mut pending = Vec::new();
+        let encounter = self.state.run_mut().encounter.as_ref();
+        let first = encounter.is_some_and(|encounter| encounter.breaks.len() == 1);
+        let mut pending = self.hear(Happening::SubroutineBroken { ice, first });
         if self.state.strength(ice.id) == Some(0) {
             pending.extend(self.hear(Happening::WeakIceBroken));
         }

@@ -103,6 +103,8 @@ pub enum DecisionKind {
     Detour,
     /// Pick the server whose root a card moves to.
     Root,
+    /// Choose a server for a card, or pass.
+    NameServer,
     /// Break a subroutine, or stop if one is already broken. Asked once per
     /// subroutine.
     Break,

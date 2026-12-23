@@ -109,6 +109,15 @@ fn each_of(count: Count) -> String {
         Count::TypesInArchives => "card type faceup in Archives",
         Count::JustPicked => "card picked",
         Count::CardsInHq => "card in HQ",
+        Count::CostOfLookedAt => "credit that card costs",
+        Count::HardwareInRig(subtype) => {
+            return format!("installed piece of {} hardware", self::subtype(subtype));
+        }
+        Count::RezzedIce(subtype) => {
+            return format!("rezzed piece of {} ice", self::subtype(subtype));
+        }
+        Count::CoreDamage => "core damage taken",
+        Count::BadPublicity => "bad publicity",
     };
     counted.to_owned()
 }
@@ -159,6 +168,10 @@ fn parts(filter: &Filter) -> (Vec<String>, Option<String>, Vec<String>) {
         Filter::Resource => name("resource"),
         Filter::Is(subtype) => before(&self::subtype(*subtype)),
         Filter::Unique => before("unique"),
+        Filter::Called(id) => name(&match icebreach_engine::cards::find(id) {
+            Some(def) => format!("copy of {}", def.title),
+            None => "copy of it".to_owned(),
+        }),
         Filter::Rezzed => before("rezzed"),
         Filter::Unrezzed => before("unrezzed"),
         Filter::Advanceable => (Vec::new(), None, vec!["that can be advanced".to_owned()]),
@@ -240,6 +253,7 @@ fn place_of(zones: &[Zone], by: Side) -> String {
             Zone::OnThis
             | Zone::LookedAt
             | Zone::Installed(_)
+            | Zone::RigWithinTrashed
             | Zone::IceWhereRun
             | Zone::IceElsewhere
             | Zone::IceHere
@@ -302,6 +316,17 @@ pub fn picking(pick: &Pick, by: Side) -> String {
         Do::Arrange => format!("arrange the top cards of {deck}"),
         Do::MoveToAnotherRoot => format!("move {one} to another server"),
         Do::Protect => format!("protect {one}{from}"),
+        Do::Blank => format!("silence {one}"),
+        Do::CannotBreak => format!("keep {one} from breaking subroutines"),
+    }
+}
+
+/// "net", "meat" or "core".
+const fn kind_of_damage(kind: DamageKind) -> &'static str {
+    match kind {
+        DamageKind::Net => "net",
+        DamageKind::Meat => "meat",
+        DamageKind::Core => "core",
     }
 }
 
@@ -352,7 +377,11 @@ pub fn cost(cost: Cost) -> String {
         ),
         Cost::RemoveTags(tags) => format!("remove {}", count(tags as usize, "tag")),
         Cost::TagsForStolen => "remove as many tags as the agenda is worth".to_owned(),
-        Cost::SufferNetDamage(damage) => format!("suffer {damage} net damage"),
+        Cost::Suffer(kind, damage) => format!("suffer {damage} {} damage", kind_of_damage(kind)),
+        Cost::TurnHostedDown => "turn a hosted card facedown".to_owned(),
+        Cost::DerezOther(subtype) => {
+            format!("derez another piece of {} ice", self::subtype(subtype))
+        }
         Cost::TrashWhereAttacked(_) => "trash a rezzed card there".to_owned(),
     }
 }
@@ -416,9 +445,19 @@ pub fn option(effects: &[Effect]) -> String {
         Effect::Shuffle => "shuffle your stack".to_owned(),
         Effect::Search(like) => format!("search your stack for {}", a(like)),
         Effect::BecomeKind(kind) => format!("become a {}", kind_of_ice(*kind)),
+        Effect::As(Side::Runner, effects) => within(&option(effects)),
+        Effect::AddToScoreArea(points) => {
+            let unit = if points.abs() == 1 { "point" } else { "points" };
+            format!("add it to your score area as an agenda worth {points} {unit}")
+        }
+        Effect::RemoveThis => "it is removed from the game".to_owned(),
         Effect::Pay { costs, then } => {
             let costs: Vec<String> = costs.iter().map(|cost| self::cost(*cost)).collect();
-            format!("{} to {}", costs.join(" and "), within(&option(then)))
+            if then.is_empty() {
+                costs.join(" and ")
+            } else {
+                format!("{} to {}", costs.join(" and "), within(&option(then)))
+            }
         }
         other => subroutine(std::slice::from_ref(other)).0,
     });
@@ -524,7 +563,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             },
         ),
         Effect::Damage(kind, Amount::Each(each, of)) => {
-            let kind = format!("{kind:?}").to_lowercase();
+            let kind = kind_of_damage(*kind);
             let of = each_of(*of);
             (format!("{each} {kind} damage for each {of}"), String::new())
         }
@@ -625,6 +664,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             String::new(),
         ),
         Effect::Trash(Which::This) => ("Trash this ice".to_owned(), String::new()),
+        Effect::LoseClicks(u32::MAX) => ("Lose all your clicks".to_owned(), String::new()),
         Effect::LoseClicks(clicks) => (
             format!("Lose {}", count(*clicks as usize, "click")),
             String::new(),

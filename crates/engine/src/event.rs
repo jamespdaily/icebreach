@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{Card, Counter, Effect, ObjectId, Outcome, SeenCard, ServerId, Side};
 
 /// Something that happened, in the order it happened. Animation, sound and the
@@ -145,6 +147,13 @@ pub enum Event {
     BadPublicityRemoved { amount: u32 },
     /// The Corp secretly gave its identity another back.
     OtherSideSet { back: Option<&'static str> },
+    /// A random central server became the Runner's mark for the turn.
+    Marked { server: ServerId },
+    /// The Runner chose a server for a card.
+    ServerChosen { card: Card, server: ServerId },
+    /// A card on another was turned face up, or down. Both players still know
+    /// it.
+    HostedTurned { card: Card, down: bool },
     /// A card went on top of its owner's deck.
     PutOnTop { side: Side, card: SeenCard },
     /// Cards were revealed where they are.
@@ -283,7 +292,7 @@ pub enum Pile {
 }
 
 /// The kinds of damage [10.4.2].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DamageKind {
     /// Trashes cards from the grip.
     Net,
@@ -482,6 +491,7 @@ impl Event {
                     ..
                 }
                 | Self::Damaged { .. }
+                | Self::Marked { .. }
                 // The Corp has shown it will not rez that ice.
                 | Self::IcePassed { rezzed: false }
         )

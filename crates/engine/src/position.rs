@@ -106,7 +106,17 @@ enum Frame {
     /// A card has the Corp rez one for so many credits less.
     MayRez(u32),
     /// The Corp has to pick a subroutine to resolve.
-    ChooseSubroutine,
+    ChooseSubroutine {
+        /// Whether that takes trashing its ice.
+        trash_first: bool,
+    },
+    /// The Runner may choose a server for this card.
+    NameServer(Card),
+    /// The Corp has to derez another piece of ice with this subtype.
+    DerezOther {
+        subtype: Subtype,
+        but: ObjectId,
+    },
     /// The Corp picks how many tags to remove.
     RemoveTags {
         tags: Vec<u32>,
@@ -360,6 +370,9 @@ impl Position {
                 by,
             });
         }
+        for (server, rezzed) in std::mem::take(&mut self.state.trashed_from) {
+            self.announce(Happening::TrashedFrom { server, rezzed });
+        }
         for card in std::mem::take(&mut self.state.derezzed) {
             self.announce(Happening::Derezzed(card));
         }
@@ -489,7 +502,8 @@ impl Position {
             | Frame::Unless { .. }
             | Frame::Search { .. }
             | Frame::MayRez(_)
-            | Frame::ChooseSubroutine
+            | Frame::ChooseSubroutine { .. }
+            | Frame::NameServer(_)
             | Frame::TakeFromTop
             | Frame::HoldOut
             | Frame::MayPlay => {
@@ -511,6 +525,7 @@ impl Position {
             Frame::TrashWhereAttacked(subtype) => {
                 self.trash_where_attacked_step(subtype, events);
             }
+            Frame::DerezOther { subtype, but } => self.derez_other_step(subtype, but, events),
             Frame::TrashOwn { side, like, but } => {
                 let turn = self.state.turn;
                 let cards = self.state.installed(side);
@@ -533,7 +548,9 @@ impl Position {
                 self.announce(Happening::Finished(card));
             }
             Frame::Finished(card) => self.announce(Happening::Finished(card)),
-            Frame::TrashResource(id) => self.state.trash_installed(id, events),
+            Frame::TrashResource(id) => {
+                self.state.trash_installed(id, events);
+            }
         }
     }
 
@@ -690,13 +707,15 @@ impl Position {
         {
             let own = installed.card.def.side == side;
             let id = installed.card.id;
-            if installed.is_faceup() {
+            let blank = state.is_blank(id);
+            if installed.is_faceup() && !blank {
                 actions.extend(self.actions_on(installed.card, side));
             }
             if own
                 && side == Side::Corp
                 && player.credits > 0
                 && installed.card.def.is_advanceable()
+                && !(blank && installed.card.def.is_ice())
             {
                 actions.push(Choice::Advance(id));
             }
@@ -766,6 +785,13 @@ impl Position {
 
     /// Every way to install a card at this price.
     fn ways_to_install(&self, card: Card, price: Price) -> Vec<Choice> {
+        let allowed = card.def.constants().all(|constant| match constant {
+            Constant::InstallOnlyIf(condition) => self.state.holds(condition, card.id),
+            _ => true,
+        });
+        if !allowed {
+            return Vec::new();
+        }
         let mut identity = self.state.players[card.def.side].identity.def.constants();
         let faceup = matches!(card.def.card_type, CardType::Agenda { .. })
             && identity.any(|constant| *constant == Constant::FaceupAgendas);
@@ -1061,7 +1087,7 @@ impl Position {
             kind == WindowKind::RezAndScore && !self.state.is_forbidden(Forbidden::Scoring);
         for installed in self.state.installed(side) {
             let Card { id, def } = installed.card;
-            if let CardType::Agenda { requirement, .. } = def.card_type {
+            if let Some(requirement) = self.state.requirement(installed.card) {
                 if may_score
                     && installed.counters[Counter::Advancement] >= requirement
                     && !self.state.unscorable.contains(&id)
@@ -1087,7 +1113,7 @@ impl Position {
         let can_pay = |cost: Cost| self.state.can_pay(side, cost, card.id);
         let mut plain = price <= funds;
         let mut ways = Vec::new();
-        for constant in card.def.constants() {
+        for constant in self.state.constants_of(card) {
             match constant {
                 Constant::RezAlsoCosts(costs) => {
                     let costs = costs
@@ -1459,6 +1485,10 @@ impl Position {
                     self.frames.pop();
                     self.state.host_from_hand(side, id, on, false, events);
                 }
+                Some(Frame::DerezOther { .. }) => {
+                    self.frames.pop();
+                    self.state.derez(id, events);
+                }
                 Some(Frame::TrashWhereAttacked(_)) => {
                     self.frames.pop();
                     self.state.trash_installed(id, events);
@@ -1530,8 +1560,11 @@ impl Position {
             },
             Choice::HostInstead { card, on } => self.state.host_instead(card, on, events),
             Choice::Resolve { card, subroutine } => {
-                self.frames.pop();
-                self.resolve_subroutine(card, subroutine, events);
+                let trash_first = matches!(
+                    self.frames.pop(),
+                    Some(Frame::ChooseSubroutine { trash_first: true })
+                );
+                self.resolve_subroutine(card, subroutine, trash_first, events);
             }
             Choice::RemoveTags(tags) => {
                 self.frames.pop();
@@ -1543,7 +1576,8 @@ impl Position {
                 self.frames.pop();
                 let trashed = self.state.at_random(side, cards);
                 let trashed: Vec<ObjectId> = trashed.iter().map(|card| card.id).collect();
-                self.state.trash_from_hand(side, &trashed, true, events);
+                self.state
+                    .trash_from_hand(side, side, &trashed, true, events);
                 self.end_the_run();
                 self.announce(Happening::TrashedFromHand(side));
             }
@@ -1562,11 +1596,14 @@ impl Position {
             Choice::TrashAccessed => self.pay_to_trash(events),
             Choice::TrashAccessedWith(id) => self.trash_accessed_with(id, events),
             Choice::Steal => self.pay_to_steal(events),
-            Choice::Server(server) => {
-                if let Some(Frame::MoveToRoot(id)) = self.frames.pop() {
-                    self.move_to_root(id, server, events);
+            Choice::Server(server) => match self.frames.pop() {
+                Some(Frame::MoveToRoot(id)) => self.move_to_root(id, server, events),
+                Some(Frame::NameServer(card)) => {
+                    self.state.chosen_servers.push((card.id, server));
+                    events.push(Event::ServerChosen { card, server });
                 }
-            }
+                other => unreachable!("servers are chosen for a card, not {other:?}"),
+            },
             Choice::Pass => match self.frames.last_mut() {
                 Some(Frame::Reaction(_)) => self.decline(side),
                 Some(&mut Frame::Search { to_top }) => {
@@ -1586,15 +1623,16 @@ impl Position {
                     self.frames.pop();
                     self.stop_searching(install, side, events);
                 }
-                Some(Frame::Pick { .. }) => {
+                Some(&mut Frame::Pick { context, pick, .. }) => {
                     self.frames.pop();
-                    self.state.just_picked = 0;
+                    self.finish_pick(pick, &[], context, events);
                 }
                 Some(
                     Frame::MayPlay
                     | Frame::MayRez(_)
                     | Frame::ChooseServer { .. }
-                    | Frame::ChooseSubroutine
+                    | Frame::ChooseSubroutine { .. }
+                    | Frame::NameServer(_)
                     | Frame::Detour(..)
                     | Frame::HoldOut,
                 ) => {
@@ -1667,11 +1705,16 @@ impl Position {
                 self.state.make_agenda(burden, Side::Corp, -1, events);
             }
         }
+        let advanced =
+            self.state.history.iter().any(
+                |happening| matches!(happening, Happening::Advanced { card, .. } if *card == id),
+            );
         let (card, excess) = self.state.score(id, events);
         self.announce(Happening::Scored {
             card,
             from,
             fresh,
+            advanced,
             excess,
         });
     }
