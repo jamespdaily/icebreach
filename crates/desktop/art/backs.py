@@ -12,7 +12,6 @@ import numpy as np
 from PIL import Image
 
 SIZE = (786, 1098)
-ICE = (1758, 930)
 
 
 def upright(path):
@@ -51,16 +50,5 @@ def upright(path):
     return under
 
 
-def sideways(card):
-    """The same back lying on its side, on a panel the shape of our wider ice."""
-    turned = card.rotate(90, expand=True)
-    turned = turned.resize((round(turned.width * ICE[1] / turned.height), ICE[1]))
-    panel = Image.new("RGBA", ICE, (22, 32, 84, 255))
-    panel.paste(turned, ((ICE[0] - turned.width) // 2, 0))
-    return panel
-
-
-corp = upright("Corp-Backs-Fan.png")
-corp.save("tex/back-corp.png")
-sideways(corp).save("tex/back-ice.png")
+upright("Corp-Backs-Fan.png").save("tex/back-corp.png")
 upright("New-Backs-Spread.png").save("tex/back-run.png")

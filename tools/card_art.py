@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Cuts card art out of Null Signal's print-and-play sheets. The art is only
-cropped, and ice is turned upright, the way it lies on the table.
+"""Cuts cards out of Null Signal's print-and-play sheets: whole fronts for the
+table, and their art alone. Neither is changed, but the art of ice is turned
+upright, the way it lies on the table.
 
     pdftoppm -r 300 -jpeg elevation_a4.pdf sheets/h
     python3 tools/card_art.py sheets elevation
     python3 tools/card_art.py sheets elevation biawak sang_kancil
 
-Needs Pillow. The pictures go to `web/cards`; `tools/card_faces.mjs` then makes
-the cards that the desktop version shows.
+Needs Pillow. The art goes to `web/cards`; `tools/card_faces.mjs` then makes the
+cards to read when pointing at one.
 """
 
 import sys
@@ -15,7 +16,9 @@ from pathlib import Path
 
 from PIL import Image
 
-OUT = Path(__file__).parent.parent / "web/cards"
+ROOT = Path(__file__).parent.parent
+ART = ROOT / "web/cards"
+FRONTS = ROOT / "crates/desktop/assets/fronts"
 
 # Where a card is at 300 dots per inch, and where on it the art is, as left,
 # top, width and height.
@@ -37,24 +40,56 @@ LOW_EVENT = (10, 140, 724, 440)
 LOW_OPERATION = (10, 150, 640, 400)
 TALL_RUNNER = (100, 135, 560, 350)
 
-# Page, row, column and kind.
+# Page, row, column and kind. The first cards' art was cut by hand: they have no
+# kind here, only a front.
 SYSTEM_GATEWAY = {
+    "rene_loup_arcemont_party_animal": (2, 0, 0, None),
+    "wildcat_strike": (2, 0, 1, None),
+    "carnivore": (2, 0, 2, None),
+    "botulus": (2, 1, 0, None),
+    "buzzsaw": (2, 1, 1, None),
+    "cleaver": (2, 1, 2, None),
+    "fermenter": (2, 2, 0, None),
+    "leech": (2, 2, 1, None),
+    "cookbook": (2, 2, 2, None),
     "zahya_sadeghi_versatile_smuggler": (3, 0, 0, RUNNER),
     "mutual_favor": (3, 0, 1, EVENT),
+    "tread_lightly": (3, 0, 2, None),
+    "docklands_pass": (3, 1, 0, None),
+    "pennyshaver": (3, 1, 1, None),
+    "carmen": (3, 1, 2, None),
     "marjanah": (3, 2, 0, PROGRAM),
     "tranquilizer": (3, 2, 1, PROGRAM),
+    "red_team": (3, 2, 2, None),
     "tao_salonga_telepresence_magician": (4, 0, 0, RUNNER),
+    "creative_commission": (4, 0, 1, None),
+    "vrcation": (4, 0, 2, None),
     "dzmz_optimizer": (4, 1, 0, HARDWARE),
     "pantograph": (4, 1, 1, HARDWARE),
     "conduit": (4, 1, 2, PROGRAM),
     "echelon": (4, 2, 0, PROGRAM),
+    "unity": (4, 2, 1, None),
+    "telework_contract": (4, 2, 2, None),
+    "jailbreak": (5, 0, 0, None),
+    "overclock": (5, 0, 1, None),
+    "sure_gamble": (5, 0, 2, None),
     "t400_memory_diamond": (5, 1, 0, HARDWARE),
+    "mayfly": (5, 1, 1, None),
+    "smartware_distributor": (5, 1, 2, None),
+    "verbal_plasticity": (5, 2, 0, None),
     "haas_bioroid_precision_design": (5, 2, 1, CORP),
     "luminal_transubstantiation": (5, 2, 2, AGENDA),
+    "nico_campaign": (6, 0, 0, None),
     "ansel_1_0": (6, 0, 1, ICE),
+    "bran_1_0": (6, 0, 2, None),
+    "seamless_launch": (6, 1, 0, None),
     "sprint": (6, 1, 1, OPERATION),
+    "manegarm_skunkworks": (6, 1, 2, None),
     "jinteki_restoring_humanity": (6, 2, 0, CORP),
     "longevity_serum": (6, 2, 1, AGENDA),
+    "urtica_cipher": (6, 2, 2, None),
+    "diviner": (7, 0, 0, None),
+    "karuna": (7, 0, 1, None),
     "hansei_review": (7, 0, 2, OPERATION),
     "neurospike": (7, 1, 0, OPERATION),
     "anoetic_void": (7, 1, 1, ASSET),
@@ -62,10 +97,29 @@ SYSTEM_GATEWAY = {
     "tomorrows_headline": (7, 2, 0, AGENDA),
     "spin_doctor": (7, 2, 1, ASSET),
     "funhouse": (7, 2, 2, ICE),
+    "ping": (8, 0, 0, None),
     "predictive_planogram": (8, 0, 1, OPERATION),
     "public_trail": (8, 0, 2, OPERATION),
     "amaze_amusements": (8, 1, 0, ASSET),
+    "weyland_consortium_built_to_last": (8, 1, 1, None),
+    "above_the_law": (8, 1, 2, None),
+    "clearinghouse": (8, 2, 0, None),
+    "ballista": (8, 2, 1, None),
+    "pharos": (8, 2, 2, None),
+    "government_subsidy": (9, 0, 0, None),
+    "retribution": (9, 0, 1, None),
+    "malapert_data_vault": (9, 0, 2, None),
+    "offworld_office": (9, 1, 0, None),
     "orbital_superiority": (9, 1, 1, AGENDA),
+    "send_a_message": (9, 1, 2, None),
+    "superconducting_hub": (9, 2, 0, None),
+    "regolith_mining_license": (9, 2, 1, None),
+    "palisade": (9, 2, 2, None),
+    "tithe": (10, 0, 0, None),
+    "whitespace": (10, 0, 1, None),
+    "hedge_fund": (10, 0, 2, None),
+    "the_catalyst_convention_breaker": (10, 1, 0, None),
+    "the_syndicate_profit_over_principle": (10, 1, 1, None),
 }
 ELEVATION = {
     "barry_baz_wong_tri_maf_veteran": (4, 0, 2, TALL_RUNNER),
@@ -103,11 +157,15 @@ SETS = {"system_gateway": SYSTEM_GATEWAY, "elevation": ELEVATION}
 sheets = Path(sys.argv[1])
 cards = SETS[sys.argv[2]]
 for name in sys.argv[3:] or cards:
-    page, row, column, (x, y, width, height) = cards[name]
-    left = CORNER[0] + column * CARD[0] + x
-    top = CORNER[1] + row * CARD[1] + y
+    page, row, column, box = cards[name]
+    left = CORNER[0] + column * CARD[0]
+    top = CORNER[1] + row * CARD[1]
     sheet = Image.open(sheets / f"h-{page:02d}.jpg")
-    art = sheet.crop((left, top, left + width, top + height))
-    if (x, y, width, height) == ICE:
-        art = art.transpose(Image.ROTATE_270)
-    art.save(OUT / f"{name}.jpg", quality=87, optimize=True)
+    front = sheet.crop((left, top, left + CARD[0], top + CARD[1]))
+    front.save(FRONTS / f"{name}.jpg", quality=92, optimize=True)
+    if box:
+        x, y, width, height = box
+        art = front.crop((x, y, x + width, y + height))
+        if box == ICE:
+            art = art.transpose(Image.ROTATE_270)
+        art.save(ART / f"{name}.jpg", quality=87, optimize=True)

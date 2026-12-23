@@ -4,12 +4,12 @@
 //! player.
 
 use bevy::math::Vec2;
-use icebreach_play::show::{Board, CardShown, Name, Prompt, Scene, is_ice};
+use icebreach_play::show::{Board, CardShown, Name, Prompt, Scene};
 
 /// Height of an upright card for a width of 1.
 pub const CARD: f32 = 1.397;
 /// Height of a piece of ice, which lies sideways, for a width of 1.
-pub const ICE: f32 = 0.529;
+pub const ICE: f32 = 1.0 / CARD;
 
 /// Where the Runner's cards may go.
 const RIG: (f32, f32) = (-5.42, 3.55);
@@ -91,7 +91,7 @@ pub fn lanes(servers: usize) -> Vec<Lane> {
 
 /// How wide ice is in a lane this wide.
 fn ice_width(lane: Lane) -> f32 {
-    (lane.width - 0.14).min(1.62)
+    (lane.width - 0.14).min(1.24)
 }
 
 /// How far from the player a piece of ice lies. The innermost is number 0.
@@ -160,17 +160,14 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
                 turn: ((i * 37 % 11) as f32 - 5.0) * 0.018,
             }),
     );
-    places.extend(show.map(|name| {
-        let ice = is_ice(name);
-        Place {
-            key: format!("show {name}"),
-            name: Some(name),
-            zone: Zone::Show,
-            at: SHOW,
-            height: 4.4,
-            width: if ice { 3.4 } else { 1.95 },
-            turn: 0.0,
-        }
+    places.extend(show.map(|name| Place {
+        key: format!("show {name}"),
+        name: Some(name),
+        zone: Zone::Show,
+        at: SHOW,
+        height: 4.4,
+        width: 1.95,
+        turn: 0.0,
     }));
     places
 }
@@ -182,7 +179,8 @@ pub fn hand_is_low(scene: &Scene) -> bool {
     scene.run.is_some() && !scene.prompt.as_ref().is_some_and(picking)
 }
 
-/// Trojans lie across the end of their ice, clear of its name and strength.
+/// Trojans lie across the text of their ice, clear of its art and strength and of
+/// its name, which runs down the right side.
 fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
     on.iter()
         .filter(|place| place.zone == Zone::Ice)
@@ -196,7 +194,7 @@ fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
                     key: card.id.clone(),
                     name: Some(card.name),
                     zone: Zone::Hosted,
-                    at: ice.at + Vec2::new((ice.width - width) / 2.0 - 0.26 * i as f32, 0.0),
+                    at: ice.at + Vec2::new(0.38 * ice.width - width / 2.0 - 0.26 * i as f32, 0.0),
                     height: ice.height + 0.05 + 0.02 * i as f32,
                     width,
                     turn: 0.0,

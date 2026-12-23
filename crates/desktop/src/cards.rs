@@ -1,12 +1,13 @@
 //! Cards on the table: which picture each shows, and how they move.
 
 use std::collections::HashMap;
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use icebreach_play::Matchup;
-use icebreach_play::show::{Name, is_ice};
+use icebreach_play::show::Name;
 
 use crate::game::{Pick, Playback, Table};
 use crate::layout::{CARD, ICE, Place, ROOT_Y, STACK, Zone, hand_is_low, places};
@@ -19,19 +20,16 @@ const THICK: f32 = 0.018;
 /// Every picture and mesh the cards need.
 #[derive(Resource)]
 pub struct CardArt {
-    /// By card, as it looks on the table and up close.
-    table: HashMap<Name, Handle<StandardMaterial>>,
-    close: HashMap<Name, Handle<StandardMaterial>>,
-    /// For showing a card on the screen.
+    /// The printed front of each card.
+    fronts: HashMap<Name, Handle<StandardMaterial>>,
+    /// Each card set in larger type, to read when pointing at one.
     pub pictures: HashMap<Name, Handle<Image>>,
     /// What is painted on ice, for its hologram, and the colour it glows in.
     pub paintings: HashMap<Name, Handle<Image>>,
     glows: HashMap<Name, LinearRgba>,
     pub corp_back: Handle<StandardMaterial>,
     pub runner_back: Handle<StandardMaterial>,
-    ice_back: Handle<StandardMaterial>,
-    upright: CardMeshes,
-    ice: CardMeshes,
+    meshes: CardMeshes,
     /// A pile 1 unit tall.
     pub pile: Handle<Mesh>,
     /// Outlines what can be clicked, and what is being pointed at.
@@ -53,16 +51,13 @@ impl FromWorld for CardArt {
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
         let mut printed = |image, own_light| materials.add(printed(image, own_light));
         let mut art = Self {
-            table: HashMap::new(),
-            close: HashMap::new(),
+            fronts: HashMap::new(),
             pictures: HashMap::new(),
             paintings: HashMap::new(),
             glows: HashMap::new(),
             corp_back: printed(picture("back-corp".into()), 0.4),
             runner_back: printed(picture("back-run".into()), 0.4),
-            ice_back: printed(picture("back-ice".into()), 0.4),
-            upright: CardMeshes::default(),
-            ice: CardMeshes::default(),
+            meshes: CardMeshes::default(),
             pile: Handle::default(),
             ready: Handle::default(),
             pointed: Handle::default(),
@@ -77,8 +72,7 @@ impl FromWorld for CardArt {
         art.ready = around(TEAL, 2.6);
         art.pointed = around(ACID, 5.0);
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
-        art.upright = CardMeshes::new(&mut meshes, CARD);
-        art.ice = CardMeshes::new(&mut meshes, ICE);
+        art.meshes = CardMeshes::new(&mut meshes);
         let pile = Shape::default().sheet(Vec2::new(1.0, CARD), 0.045, 1.0);
         art.pile = meshes.add(pile.build());
         art
@@ -114,12 +108,10 @@ pub fn fetch(
         if art.pictures.contains_key(name) {
             continue;
         }
-        let big: Handle<Image> = assets.load(format!("cards/{name}-big.jpg"));
-        let small = assets.load(format!("cards/{name}-small.jpg"));
-        art.close
-            .insert(name, materials.add(printed(big.clone(), 0.3)));
-        art.table.insert(name, materials.add(printed(small, 0.3)));
-        art.pictures.insert(name, big);
+        let front = assets.load(format!("fronts/{name}.jpg"));
+        art.fronts.insert(name, materials.add(printed(front, 0.3)));
+        let picture = assets.load(format!("cards/{name}.jpg"));
+        art.pictures.insert(name, picture);
         if def.is_ice() {
             let painting = assets.load(format!("art/{name}.jpg"));
             art.paintings.insert(name, painting);
@@ -170,8 +162,8 @@ fn main_colour(pixels: &[u8]) -> Option<LinearRgba> {
 }
 
 impl CardMeshes {
-    fn new(meshes: &mut Assets<Mesh>, height: f32) -> Self {
-        let size = Vec2::new(1.0, height);
+    fn new(meshes: &mut Assets<Mesh>) -> Self {
+        let size = Vec2::new(1.0, CARD);
         Self {
             face: meshes.add(Shape::default().sheet(size, 0.045, THICK).build()),
             back: meshes.add(Shape::default().underside(size, 0.045, -THICK).build()),
@@ -188,15 +180,12 @@ impl CardArt {
     }
 
     fn face(&self, place: &Place) -> Handle<StandardMaterial> {
-        let up_close = matches!(place.zone, Zone::Hand | Zone::Show);
-        let faces = if up_close { &self.close } else { &self.table };
-        let face = place.name.and_then(|name| faces.get(name));
+        let face = place.name.and_then(|name| self.fronts.get(name));
         face.cloned().unwrap_or_else(|| self.back(place))
     }
 
     fn back(&self, place: &Place) -> Handle<StandardMaterial> {
         match place.zone {
-            Zone::Ice => self.ice_back.clone(),
             Zone::Hand | Zone::Rig | Zone::Hosted | Zone::Heap => self.runner_back.clone(),
             _ => self.corp_back.clone(),
         }
@@ -312,6 +301,12 @@ pub struct Parts {
 
 fn resting(place: &Place) -> Transform {
     let mut turn = Quat::from_rotation_y(place.turn);
+    let mut width = place.width;
+    if place.zone == Zone::Ice {
+        // Sideways, with what is painted on it the right way up.
+        turn = Quat::from_rotation_y(-FRAC_PI_2) * turn;
+        width *= ICE;
+    }
     match place.zone {
         // Tipped up towards the player.
         Zone::Hand => turn = Quat::from_rotation_x(0.32) * turn,
@@ -322,11 +317,11 @@ fn resting(place: &Place) -> Transform {
     let lift = if place.name.is_none() {
         0.0
     } else {
-        THICK * place.width
+        THICK * width
     };
     Transform::from_translation(at(place.at.x, place.at.y, place.height + lift))
         .with_rotation(turn)
-        .with_scale(Vec3::splat(place.width))
+        .with_scale(Vec3::splat(width))
 }
 
 /// Where a card that has just turned up comes from.
@@ -380,9 +375,7 @@ pub fn deal(
         }
     }
     wanted.retain(|place| {
-        let fits = |(_, old): &(Entity, Place)| {
-            old.name == place.name && (old.zone == Zone::Ice) == (place.zone == Zone::Ice)
-        };
+        let fits = |(_, old): &(Entity, Place)| old.name == place.name;
         let Some(number) = left.iter().position(fits).filter(|_| place.name.is_some()) else {
             return true;
         };
@@ -412,8 +405,7 @@ pub fn deal(
         card.place = place;
     }
     for place in wanted {
-        let sideways = place.zone == Zone::Ice || place.name.is_some_and(is_ice);
-        let meshes = if sideways { &art.ice } else { &art.upright };
+        let meshes = &art.meshes;
         let from = origin(&place, &table);
         let face = commands
             .spawn((
@@ -555,10 +547,7 @@ mod tests {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         for def in Matchup::ALL.into_iter().flat_map(Matchup::cards) {
             let name = def.id;
-            let mut files = vec![
-                format!("cards/{name}-big.jpg"),
-                format!("cards/{name}-small.jpg"),
-            ];
+            let mut files = vec![format!("fronts/{name}.jpg"), format!("cards/{name}.jpg")];
             if def.is_ice() {
                 files.push(format!("art/{name}.jpg"));
             }
