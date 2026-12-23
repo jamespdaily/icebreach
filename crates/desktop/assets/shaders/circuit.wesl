@@ -16,6 +16,7 @@ struct Circuit {
     burns: array<vec4<f32>, 8>,
     // Each searchlight: where it points, and how bright it is.
     beams: array<vec4<f32>, 4>,
+    // The time, and how awake the board is: fully on the Runner's turn.
     time: vec4<f32>,
 }
 
@@ -59,6 +60,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     power = min(power, 1.4);
     var light = trace * power * 5.0 + circuit.accent.rgb * power * 0.012;
+
+    // On the Runner's turn light keeps running out along the traces from the
+    // dial, unevenly, as data does.
+    let run = distance(here, vec2(5.0, -2.9)) + 1.3 * noise(here * 0.8);
+    let pulse = pow(fract(run * 0.30 - time * 0.34), 7.0)
+        + 0.6 * pow(fract(run * 0.47 - time * 0.21 + 0.4), 12.0);
+    light += (trace + circuit.accent.rgb * line * 0.6) * circuit.time.y * (0.35 + 6.0 * pulse);
+    light += circuit.accent.rgb * circuit.time.y * 0.012 * pulse;
 
     // Waves light the traces they pass over.
     for (var i = 0; i < 8; i++) {

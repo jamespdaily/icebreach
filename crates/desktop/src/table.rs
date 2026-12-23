@@ -10,15 +10,19 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
+use icebreach_engine::Side;
+use icebreach_play::Spot;
 
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
 use crate::depths::{self, fade};
+use crate::drag::Dragging;
 use crate::game::{Pick, Playback, Table};
 use crate::layout::{PILE, PORT_Y, ROOT, ROOT_Y, STACK, lanes, shaft_front};
 use crate::mesh::Shape;
 use crate::theme::{CorpLook, RunnerLook, Theme};
 use crate::tracing::Tracing;
+use crate::turn::{City, Etched, Lit, Turn};
 
 pub const TEAL: LinearRgba = LinearRgba::rgb(0.0, 0.80, 0.74);
 pub const ACID: LinearRgba = LinearRgba::rgb(0.72, 1.0, 0.02);
@@ -27,6 +31,10 @@ pub const ACID: LinearRgba = LinearRgba::rgb(0.72, 1.0, 0.02);
 #[derive(Component)]
 #[require(StandIn)]
 pub struct Lamp(pub f32);
+
+/// Whose light it is. It is brighter on their turn.
+#[derive(Component)]
+pub struct LampOf(Side);
 
 /// A light that only stands in for something glowing. It goes out while light
 /// is traced, which does it properly.
@@ -56,6 +64,9 @@ pub enum Pile {
     Rd,
     Hq,
 }
+
+/// How high above the table a card is held while it is dragged.
+pub const HALF_WAY_UP: f32 = 2.4;
 
 /// Table units, seen from above, to a point in the scene.
 pub fn at(x: f32, y: f32, height: f32) -> Vec3 {
@@ -121,6 +132,7 @@ pub fn build(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut cities: ResMut<Assets<City>>,
     assets: Res<AssetServer>,
 ) {
     for entity in &old {
@@ -153,7 +165,9 @@ pub fn build(
         base_color_texture: Some(picture(runner.board)),
         emissive: LinearRgba::WHITE * 0.2,
         emissive_texture: Some(picture(runner.board_glow)),
-        perceptual_roughness: 0.42,
+        // Dull enough not to mirror the lights as grey patches.
+        perceptual_roughness: 0.62,
+        reflectance: 0.3,
         uv_transform: part(0.0, 0.40, 1.0, 0.56),
         ..default()
     });
@@ -167,11 +181,27 @@ pub fn build(
         &mut b,
         &mut images,
         corp,
-        picture("bench.jpg"),
+        &cities.add(City::default()),
         picture(corp.etching),
     );
     b.sheet((12.6, 3.95), 0.30, &frame, flat(0.0, -2.0, -0.12));
-    b.sheet((12.4, 2.5), 0.04, &board, flat(0.0, -1.34, -0.07));
+    let board = b.sheet((12.4, 2.5), 0.04, &board, flat(0.0, -1.34, -0.07));
+    b.commands.entity(board).insert(Lit {
+        side: Side::Runner,
+        rest: LinearRgba::WHITE * 0.09,
+        awake: LinearRgba::WHITE * 0.45,
+    });
+    let line = b.materials.add(glow(runner.accent, 0.1));
+    let rim = Shape::default().band(Vec2::new(12.60, 3.86), 0.02, 0.022);
+    let rim = b.put(rim, &line, flat(0.0, -2.04, 0.006));
+    b.commands.entity(rim).insert((
+        Unreflected,
+        Lit {
+            side: Side::Runner,
+            rest: runner.accent * 0.10,
+            awake: runner.accent * 3.4,
+        },
+    ));
     b.sheet((12.5, 1.5), 0.12, &front, flat(0.0, -3.28, -0.02));
     b.sheet((12.5, 0.18), 0.12, &alu, flat(0.0, PORT_Y, 0.03));
 
@@ -192,7 +222,8 @@ pub fn build(
 }
 
 fn light_it(b: &mut Builder, runner: &RunnerLook, corp: &CorpLook) {
-    let lamp = 4_200_000.0;
+    // From the player's side, where neither the glass nor the board mirrors it.
+    let lamp = 7_200_000.0;
     b.commands.spawn((
         Furniture,
         SpotLight {
@@ -205,13 +236,14 @@ fn light_it(b: &mut Builder, runner: &RunnerLook, corp: &CorpLook) {
             inner_angle: 0.35,
             ..default()
         },
-        Transform::from_translation(at(-1.5, 2.5, 11.0))
-            .looking_at(at(0.0, -0.4, 0.0), Vec3::NEG_Z),
+        Transform::from_translation(at(-2.5, -8.0, 13.0))
+            .looking_at(at(0.0, 0.2, 0.0), Vec3::NEG_Z),
         Lamp(lamp),
     ));
-    for (color, x, power) in [
-        (runner.light, -9.5, 700_000.0),
-        (corp.light, 9.5, 700_000.0),
+    // Each side's light comes from where they sit.
+    for (side, color, y, power) in [
+        (Side::Runner, runner.light, -7.5, 260_000.0),
+        (Side::Corp, corp.light, 8.0, 900_000.0),
     ] {
         b.commands.spawn((
             Furniture,
@@ -219,11 +251,12 @@ fn light_it(b: &mut Builder, runner: &RunnerLook, corp: &CorpLook) {
                 color: color.into(),
                 intensity: power,
                 range: 24.0,
-                width: 3.0,
-                height: 2.0,
+                width: 10.0,
+                height: 1.6,
             },
-            Transform::from_translation(at(x, 1.5, 3.4)).looking_at(at(0.0, 0.0, 0.0), Vec3::Y),
+            Transform::from_translation(at(0.0, y, 3.4)).looking_at(at(0.0, 0.0, 0.0), Vec3::Y),
             Lamp(power),
+            LampOf(side),
         ));
     }
 }
@@ -243,8 +276,8 @@ fn panels(b: &mut Builder, runner: &RunnerLook, corp: &CorpLook) {
             at(0.0, -9.0, 8.0),
             (7.0, 3.0),
         ),
-        (runner.light, 80.0, at(-9.5, 1.5, 4.5), (4.0, 2.0)),
-        (corp.light, 80.0, at(9.5, 1.5, 4.5), (4.0, 2.0)),
+        (runner.light, 80.0, at(0.0, -8.0, 3.5), (8.0, 1.2)),
+        (corp.light, 80.0, at(0.0, 9.0, 4.5), (8.0, 1.2)),
     ] {
         let material = b.materials.add(glow(color, power));
         // Its top faces the table.
@@ -323,8 +356,8 @@ fn room_light(way: Vec3, theme: Theme) -> Vec3 {
         (1.0 - off / size).clamp(0.0, 1.0).powi(2)
     };
     let dark = Vec3::new(0.05, 0.04, 0.12) * (0.6 + 0.6 * way.y.max(0.0));
-    let pink = theme.runner.light.to_vec3() * 7.0 * near(Vec3::new(-1.0, 0.45, 0.1), 0.5);
-    let blue = theme.corp.light.to_vec3() * 6.0 * near(Vec3::new(1.0, 0.45, -0.2), 0.5);
+    let front = theme.runner.light.to_vec3() * 7.0 * near(Vec3::new(-0.3, 0.45, 1.0), 0.5);
+    let back = theme.corp.light.to_vec3() * 6.0 * near(Vec3::new(0.3, 0.45, -1.0), 0.5);
     let lamp = Vec3::new(1.0, 0.93, 0.86) * 2.2 * near(Vec3::new(-0.2, 1.0, -0.5), 0.35);
     // A sign on the far wall, seen as a streak in the glass.
     let across = way.x / (-way.z).max(0.001);
@@ -335,7 +368,7 @@ fn room_light(way: Vec3, theme: Theme) -> Vec3 {
     } else {
         Vec3::ZERO
     };
-    dark + pink + blue + lamp + sign
+    dark + front + back + lamp + sign
 }
 
 /// Draws a strip for each server whenever there are more or fewer servers or
@@ -345,6 +378,7 @@ pub fn draw_lanes(
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut etched: ResMut<Assets<Etched>>,
     mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
     theme: Res<Theme>,
@@ -364,6 +398,7 @@ pub fn draw_lanes(
         &mut commands,
         &mut meshes,
         &mut materials,
+        &mut etched,
         &mut images,
         &assets,
         theme.corp,
@@ -460,19 +495,25 @@ pub fn light_lanes(
     time: Res<Time>,
     table: Res<Table>,
     playback: Res<Playback>,
+    dragging: Res<Dragging>,
     theme: Res<Theme>,
     pads: Query<(&ServerPad, &Hovered, &MeshMaterial3d<StandardMaterial>)>,
     frames: Query<(&Frame, &MeshMaterial3d<StandardMaterial>)>,
     ports: Query<(&Port, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let open = |name: &str| !playback.busy() && table.about_server(name).is_some();
+    let held = |name: &str| dragging.onto(&Spot::Server(name.to_owned()));
+    let open = |name: &str| match held(name) {
+        Some((can, _)) => can,
+        None => !playback.busy() && table.about_server(name).is_some(),
+    };
     let ease = 1.0 - (-time.delta_secs() * 12.0).exp();
     let mut pointed = None;
     let mut fade =
         |handle: &MeshMaterial3d<StandardMaterial>, to| fade(&mut materials, handle, to, ease);
     for (pad, hovered, material) in &pads {
-        let lit = hovered.0 && open(&pad.0);
+        let here = held(&pad.0).map_or(hovered.0, |(_, will)| will);
+        let lit = here && open(&pad.0);
         if lit {
             pointed = Some(pad.0.as_str());
         }
@@ -585,7 +626,8 @@ pub fn dim(
     table: Res<Table>,
     mut dimmed: Local<f32>,
     mut spots: Query<(&mut SpotLight, &Lamp)>,
-    mut rects: Query<(&mut RectLight, &Lamp)>,
+    mut rects: Query<(&mut RectLight, &Lamp, &LampOf)>,
+    turn: Res<Turn>,
     mut room: Single<&mut GeneratedEnvironmentMapLight>,
     mut ambient: ResMut<GlobalAmbientLight>,
     tracing: Res<Tracing>,
@@ -593,7 +635,8 @@ pub fn dim(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let to = if table.scene.run.is_some() { 1.0 } else { 0.0 };
-    if (to - *dimmed).abs() < 0.001 && *dimmed != 0.0 && !tracing.is_changed() {
+    if (to - *dimmed).abs() < 0.001 && *dimmed != 0.0 && !tracing.is_changed() && !turn.is_changed()
+    {
         return;
     }
     *dimmed += (to - *dimmed) * (1.0 - (-time.delta_secs() * 3.0).exp());
@@ -601,8 +644,8 @@ pub fn dim(
     for (mut light, lamp) in &mut spots {
         light.intensity = lamp.0 * left(0.28);
     }
-    for (mut light, lamp) in &mut rects {
-        light.intensity = lamp.0 * left(0.45);
+    for (mut light, lamp, side) in &mut rects {
+        light.intensity = lamp.0 * left(0.45) * (0.25 + 0.95 * turn.of(side.0));
     }
     // Traced light already bounces around the room.
     let around = if tracing.0 { 0.0 } else { 1.0 };

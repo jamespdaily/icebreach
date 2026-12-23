@@ -6,11 +6,12 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use icebreach_play::Matchup;
 use icebreach_play::show::Name;
+use icebreach_play::{Matchup, Spot};
 
+use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, ICE, Place, ROOT_Y, STACK, Zone, hand_is_low, places};
+use crate::layout::{CARD, ICE, Place, ROOT_Y, STACK, Zone, places};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_TURN, TEAL, Unreflected, at, glow};
 
@@ -444,7 +445,9 @@ pub fn deal(
             .add_children(&[face, back, outline])
             .observe(pointed_at)
             .observe(left_alone)
-            .observe(use_card);
+            .observe(use_card)
+            .observe(pick_up)
+            .observe(let_go);
     }
 }
 
@@ -452,8 +455,13 @@ fn use_card(
     click: On<PointerClick>,
     cards: Query<&Card>,
     table: Res<Table>,
+    dragging: Res<Dragging>,
     mut picks: MessageWriter<Pick>,
 ) {
+    // Letting go of a card where it was picked up is no click.
+    if dragging.0.is_some() {
+        return;
+    }
     let Ok(card) = cards.get(click.entity) else {
         return;
     };
@@ -468,34 +476,77 @@ fn use_card(
     }
 }
 
+/// How much of the way to go in this time.
+fn fast(step: f32, speed: f32) -> f32 {
+    1.0 - (-step * speed).exp()
+}
+
 /// Moves cards towards their places, hopping over what is between.
 pub fn glide(
     time: Res<Time>,
     table: Res<Table>,
     playback: Res<Playback>,
+    raised: Res<Raised>,
+    dragging: Res<Dragging>,
     mut cards: Query<(&Card, &Hovered, &mut Glide, &mut Transform)>,
 ) {
     // A slow frame must not make a card jump.
     let step = time.delta_secs().min(0.05);
+    let spread = cards.iter().find_map(|(card, ..)| {
+        let up = raised.0.as_ref() == Some(&card.place.key);
+        up.then_some(card.place.at.x)
+    });
     for (card, hovered, mut glide, mut shown) in &mut cards {
         let mut to = glide.to;
-        if hovered.0 && card.place.zone == Zone::Hand && !hand_is_low(&table.scene) {
+        let in_hand = card.place.zone == Zone::Hand;
+        let mut speed = 9.0;
+        if let Some(held) = dragging
+            .0
+            .as_ref()
+            .filter(|held| held.key == card.place.key)
+        {
+            // Smaller over what it would go on, so as not to hide it, and
+            // leaning the way it is being moved.
+            let on = held.landing().map(|landing| &landing.on);
+            let size = match on {
+                Some(Some(Spot::Card(_))) => 0.5,
+                Some(Some(Spot::Server(_))) => 0.72,
+                _ => 0.95,
+            };
+            let lean = (held.at - glide.now.translation) * 0.45;
+            let lean = lean.clamp(Vec3::splat(-0.35), Vec3::splat(0.35));
+            glide.now.translation = glide.now.translation.lerp(held.at, fast(step, 34.0));
+            to = Transform::from_translation(glide.now.translation)
+                .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.2 + lean.z, 0.0, -lean.x))
+                .with_scale(Vec3::splat(size));
+            speed = 20.0;
+        } else if in_hand && raised.0.as_ref() == Some(&card.place.key) {
             // Up out of the fan, straight, and large enough to read. It still
             // reaches the bottom of the screen, so that it can't slip out from
             // under the pointer and drop back.
             to.translation = at(card.place.at.x, -2.52, 2.6);
             to.rotation = Quat::from_rotation_x(0.31);
             to.scale = Vec3::splat(1.75);
+            speed = 26.0;
+        } else if let Some(x) = spread.filter(|_| in_hand) {
+            // Its neighbours make room.
+            to.translation.x += 0.2 * (card.place.at.x - x).signum();
+            speed = 20.0;
+        } else if in_hand && glide.now.translation.distance(to.translation) < 2.0 {
+            speed = 18.0;
         } else if hovered.0 && !playback.busy() && !table.about_card(&card.place.key).is_empty() {
             to.translation.y += 0.14;
         }
-        let ease = 1.0 - (-step * 9.0).exp();
+        let ease = fast(step, speed);
         glide.now.translation = glide.now.translation.lerp(to.translation, ease);
         glide.now.rotation = glide.now.rotation.slerp(to.rotation, ease);
         glide.now.scale = glide.now.scale.lerp(to.scale, ease);
         let across = (to.translation - glide.now.translation).xz().length();
         let mut next = glide.now;
-        next.translation.y += (across * 0.35).min(1.3);
+        // A card within the grip only slides.
+        if speed < 10.0 {
+            next.translation.y += (across * 0.35).min(1.3);
+        }
         if next.translation.distance_squared(shown.translation) > 1e-9
             || next.rotation.angle_between(shown.rotation) > 1e-4
             || next.scale.distance_squared(shown.scale) > 1e-9
@@ -510,6 +561,8 @@ pub fn outline(
     table: Res<Table>,
     playback: Res<Playback>,
     art: Res<CardArt>,
+    raised: Res<Raised>,
+    dragging: Res<Dragging>,
     cards: Query<(&Card, &Hovered, &Parts)>,
     mut outlines: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
@@ -517,14 +570,29 @@ pub fn outline(
         let Ok((mut seen, mut material)) = outlines.get_mut(parts.outline) else {
             continue;
         };
-        let usable = !playback.busy() && !table.about_card(&card.place.key).is_empty();
+        let key = &card.place.key;
+        let (usable, pointed) = match dragging.onto(&Spot::Card(key.clone())) {
+            Some((can, will)) if !dragging.holds(key) => (can, will),
+            Some(_) => {
+                let landing = dragging.0.as_ref().and_then(|held| held.landing());
+                (landing.is_some(), true)
+            }
+            None => {
+                let pointed = match card.place.zone {
+                    Zone::Hand if raised.0.is_some() => raised.0.as_ref() == Some(key),
+                    _ => hovered.0,
+                };
+                let usable = !playback.busy() && !table.about_card(key).is_empty();
+                (usable, pointed)
+            }
+        };
         let show = if usable {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
         seen.set_if_neq(show);
-        let colour = if hovered.0 { &art.pointed } else { &art.ready };
+        let colour = if pointed { &art.pointed } else { &art.ready };
         if material.0 != *colour {
             material.0 = colour.clone();
         }

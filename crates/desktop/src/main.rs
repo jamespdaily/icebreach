@@ -13,6 +13,7 @@ mod check;
 mod circuit;
 mod counters;
 mod depths;
+mod drag;
 mod game;
 mod hud;
 mod layout;
@@ -21,6 +22,7 @@ mod run;
 mod table;
 mod theme;
 mod tracing;
+mod turn;
 mod words;
 
 use bevy::camera::{CameraMainTextureUsages, Hdr};
@@ -64,6 +66,8 @@ fn main() -> AppExit {
     .add_plugins((
         MeshPickingPlugin,
         MaterialPlugin::<circuit::Circuit>::default(),
+        MaterialPlugin::<turn::Etched>::default(),
+        MaterialPlugin::<turn::City>::default(),
         tracing::plugin,
     ))
     .insert_resource(MeshPickingSettings {
@@ -77,17 +81,28 @@ fn main() -> AppExit {
     .insert_resource(check)
     .init_resource::<Playback>()
     .init_resource::<Preview>()
+    .init_resource::<turn::Turn>()
+    .init_resource::<drag::Dragging>()
+    .init_resource::<drag::Raised>()
     .init_resource::<cards::CardArt>()
     .init_resource::<run::RunArt>()
     .init_resource::<hud::Letters>()
     .add_message::<Happened>()
     .add_message::<Pick>()
+    .add_message::<drag::Dropped>()
     .add_systems(Startup, (look, hud::set_up))
     .add_systems(
         Update,
         (
             (cards::shrink_copies, keys, check::drive, hud::fit),
-            (game::pick, game::play).chain(),
+            (
+                game::land,
+                game::pick,
+                game::play,
+                drag::forget,
+                drag::raise,
+            )
+                .chain(),
             (theme::choose, cards::fetch, cards::find_glows),
             (
                 table::build,
@@ -99,10 +114,12 @@ fn main() -> AppExit {
                 .chain()
                 .run_if(resource_changed::<theme::Theme>),
             (
+                (turn::pass, turn::wake).chain(),
                 table::draw_lanes,
                 table::light_lanes,
                 table::draw_piles,
                 table::dim,
+                drag::light_area,
                 circuit::react,
             ),
             (
@@ -133,6 +150,7 @@ fn main() -> AppExit {
                 hud::forecast,
                 hud::explain,
                 hud::look_closer,
+                hud::say_landing,
                 hud::hurt,
                 hud::pop,
             )

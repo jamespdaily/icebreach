@@ -14,6 +14,8 @@
 //! - `swap` starts a new game between the next two decks
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
+//! - `turn corp` and `turn runner` show whose turn it is, without playing it
+//! - `hold` presses the button there and `release` lets go, to drag a card
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -147,8 +149,10 @@ pub fn drive(
         table.scene.core_damage = amount.parse().unwrap_or(0);
     } else if let Some(amount) = step.strip_prefix("tags ") {
         table.scene.tags = amount.parse().unwrap_or(0);
-    } else if step == "!" || step == "release" {
-        let state = if step == "!" {
+    } else if let Some(side) = step.strip_prefix("turn ") {
+        table.scene.yours = side == "runner";
+    } else if step == "!" || step == "hold" || step == "release" {
+        let state = if step != "release" {
             ButtonState::Pressed
         } else {
             ButtonState::Released

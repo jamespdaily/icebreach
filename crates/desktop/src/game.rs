@@ -8,7 +8,9 @@ use std::thread;
 
 use bevy::prelude::*;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
-use icebreach_play::{Effort, Matchup, Session};
+use icebreach_play::{Effort, Landing, Matchup, Session, Spot};
+
+use crate::drag::Dropped;
 
 /// What is on the table right now. While a choice plays out, this is behind
 /// the rules engine and catches up one beat at a time.
@@ -72,12 +74,12 @@ impl Playback {
 
     /// Carries out a choice on a thread of its own, so that the Corp can think
     /// about its next move while the last one is still being shown.
-    fn start(&mut self, mut session: Session, number: usize) {
+    fn start(&mut self, mut session: Session, number: usize, on: Option<Spot>) {
         let (tell, told) = channel();
         thread::spawn(move || {
             // Nobody is listening once a new game has begun.
             let mut say = |beats| drop(tell.send(Told::Beats(beats)));
-            session.choose_and_tell(number, &mut say);
+            session.choose_onto(number, on.as_ref(), &mut say);
             drop(tell.send(Told::Done(Box::new(session))));
         });
         *self = Self {
@@ -167,6 +169,11 @@ impl Table {
             .filter(|(_, option)| option.card.as_deref() == Some(id) || onto(option))
             .map(|(number, _)| number)
             .collect()
+    }
+
+    /// Everywhere a card in the grip can be dropped to use it.
+    pub fn landings(&self, card: &str) -> Vec<Landing> {
+        self.session.landings(card)
     }
 
     /// The number of the option to pick a server.
@@ -576,6 +583,20 @@ impl Table {
     }
 }
 
+/// Uses the card the player dropped somewhere.
+pub fn land(
+    mut dropped: MessageReader<Dropped>,
+    table: Res<Table>,
+    mut playback: ResMut<Playback>,
+) {
+    for Dropped(landing) in dropped.read() {
+        if !playback.busy() {
+            let on = landing.on.clone();
+            playback.start(table.session.clone(), landing.option, on);
+        }
+    }
+}
+
 /// Acts on what the player picked.
 pub fn pick(
     mut picks: MessageReader<Pick>,
@@ -591,7 +612,7 @@ pub fn pick(
         match pick {
             Pick::Option(number) => {
                 table.menu = None;
-                playback.start(table.session.clone(), number);
+                playback.start(table.session.clone(), number, None);
             }
             Pick::Menu(number) => table.menu = table.options()[number].card.clone(),
             Pick::CloseMenu => table.menu = None,
@@ -664,7 +685,7 @@ mod tests {
         let mut expected = session.clone();
         let beats = expected.choose(0);
         let mut playback = Playback::default();
-        playback.start(session, 0);
+        playback.start(session, 0, None);
         let ended = loop {
             if let Some(session) = playback.listen() {
                 break session;

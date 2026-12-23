@@ -11,6 +11,7 @@ use crate::layout::{DIAL, Zone, places};
 use crate::mesh::Shape;
 use crate::table::{Furniture, StandIn, Unreflected, at};
 use crate::theme::{CorpLook, RunnerLook, Theme};
+use crate::turn::Turn;
 
 const CARDS: usize = 24;
 const WAVES: usize = 8;
@@ -200,6 +201,7 @@ impl Reactions {
     fn answer(&mut self, kind: &str, amount: u32, theme: &Theme) {
         let (from, colour, strength, inwards) = match kind {
             "credits_spent" => (DIAL, theme.runner.accent, 0.8 + 0.15 * amount as f32, false),
+            "turn" => (DIAL, theme.runner.accent, 2.4, false),
             "credits_gained" => (DIAL, theme.runner.accent, 0.8 + 0.15 * amount as f32, true),
             "damage" | "core_damage" => (
                 Vec2::new(0.0, -3.4),
@@ -269,9 +271,9 @@ impl Reactions {
         }
     }
 
-    fn numbers(&self, theme: &Theme, now: f32) -> Numbers {
+    fn numbers(&self, theme: &Theme, now: f32, turn: f32) -> Numbers {
         let mut numbers = still(theme.runner, theme.corp);
-        numbers.time.x = now;
+        numbers.time = Vec4::new(now, turn, 0.0, 0.0);
         for (to, card) in numbers.cards.iter_mut().zip(&self.cards) {
             *to = card.at.extend(card.power).extend(0.0);
         }
@@ -313,6 +315,7 @@ pub fn react(
     time: Res<Time>,
     table: Res<Table>,
     theme: Res<Theme>,
+    turn: Res<Turn>,
     mut happened: MessageReader<Happened>,
     layer: Single<&MeshMaterial3d<Circuit>>,
     mut lights: Query<(&Searchlight, &mut SpotLight, &mut Transform)>,
@@ -325,13 +328,15 @@ pub fn react(
     for Happened(beat) in happened.read() {
         let hurts = matches!(beat.kind, "damage" | "core_damage");
         if beat.runner || hurts {
-            reactions.answer(beat.kind, beat.amount, &theme);
+            // The board starts up along with the turn, which has no amount.
+            let amount = beat.amount.max(u32::from(beat.kind == "turn"));
+            reactions.answer(beat.kind, amount, &theme);
         }
     }
     let now = time.elapsed_secs();
     reactions.pass(&table, now, time.delta_secs());
     if let Some(mut circuit) = circuits.get_mut(&layer.0) {
-        circuit.numbers = reactions.numbers(&theme, now);
+        circuit.numbers = reactions.numbers(&theme, now, turn.runner);
     }
     for (light, mut lamp, mut place) in &mut lights {
         let beam = reactions.beams[light.0];

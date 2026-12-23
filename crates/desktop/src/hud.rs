@@ -7,12 +7,14 @@ use icebreach_play::text::count;
 
 use crate::cards::{Card, Hovered};
 use crate::counters::{Control, click_spots, hidden_tags};
+use crate::drag::Dragging;
 use crate::game::{Happened, Pick, Playback, Preview, Table};
 use crate::layout::{CORP_SCREEN, DIAL, HEAP, MEMORY, STACK, Zone, ice_y, lanes, places};
 use crate::run::{Bar, Hologram, WIDTH};
 use crate::table::{ServerPad, at};
 use crate::theme::Theme;
 use crate::words::{Look, Piece, text_of};
+use icebreach_play::Spot;
 
 /// The screen height everything is sized for.
 const HEIGHT: f32 = 1080.0;
@@ -249,9 +251,11 @@ pub fn draw(
     let busy = playback.busy();
     let pointed = pads.iter().find(|(_, hovered)| hovered.0);
     let pointed = pointed.map(|(pad, _)| pad.0.clone());
-    let reading = cards
-        .iter()
-        .any(|(card, hovered)| hovered.0 && card.place.zone == Zone::Hand);
+    // Only what the raised card would cover has to know.
+    let covered = table.scene.core_damage > 0;
+    let mut cards = cards.iter();
+    let reading =
+        covered && cards.any(|(card, hovered)| hovered.0 && card.place.zone == Zone::Hand);
     let now = (busy, pointed, reading);
     if !table.is_changed() && *before == now {
         return;
@@ -534,14 +538,16 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, readi
             .with_child(l.symbol(&l.click, 25.0, colour));
     }
     let can_end = !busy && Control::EndTurn.option(table).is_some();
-    let (label, colour) = match (scene.yours, can_end) {
-        (_, true) => ("End turn", Color::WHITE),
-        (true, false) => ("End turn", Color::srgba(1.0, 0.78, 0.87, 0.6)),
-        (false, false) => ("Corp's turn", Color::srgba(1.0, 0.78, 0.87, 0.6)),
-    };
-    commands
-        .spawn(pinned(at(DIAL.x, DIAL.y - 0.64, 0.19)))
-        .with_child(l.text(label, if can_end { 21.0 } else { 17.0 }, colour));
+    if scene.yours || can_end {
+        let (size, colour) = if can_end {
+            (21.0, Color::WHITE)
+        } else {
+            (17.0, Color::srgba(1.0, 0.78, 0.87, 0.6))
+        };
+        commands
+            .spawn(pinned(at(DIAL.x, DIAL.y - 0.64, 0.19)))
+            .with_child(l.text("End turn", size, colour));
+    }
     if let Some((spot, more)) = hidden_tags(scene.tags) {
         let dark = Color::srgb(0.16, 0.10, 0.0);
         commands
@@ -991,6 +997,69 @@ pub fn look_closer(
                     }
                 });
             }
+        });
+}
+
+/// The line saying what dropping the held card would do.
+#[derive(Component)]
+pub struct Saying;
+
+/// Says what dropping the held card here would do, or where it can go.
+pub fn say_landing(
+    mut commands: Commands,
+    dragging: Res<Dragging>,
+    letters: Res<Letters>,
+    old: Query<Entity, With<Saying>>,
+    mut shown: Local<Option<(String, bool)>>,
+) {
+    let says = dragging.0.as_ref().map(|held| {
+        if let Some(landing) = held.landing() {
+            return (landing.does.clone(), true);
+        }
+        let goes_on = |wanted: fn(&Spot) -> bool| {
+            let mut spots = held.landings.iter().filter_map(|to| to.on.as_ref());
+            spots.any(wanted)
+        };
+        let hint = match () {
+            () if held.landings.is_empty() => "You can't play this now",
+            () if goes_on(|on| matches!(on, Spot::Server(_))) => "Drop it on a server",
+            () if goes_on(|on| matches!(on, Spot::Card(_))) => "Drop it on a card that is lit up",
+            () => "Drop it on the table",
+        };
+        (hint.to_owned(), false)
+    });
+    if says == *shown {
+        return;
+    }
+    shown.clone_from(&says);
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let Some((says, lands)) = says else { return };
+    commands
+        .spawn((
+            Saying,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(12),
+                width: percent(100),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            GlobalZIndex(10),
+            Pickable::IGNORE,
+        ))
+        .with_children(|line| {
+            line.spawn((
+                Node {
+                    padding: UiRect::axes(px(20), px(8)),
+                    border_radius: BorderRadius::all(px(10)),
+                    ..default()
+                },
+                BackgroundColor(PANEL.with_alpha(0.96)),
+                Pickable::IGNORE,
+            ))
+            .with_child(letters.text(&says, 24.0, if lands { LIME } else { INK }));
         });
 }
 

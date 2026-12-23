@@ -8,6 +8,7 @@ use bevy::math::Affine2;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use icebreach_engine::Side;
 use icebreach_play::show::ServerShown;
 
 use crate::cards::CardArt;
@@ -17,6 +18,7 @@ use crate::mesh::Shape;
 use crate::run::{Head, random};
 use crate::table::{Builder, Furniture, InLane, Unreflected, at, glow, surface};
 use crate::theme::{CorpLook, Theme};
+use crate::turn::{City, Etched, Lit, Sides, Turn};
 
 /// The hole in the table: from left to right, and from near to far.
 const HOLE: (Vec2, Vec2) = (Vec2::new(-6.1, 0.06), Vec2::new(6.1, 4.26));
@@ -46,7 +48,7 @@ pub fn dig(
     b: &mut Builder,
     images: &mut Assets<Image>,
     corp: &CorpLook,
-    bench: Handle<Image>,
+    city: &Handle<City>,
     etching: Handle<Image>,
 ) {
     let lines = images.add(lines());
@@ -54,7 +56,7 @@ pub fn dig(
     let (near, far) = HOLE;
     let middle = (near + far) / 2.0;
 
-    // The bench goes around the hole, and is one picture all the same.
+    // The city shows around the hole.
     let (left, right, bottom, top) = (-13.0, 13.0, -7.1, 7.9);
     for (from, to) in [
         ((left, bottom), (right, near.y)),
@@ -63,21 +65,15 @@ pub fn dig(
         ((far.x, near.y), (right, far.y)),
     ] {
         let (from, to) = (Vec2::from(from), Vec2::from(to));
-        let whole = Vec2::new(right - left, top - bottom);
-        let part = Affine2::from_scale_angle_translation(
-            (to - from) / whole,
-            0.0,
-            Vec2::new(from.x - left, top - to.y) / whole,
-        );
-        let material = b.materials.add(StandardMaterial {
-            base_color_texture: Some(bench.clone()),
-            perceptual_roughness: 0.6,
-            uv_transform: part,
-            ..default()
-        });
         let centre = (from + to) / 2.0;
         let sheet = Shape::default().sheet(to - from, 0.0001, 0.0);
-        b.put(sheet, &material, flat(centre.x, centre.y, -0.42));
+        b.commands.spawn((
+            Furniture,
+            Unreflected,
+            Mesh3d(b.meshes.add(sheet.build())),
+            MeshMaterial3d(city.clone()),
+            flat(centre.x, centre.y, -0.42),
+        ));
     }
 
     // The metal around it.
@@ -93,7 +89,12 @@ pub fn dig(
     }
     let line = b.materials.add(glow(corp.accent, 1.7));
     let rim = Shape::default().band(size, 0.0001, 0.02);
-    b.put(rim, &line, flat(middle.x, middle.y, -0.012));
+    let rim = b.put(rim, &line, flat(middle.x, middle.y, -0.012));
+    b.commands.entity(rim).insert(Lit {
+        side: Side::Corp,
+        rest: corp.accent * 0.10,
+        awake: corp.accent * 3.0,
+    });
 
     // The network: a glowing floor with towers of data on it.
     let floor = b.materials.add(StandardMaterial {
@@ -171,6 +172,7 @@ pub fn open(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    etched: &mut Assets<Etched>,
     images: &mut Assets<Image>,
     assets: &AssetServer,
     corp: &CorpLook,
@@ -199,6 +201,7 @@ pub fn open(
             commands,
             meshes,
             materials,
+            etched,
             Vec2::new(lane.x - half, near.y),
             Vec2::new(lane.x + half, front),
         );
@@ -270,7 +273,8 @@ pub fn open(
     let from = lanes
         .last()
         .map_or(SERVERS.0, |lane| lane.x + lane.width / 2.0);
-    glass.lay(commands, meshes, materials, Vec2::new(from, near.y), far);
+    let from_here = Vec2::new(from, near.y);
+    glass.lay(commands, meshes, materials, etched, from_here, far);
     mark(commands, meshes, materials, assets, corp, from);
 }
 
@@ -288,11 +292,14 @@ impl Glass<'_> {
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
+        etched: &mut Assets<Etched>,
         from: Vec2,
         to: Vec2,
     ) {
         let (near, far) = HOLE;
         let (size, whole) = (to - from, far - near);
+        let scale = size / whole;
+        let offset = Vec2::new(from.x - near.x, far.y - to.y) / whole;
         let glass = StandardMaterial {
             base_color: self.corp.glass.into(),
             emissive: self.corp.etching_glow,
@@ -300,19 +307,31 @@ impl Glass<'_> {
             // Rough enough not to mirror the lamp as a white spot.
             perceptual_roughness: 0.42,
             reflectance: 0.2,
-            uv_transform: Affine2::from_scale_angle_translation(
-                size / whole,
-                0.0,
-                Vec2::new(from.x - near.x, far.y - to.y) / whole,
-            ),
+            uv_transform: Affine2::from_scale_angle_translation(scale, 0.0, offset),
             ..default()
         };
         let middle = (from + to) / 2.0;
         commands.spawn((
             InLane,
+            Lit {
+                side: Side::Corp,
+                rest: self.corp.etching_glow * 0.6,
+                awake: self.corp.etching_glow * 1.5,
+            },
             Mesh3d(meshes.add(Shape::default().sheet(size, 0.0001, 0.3).build())),
             MeshMaterial3d(materials.add(glass)),
             Transform::from_translation(at(middle.x, middle.y, -0.02)),
+        ));
+        commands.spawn((
+            InLane,
+            Unreflected,
+            Mesh3d(meshes.add(Shape::default().sheet(size, 0.0001, 0.0).build())),
+            MeshMaterial3d(etched.add(Etched {
+                sides: Sides::default(),
+                part: Vec4::new(scale.x, scale.y, offset.x, offset.y),
+                etching: self.etching.clone(),
+            })),
+            Transform::from_translation(at(middle.x, middle.y, -0.016)),
         ));
     }
 }
@@ -339,6 +358,11 @@ fn mark(
         commands.spawn((
             InLane,
             Unreflected,
+            Lit {
+                side: Side::Corp,
+                rest: corp.emblem_glow * 0.6,
+                awake: corp.emblem_glow * 2.4,
+            },
             Mesh3d(meshes.add(Shape::default().sheet(size, 0.03, 0.0).build())),
             MeshMaterial3d(materials.add(mark)),
             Transform::from_translation(at(from + room / 2.0, 2.16, -0.012)),
@@ -396,6 +420,7 @@ pub fn light_walls(
     time: Res<Time>,
     table: Res<Table>,
     theme: Res<Theme>,
+    turn: Res<Turn>,
     head: Single<&Transform, With<Head>>,
     walls: Query<(&Wall, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -411,7 +436,7 @@ pub fn light_walls(
                 wall.colour.to_vec3().max_element() * (1.0 + 7.0 * inside.powi(2) * beat);
             wall.colour * (1.0 - inside) + theme.runner.accent * (strength * inside)
         } else {
-            wall.colour
+            wall.colour * (0.65 + 0.6 * turn.corp)
         };
         fade(&mut materials, material, to, ease);
     }
