@@ -12,6 +12,7 @@
 //! - `~1.5` waits that many seconds
 //! - `@out.png` takes a picture
 //! - `swap` starts a new game between the other two decks
+//! - `core 2` shows that much core damage, and `tags 1` that many tags
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 
 use std::collections::VecDeque;
@@ -99,7 +100,7 @@ pub fn drive(
     time: Res<Time>,
     mut started: Local<Option<std::time::Instant>>,
     mut check: ResMut<Check>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
     playback: Res<Playback>,
     mut picks: MessageWriter<Pick>,
     taking: Query<(), With<Capturing>>,
@@ -139,6 +140,10 @@ pub fn drive(
             }));
         }
         check.wait = 0.2;
+    } else if let Some(amount) = step.strip_prefix("core ") {
+        table.scene.core_damage = amount.parse().unwrap_or(0);
+    } else if let Some(amount) = step.strip_prefix("tags ") {
+        table.scene.tags = amount.parse().unwrap_or(0);
     } else if step == "!" || step == "release" {
         let state = if step == "!" {
             ButtonState::Pressed

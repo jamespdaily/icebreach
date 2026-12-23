@@ -151,7 +151,7 @@ pub fn build(
         // Kept dark, so that it stays behind the cards.
         base_color: Color::srgb(0.42, 0.42, 0.5),
         base_color_texture: Some(picture(runner.board)),
-        emissive: LinearRgba::WHITE * 0.35,
+        emissive: LinearRgba::WHITE * 0.2,
         emissive_texture: Some(picture(runner.board_glow)),
         perceptual_roughness: 0.42,
         uv_transform: part(0.0, 0.40, 1.0, 0.56),

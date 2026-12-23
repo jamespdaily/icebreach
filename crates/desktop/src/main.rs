@@ -10,6 +10,7 @@
 
 mod cards;
 mod check;
+mod circuit;
 mod counters;
 mod depths;
 mod game;
@@ -63,7 +64,11 @@ fn main() -> AppExit {
                 ..default()
             }),
     )
-    .add_plugins((MeshPickingPlugin, tracing::plugin))
+    .add_plugins((
+        MeshPickingPlugin,
+        MaterialPlugin::<circuit::Circuit>::default(),
+        tracing::plugin,
+    ))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
         ..default()
@@ -87,7 +92,13 @@ fn main() -> AppExit {
             (cards::shrink_copies, keys, check::drive, hud::fit),
             (game::pick, game::play).chain(),
             theme::choose,
-            (table::build, counters::build, run::set_up, table::reflect)
+            (
+                table::build,
+                circuit::lay,
+                counters::build,
+                run::set_up,
+                table::reflect,
+            )
                 .chain()
                 .run_if(resource_changed::<theme::Theme>),
             (
@@ -95,6 +106,7 @@ fn main() -> AppExit {
                 table::light_lanes,
                 table::draw_piles,
                 table::dim,
+                circuit::react,
             ),
             (
                 counters::show_clicks,
