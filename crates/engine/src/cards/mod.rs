@@ -24,3 +24,8 @@ pub fn all() -> &'static [CardDef] {
 pub fn find(id: &str) -> Option<&'static CardDef> {
     all().iter().find(|card| card.id == id)
 }
+
+/// A card with its printed facts, ready to be told what it does.
+fn card(id: &str) -> CardDef {
+    CardDef::new(id)
+}

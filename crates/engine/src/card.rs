@@ -3,6 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::Side;
+use crate::printed::Printed;
 use crate::run::RunPlan;
 
 /// What a card is and does. Definitions are plain data: the engine carries
@@ -15,15 +16,26 @@ pub struct CardDef {
     pub title: &'static str,
     /// Whose deck the card belongs to.
     pub side: Side,
+    /// The faction it comes from.
+    pub faction: Faction,
     /// The kind of card.
     pub card_type: CardType,
     /// Printed play, install or rez cost in credits.
     pub cost: u32,
     /// Whether only one copy may be active at a time.
     pub unique: bool,
-    /// The printed subtypes that some card or rule asks about. What kind of
-    /// ice or hardware it is belongs to its type.
-    pub subtypes: Vec<Subtype>,
+    /// The printed subtypes.
+    pub subtypes: &'static [Subtype],
+    /// What it costs a deck of another faction to include, in influence. Most
+    /// agendas and all identities cannot be in one at all.
+    pub influence: Option<u32>,
+    /// The influence a deck with this identity can spend, if it is an identity
+    /// with a limit.
+    pub influence_limit: Option<u32>,
+    /// The most copies a deck may have.
+    pub deck_limit: usize,
+    /// Who made the picture.
+    pub artist: &'static str,
     /// Everything the card does.
     pub abilities: Vec<Ability>,
 }
@@ -80,13 +92,77 @@ pub enum CardType {
     },
 }
 
-/// Subtypes that matter to cards or rules [2.16].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The factions, and what belongs to none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(missing_docs, reason = "the names say what they are")]
+pub enum Faction {
+    Anarch,
+    Criminal,
+    Shaper,
+    NeutralRunner,
+    HaasBioroid,
+    Jinteki,
+    Nbn,
+    WeylandConsortium,
+    NeutralCorp,
+}
+
+/// Every subtype printed on a card [2.16].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(missing_docs, reason = "the names say what they are")]
 pub enum Subtype {
-    /// Grows stronger with virus counters, which the Corp can purge.
-    Virus,
-    /// Installed on a piece of ice.
+    Academic,
+    Advertisement,
+    Ai,
+    Ambush,
+    Ap,
+    Barrier,
+    Bioroid,
+    BlackOps,
+    Character,
+    Chip,
+    Clone,
+    CodeGate,
+    Connection,
+    Console,
+    Corp,
+    Cyborg,
+    Decoder,
+    DeepNet,
+    Destroyer,
+    Division,
+    Double,
+    Executive,
+    Expansion,
+    Fracter,
+    GMod,
+    Genetics,
+    GrayOps,
+    Hostile,
+    Icebreaker,
+    Industrial,
+    Initiative,
+    Job,
+    Killer,
+    Location,
+    Megacorp,
+    Mod,
+    Natural,
+    Observer,
+    Region,
+    Research,
+    Run,
+    Security,
+    Seedy,
+    Sentry,
+    Transaction,
     Trojan,
+    Unsubstantiated,
+    Virtual,
+    Virus,
+    Weapon,
 }
 
 /// The kinds of ice that icebreakers care about.
@@ -325,33 +401,25 @@ pub enum Condition {
 }
 
 impl CardDef {
-    pub(crate) const fn new(
-        id: &'static str,
-        title: &'static str,
-        side: Side,
-        card_type: CardType,
-        cost: u32,
-    ) -> Self {
+    /// The card with this id, which does nothing yet beyond what is printed
+    /// around its text.
+    pub(crate) fn new(id: &str) -> Self {
+        let printed = Printed::find(id);
         Self {
-            id,
-            title,
-            side,
-            card_type,
-            cost,
-            unique: false,
-            subtypes: Vec::new(),
+            id: &printed.id,
+            title: &printed.title,
+            side: printed.side.into(),
+            faction: printed.faction,
+            card_type: printed.card_type(),
+            cost: printed.cost.unwrap_or_default(),
+            unique: printed.unique,
+            subtypes: &printed.subtypes,
+            influence: printed.influence,
+            influence_limit: printed.influence_limit,
+            deck_limit: printed.deck_limit,
+            artist: &printed.artist,
             abilities: Vec::new(),
         }
-    }
-
-    pub(crate) const fn unique(mut self) -> Self {
-        self.unique = true;
-        self
-    }
-
-    pub(crate) fn subtypes(mut self, subtypes: impl Into<Vec<Subtype>>) -> Self {
-        self.subtypes = subtypes.into();
-        self
     }
 
     fn with(mut self, ability: Ability) -> Self {

@@ -14,6 +14,7 @@ mod event;
 mod game;
 mod imagine;
 mod position;
+mod printed;
 mod rng;
 mod run;
 mod server;
@@ -23,8 +24,8 @@ mod state;
 mod view;
 
 pub use card::{
-    Ability, Card, CardDef, CardType, Condition, Constant, Cost, Effect, IceKind, ObjectId,
-    SeenCard, Subtype, Trigger,
+    Ability, Card, CardDef, CardType, Condition, Constant, Cost, Effect, Faction, IceKind,
+    ObjectId, SeenCard, Subtype, Trigger,
 };
 pub use event::{Cards, DamageKind, Event};
 pub use game::{Choice, Decision, DecisionKind, Game, IllegalChoice, Replay, ReplayError};
