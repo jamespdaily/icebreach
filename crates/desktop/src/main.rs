@@ -11,6 +11,7 @@
 mod cards;
 mod check;
 mod counters;
+mod depths;
 mod game;
 mod hud;
 mod layout;
@@ -93,7 +94,6 @@ fn main() -> AppExit {
                 table::draw_lanes,
                 table::light_lanes,
                 table::draw_piles,
-                table::spin,
                 table::dim,
             ),
             (
@@ -109,6 +109,9 @@ fn main() -> AppExit {
             (cards::deal, cards::glide, cards::outline).chain(),
             (
                 run::power,
+                depths::light_walls,
+                depths::hang,
+                depths::fall,
                 run::strike,
                 run::project,
                 run::unfold,

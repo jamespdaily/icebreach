@@ -1,4 +1,4 @@
-"Surfaces for the hideout table: circuit boards, etched glass, scuffs, stickers. All our own drawing."
+"Surfaces for the hideout table: circuit boards, etched glass, scuffs. All our own drawing."
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
 import numpy as np, random, math, glob
 random.seed(8); np.random.seed(8); O='dtex/'; import os; os.makedirs(O,exist_ok=True)
@@ -49,19 +49,6 @@ m=(np.asarray(st,float)/255)[...,None]*(1-wear[...,None]); hz=np.array([214,176,
 Image.fromarray(np.clip(col,0,255).astype('uint8')).save(O+'steel.png'); Image.fromarray((bare*255).astype('uint8')).save(O+'steel-bare.png')
 # bench top
 w,h=4096,2304; n=noise(w,h,7,3,5); q=noise(w,h,4,60,6); v=(.45+.8*n+.25*(q-.5))[...,None]; Image.fromarray(np.clip(np.array([52,42,58])*v,0,255).astype('uint8')).save(O+'bench.png')
-# stickers
-def sticker(name,w,h,draw,shape=None):
-    S=Image.new('L',(w,h)); d=ImageDraw.Draw(S); (shape or (lambda d:d.rounded_rectangle([14,14,w-14,h-14],40,fill=255)))(d); i=Image.new('RGB',(w,h),(238,236,228)); draw(ImageDraw.Draw(i),i); inner=S.filter(ImageFilter.MinFilter(17)); base=Image.new('RGB',(w,h),(238,236,228)); base.paste(i,(0,0),inner); a=np.asarray(base,float); s=noise(w,h,6,9,len(name)); k=np.clip((s-.70)*30,0,1)[...,None]; a=a*(1-k)+np.array([70,70,80])*k; r=Image.fromarray(a.astype('uint8')).convert('RGBA'); r.putalpha(S); r.save(O+name+'.png')
-def t(d,x,y,s,z,c,f=bold): d.text((x,y),s,font=font(z,f),fill=c,anchor='mm')
-sticker('s1',900,330,lambda d,i:(d.rectangle([0,0,900,330],fill=(255,18,98)),t(d,450,128,'NO GODS',128,(12,6,30)),t(d,450,232,'NO SYSADMINS',92,(255,240,60))))
-def eye(d,i): d.rectangle([0,0,600,600],fill=(10,12,34)); d.polygon([(70,300),(180,190),(300,150),(420,190),(530,300),(420,410),(300,450),(180,410)],fill=(0,226,200)); d.ellipse([185,185,415,415],fill=(10,12,34)); d.ellipse([245,245,355,355],fill=(220,255,40)); [d.line([(300+165*math.cos(a)*1.45,300+165*math.sin(a)*1.25),(300+215*math.cos(a)*1.25,300+215*math.sin(a)*1.2)],fill=(0,226,200),width=12) for a in [k*.5236 for k in range(12)]]
-sticker('s2',600,600,eye,lambda d:d.ellipse([14,14,586,586],fill=255))
-def bolt(d,i): d.rectangle([0,0,560,640],fill=(214,255,40)); d.polygon([(330,70),(120,360),(265,360),(215,570),(440,265),(295,265)],fill=(14,8,34))
-sticker('s3',560,640,bolt)
-sticker('s4',900,260,lambda d,i:(d.rectangle([0,0,900,260],fill=(14,12,30)),t(d,450,100,'PROPERTY OF',62,(0,226,200),mono),t(d,450,180,'NOBODY',104,(240,240,235))))
-def smile(d,i): d.rectangle([0,0,560,560],fill=(130,50,255)); [d.line([(x-38,190),(x+38,266)],fill=(255,255,255),width=24) or d.line([(x+38,190),(x-38,266)],fill=(255,255,255),width=24) for x in (185,375)]; d.arc([150,230,410,440],20,160,fill=(255,255,255),width=24)
-sticker('s5',560,560,smile,lambda d:d.ellipse([14,14,546,546],fill=255))
-sticker('s6',760,230,lambda d,i:(d.rectangle([0,0,760,230],fill=(255,170,0)),t(d,380,115,'DO NOT UNPLUG',68,(16,8,20))))
 # Anarch: a scorched board run too hot, and steel that someone has been at with spray paint
 random.seed(21); np.random.seed(21)
 pcb('pcb-anarch',4096,1500,(30,9,5),(196,82,30),330,glow=(255,84,8),g_n=34)
@@ -77,10 +64,6 @@ dots=Image.new('L',(w,h)); d=ImageDraw.Draw(dots)
 for _ in range(900): x,y=random.gauss(1500,900),random.gauss(1120,130); r=random.expovariate(1/3.2); d.ellipse([x-r,y-r,x+r,y+r],fill=random.randrange(90,240))
 a=spray(a,(255,96,12),dots,1); a=a*(1-bare*.8)+np.array([128,120,116])*(.7+.5*n1[...,None])*bare*.8
 Image.fromarray(np.clip(a,0,255).astype('uint8')).save(O+'steel-anarch.png')
-sticker('a1',1000,330,lambda d,i:(d.rectangle([0,0,1000,330],fill=(16,12,12)),d.rectangle([0,0,1000,70],fill=(255,92,10)),t(d,500,44,'G-MOD RIGHTS NOW',44,(16,12,12),mono),t(d,500,152,'RUN WYLD',150,(255,240,225)),t(d,500,264,'ALL NIGHT. EVERY NIGHT.',58,(255,92,10))))
-def paw(d,i): d.rectangle([0,0,560,560],fill=(214,30,12)); d.ellipse([175,265,385,450],fill=(255,236,214)); [d.ellipse([x-46,y-62,x+46,y+62],fill=(255,236,214)) for x,y in((130,250),(225,155),(335,155),(430,250))]
-sticker('a2',560,560,paw,lambda d:d.ellipse([14,14,546,546],fill=255))
-sticker('a3',760,230,lambda d,i:(d.rectangle([0,0,760,230],fill=(255,236,214)),t(d,380,82,'IF FOUND',58,(16,12,12),mono),t(d,380,156,'SET ON FIRE',84,(214,30,12))))
 # Weyland: launch rails that all lead to its mark, over a surveyor's grid
 random.seed(34); W,H=4096,1400; CX,CY=int(W*.434),H//2; g=Image.new('L',(W,H)); d=ImageDraw.Draw(g)
 for x in range(0,W,64): d.line([(x,0),(x,H)],fill=16 if x%256 else 34,width=2)

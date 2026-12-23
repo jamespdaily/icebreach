@@ -15,7 +15,9 @@ pub const ICE: f32 = 0.529;
 const RIG: (f32, f32) = (-5.42, 3.55);
 const RIG_Y: f32 = -1.33;
 /// Where the servers go. The Corp's identity and agendas are to the right.
-const SERVERS: (f32, f32) = (-6.0, 4.36);
+pub const SERVERS: (f32, f32) = (-6.0, 4.36);
+/// How wide a strip is while there is room.
+pub const WIDEST: f32 = 2.06;
 const ROOT_Y: f32 = 3.36;
 /// Where cables plug in to reach the servers.
 pub const PORT_Y: f32 = -0.02;
@@ -74,7 +76,7 @@ pub struct Lane {
 /// Shares the Corp's side out between its servers, so there is always room for
 /// one more.
 pub fn lanes(servers: usize) -> Vec<Lane> {
-    let width = ((SERVERS.1 - SERVERS.0) / servers.max(1) as f32).min(2.06);
+    let width = ((SERVERS.1 - SERVERS.0) / servers.max(1) as f32).min(WIDEST);
     (0..servers)
         .map(|i| Lane {
             x: SERVERS.0 + width * (i as f32 + 0.5),
@@ -92,7 +94,13 @@ fn ice_width(lane: Lane) -> f32 {
 pub fn ice_y(lane: Lane, number: usize, of: usize) -> f32 {
     let height = ice_width(lane) * ICE;
     let room = (2.52 - 0.35) / of.max(1) as f32;
-    2.36 - (height + 0.07).min(room) * number as f32
+    // With room to spare, the shaft shows between one piece and the next.
+    2.36 - (height + 0.2).min(room) * number as f32
+}
+
+/// The edge of a piece of ice that a run comes up against.
+pub fn ice_front(lane: Lane, number: usize, of: usize) -> f32 {
+    ice_y(lane, number, of) - ice_width(lane) * ICE / 2.0
 }
 
 /// Where everything goes. `show` is a card being held up.

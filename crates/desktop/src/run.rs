@@ -6,8 +6,9 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::prelude::*;
 use icebreach_play::show::{IceShown, Name};
 
+use crate::depths::{DOOR, END, dive};
 use crate::game::{Happened, Preview, Table};
-use crate::layout::{PORT_Y, ice_y, lanes};
+use crate::layout::{PORT_Y, ice_front, lanes};
 use crate::mesh::Shape;
 use crate::table::{ACID, Furniture, StandIn, Unreflected, at, glow};
 use crate::theme::Theme;
@@ -79,9 +80,12 @@ pub fn colour_of(ice: Name) -> LinearRgba {
 #[derive(Component)]
 pub struct Head;
 
-/// The line of power behind it.
-#[derive(Component)]
-pub struct Line;
+/// The line of power behind it: from the rig to the port, and down from there.
+#[derive(Component, PartialEq)]
+pub enum Line {
+    Table,
+    Shaft,
+}
 
 /// The hologram over a piece of ice.
 #[derive(Component)]
@@ -115,22 +119,34 @@ pub fn set_up(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let runner = theme.runner;
-    commands.spawn((
-        Furniture,
-        Line,
-        Unreflected,
-        Mesh3d(art.cube.clone()),
-        MeshMaterial3d(materials.add(glow(runner.accent, 12.0))),
-        Transform::default(),
-        Visibility::Hidden,
-    ));
+    let mut signal = |color, power| {
+        materials.add(StandardMaterial {
+            alpha_mode: AlphaMode::Add,
+            reflectance: 0.0,
+            // It shines through the cards it runs under.
+            depth_bias: 4.0e6,
+            ..glow(color, power)
+        })
+    };
+    let line = signal(runner.accent, 12.0);
+    for part in [Line::Table, Line::Shaft] {
+        commands.spawn((
+            Furniture,
+            part,
+            Unreflected,
+            Mesh3d(art.cube.clone()),
+            MeshMaterial3d(line.clone()),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    }
     commands
         .spawn((
             Furniture,
             Head,
             Unreflected,
             Mesh3d(art.cube.clone()),
-            MeshMaterial3d(materials.add(glow(runner.hot, 22.0))),
+            MeshMaterial3d(signal(runner.hot, 22.0)),
             Transform::from_translation(at(0.0, PORT_Y - 0.6, 0.1)),
             Visibility::Hidden,
         ))
@@ -146,22 +162,25 @@ pub fn set_up(
         ));
 }
 
-/// Sends the power up the lane to where the run has got to.
+/// Sends the power down the server to where the run has got to.
 pub fn power(
+    mut commands: Commands,
     time: Res<Time>,
     table: Res<Table>,
+    theme: Res<Theme>,
+    art: Res<RunArt>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut head: Single<(&mut Transform, &mut Visibility), (With<Head>, Without<Line>)>,
-    mut line: Single<(&mut Transform, &mut Visibility), (With<Line>, Without<Head>)>,
+    mut lines: Query<(&Line, &mut Transform, &mut Visibility), Without<Head>>,
+    mut inside: Local<bool>,
 ) {
     let (place, seen) = &mut *head;
-    let (line, line_seen) = &mut *line;
     let shown = if table.scene.run.is_some() {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     };
     seen.set_if_neq(shown);
-    line_seen.set_if_neq(shown);
     let servers = &table.scene.board.servers;
     let running = table.scene.run.as_ref().and_then(|run| {
         let number = servers
@@ -170,33 +189,51 @@ pub fn power(
         Some((run, &servers[number], lanes(servers.len())[number]))
     });
     let Some((run, server, lane)) = running else {
-        place.translation = at(0.0, PORT_Y - 0.6, 0.1);
+        place.translation = at(0.0, PORT_Y, 0.1);
+        *inside = false;
+        for (_, _, mut seen) in &mut lines {
+            seen.set_if_neq(Visibility::Hidden);
+        }
         return;
     };
     let count = server.ice.len();
-    let to = if run.at_ice {
-        // Held at the edge of the ice.
-        ice_y(lane, run.ahead, count) - lane.width * 0.30
-    } else if run.ahead > 0 {
-        let next = ice_y(lane, run.ahead - 1, count) - lane.width * 0.30;
-        if run.ahead == count {
-            PORT_Y + 0.12
-        } else {
-            next - 0.05
-        }
+    let to = if run.successful {
+        END
+    } else if run.ahead == 0 && !run.at_ice {
+        DOOR
+    } else if run.at_ice {
+        // Pressed against the ice.
+        ice_front(lane, run.ahead, count) - 0.04
+    } else if run.ahead == count {
+        PORT_Y + 0.12
     } else {
-        2.72
+        ice_front(lane, run.ahead - 1, count) - 0.14
     };
     let ease = 1.0 - (-time.delta_secs() * 5.0).exp();
     let y = -place.translation.z;
     let y = y + (to - y) * ease;
     let tremble = (time.elapsed_secs() * 31.0).sin() * 0.008;
-    **place =
-        Transform::from_translation(at(lane.x + tremble, y, 0.10)).with_scale(Vec3::splat(0.09));
+    let tip = dive(lane, y) + Vec3::X * tremble;
+    **place = Transform::from_translation(tip).with_scale(Vec3::splat(0.12));
+    let port = at(lane.x, PORT_Y, 0.12);
     // From the top edge of the rig, clear of the cards in it.
-    let from = -0.4;
-    line.translation = at(lane.x, (from + y) / 2.0, 0.085);
-    line.scale = Vec3::new(0.035 + tremble.abs(), 0.03, y - from);
+    let rig = at(lane.x, -0.4, 0.085);
+    for (line, mut place, mut seen) in &mut lines {
+        let (from, to) = match line {
+            Line::Table => (rig, port),
+            Line::Shaft => (port, tip),
+        };
+        let way = to - from;
+        *place = Transform::from_translation((from + to) / 2.0)
+            .looking_to(way.normalize_or(Vec3::NEG_Z), Vec3::Y)
+            .with_scale(Vec3::new(0.035 + tremble.abs(), 0.03, way.length()));
+        seen.set_if_neq(Visibility::Inherited);
+    }
+    let arrived = run.successful && END - y < 0.25;
+    if arrived && !std::mem::replace(&mut *inside, arrived) {
+        let shard = materials.add(glow(theme.runner.hot, 9.0));
+        scatter(&mut commands, &art, &shard, tip, lane.width * 0.8, 60);
+    }
 }
 
 /// Opens a hologram over the ice being faced, and closes it when it is passed.
@@ -383,7 +420,7 @@ fn scatter(
 }
 
 /// An unpredictable-looking number from 0 to 1. Only for looks.
-fn random(n: u32) -> f32 {
+pub fn random(n: u32) -> f32 {
     let mixed = n.wrapping_add(1).wrapping_mul(2_654_435_761);
     let mixed = (mixed ^ (mixed >> 15)).wrapping_mul(2_246_822_519);
     (mixed >> 8) as f32 / (1 << 24) as f32

@@ -128,6 +128,8 @@ pub struct RunShown {
     pub encountering: bool,
     pub broken: Vec<bool>,
     pub ahead: usize,
+    /// Whether the Runner is past all the ice and in.
+    pub successful: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -303,6 +305,7 @@ pub fn run(view: &View) -> Option<RunShown> {
             .map(|encounter| encounter.broken.clone())
             .unwrap_or_default(),
         ahead: run.ice_ahead,
+        successful: run.successful,
     })
 }
 

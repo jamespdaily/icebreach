@@ -1,7 +1,7 @@
-//! The hacker's table at night: the Corp's black glass, the Runner's home-made
-//! rig, the clutter around them and the light on it all.
+//! The hacker's table at night: the Corp's servers, the Runner's home-made
+//! rig and the light on them.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight};
@@ -13,9 +13,10 @@ use bevy::render::render_resource::{
 
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
+use crate::depths::{self, fade};
 use crate::game::{Pick, Playback, Table};
 use crate::layout::{PILE, PORT_Y, STACK, lanes};
-use crate::mesh::{Shape, curve};
+use crate::mesh::Shape;
 use crate::theme::{CorpLook, RunnerLook, Theme};
 use crate::tracing::Tracing;
 
@@ -100,17 +101,6 @@ impl Builder<'_, '_, '_> {
             .id()
     }
 
-    fn cable(
-        &mut self,
-        points: &[(f32, f32, f32)],
-        radius: f32,
-        material: &Handle<StandardMaterial>,
-    ) {
-        let points: Vec<Vec3> = points.iter().map(|&(x, y, h)| at(x, y, h)).collect();
-        let shape = Shape::default().tube(&curve(&points), radius);
-        self.put(shape, material, Transform::default());
-    }
-
     pub fn sheet(
         &mut self,
         size: (f32, f32),
@@ -130,6 +120,7 @@ pub fn build(
     old: Query<Entity, With<Furniture>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
 ) {
     for entity in &old {
@@ -143,11 +134,6 @@ pub fn build(
         materials: &mut materials,
     };
 
-    let bench = b.materials.add(StandardMaterial {
-        base_color_texture: Some(picture("bench.jpg")),
-        perceptual_roughness: 0.6,
-        ..default()
-    });
     let steel = |part: Affine2| StandardMaterial {
         base_color: runner.front_tint,
         base_color_texture: Some(picture(runner.front)),
@@ -171,202 +157,38 @@ pub fn build(
         uv_transform: part(0.0, 0.40, 1.0, 0.56),
         ..default()
     });
-    let glass = b.materials.add(StandardMaterial {
-        base_color: corp.glass.into(),
-        emissive: corp.etching_glow,
-        emissive_texture: Some(picture(corp.etching)),
-        perceptual_roughness: 0.16,
-        reflectance: 0.5,
-        ..default()
-    });
-    let emblem = b.materials.add(StandardMaterial {
-        base_color: Color::BLACK,
-        emissive: corp.emblem_glow,
-        emissive_texture: Some(picture(corp.emblem)),
-        alpha_mode: AlphaMode::Add,
-        reflectance: 0.0,
-        ..default()
-    });
-    let chrome = b.materials.add(surface(corp.trim, 0.2, 1.0));
+    let frame = b.materials.add(surface(corp.trim, 0.2, 1.0));
     let alu = b
         .materials
         .add(surface(LinearRgba::rgb(0.30, 0.31, 0.36), 0.5, 1.0));
-    let black = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.012, 0.012, 0.018), 0.5, 0.0));
-    let rubber = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.02, 0.02, 0.026), 0.62, 0.0));
-    let pink = b.materials.add(surface(runner.accent * 0.7, 0.45, 0.0));
-    let yellow = b.materials.add(surface(runner.mug, 0.32, 0.0));
-    let blue = b.materials.add(surface(runner.cable, 0.45, 0.0));
-    let line = b.materials.add(glow(corp.accent, 1.7));
 
-    // The bench, and the two halves of the table.
     let flat = |x, y, h| Transform::from_translation(at(x, y, h));
-    b.sheet((26.0, 15.0), 0.0, &bench, flat(0.0, 0.4, -0.42));
-    b.sheet((12.5, 4.45), 0.34, &chrome, flat(0.0, 2.17, -0.07));
-    b.sheet((12.6, 3.95), 0.30, &chrome, flat(0.0, -2.0, -0.12));
-    b.sheet((12.2, 4.18), 0.05, &glass, flat(0.0, 2.17, -0.02));
-    let rim = Shape::default().band(Vec2::new(12.2, 4.18), 0.06, 0.028);
-    b.put(rim, &line, flat(0.0, 2.17, -0.015));
-    let emblem = b.sheet((3.9, 3.9), 0.0, &emblem, flat(-0.8, 2.1, -0.012));
-    b.commands.entity(emblem).insert(Unreflected);
+    depths::dig(
+        &mut b,
+        &mut images,
+        corp,
+        picture("bench.jpg"),
+        picture(corp.etching),
+    );
+    b.sheet((12.6, 3.95), 0.30, &frame, flat(0.0, -2.0, -0.12));
     b.sheet((12.4, 2.5), 0.04, &board, flat(0.0, -1.34, -0.07));
     b.sheet((12.5, 1.5), 0.12, &front, flat(0.0, -3.28, -0.02));
     b.sheet((12.5, 0.18), 0.12, &alu, flat(0.0, PORT_Y, 0.03));
 
-    // Cables, and the things that end up on a desk.
-    b.cable(
-        &[
-            (6.05, -0.5, 0.03),
-            (6.3, -1.2, 0.05),
-            (6.7, -1.8, -0.3),
-            (8.2, -1.2, -0.36),
-        ],
-        0.045,
-        &rubber,
-    );
-    b.cable(
-        &[
-            (6.1, -1.6, 0.03),
-            (6.45, -2.0, -0.1),
-            (6.9, -2.6, -0.34),
-            (8.4, -2.4, -0.36),
-        ],
-        0.032,
-        &pink,
-    );
-    b.cable(
-        &[
-            (-6.1, -0.5, 0.02),
-            (-6.3, -0.9, -0.1),
-            (-6.6, -0.7, -0.34),
-            (-6.9, -1.5, -0.36),
-            (-6.6, -2.2, -0.36),
-            (-7.0, -2.9, -0.36),
-            (-8.4, -3.0, -0.36),
-        ],
-        0.05,
-        &blue,
-    );
-    let mug = [
-        (0.0, 0.0),
-        (0.33, 0.0),
-        (0.36, 0.05),
-        (0.36, 0.78),
-        (0.35, 0.80),
-        (0.32, 0.78),
-        (0.32, 0.55),
-    ];
-    let mug: Vec<Vec2> = mug.map(Vec2::from).to_vec();
-    b.put(
-        Shape::default().turned(&mug),
-        &yellow,
-        flat(-7.0, 2.35, -0.42),
-    );
-    let coffee = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.045, 0.015, 0.005), 0.08, 0.0));
-    b.put(
-        Shape::default().sheet(Vec2::splat(0.64), 0.3199, 0.0),
-        &coffee,
-        flat(-7.0, 2.35, 0.2),
-    );
-    b.cable(
-        &[
-            (-7.25, 2.58, 0.2),
-            (-7.46, 2.75, 0.1),
-            (-7.44, 2.78, -0.15),
-            (-7.25, 2.6, -0.25),
-        ],
-        0.06,
-        &yellow,
-    );
-    let ring = |radius: f32| -> Vec<Vec3> {
-        (0..=48)
-            .map(|i| i as f32 / 48.0 * TAU)
-            .map(|turn| Vec3::new(turn.cos() * radius, 0.0, turn.sin() * radius))
-            .collect()
-    };
-    b.put(
-        Shape::default().tube(&ring(0.46), 0.06),
-        &black,
-        flat(7.05, 2.9, -0.3),
-    );
-    let blade = b
-        .materials
-        .add(surface(LinearRgba::rgb(0.10, 0.12, 0.16), 0.4, 0.0));
-    let fan = b
-        .commands
-        .spawn((
-            Furniture,
-            flat(7.05, 2.9, -0.3),
-            Visibility::default(),
-            Spin,
-        ))
-        .id();
-    for i in 0..7 {
-        let turn = Quat::from_rotation_y(i as f32 / 7.0 * TAU);
-        let place = Transform::from_translation(turn * Vec3::X * 0.22)
-            .with_rotation(turn * Quat::from_rotation_x(0.5));
-        let blade = b.sheet((0.27, 0.15), 0.012, &blade, place);
-        b.commands.entity(blade).insert(ChildOf(fan));
-    }
-    b.cable(
-        &[
-            (7.05, 2.42, -0.33),
-            (6.95, 2.1, -0.37),
-            (7.15, 1.7, -0.37),
-            (6.7, 1.35, -0.37),
-        ],
-        0.022,
-        &pink,
-    );
-    let turned = Quat::from_rotation_y(0.18);
-    b.sheet(
-        (0.62, 1.05),
-        0.08,
-        &black,
-        flat(7.1, 0.55, -0.34).with_rotation(turned),
-    );
-    let phone = b.materials.add(glow(runner.clicks, 0.6));
-    b.sheet(
-        (0.54, 0.94),
-        0.0,
-        &phone,
-        flat(7.1, 0.55, -0.335).with_rotation(turned),
-    );
-    let orange = b
-        .materials
-        .add(surface(LinearRgba::rgb(1.0, 0.10, 0.02), 0.4, 0.0));
-    b.cable(&[(-7.35, 0.7, -0.35), (-7.0, 0.84, -0.35)], 0.05, &orange);
-    b.cable(&[(-7.0, 0.84, -0.35), (-6.6, 1.0, -0.35)], 0.016, &alu);
-    for sticker in runner.stickers {
+    if let Some(mark) = runner.mark {
         let material = b.materials.add(StandardMaterial {
-            base_color: LinearRgba::gray(sticker.tint).into(),
-            base_color_texture: Some(picture(sticker.picture)),
+            // Kept dark, like the board it is painted on.
+            base_color: LinearRgba::gray(0.16).into(),
+            base_color_texture: Some(picture(mark)),
             alpha_mode: AlphaMode::Mask(0.5),
             perceptual_roughness: 0.42,
             ..default()
         });
-        let place = flat(sticker.at.x, sticker.at.y, -0.012)
-            .with_rotation(Quat::from_rotation_y(sticker.turn));
-        b.sheet(sticker.size.into(), 0.0, &material, place);
+        b.sheet((2.1, 2.1), 0.0, &material, flat(1.3, -1.32, -0.012));
     }
 
     light_it(&mut b, runner, corp);
     panels(&mut b, runner, corp);
-}
-
-/// Turns the fan.
-#[derive(Component)]
-pub struct Spin;
-
-pub fn spin(time: Res<Time>, mut fans: Query<&mut Transform, With<Spin>>) {
-    for mut fan in &mut fans {
-        fan.rotate_y(time.delta_secs() * 9.0);
-    }
 }
 
 fn light_it(b: &mut Builder, runner: &RunnerLook, corp: &CorpLook) {
@@ -522,6 +344,8 @@ pub fn draw_lanes(
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    assets: Res<AssetServer>,
     theme: Res<Theme>,
     old: Query<Entity, With<InLane>>,
     mut drawn: Local<usize>,
@@ -534,6 +358,16 @@ pub fn draw_lanes(
     for entity in &old {
         commands.entity(entity).despawn();
     }
+    let names: Vec<&str> = servers.iter().map(|server| server.name.as_str()).collect();
+    depths::open(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &assets,
+        theme.corp,
+        &names,
+    );
     let ring = materials.add(surface(LinearRgba::rgb(0.10, 0.11, 0.14), 0.2, 1.0));
     let dark = materials.add(surface(LinearRgba::rgb(0.01, 0.01, 0.015), 0.5, 0.0));
     for (server, lane) in servers.iter().zip(lanes(servers.len())) {
@@ -631,18 +465,8 @@ pub fn light_lanes(
     let open = |name: &str| !playback.busy() && table.about_server(name).is_some();
     let ease = 1.0 - (-time.delta_secs() * 12.0).exp();
     let mut pointed = None;
-    let mut fade = |handle: &MeshMaterial3d<StandardMaterial>, to: LinearRgba| {
-        let Some(now) = materials.get(&handle.0).map(|material| material.emissive) else {
-            return;
-        };
-        let next = now + (to - now) * ease;
-        let moved = (next.red - now.red).abs() + (next.green - now.green).abs();
-        if moved > 0.0005
-            && let Some(mut material) = materials.get_mut(&handle.0)
-        {
-            material.emissive = next;
-        }
-    };
+    let mut fade =
+        |handle: &MeshMaterial3d<StandardMaterial>, to| fade(&mut materials, handle, to, ease);
     for (pad, hovered, material) in &pads {
         let lit = hovered.0 && open(&pad.0);
         if lit {

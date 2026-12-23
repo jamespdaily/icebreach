@@ -47,5 +47,4 @@ for name in plain + anarch + weyland:
 bare = Image.open("dtex/steel-bare.png").convert("L")
 rough = bare.point(lambda v: int(150 - 70 * v / 255))
 save(Image.merge("RGB", (Image.new("L", bare.size), rough, bare)), "table/steel-mr.jpg", 88)
-for name in ("s1", "s5", "s6", "a1", "a2", "a3", "stencil-anarch"):
-    Image.open(f"dtex/{name}.png").save(os.path.join(ASSETS, f"table/{name}.png"))
+Image.open("dtex/stencil-anarch.png").save(os.path.join(ASSETS, "table/stencil-anarch.png"))

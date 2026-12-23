@@ -28,15 +28,13 @@ pub struct RunnerLook {
     pub clicks: LinearRgba,
     /// The light from their side of the room.
     pub light: LinearRgba,
-    pub cable: LinearRgba,
-    pub mug: LinearRgba,
     pub board: &'static str,
     pub board_glow: &'static str,
     /// The painted steel in front.
     pub front: &'static str,
     pub front_tint: Color,
-    /// What is stuck on it.
-    pub stickers: &'static [Sticker],
+    /// Their mark, painted on the board.
+    pub mark: Option<&'static str>,
 }
 
 /// The Corp's half of the table.
@@ -56,52 +54,17 @@ pub struct CorpLook {
     pub trim: LinearRgba,
 }
 
-/// A picture stuck to the table.
-#[derive(PartialEq)]
-pub struct Sticker {
-    pub picture: &'static str,
-    pub at: Vec2,
-    pub size: Vec2,
-    pub turn: f32,
-    /// How bright it is. What lies under the cards has to stay behind them.
-    pub tint: f32,
-}
-
-const fn sticker(picture: &'static str, at: (f32, f32), size: (f32, f32), turn: f32) -> Sticker {
-    Sticker {
-        picture,
-        at: Vec2::new(at.0, at.1),
-        size: Vec2::new(size.0, size.1),
-        turn,
-        tint: 1.0,
-    }
-}
-
-/// Paint sprayed straight onto the board.
-const fn stencil(picture: &'static str, at: (f32, f32), size: f32) -> Sticker {
-    Sticker {
-        tint: 0.16,
-        ..sticker(picture, at, (size, size), 0.0)
-    }
-}
-
 /// Whoever has no faction: magenta and violet.
 static LONER: RunnerLook = RunnerLook {
     accent: rgb(1.0, 0.015, 0.30),
     hot: rgb(1.0, 0.45, 0.65),
     clicks: rgb(0.36, 0.08, 1.0),
     light: rgb(1.0, 0.02, 0.30),
-    cable: rgb(0.02, 0.35, 0.45),
-    mug: rgb(0.62, 0.78, 0.02),
     board: "pcb.jpg",
     board_glow: "pcb-glow.jpg",
     front: "steel.jpg",
     front_tint: Color::srgb(0.62, 0.62, 0.72),
-    stickers: &[
-        sticker("s1.png", (-4.35, -2.98), (1.1, 0.352), -0.05),
-        sticker("s5.png", (-5.5, -2.95), (0.46, 0.46), 0.2),
-        sticker("s6.png", (-3.1, -2.78), (0.8, 0.224), 0.03),
-    ],
+    mark: None,
 };
 
 /// Anarchs burn things down: scorched boards, spray paint and embers.
@@ -110,18 +73,11 @@ static ANARCH: RunnerLook = RunnerLook {
     hot: rgb(1.0, 0.62, 0.25),
     clicks: rgb(1.0, 0.22, 0.012),
     light: rgb(1.0, 0.11, 0.01),
-    cable: rgb(0.55, 0.05, 0.01),
-    mug: rgb(0.05, 0.045, 0.045),
     board: "pcb-anarch.jpg",
     board_glow: "pcb-anarch-glow.jpg",
     front: "steel-anarch.jpg",
     front_tint: Color::srgb(0.85, 0.82, 0.82),
-    stickers: &[
-        stencil("stencil-anarch.png", (1.3, -1.32), 2.1),
-        sticker("a1.png", (-4.55, -2.98), (1.15, 0.38), -0.06),
-        sticker("a2.png", (-5.62, -2.93), (0.46, 0.46), 0.25),
-        sticker("a3.png", (-3.35, -2.80), (0.78, 0.236), 0.05),
-    ],
+    mark: Some("stencil-anarch.png"),
 };
 
 /// A megacorp of no particular kind: black glass and cyan.
@@ -191,12 +147,11 @@ mod tests {
         let starter = Theme::new(&Table::new(Matchup::Starter, 1));
         assert!(starter.runner == &LONER && starter.corp == &MEGACORP);
         for Theme { runner, corp } in [faction, starter] {
-            let stickers = runner.stickers.iter().map(|sticker| sticker.picture);
             let surfaces = [runner.board, runner.board_glow, runner.front];
             for picture in surfaces
                 .into_iter()
                 .chain([corp.etching, corp.emblem])
-                .chain(stickers)
+                .chain(runner.mark)
             {
                 let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/table");
                 assert!(folder.join(picture).is_file(), "{picture}");

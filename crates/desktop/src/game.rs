@@ -255,6 +255,7 @@ impl Table {
                     encountering: false,
                     broken: Vec::new(),
                     ahead,
+                    successful: false,
                 });
                 self.show = None;
                 self.caption = format!("Running {}", beat.server);
@@ -313,7 +314,13 @@ impl Table {
                 }
                 0.7
             }
-            ("run_succeeded" | "archives", _) => 1.1,
+            ("run_succeeded", _) => {
+                if let Some(run) = &mut scene.run {
+                    run.successful = true;
+                }
+                1.1
+            }
+            ("archives", _) => 1.1,
             ("accessed", _) => {
                 self.show = first;
                 1.3

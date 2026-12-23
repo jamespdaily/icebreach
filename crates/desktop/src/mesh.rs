@@ -61,6 +61,31 @@ impl Shape {
         self
     }
 
+    /// An upright sheet facing the player that hangs down from height 0.
+    pub fn wall(mut self, width: f32, depth: f32) -> Self {
+        let mut row = |down: f32| {
+            [0.0, 1.0].map(|u| {
+                let place = Vec3::new((u - 0.5) * width, -depth * down, 0.0);
+                self.point(place, Vec3::Z, Vec2::new(u, down))
+            })
+        };
+        let (above, below) = (row(0.0), row(1.0));
+        self.join(&below, &above);
+        self
+    }
+
+    /// Adds another shape, moved by this much.
+    pub fn with(mut self, other: Self, by: Vec3) -> Self {
+        let first = self.positions.len() as u32;
+        self.positions
+            .extend(other.positions.iter().map(|&point| point + by));
+        self.normals.extend(other.normals);
+        self.uvs.extend(other.uvs);
+        self.indices
+            .extend(other.indices.iter().map(|index| index + first));
+        self
+    }
+
     /// The same sheet seen from below, for the back of a card. The picture is
     /// the right way round when the card is turned over sideways.
     pub fn underside(mut self, size: Vec2, corner: f32, y: f32) -> Self {
@@ -108,30 +133,6 @@ impl Shape {
         };
         let (near, far) = (row(inner), row(outer));
         self.join(&near, &far);
-        self
-    }
-
-    /// A round tube along a path.
-    pub fn tube(mut self, path: &[Vec3], radius: f32) -> Self {
-        const SIDES: usize = 10;
-        let mut before: Option<Vec<u32>> = None;
-        for (i, &at) in path.iter().enumerate() {
-            let next = path[(i + 1).min(path.len() - 1)];
-            let along = (next - path[i.saturating_sub(1)]).normalize_or(Vec3::X);
-            let side = along.cross(Vec3::Y).normalize_or(Vec3::Z);
-            let up = side.cross(along);
-            let ring: Vec<u32> = (0..=SIDES)
-                .map(|s| {
-                    let turn = s as f32 / SIDES as f32;
-                    let out = side * (turn * TAU).cos() + up * (turn * TAU).sin();
-                    self.point(at + out * radius, out, Vec2::new(i as f32, turn))
-                })
-                .collect();
-            if let Some(before) = &before {
-                self.join(&ring, before);
-            }
-            before = Some(ring);
-        }
         self
     }
 
@@ -208,26 +209,6 @@ fn outline(size: Vec2, corner: f32) -> Vec<(Vec2, Vec2)> {
     points
 }
 
-/// A smooth path through some points.
-pub fn curve(through: &[Vec3]) -> Vec<Vec3> {
-    const STEPS: usize = 14;
-    let at = |i: isize| through[i.clamp(0, through.len() as isize - 1) as usize];
-    let mut path: Vec<Vec3> = (0..through.len() as isize - 1)
-        .flat_map(|i| {
-            let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
-            (0..STEPS).map(move |step| {
-                let t = step as f32 / STEPS as f32;
-                0.5 * (2.0 * b
-                    + (c - a) * t
-                    + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t
-                    + (3.0 * b - a - 3.0 * c + d) * t * t * t)
-            })
-        })
-        .collect();
-    path.extend(through.last());
-    path
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,9 +231,7 @@ mod tests {
         assert_faces_out(Shape::default().underside(size, 0.05, -0.02));
         assert_faces_out(Shape::default().band(size, 0.05, 0.03));
         assert_faces_out(Shape::default().arc(0.5, 1.0, -1.0, 2.0));
-        assert_faces_out(
-            Shape::default().tube(&curve(&[Vec3::ZERO, Vec3::X, Vec3::new(2., 1., 1.)]), 0.1),
-        );
+        assert_faces_out(Shape::default().wall(2.0, 1.0));
         assert_faces_out(Shape::default().turned(&[
             Vec2::new(1., 0.),
             Vec2::new(1., 1.),
