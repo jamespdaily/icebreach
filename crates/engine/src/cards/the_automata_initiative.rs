@@ -2,9 +2,10 @@
 
 use super::card;
 use super::words::{
-    and_then, both, break_up_to, core_damage, corp_may, draw, either, gain, install, less,
-    may_install, meat_damage, more, net_damage, not, one_of, pay, pick, pick_up_to, place, plan,
-    run, runner_may, strengthen, tag, unless, when_true,
+    RUN_SUCCESSFUL, and_then, both, break_up_to, core_damage, corp_may, draw, either, gain,
+    install, last_turn, less, may_install, meat_damage, more, net_damage, not, not_true, one_of,
+    pay, pick, pick_up_to, place, plan, run, runner_may, strengthen, tag, this_run, unless,
+    when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -12,10 +13,9 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::{AtMost, Each};
 use crate::ability::Condition::{
-    ClickGainsInRuns, CorpRicher, DerezzedIceThisRun, EncounteredHosts, Encountering,
-    FaceupInArchives, GripAtLeast, IsStolen, LastRunSuccessful, NoIceHere, PickedAny,
-    PrintedUnbrokenBy, RobbedLastTurn, RunElsewhere, RunHere, RunOn, RunOnHostServer, Running,
-    Tagged, Threat, TurnOf, UnbrokenRun,
+    All, CorpRicher, EncounteredHosts, Encountering, FaceupInArchives, GripAtLeast, HappenedTimes,
+    IsStolen, NoIceHere, PickedAny, PrintedUnbrokenBy, RunElsewhere, RunHere, RunOn,
+    RunOnHostServer, Running, Tagged, Threat, TurnOf,
 };
 use crate::ability::Constant::{
     Advanceable, FirstRunNotRemote, FreezesCredits, OnlyIn, PaysFor, PlayAlsoCosts, PlayOnlyIf,
@@ -49,7 +49,7 @@ use crate::ability::{
     Alternative, Change, Cost, Count, Do, Duration, Effect, Filter, Install, Price, Scope, Where,
     Which, Zone,
 };
-use crate::{RunPlan, ServerId, Servers, Subtype};
+use crate::{Deed, RunPlan, ServerId, Servers, Span, Subtype};
 
 pub(super) fn cards() -> Vec<CardDef> {
     [
@@ -106,7 +106,7 @@ fn anarch() -> Vec<CardDef> {
                 GainClicks(1),
                 Effect::Run(RunPlan {
                     afterwards: vec![Effect::If {
-                        condition: LastRunSuccessful,
+                        condition: RUN_SUCCESSFUL,
                         then: Vec::new(),
                         otherwise: vec![tag(1)],
                     }],
@@ -153,7 +153,10 @@ fn criminal() -> Vec<CardDef> {
         card("mercury_chrome_libertador")
             .may_when(
                 [Breached(ServerId::Hq), Breached(ServerId::Rd)],
-                [when_true(UnbrokenRun, [AccessMore(1.into())])],
+                [when_true(
+                    All(vec![Running, not_true(this_run(Deed::BrokeSubroutine))]),
+                    [AccessMore(1.into())],
+                )],
             )
             .once_per_turn(),
         card("chrysopoeian_skimming").on_play([
@@ -263,7 +266,10 @@ fn shaper() -> Vec<CardDef> {
             [HostPassed],
             [
                 GainClicks(1),
-                when_true(ClickGainsInRuns(2), [AddToHand(Which::This)]),
+                when_true(
+                    HappenedTimes(2, Span::ThisTurn, Deed::GainedClicksInRun),
+                    [AddToHand(Which::This)],
+                ),
             ],
         ),
         card("slap_vandal")
@@ -337,7 +343,7 @@ fn haas_bioroid() -> Vec<CardDef> {
             .always(
                 less(Strength, 2)
                     .every(Is(Subtype::Icebreaker))
-                    .only_if(DerezzedIceThisRun),
+                    .only_if(All(vec![Running, this_run(Deed::DerezzedIce)])),
             )
             .may_when(
                 [RunBegan(Servers::Any)],
@@ -536,7 +542,7 @@ fn nbn() -> Vec<CardDef> {
             )
             .subroutine([LoseCredits(Runner, 1.into())]),
         card("oppo_research")
-            .always(PlayOnlyIf(RobbedLastTurn))
+            .always(PlayOnlyIf(last_turn(Deed::Robbed)))
             .on_play([tag(2), threat(3, [corp_may([pay(Credits(5), [tag(2)])])])]),
         card("your_digital_life").on_play([gain(Each(1, Count::CardsInHq))]),
     ]

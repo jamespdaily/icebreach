@@ -2,9 +2,10 @@
 
 use super::card;
 use super::words::{
-    BAD_PUBLICITY, and_then, both, break_up_to, corp_may, draw, either, gain, install, less,
-    may_install, meat_damage, more, net_damage, not, one_of, pay, pick, pick_up_to, place, plan,
-    run, tag, trash_from_rig, unless, weaken, when_true,
+    BAD_PUBLICITY, RUN_SUCCESSFUL, and_then, both, break_up_to, corp_may, draw, either, gain,
+    install, less, may_install, meat_damage, more, net_damage, not, one_of, pay, pick, pick_up_to,
+    place, plan, ran_every_central, run, tag, this_run, this_turn, trash_from_rig, unless, weaken,
+    when_true,
 };
 use crate::CardDef;
 use crate::IceKind::Barrier;
@@ -12,9 +13,7 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::Each;
 use crate::ability::Condition::{
-    AgendaTakenThisTurn, Hosts, IceRezzedThisTurn, LastRunSuccessful, Protects, RanEveryCentral,
-    RezzedIceWhereRun, RunElsewhere, RunHere, RunnerOutOfClicks, Running, ScoredThisTurn,
-    SubroutineResolvedThisRun, Tagged,
+    Hosts, Protects, RezzedIceWhereRun, RunElsewhere, RunHere, RunnerOutOfClicks, Running, Tagged,
 };
 use crate::ability::Constant::{
     AccessesHere, BurdensHaste, FirstDoubleCheaper, HostsInstalls, InstalledFaceup, NoSuccessHere,
@@ -48,7 +47,7 @@ use crate::ability::{
     Alternative, Condition, Cost, Count, Do, Duration, Effect, Filter, Forbidden, Install, Price,
     Trigger, Users, Which, Zone,
 };
-use crate::{Detour, RunPlan, ServerId, Servers, Subtype};
+use crate::{Deed, Detour, RunPlan, ServerId, Servers, Subtype};
 
 pub(super) fn cards() -> Vec<CardDef> {
     [
@@ -85,7 +84,7 @@ fn anarch() -> Vec<CardDef> {
     let befriended = |subtype| both([Resource, Unique, Is(subtype)]);
     vec![
         card("chain_reaction")
-            .always(PlayOnlyIf(RanEveryCentral))
+            .always(PlayOnlyIf(ran_every_central()))
             .on_play([
                 pick(2, Filter::Any, [Zone::Installed(Corp)], Do::Trash),
                 As(Corp, vec![trash_from_rig(Filter::Any)]),
@@ -93,7 +92,10 @@ fn anarch() -> Vec<CardDef> {
         card("take_a_dive")
             .on_play([run(
                 Servers::HqOrRd,
-                [when_true(SubroutineResolvedThisRun, [BAD_PUBLICITY])],
+                [when_true(
+                    this_run(Deed::SubroutineResolved),
+                    [BAD_PUBLICITY],
+                )],
             )])
             .always(RemovedAfterPlay),
         card("the_tungsten_tailor")
@@ -154,7 +156,7 @@ fn criminal() -> Vec<CardDef> {
             .once_per_turn(),
         card("kompromat")
             .on_play([Effect::Run(RunPlan {
-                afterwards: vec![when_true(LastRunSuccessful, [or_be_exposed])],
+                afterwards: vec![when_true(RUN_SUCCESSFUL, [or_be_exposed])],
                 ..plan(Servers::ProtectedByIce)
             })])
             .always(RemovedAfterPlay),
@@ -193,7 +195,7 @@ fn criminal() -> Vec<CardDef> {
         card("underdome_irregulars").when(
             [ActionPhaseEnded],
             [Effect::If {
-                condition: IceRezzedThisTurn,
+                condition: this_turn(Deed::Rezzed(Ice)),
                 then: vec![one_of(Runner, [vec![draw(2)], vec![RemoveTags(1)]])],
                 otherwise: vec![Effect::Trash(Which::This)],
             }],
@@ -209,7 +211,7 @@ fn shaper() -> Vec<CardDef> {
             place(Credit, 4),
             Effect::Run(RunPlan {
                 afterwards: vec![when_true(
-                    LastRunSuccessful,
+                    RUN_SUCCESSFUL,
                     [Effect::Run(RunPlan {
                         optional: true,
                         ..plan(Servers::Remote)
@@ -466,7 +468,10 @@ fn nbn() -> Vec<CardDef> {
             .when([Scored(This), Stolen(This)], [BAD_PUBLICITY])
             .when(
                 [ActionPhaseEnded],
-                [when_true(ScoredThisTurn, [RemoveTags(u32::MAX), tag(3)])],
+                [when_true(
+                    this_turn(Deed::ScoredThis),
+                    [RemoveTags(u32::MAX), tag(3)],
+                )],
             ),
         card("magistrate_revontulet")
             .always(StealingAlsoCosts(Any, Credits(3)))
@@ -534,7 +539,7 @@ fn nbn() -> Vec<CardDef> {
             ],
         )]),
         card("hype_machine")
-            .always(less(RezCost, 6).only_if(AgendaTakenThisTurn))
+            .always(less(RezCost, 6).only_if(this_turn(Deed::TookAgenda)))
             .anytime(
                 TrashThis,
                 [pick(
@@ -580,7 +585,7 @@ fn weyland() -> Vec<CardDef> {
             .subroutine([EndRun])
             .subroutine([EndRun]),
         card("myoshu")
-            .always(PlayOnlyIf(Condition::ScoredAfterWaiting))
+            .always(PlayOnlyIf(this_turn(Deed::ScoredAfterWaiting)))
             .on_play([AddToScoreArea(2)]),
         card("reanimation_protocol").on_play([Effect::Install(Install {
             price: Price::Less(10),

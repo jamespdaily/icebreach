@@ -17,6 +17,7 @@ mod game;
 mod happening;
 mod imagine;
 mod ongoing;
+mod past;
 mod place;
 mod position;
 mod printed;
@@ -35,6 +36,7 @@ pub use event::{Cards, DamageKind, Event, Origin, Pile};
 pub use game::{
     Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError, Waiting,
 };
+pub use past::{Deed, Span};
 pub use run::{Candidate, Detour, RunCost, RunPlan, Servers};
 pub use server::{Counters, Destination, Kinds, ServerId};
 pub use setup::{Deck, Setup, SetupError};

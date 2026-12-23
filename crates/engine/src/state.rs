@@ -1,4 +1,5 @@
 use std::ops::{Index, IndexMut};
+use std::sync::Arc;
 
 use crate::ability::{Constant, Duration, Forbidden, Install, Price, Stat, Watch};
 use crate::happening::Happening;
@@ -219,6 +220,8 @@ pub(crate) struct State {
     pub accessed_in_archives: Vec<&'static str>,
     /// What has happened this turn that abilities may ask about.
     pub history: Vec<Happening>,
+    /// What happened during the Runner's last turn.
+    pub runners_last_turn: Arc<[Happening]>,
     /// Abilities that have had their one use this turn, by card and place on
     /// the card.
     pub used: Vec<(ObjectId, usize)>,
@@ -294,14 +297,6 @@ pub(crate) struct State {
     /// A card whose hosted cards an ability still needs though it is gone
     /// [9.5.5].
     pub set_aside_from: Option<ObjectId>,
-    /// Whether the Runner made a successful run during their last turn.
-    pub successful_last_turn: bool,
-    /// The servers they made one on then.
-    pub run_last_turn: Vec<ServerId>,
-    /// Whether the Runner stole an agenda then.
-    pub stole_last_turn: bool,
-    /// Whether the Runner stole or trashed a card of the Corp's then.
-    pub robbed_last_turn: bool,
     /// Counters that were on cards when they left play this turn, and the
     /// servers those were in. Abilities may still ask.
     pub departed: Vec<(ObjectId, Counters, Option<ServerId>)>,
@@ -388,6 +383,7 @@ impl State {
             last_encounter: None,
             accessed_in_archives: Vec::new(),
             history: Vec::new(),
+            runners_last_turn: Arc::default(),
             used: Vec::new(),
             used_this_run: Vec::new(),
             used_this_encounter: Vec::new(),
@@ -422,10 +418,6 @@ impl State {
             protected: Vec::new(),
             spare: 0,
             set_aside_from: None,
-            successful_last_turn: false,
-            run_last_turn: Vec::new(),
-            stole_last_turn: false,
-            robbed_last_turn: false,
             departed: Vec::new(),
             outlasting: Vec::new(),
             lasting: Vec::new(),
@@ -466,20 +458,7 @@ impl State {
     /// Forgets whatever only mattered during the turn that just ended.
     pub fn begin_turn(&mut self, side: Side) {
         if self.active == Side::Runner && self.turn > 0 {
-            self.successful_last_turn = self.has_run_successfully();
-            let run = |happening: &Happening| match happening {
-                Happening::RunSucceeded { server, .. } => Some(*server),
-                _ => None,
-            };
-            self.run_last_turn = self.history.iter().filter_map(run).collect();
-            let stole = |happening: &Happening| matches!(happening, Happening::Stolen { .. });
-            self.stole_last_turn = self.history.iter().any(stole);
-            self.robbed_last_turn = self.history.iter().any(|happening| {
-                matches!(
-                    happening,
-                    Happening::Stolen { .. } | Happening::RunnerTrashed { .. }
-                )
-            });
+            self.runners_last_turn = std::mem::take(&mut self.history).into();
         }
         self.active = side;
         self.turn += 1;
@@ -883,12 +862,6 @@ impl State {
         cards.copied()
     }
 
-    /// What has happened since the run in progress began, last first.
-    pub fn this_run(&self) -> impl Iterator<Item = &Happening> {
-        let past = self.history.iter().rev();
-        past.take_while(|happening| !matches!(happening, Happening::RunBegan(_)))
-    }
-
     /// Puts these cards back on top of the deck they are in, the first one
     /// topmost. They are the ones the player is looking at.
     pub fn arrange(&mut self, side: Side, ids: &[ObjectId], events: &mut Vec<Event>) {
@@ -1216,9 +1189,6 @@ impl State {
             installed.became = Kinds::default();
             let card = installed.card;
             self.derezzed.push(card);
-            if self.run.is_some() && card.def.is_ice() {
-                self.last_run.derezzed_ice = true;
-            }
             events.push(Event::Derezzed { card });
         }
     }

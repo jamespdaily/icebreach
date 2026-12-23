@@ -2,17 +2,17 @@
 
 use super::card;
 use super::words::{
-    both, break_up_to, draw, either, gain, less, may_install, may_install_it, meat_damage, more,
-    net_damage, not, one_of, pay, pick, pick_up_to, place, plan, run, strengthen, tag,
-    trash_from_rig, unless, weaken_ice, when_true,
+    RAN_SUCCESSFULLY, RAN_SUCCESSFULLY_LAST_TURN, both, break_up_to, draw, either, gain, less,
+    may_install, may_install_it, meat_damage, more, net_damage, not, not_true, one_of, pay, pick,
+    pick_up_to, place, plan, run, strengthen, tag, this_run, this_turn, trash_from_rig, unless,
+    weaken_ice, when_true,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::{Each, Plus};
 use crate::ability::Condition::{
-    DamageTrashedOddCost, FacedownInArchives, NoneInstalledThisTurn, Protects, RunnerCreditsAtMost,
-    StoleThisRun, SuccessfulRunLastTurn, SuccessfulRunThisTurn, Tagged,
+    DamageTrashedOddCost, FacedownInArchives, Protects, RunnerCreditsAtMost, Tagged,
 };
 use crate::ability::Constant::{Advanceable, FirstBasicDraw, PlayOnlyIf};
 use crate::ability::Cost::{Clicks, Credits, LoseClicks as LosingClicks, TrashThis};
@@ -33,7 +33,7 @@ use crate::ability::{
     Alternative, Condition, Cost, Count, Do, Duration, Effect, Filter, Forbidden, Price, Which,
     Zone,
 };
-use crate::{CardDef, RunPlan, ServerId, Servers, Subtype};
+use crate::{CardDef, Deed, RunPlan, ServerId, Servers, Subtype};
 
 pub(super) fn cards() -> Vec<CardDef> {
     let mut cards = runner();
@@ -82,7 +82,7 @@ fn runner() -> Vec<CardDef> {
             .once_per_turn(),
         card("mutual_favor").on_play([
             Search(Filter::Is(Subtype::Icebreaker)),
-            when_true(SuccessfulRunThisTurn, [may_install_it(Price::Full)]),
+            when_true(RAN_SUCCESSFULLY, [may_install_it(Price::Full)]),
         ]),
         card("tread_lightly").on_play([Effect::Run(RunPlan {
             during: vec![more(RezCost, 3).every(Ice)],
@@ -97,7 +97,7 @@ fn runner() -> Vec<CardDef> {
             .when([RunSucceeded(Servers::Any)], [place(Credit, 1)])
             .action([place(Credit, 1), TakeCredits(u32::MAX)]),
         card("carmen")
-            .always(less(InstallCost, 2).only_if(SuccessfulRunThisTurn))
+            .always(less(InstallCost, 2).only_if(RAN_SUCCESSFULLY))
             .interface(Credits(1), [break_up_to(1, Sentry)])
             .encounter(Credits(2), [strengthen(3)]),
         card("cleaver")
@@ -105,7 +105,7 @@ fn runner() -> Vec<CardDef> {
             .encounter(Credits(2), [strengthen(1)]),
         card("marjanah")
             .interface(Credits(2), [break_up_to(1, Barrier)])
-            .cheaper_if(1, SuccessfulRunThisTurn)
+            .cheaper_if(1, RAN_SUCCESSFULLY)
             .encounter(Credits(1), [strengthen(1)]),
         card("tranquilizer").when(
             [Installed, TurnBegan],
@@ -121,7 +121,7 @@ fn runner() -> Vec<CardDef> {
         card("dzmz_optimizer").always(more(Memory, 1)).always(
             less(InstallCost, 1)
                 .every(Program)
-                .only_if(NoneInstalledThisTurn(Program)),
+                .only_if(not_true(this_turn(Deed::Installed(Program)))),
         ),
         card("pantograph").always(more(Memory, 1)).when(
             [Scored(Any), Stolen(Any)],
@@ -310,14 +310,14 @@ fn corp() -> Vec<CardDef> {
             ],
         }]),
         card("public_trail")
-            .always(PlayOnlyIf(SuccessfulRunLastTurn))
+            .always(PlayOnlyIf(RAN_SUCCESSFULLY_LAST_TURN))
             .on_play([unless([Credits(8)], [tag(1)])]),
         card("anoetic_void").may_when(
             [ServerApproached],
             [pay([Credits(2), Cost::TrashFromHand(2)], [EndRun])],
         ),
         card("amaze_amusements")
-            .when([RunEndedHere], [when_true(StoleThisRun, [tag(2)])])
+            .when([RunEndedHere], [when_true(this_run(Deed::Stole), [tag(2)])])
             .persistent(),
         card("manegarm_skunkworks").when(
             [ServerApproached],

@@ -6,7 +6,7 @@ use crate::ability::{
     Agendas, Alternative, Amount, Change, Condition, Constant, Cost, Count, Counter, Do, Duration,
     Effect, Filter, Install, Pick, Price, Purpose, Scope, Stat, Trigger, Where, Which, Zone,
 };
-use crate::{CardDef, DamageKind, IceKind, RunPlan, Servers, Side};
+use crate::{CardDef, DamageKind, Deed, IceKind, RunPlan, Servers, Side, Span};
 
 pub(super) fn gain(credits: impl Into<Amount>) -> Effect {
     Effect::GainCredits(credits.into())
@@ -108,6 +108,44 @@ pub(super) fn when_true(condition: Condition, then: impl Into<Vec<Effect>>) -> E
         then: then.into(),
         otherwise: Vec::new(),
     }
+}
+
+/// This is not true.
+pub(super) fn not_true(condition: Condition) -> Condition {
+    Condition::Not(Box::new(condition))
+}
+
+/// This has happened this turn.
+pub(super) const fn this_turn(deed: Deed) -> Condition {
+    Condition::Happened(Span::ThisTurn, deed)
+}
+
+/// This happened during the Runner's last turn.
+pub(super) const fn last_turn(deed: Deed) -> Condition {
+    Condition::Happened(Span::RunnersLastTurn, deed)
+}
+
+/// This has happened during the run in progress, or did in the one that just
+/// ended.
+pub(super) const fn this_run(deed: Deed) -> Condition {
+    Condition::Happened(Span::ThisRun, deed)
+}
+
+/// The Runner has made a successful run this turn.
+pub(super) const RAN_SUCCESSFULLY: Condition = this_turn(Deed::RanSuccessfully(Servers::Any));
+
+/// The Runner made a successful run during their last turn.
+pub(super) const RAN_SUCCESSFULLY_LAST_TURN: Condition =
+    last_turn(Deed::RanSuccessfully(Servers::Any));
+
+/// The run that just ended was successful.
+pub(super) const RUN_SUCCESSFUL: Condition = this_run(Deed::RanSuccessfully(Servers::Any));
+
+/// The Runner has made a successful run on each central server this turn.
+pub(super) fn ran_every_central() -> Condition {
+    let centrals = [Servers::Hq, Servers::Rd, Servers::Archives].into_iter();
+    let on_each = centrals.map(|central| this_turn(Deed::RanSuccessfully(central)));
+    Condition::All(on_each.collect())
 }
 
 pub(super) fn one_of<const N: usize>(by: Side, options: [Vec<Effect>; N]) -> Effect {

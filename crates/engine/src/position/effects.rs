@@ -8,6 +8,7 @@ use crate::ability::{
 };
 use crate::happening::Happening;
 use crate::ongoing::{Spending, is_gear};
+use crate::past::Span;
 use crate::place::Place;
 use crate::run::Promise;
 use crate::server::Installed;
@@ -77,7 +78,8 @@ impl Position {
                     Limit::None => true,
                     Limit::FirstEachTurn => !state.history.iter().any(|past| waiting_for(*past)),
                     Limit::FirstEachRun => {
-                        state.run.is_some() && !state.this_run().any(|past| waiting_for(*past))
+                        let mut past = state.past(Span::ThisRun).iter();
+                        state.run.is_some() && !past.any(|past| waiting_for(*past))
                     }
                     Limit::OncePerTurn => !state.used.contains(&(source.id, index)),
                     Limit::OncePerRun => !state.used_this_run.contains(&(source.id, index)),

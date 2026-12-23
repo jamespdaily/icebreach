@@ -12,8 +12,8 @@ use icebreach_engine::ability::{
 };
 use icebreach_engine::{
     Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Cost, Counter,
-    DamageKind, Decision, DecisionKind, Destination, Effect, Event, Game, IceKind, InstalledView,
-    ObjectId, RunPlan, ServerId, ServerView, Side, Subtype, View,
+    DamageKind, Decision, DecisionKind, Deed, Destination, Effect, Event, Game, IceKind,
+    InstalledView, ObjectId, RunPlan, ServerId, ServerView, Servers, Side, Span, Subtype, View,
 };
 
 use crate::reading;
@@ -1042,7 +1042,8 @@ impl Thinking<'_> {
             // What only happens to a run that fails is counted there.
             let afterwards = plan.afterwards.iter().flat_map(|effect| match effect {
                 Effect::If {
-                    condition: Condition::LastRunSuccessful,
+                    condition:
+                        Condition::Happened(Span::ThisRun, Deed::RanSuccessfully(Servers::Any)),
                     then,
                     ..
                 } => &then[..],
@@ -1143,7 +1144,7 @@ impl Thinking<'_> {
         let afterwards = plan.into_iter().flat_map(|plan| &plan.afterwards);
         let otherwise = afterwards.filter_map(|effect| match effect {
             Effect::If {
-                condition: Condition::LastRunSuccessful,
+                condition: Condition::Happened(Span::ThisRun, Deed::RanSuccessfully(Servers::Any)),
                 otherwise,
                 ..
             } => Some(
@@ -1184,7 +1185,10 @@ impl Thinking<'_> {
                     ability,
                     Ability::Always(Constant::Change(Change {
                         stat: Stat::InstallCost,
-                        only_if: Some(Condition::SuccessfulRunThisTurn),
+                        only_if: Some(Condition::Happened(
+                            Span::ThisTurn,
+                            Deed::RanSuccessfully(_)
+                        )),
                         ..
                     }))
                 )

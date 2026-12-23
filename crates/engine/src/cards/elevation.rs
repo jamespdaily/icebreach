@@ -2,9 +2,10 @@
 
 use super::card;
 use super::words::{
-    both, break_up_to, core_damage, draw, either, gain, install, less, may_install,
-    may_install_free, may_install_it, meat_damage, more, net_damage, not, one_of, pay, pick,
-    pick_any, pick_up_to, place, plan, run, strengthen, tag, trash_from_rig, unless, when_true,
+    RAN_SUCCESSFULLY_LAST_TURN, both, break_up_to, core_damage, draw, either, gain, install, less,
+    may_install, may_install_free, may_install_it, meat_damage, more, net_damage, not, one_of, pay,
+    pick, pick_any, pick_up_to, place, plan, run, strengthen, tag, this_turn, trash_from_rig,
+    unless, when_true,
 };
 use crate::CardDef;
 use crate::DamageKind::Net;
@@ -14,8 +15,7 @@ use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::{Each, Fixed};
 use crate::ability::Condition::{
     CardsInHqAtMost, CorpCreditsAtLeast, MemoryFull, MemoryUnused, NoActionYet, OnlyIceHere,
-    PlayedFromDiscard, PlayedThisTurn, RunEventActive, SuccessfulRunLastTurn, Tagged, TagsAtLeast,
-    Threat,
+    PlayedFromDiscard, RunEventActive, Tagged, TagsAtLeast, Threat,
 };
 use crate::ability::Constant::{
     Advanceable, FaceupAgendas, HostIsEveryKind, HostStaysStrong, HostedAsInHand, OnlyBrokenBy,
@@ -47,7 +47,7 @@ use crate::ability::{
     Alternative, Condition, Cost, Count, Do, Effect, Filter, Install, Price, Users, Where, Which,
     Zone,
 };
-use crate::{Detour, RunPlan, ServerId, Servers, Subtype};
+use crate::{Deed, Detour, RunPlan, ServerId, Servers, Subtype};
 
 /// Place this many agenda counters on the agenda for each advancement counter
 /// it had to spare.
@@ -486,7 +486,10 @@ fn nbn() -> Vec<CardDef> {
     vec![
         card("nebula_talent_management_making_stars").when(
             [ActionPhaseEnded],
-            [when_true(PlayedThisTurn(Operation), [gain(1), Flip])],
+            [when_true(
+                this_turn(Deed::Played(Operation)),
+                [gain(1), Flip],
+            )],
         ),
         card("gemilang_arena_burning_bright")
             .when([YouPlayed(Operation)], [GainClicks(1)])
@@ -678,7 +681,7 @@ fn weyland() -> Vec<CardDef> {
         }]),
         card("measured_response")
             .always(PlayOnlyIf(Threat(4)))
-            .always(PlayOnlyIf(SuccessfulRunLastTurn))
+            .always(PlayOnlyIf(RAN_SUCCESSFULLY_LAST_TURN))
             .on_play([unless([Credits(8)], [meat_damage(4)])]),
     ]
 }

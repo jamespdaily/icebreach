@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::past::{Deed, Span};
 use crate::run::{RunCost, RunPlan, Servers};
 use crate::{DamageKind, IceKind, ServerId, Side, Subtype, WinReason};
 
@@ -1556,30 +1557,24 @@ pub enum Condition {
     Tagged,
     /// The Runner is not tagged.
     Untagged,
+    /// This happened then.
+    Happened(Span, Deed),
+    /// This happened at least this many times then.
+    HappenedTimes(u32, Span, Deed),
+    /// All of these are true.
+    All(Vec<Self>),
     /// This is not true.
     Not(Box<Self>),
     /// The Runner has at least this much link.
     LinkAtLeast(u32),
     /// Your identity has this subtype.
     IdentityIs(Subtype),
-    /// The Runner has accessed a card this turn.
-    AccessedThisTurn,
-    /// An installed card like this of the Runner's was trashed this turn,
-    /// whoever did it.
-    RigTrashedThisTurn(Filter),
     /// The Runner is encountering the ice chosen for this card.
     EncounteringChosen,
-    /// No card has been installed from on this one this turn.
-    NoneInstalledFromHere,
     /// This side has at least this many cards like this installed.
     InstalledAtLeast(Side, usize, Filter),
     /// This type was named in this encounter.
     TypeNamed(RigType),
-    /// The Runner did not make a successful run on HQ during their last turn.
-    HqLeftAloneLastTurn,
-    /// The Runner did not make a successful run on this card's server during
-    /// their last turn.
-    LeftAloneLastTurn,
     /// It is this player's action phase.
     ActionPhaseOf(Side),
     /// The grip and HQ have the same number of cards.
@@ -1600,20 +1595,10 @@ pub enum Condition {
     CardsInHqAtMost(usize),
     /// HQ has more cards than the grip.
     MoreInHqThanGrip,
-    /// You have played a card like this this turn.
-    PlayedThisTurn(Filter),
     /// This card is the first like this that you played this turn.
     FirstPlayed(Filter),
-    /// The Corp has installed a card from HQ this turn.
-    InstalledFromHqThisTurn,
-    /// The Runner stole or trashed a card of the Corp's during their last turn.
-    RobbedLastTurn,
-    /// The Runner has trashed an installed card of their own this turn.
-    TrashedOwnThisTurn,
     /// No ice protects the server this card is in.
     NoIceHere,
-    /// This card was rezzed this turn.
-    RezzedThisTurn,
     /// This ice is of this kind.
     IsKind(IceKind),
     /// The ice this card is on is not of this kind.
@@ -1628,13 +1613,6 @@ pub enum Condition {
     RunOnHostServer,
     /// The attacked server is this one.
     RunOn(ServerId),
-    /// A run is in progress, and no subroutine has been broken in it.
-    UnbrokenRun,
-    /// The Runner has gained clicks during runs at least this many times this
-    /// turn.
-    ClickGainsInRuns(usize),
-    /// A piece of ice was derezzed during the run in progress.
-    DerezzedIceThisRun,
     /// In the encounter that just ended, no card with this subtype broke a
     /// printed subroutine.
     PrintedUnbrokenBy(Subtype),
@@ -1665,24 +1643,13 @@ pub enum Condition {
     /// The Runner may access at least this many more cards in HQ or R&D during
     /// this breach.
     AccessesLeft(usize),
-    /// The Runner accessed at least this many cards in the run that just ended.
-    AccessedThisRun(u32),
     /// A card that is not installed is on this one.
     HoldsCard,
     /// Someone has at least this many copies of the card with this id in their
     /// score area.
     CopiesInScoreArea(&'static str, usize),
-    /// The Runner made a successful run on one of these servers this turn.
-    SuccessfulRunOn(Servers),
     /// The attacked server is the Runner's mark.
     RunOnMark,
-    /// The Runner breached the attacked server in this run, or in the one that
-    /// just ended.
-    BreachedThisRun,
-    /// The Runner has stolen an agenda this turn.
-    StoleThisTurn,
-    /// The Runner stole an agenda during their last turn.
-    StoleLastTurn,
     /// The Runner has broken a subroutine during this encounter.
     BrokeThisEncounter,
     /// Ice protects the attacked server.
@@ -1693,10 +1660,6 @@ pub enum Condition {
     Installed(Side, Filter),
     /// This side has a card like this installed besides this one.
     OtherInstalled(Side, Filter),
-    /// The Runner made a successful run this turn.
-    SuccessfulRunThisTurn,
-    /// The Runner made a successful run during their last turn.
-    SuccessfulRunLastTurn,
     /// The Runner has at most this many credits in their pool.
     RunnerCreditsAtMost(u32),
     /// The Corp has at least this many credits in their pool.
@@ -1721,20 +1684,10 @@ pub enum Condition {
     Counters(Counter, u32),
     /// Archives has a card face down.
     FacedownInArchives,
-    /// The Runner stole an agenda in this run, or in the one that just ended.
-    StoleThisRun,
     /// The Runner's programs leave no memory unused.
     MemoryFull,
     /// The Runner has memory to spare.
     MemoryUnused,
-    /// You have installed no card like this yet this turn.
-    NoneInstalledThisTurn(Filter),
-    /// The Runner made a successful run on each central server this turn.
-    RanEveryCentral,
-    /// A subroutine has resolved during this run.
-    SubroutineResolvedThisRun,
-    /// The run that just ended was successful.
-    LastRunSuccessful,
     /// Rezzed ice protects the server that was last run on.
     RezzedIceWhereRun,
     /// A run is in progress.
@@ -1743,14 +1696,6 @@ pub enum Condition {
     RunHere,
     /// There is a run on another server than this card's.
     RunElsewhere,
-    /// Ice was rezzed this turn.
-    IceRezzedThisTurn,
-    /// An agenda was scored or stolen this turn.
-    AgendaTakenThisTurn,
-    /// The Corp scored an agenda this turn that it installed before.
-    ScoredAfterWaiting,
-    /// This agenda was scored this turn.
-    ScoredThisTurn,
     /// The Runner has no clicks left.
     RunnerOutOfClicks,
     /// The Runner has at least this many clicks left.

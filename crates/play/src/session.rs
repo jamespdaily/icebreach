@@ -1721,8 +1721,9 @@ mod tests {
     }
 
     fn needs_every_central(def: &CardDef) -> bool {
-        let need = Constant::PlayOnlyIf(Condition::RanEveryCentral);
-        def.constants().any(|constant| *constant == need)
+        let needs =
+            |constant: &Constant| matches!(constant, Constant::PlayOnlyIf(Condition::All(_)));
+        def.constants().any(needs)
     }
 
     /// A card the Corp never gets to use, whatever the deck, is one it does not

@@ -3,9 +3,9 @@
 use super::card;
 use super::words::{
     BAD_PUBLICITY, all_different, and_then, both, break_up_to, but_not, charge, core_damage,
-    corp_may, draw, either, gain, install, less, may_install, meat_damage, more, net_damage, not,
-    one_of, pay, pick, pick_as_many, pick_up_to, place, plan, run, strengthen, tag, trash_from_rig,
-    unless, when_true,
+    corp_may, draw, either, gain, install, last_turn, less, may_install, meat_damage, more,
+    net_damage, not, one_of, pay, pick, pick_as_many, pick_up_to, place, plan, run, strengthen,
+    tag, this_run, this_turn, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -13,8 +13,8 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::{AtMost, Each};
 use crate::ability::Condition::{
-    BreachedThisRun, BrokeThisEncounter, HoldsCard, OtherInstalled, RunOnMark, RunnerOutOfClicks,
-    StoleLastTurn, StoleThisTurn, SuccessfulRunOn, Tagged, TagsAtLeast,
+    BrokeThisEncounter, HoldsCard, OtherInstalled, RunOnMark, RunnerOutOfClicks, Tagged,
+    TagsAtLeast,
 };
 use crate::ability::Constant::{
     AgendasFromEachFaction, HostIsBlank, InstallOnlyIf, OnlyIn, PlayAlsoCosts, PlayOnlyIf,
@@ -45,7 +45,7 @@ use crate::ability::{
     Alternative, Condition, Cost, Count, Do, Duration, Effect, Filter, Install, Price, Stat, Which,
     Zone,
 };
-use crate::{DamageKind, RunPlan, ServerId, Servers, Subtype, WinReason};
+use crate::{DamageKind, Deed, RunPlan, ServerId, Servers, Subtype, WinReason};
 
 pub(super) fn cards() -> Vec<CardDef> {
     [
@@ -100,7 +100,9 @@ fn anarch() -> Vec<CardDef> {
                 ..plan(Servers::Any)
             })]),
         card("time_bomb")
-            .always(InstallOnlyIf(SuccessfulRunOn(Servers::Central)))
+            .always(InstallOnlyIf(this_turn(Deed::RanSuccessfully(
+                Servers::Central,
+            ))))
             .when([Installed], [place(Power, 1)])
             .when(
                 [TurnBegan],
@@ -162,7 +164,10 @@ fn criminal() -> Vec<CardDef> {
             .when([TurnBegan], [IdentifyMark])
             .when(
                 [RunEnded(Servers::Mark)],
-                [when_true(BreachedThisRun, [gain(2)])],
+                [when_true(
+                    this_run(Deed::Breached(Servers::LastRun)),
+                    [gain(2)],
+                )],
             )
             .first_each_turn(),
         card("poison_vial")
@@ -170,13 +175,15 @@ fn criminal() -> Vec<CardDef> {
             .when([Emptied], [Effect::Trash(Which::This)])
             .encounter(Cost::Counters(Power, 1), [break_up_to(2, None)])
             .usable_if(BrokeThisEncounter),
-        card("reprise").always(PlayOnlyIf(StoleThisTurn)).on_play([
-            pick(1, Filter::Any, [Zone::Installed(Corp)], Do::AddToHand),
-            Effect::Run(RunPlan {
-                optional: true,
-                ..plan(Servers::Any)
-            }),
-        ]),
+        card("reprise")
+            .always(PlayOnlyIf(this_turn(Deed::Stole)))
+            .on_play([
+                pick(1, Filter::Any, [Zone::Installed(Corp)], Do::AddToHand),
+                Effect::Run(RunPlan {
+                    optional: true,
+                    ..plan(Servers::Any)
+                }),
+            ]),
         card("tremolo")
             .interface(Credits(3), [break_up_to(2, Barrier)])
             .cheaper_by(Each(1, Count::HardwareInRig(Subtype::Cybernetic)))
@@ -298,7 +305,7 @@ fn haas_bioroid() -> Vec<CardDef> {
             .subroutine([trash_from_rig(Program)]),
         card("distributed_tracing")
             .always(PlayAlsoCosts(Clicks(1)))
-            .always(PlayOnlyIf(StoleLastTurn))
+            .always(PlayOnlyIf(last_turn(Deed::Stole)))
             .on_play([tag(1)]),
         card("djupstad_grid").when([Scored(FromHere)], [core_damage(1)]),
         card("hypoxia")

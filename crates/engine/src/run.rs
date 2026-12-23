@@ -3,6 +3,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::ability::{Change, Constant, Cost, Counter, Duration, Forbidden, RigType};
+use crate::happening::Happening;
 use crate::server::{Counters, Kinds};
 use crate::state::{State, new_object};
 use crate::{Ability, Card, CardDef, Effect, Event, ObjectId, SeenCard, ServerId, Side, Subtype};
@@ -64,25 +65,10 @@ pub(crate) struct Promise {
 /// What came of a run, which abilities may ask about once it is over.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LastRun {
-    /// How many times the Runner accessed a card.
-    pub accessed: u32,
-    /// How many times they passed ice.
-    pub passed: u32,
     /// The ice they encountered last.
     pub last_ice: Option<ObjectId>,
-    /// Whether they stole an agenda.
-    pub stole: bool,
     /// The server that was last attacked.
     pub server: Option<ServerId>,
-    pub successful: bool,
-    /// Whether any subroutine resolved.
-    pub subroutine_resolved: bool,
-    /// Whether any subroutine was broken.
-    pub broken: bool,
-    /// Whether any ice was derezzed.
-    pub derezzed_ice: bool,
-    /// Whether they breached the attacked server.
-    pub breached: bool,
 }
 
 /// Some of the servers.
@@ -500,7 +486,7 @@ impl State {
         if self.run.is_none() {
             return;
         }
-        self.last_run.subroutine_resolved = true;
+        self.history.push(Happening::SubroutineResolved);
         let tallies = |card: &Card| {
             let mut constants = card.def.constants();
             constants.any(|constant| *constant == Constant::TalliesSubroutines)
@@ -661,7 +647,6 @@ impl State {
         let encounter = encounter.expect("ice is being encountered");
         encounter.broken[index] = true;
         encounter.breaks.push((index, by));
-        self.last_run.broken = true;
         events.push(Event::SubroutineBroken { card, index });
     }
 
@@ -683,7 +668,6 @@ impl State {
     }
 
     pub fn succeed(&mut self, events: &mut Vec<Event>) {
-        self.last_run.successful = true;
         let run = self.run_mut();
         run.successful = true;
         let server = run.server;
@@ -862,9 +846,6 @@ impl State {
                 spares_agendas: false,
             },
         };
-        if self.run.is_some() {
-            self.last_run.accessed += 1;
-        }
         if accessed.from == AccessedFrom::Discard {
             self.accessed_in_archives.push(accessed.card.def.id);
         }
@@ -925,9 +906,6 @@ impl State {
                 spares_agendas,
             },
         };
-        if self.run.is_some() {
-            self.last_run.accessed += 1;
-        }
         self.accessing = Some(accessed);
         self.picked_accesses.push(id);
         events.push(Event::Accessed {
@@ -998,7 +976,6 @@ impl State {
     pub fn steal(&mut self, events: &mut Vec<Event>) -> Card {
         let accessed = self.accessing.expect("an agenda is being accessed");
         let def = self.remove_accessed();
-        self.last_run.stole = true;
         let card = new_object(&mut self.next_object, def);
         self.players[Side::Runner].score_area.push(card);
         self.on_others.push((card.id, Counters::default()));

@@ -2,9 +2,10 @@
 
 use super::card;
 use super::words::{
-    all_different, and_then, both, break_up_to, but_not, companion, core_damage, corp_may, draw,
-    either, gain, install, less, may_install_free, meat_damage, more, net_damage, not, one_of, pay,
-    pick, pick_up_to, place, plan, strengthen, tag, trace, trash_from_rig, unless, when_true,
+    RAN_SUCCESSFULLY_LAST_TURN, RUN_SUCCESSFUL, all_different, and_then, both, break_up_to,
+    but_not, companion, core_damage, corp_may, draw, either, gain, install, last_turn, less,
+    may_install_free, meat_damage, more, net_damage, not, not_true, one_of, pay, pick, pick_up_to,
+    place, plan, strengthen, tag, this_turn, trace, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -12,11 +13,9 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, This};
 use crate::ability::Amount::{Each, Plus};
 use crate::ability::Condition::{
-    AccessedThisTurn, AdvancedIceHere, AnotherCopyScored, Encountering, EncounteringChosen,
-    HqLeftAloneLastTurn, IdentityIs, InstalledAtLeast, IsStolen, LastRunSuccessful, LinkAtLeast,
-    NoneActive, NoneInstalledFromHere, OtherInstalled, Protects, RigTrashedThisTurn,
-    RunnerClicksAtLeast, Running, SuccessfulRunLastTurn, SuccessfulRunOn, ThisIs, TurnOf,
-    TypeNamed, Untagged,
+    AdvancedIceHere, AnotherCopyScored, Encountering, EncounteringChosen, IdentityIs,
+    InstalledAtLeast, IsStolen, LinkAtLeast, NoneActive, OtherInstalled, Protects,
+    RunnerClicksAtLeast, Running, ThisIs, TurnOf, TypeNamed, Untagged,
 };
 use crate::ability::Constant::{
     BreaksLimitedWhile, OnlyIcebreakersBreak, OnlyIn, PaysFor, PlayAlsoCosts, PlayOnlyIf,
@@ -52,7 +51,7 @@ use crate::ability::{
     Alternative, Change, Condition, Constant, Cost, Count, Do, Duration, Effect, Filter, Forbidden,
     Install, Price, RigType, Scope, Where, Which, Zone,
 };
-use crate::{DamageKind, RunPlan, Servers, Subtype};
+use crate::{DamageKind, Deed, RunPlan, Servers, Subtype};
 
 pub(super) fn cards() -> Vec<CardDef> {
     [
@@ -108,11 +107,6 @@ fn loaded(id: &str, credits: u32) -> CardDef {
         .when([Emptied], [Effect::Trash(Which::This)])
 }
 
-/// Only while this is not true.
-fn otherwise(condition: Condition) -> Condition {
-    Condition::Not(Box::new(condition))
-}
-
 /// Whether this card was installed this turn.
 fn new_this_turn() -> Condition {
     ThisIs(not(NotInstalledThisTurn))
@@ -155,11 +149,11 @@ fn anarch() -> Vec<CardDef> {
             .when([TurnBegan], [draw(1), LoseCredits(Runner, 1.into())])
             .when(
                 [DiscardPhaseEnded],
-                [when_true(otherwise(AccessedThisTurn), [Flip])],
+                [when_true(not_true(this_turn(Deed::Accessed)), [Flip])],
             ),
         card("hoshiko_shiro_untold_protagonist").when(
             [DiscardPhaseEnded],
-            [when_true(AccessedThisTurn, [gain(2), Flip])],
+            [when_true(this_turn(Deed::Accessed), [gain(2), Flip])],
         ),
         card("keiko")
             .always(more(Memory, 2))
@@ -225,7 +219,7 @@ fn criminal() -> Vec<CardDef> {
                 [
                     break_up_to(2, None),
                     AfterRun(vec![when_true(
-                        LastRunSuccessful,
+                        RUN_SUCCESSFUL,
                         [pick_up_to(
                             1,
                             Called("boomerang"),
@@ -255,7 +249,7 @@ fn criminal() -> Vec<CardDef> {
                 [pay(StealthCredits(2), [AccessMore(1.into())])],
             ),
         loaded("penumbral_toolkit", 4)
-            .always(less(InstallCost, 2).only_if(SuccessfulRunOn(Servers::Hq)))
+            .always(less(InstallCost, 2).only_if(this_turn(Deed::RanSuccessfully(Servers::Hq))))
             .always(PaysFor(DuringRuns(Servers::Any))),
         card("prognostic_q_loop")
             .may_when(
@@ -369,7 +363,7 @@ fn shaper() -> Vec<CardDef> {
                 [Effect::If {
                     condition: TurnOf(Runner),
                     then: vec![Effect::If {
-                        condition: NoneInstalledFromHere,
+                        condition: not_true(this_turn(Deed::InstalledFromThis)),
                         then: vec![from_cafe(Price::LessEach(Count::UniqueResources(
                             Subtype::Connection,
                         )))],
@@ -392,9 +386,9 @@ fn shaper() -> Vec<CardDef> {
         ),
         card("simulchip")
             .anytime(TrashThis, [from_heap()])
-            .usable_if(RigTrashedThisTurn(Program))
+            .usable_if(this_turn(Deed::RigTrashed(Program)))
             .anytime([TrashThis, TrashProgram], [from_heap()])
-            .usable_if(otherwise(RigTrashedThisTurn(Program))),
+            .usable_if(not_true(this_turn(Deed::RigTrashed(Program)))),
     ]
 }
 
@@ -462,7 +456,7 @@ fn haas_bioroid() -> Vec<CardDef> {
                 [when_true(IsStolen, [RemoveCounters(Agenda, 1)])],
             ),
         card("scapenet")
-            .always(PlayOnlyIf(SuccessfulRunLastTurn))
+            .always(PlayOnlyIf(RAN_SUCCESSFULLY_LAST_TURN))
             .on_play([trace(
                 7,
                 [pick(
@@ -613,7 +607,9 @@ fn nbn() -> Vec<CardDef> {
             .always(StealingAlsoCosts(This, Credits(5)))
             .when([Scored(This)], [gain(5)]),
         card("digital_rights_management")
-            .always(PlayOnlyIf(HqLeftAloneLastTurn))
+            .always(PlayOnlyIf(not_true(last_turn(Deed::RanSuccessfully(
+                Servers::Hq,
+            )))))
             .on_play([
                 Search(Filter::Agenda),
                 Effect::Install(Install {

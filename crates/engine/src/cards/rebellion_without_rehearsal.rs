@@ -3,9 +3,9 @@
 use super::card;
 use super::words::{
     and_then, both, break_up_to, but_not, core_damage, corp_may, draw, either, gain, install,
-    may_install, may_install_free, more, net_damage, not, one_of, pay, pick, pick_up_to, place,
-    plan, revealing, run, runner_may, strengthen, tag, trash_from_rig, unless, weaken_ice,
-    when_true,
+    last_turn, may_install, may_install_free, more, net_damage, not, one_of, pay, pick, pick_up_to,
+    place, plan, ran_every_central, revealing, run, runner_may, strengthen, tag, this_turn,
+    trash_from_rig, unless, weaken_ice, when_true,
 };
 use crate::CardDef;
 use crate::DamageKind::Net;
@@ -14,10 +14,9 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, This};
 use crate::ability::Amount::{Each, Plus};
 use crate::ability::Condition::{
-    AccessedThisRun, AccessesLeft, CopiesInScoreArea, EncounteredStrengthAtMost, FirstPlayed,
-    HoldsCard, HostIsNot, InstalledFromHqThisTurn, IsKind, MoreInHqThanGrip, NoIceHere,
-    RanEveryCentral, RezzedThisTurn, RobbedLastTurn, Running, SuccessfulRunOn, Tagged, Threat,
-    TrashedOwnThisTurn, TrashedThisEncounter, TurnOf, Untagged,
+    AccessesLeft, CopiesInScoreArea, EncounteredStrengthAtMost, FirstPlayed, HappenedTimes,
+    HoldsCard, HostIsNot, IsKind, MoreInHqThanGrip, NoIceHere, Running, Tagged, Threat,
+    TrashedThisEncounter, TurnOf, Untagged,
 };
 use crate::ability::Constant::{
     BreaksLimited, HostsFromArchives, PaysFor, PlayAlsoCosts, PlayOnlyIf, RemovedAfterPlay,
@@ -52,7 +51,7 @@ use crate::ability::{
     Alternative, Condition, Constant, Cost, Count, Do, Duration, Effect, Filter, Install, Price,
     Scope, Trigger, Where, Which, Zone,
 };
-use crate::{RunPlan, ServerId, Servers, Subtype, WinReason};
+use crate::{Deed, RunPlan, ServerId, Servers, Span, Subtype, WinReason};
 
 pub(super) fn cards() -> Vec<CardDef> {
     [
@@ -141,12 +140,12 @@ fn anarch() -> Vec<CardDef> {
                     [dig(|| Hardware), dig(|| Program), dig(|| Resource)],
                 )],
             )
-            .usable_if(RanEveryCentral),
+            .usable_if(ran_every_central()),
         card("boi_tata")
             .interface(Credits(2), [break_up_to(2, Sentry)])
-            .cheaper_if(1, TrashedOwnThisTurn)
+            .cheaper_if(1, this_turn(Deed::TrashedOwn))
             .encounter(Credits(3), [strengthen(3)])
-            .cheaper_if(1, TrashedOwnThisTurn),
+            .cheaper_if(1, this_turn(Deed::TrashedOwn)),
         card("heliamphora").always(HostsFromArchives).when(
             [Purged],
             [TrashFromHqAtRandom(2), Effect::Trash(Which::This)],
@@ -218,7 +217,7 @@ fn criminal() -> Vec<CardDef> {
             .may_when(
                 [DiscardPhaseEnded],
                 [when_true(
-                    RanEveryCentral,
+                    ran_every_central(),
                     [
                         AddToScoreArea(0),
                         when_true(
@@ -277,7 +276,10 @@ fn criminal() -> Vec<CardDef> {
         card("amelia_earhart")
             .when(
                 [RunEnded(Servers::HqOrRd)],
-                [when_true(AccessedThisRun(3), [place(Power, 1)])],
+                [when_true(
+                    HappenedTimes(3, Span::ThisRun, Deed::Accessed),
+                    [place(Power, 1)],
+                )],
             )
             .may_when(
                 [TurnBegan],
@@ -356,7 +358,7 @@ fn shaper() -> Vec<CardDef> {
                 )],
             )
             .action_costing(Cost::Counters(Power, 1), [Breach(ServerId::Rd)])
-            .usable_if(SuccessfulRunOn(Servers::Rd)),
+            .usable_if(this_turn(Deed::RanSuccessfully(Servers::Rd))),
         card("coalescence")
             .when([Installed], [place(Power, 2)])
             .anytime(Cost::Counters(Power, 1), [gain(2)])
@@ -533,7 +535,7 @@ fn haas_bioroid() -> Vec<CardDef> {
             .subroutine([trash_first(Hardware)])
             .subroutine([trash_first(Program)]),
         card("active_policing")
-            .always(PlayOnlyIf(RobbedLastTurn))
+            .always(PlayOnlyIf(last_turn(Deed::Robbed)))
             .on_play([
                 may_install([Zone::Hand], Filter::Any),
                 fewer_clicks,
@@ -613,7 +615,7 @@ fn jinteki() -> Vec<CardDef> {
             .when(
                 [EncounterEnded],
                 [when_true(
-                    RezzedThisTurn,
+                    this_turn(Deed::RezzedThis),
                     [unless(
                         [TakeTags(2), Suffer(Net, 3)],
                         [trash_from_rig(Filter::Any)],
@@ -637,7 +639,7 @@ fn jinteki() -> Vec<CardDef> {
             ])
             .subroutine([Effect::Change(Duration::Run, more(Strength, 2).every(Ice))]),
         card("bring_them_home")
-            .always(PlayOnlyIf(RobbedLastTurn))
+            .always(PlayOnlyIf(last_turn(Deed::Robbed)))
             .on_play([
                 RevealAtRandom(Runner, 2, Do::PutOnTop),
                 threat(
@@ -731,7 +733,7 @@ fn nbn() -> Vec<CardDef> {
             .action_costing(
                 Credits(4),
                 [Effect::If {
-                    condition: InstalledFromHqThisTurn,
+                    condition: this_turn(Deed::InstalledFromHq),
                     then: vec![advance_here(2)],
                     otherwise: vec![advance_here(3)],
                 }],

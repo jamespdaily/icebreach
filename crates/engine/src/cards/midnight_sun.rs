@@ -4,7 +4,7 @@ use super::card;
 use super::words::{
     and_then, both, break_up_to, but_not, charge, core_damage, corp_may, draw, either, gain,
     install, less, meat_damage, more, net_damage, not, one_of, pay, pick, pick_up_to, place, plan,
-    revealing, run, runner_may, strengthen, tag, trash_from_rig, when_true,
+    ran_every_central, revealing, run, runner_may, strengthen, tag, trash_from_rig, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -12,8 +12,7 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, This};
 use crate::ability::Amount::{Each, Plus};
 use crate::ability::Condition::{
-    ArchivesUntouched, CorpCreditsAtLeast, Protects, RanEveryCentral, RunOn, RunOnMark, Tagged,
-    ThisIs, TurnOf,
+    ArchivesUntouched, CorpCreditsAtLeast, Protects, RunOn, RunOnMark, Tagged, ThisIs, TurnOf,
 };
 use crate::ability::Constant::{
     ChosenUnbreakable, PaysFor, PlayAlsoCosts, PlayOnlyIf, Recurring, RemovedAfterPlay,
@@ -245,7 +244,7 @@ fn shaper() -> Vec<CardDef> {
             .first_each_turn(),
         card("daeg_first_net_cat").when([Scored(Any), Stolen(Any)], [charge()]),
         card("deep_dive")
-            .always(PlayOnlyIf(RanEveryCentral))
+            .always(PlayOnlyIf(ran_every_central()))
             .on_play([SetAside {
                 deck: Corp,
                 cards: 8.into(),

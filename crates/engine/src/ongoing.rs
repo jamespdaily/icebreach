@@ -7,9 +7,10 @@ use crate::ability::{
     Forbidden, Price, Purpose, RigType, Scope, Stat, Trigger,
 };
 use crate::happening::Happening;
+use crate::past::{Deed, Span};
 use crate::run::{Accessed, AccessedFrom, Run, RunCost};
 use crate::server::{Counters, Installed, Kinds, Server};
-use crate::state::{State, Whence};
+use crate::state::State;
 use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
 
 const MAXIMUM_HAND_SIZE: u32 = 5;
@@ -67,12 +68,6 @@ impl State {
             Condition::Tagged => self.tags > 0,
             Condition::TagsAtLeast(tags) => self.tags >= *tags,
             Condition::CardsInHqAtMost(cards) => self.players[Side::Corp].hand.len() <= *cards,
-            Condition::PlayedThisTurn(filter) => {
-                self.history.iter().any(|happening| match happening {
-                    Happening::Played(card) => filter.fits(*card, None, self.turn),
-                    _ => false,
-                })
-            }
             Condition::Installed(side, filter) => self
                 .installed(*side)
                 .any(|installed| filter.fits(installed.card, Some(installed), self.turn)),
@@ -80,8 +75,6 @@ impl State {
                 .servers
                 .iter()
                 .any(|server| matches!(server.ice[..], [only] if only.card.id == source)),
-            Condition::SuccessfulRunThisTurn => self.has_run_successfully(),
-            Condition::SuccessfulRunLastTurn => self.successful_last_turn,
             Condition::RunnerCreditsAtMost(amount) => runner.credits <= *amount,
             Condition::CorpCreditsAtLeast(amount) => self.players[Side::Corp].credits >= *amount,
             Condition::Threat(level) => {
@@ -101,7 +94,8 @@ impl State {
                 self.damaged.iter().any(|card| card.def.cost % 2 == 1)
             }
             Condition::Protects(servers) => self.servers.iter().any(|server| {
-                self.include(*servers, server.id) && server.ice.iter().any(|ice| ice.card.id == source)
+                self.include(*servers, server.id)
+                    && server.ice.iter().any(|ice| ice.card.id == source)
             }),
             Condition::ThisIs(like) => self
                 .find_installed(source)
@@ -114,21 +108,8 @@ impl State {
                 let archives = &self.players[Side::Corp].discard;
                 archives.iter().any(|discarded| !discarded.faceup)
             }
-            Condition::StoleThisRun => self.last_run.stole,
             Condition::MemoryFull => self.memory_used() >= self.memory_limit(),
             Condition::MemoryUnused => self.memory_used() < self.memory_limit(),
-            Condition::NoneInstalledThisTurn(filter) => {
-                !self.history.iter().any(|happening| match happening {
-                    Happening::Installed { card, .. } => filter.fits(*card, None, self.turn),
-                    _ => false,
-                })
-            }
-            Condition::RanEveryCentral => {
-                let mut centrals = [ServerId::Hq, ServerId::Rd, ServerId::Archives].into_iter();
-                centrals.all(|central| self.has_succeeded_on(central))
-            }
-            Condition::SubroutineResolvedThisRun => self.last_run.subroutine_resolved,
-            Condition::LastRunSuccessful => self.last_run.successful,
             Condition::RezzedIceWhereRun => {
                 let ice = self.ice_where_run(None).iter();
                 ice.into_iter().any(Installed::is_faceup)
@@ -138,22 +119,6 @@ impl State {
             Condition::RunElsewhere => {
                 self.is_run_on(|server| self.whereabouts(source) != Some(server))
             }
-            Condition::IceRezzedThisTurn => self.history.iter().any(
-                |happening| matches!(happening, Happening::Rezzed { card, .. } if card.def.is_ice()),
-            ),
-            Condition::AgendaTakenThisTurn => self.history.iter().any(|happening| {
-                matches!(
-                    happening,
-                    Happening::Scored { .. } | Happening::Stolen { .. }
-                )
-            }),
-            Condition::ScoredAfterWaiting => self
-                .history
-                .iter()
-                .any(|happening| matches!(happening, Happening::Scored { fresh: false, .. })),
-            Condition::ScoredThisTurn => self.history.iter().any(
-                |happening| matches!(happening, Happening::Scored { card, .. } if card.id == source),
-            ),
             Condition::RunnerOutOfClicks => runner.clicks == 0,
             Condition::RunnerClicksAtLeast(clicks) => runner.clicks >= *clicks,
             Condition::Untagged => self.tags == 0,
@@ -161,10 +126,6 @@ impl State {
                 let encounter = self.encounter.as_ref();
                 encounter.is_some_and(|encounter| encounter.named == Some(*named))
             }
-            Condition::HqLeftAloneLastTurn => !self.run_last_turn.contains(&ServerId::Hq),
-            Condition::LeftAloneLastTurn => self
-                .whereabouts(source)
-                .is_some_and(|here| !self.run_last_turn.contains(&here)),
             Condition::ActionPhaseOf(side) => self.in_action_phase && self.active == *side,
             Condition::SameHandSizes => self.players[Side::Corp].hand.len() == runner.hand.len(),
             Condition::SameCredits => self.players[Side::Corp].credits == runner.credits,
@@ -185,9 +146,7 @@ impl State {
                 !active.any(|card| card.def.is(*subtype))
             }
             Condition::TurnOf(side) => self.active == *side,
-            Condition::MoreInHqThanGrip => {
-                self.players[Side::Corp].hand.len() > runner.hand.len()
-            }
+            Condition::MoreInHqThanGrip => self.players[Side::Corp].hand.len() > runner.hand.len(),
             Condition::FirstPlayed(filter) => {
                 let first = self.history.iter().find_map(|happening| match happening {
                     Happening::Played(card) if filter.fits(*card, None, self.turn) => Some(card.id),
@@ -195,58 +154,32 @@ impl State {
                 });
                 first == Some(source)
             }
-            Condition::InstalledFromHqThisTurn => self.history.iter().any(|happening| {
-                matches!(happening, Happening::CorpInstalled { from_hq: true, .. })
-            }),
-            Condition::RobbedLastTurn => self.robbed_last_turn,
-            Condition::TrashedOwnThisTurn => self.history.iter().any(|happening| {
-                matches!(
-                    happening,
-                    Happening::Tossed {
-                        from: Whence::Rig,
-                        by: Some(Side::Runner),
-                        ..
-                    }
-                )
-            }),
+            Condition::Happened(span, deed) => self.happened(*span, deed, source),
+            Condition::HappenedTimes(times, span, deed) => {
+                self.times(*span, deed, source) >= *times
+            }
+            Condition::All(conditions) => {
+                let mut conditions = conditions.iter();
+                conditions.all(|condition| self.holds(condition, source))
+            }
             Condition::Not(condition) => !self.holds(condition, source),
             Condition::LinkAtLeast(link) => self.link() >= *link,
             Condition::IdentityIs(subtype) => {
                 let side = self.locate(source).map(|found| found.card.def.side);
                 side.is_some_and(|side| self.players[side].identity.def.is(*subtype))
             }
-            Condition::AccessedThisTurn => {
-                let mut history = self.history.iter();
-                history.any(|happening| matches!(happening, Happening::Accessed { .. }))
-            }
-            Condition::RigTrashedThisTurn(filter) => {
-                self.history.iter().any(|happening| match happening {
-                    Happening::Tossed {
-                        card,
-                        from: Whence::Rig,
-                        ..
-                    } => filter.fits(*card, None, self.turn),
-                    _ => false,
-                })
-            }
-            Condition::EncounteringChosen => self.encountered().is_some_and(|ice| {
-                self.chosen_cards.contains(&(source, ice.id))
-            }),
-            Condition::NoneInstalledFromHere => !self.history.iter().any(|happening| {
-                matches!(happening, Happening::Installed { from_host, .. } if *from_host == Some(source))
-            }),
+            Condition::EncounteringChosen => self
+                .encountered()
+                .is_some_and(|ice| self.chosen_cards.contains(&(source, ice.id))),
             Condition::InstalledAtLeast(side, cards, filter) => {
-                let like = self.installed(*side).filter(|installed| {
-                    filter.fits(installed.card, Some(installed), self.turn)
-                });
+                let like = self
+                    .installed(*side)
+                    .filter(|installed| filter.fits(installed.card, Some(installed), self.turn));
                 like.count() >= *cards
             }
             Condition::NoIceHere => self
                 .whereabouts(source)
                 .is_some_and(|server| self.server(server).ice.is_empty()),
-            Condition::RezzedThisTurn => self.history.iter().any(
-                |happening| matches!(happening, Happening::Rezzed { card, .. } if card.id == source),
-            ),
             Condition::IsKind(kind) => self
                 .find_installed(source)
                 .is_some_and(|ice| self.is_kind(ice.card, *kind)),
@@ -285,7 +218,6 @@ impl State {
                 let breach = self.breach.as_ref();
                 breach.is_some_and(|breach| breach.random_left >= *cards)
             }
-            Condition::AccessedThisRun(cards) => self.last_run.accessed >= *cards,
             Condition::HoldsCard => self.hosted_on(source).next().is_some(),
             Condition::CopiesInScoreArea(id, copies) => {
                 let areas = [Side::Corp, Side::Runner].map(|side| &self.players[side].score_area);
@@ -295,7 +227,9 @@ impl State {
                 counts.any(|count| count >= *copies)
             }
             Condition::Encountering(like) => {
-                let ice = self.encountered().and_then(|ice| self.find_installed(ice.id));
+                let ice = self
+                    .encountered()
+                    .and_then(|ice| self.find_installed(ice.id));
                 ice.is_some_and(|ice| match like {
                     Filter::Is(subtype) if let Some(kind) = subtype.ice_kind() => {
                         self.is_kind(ice.card, kind)
@@ -312,14 +246,6 @@ impl State {
                 self.is_run_on(|server| host == Some(server))
             }
             Condition::RunOn(wanted) => self.is_run_on(|server| server == *wanted),
-            Condition::UnbrokenRun => self.run.is_some() && !self.last_run.broken,
-            Condition::ClickGainsInRuns(times) => {
-                let gained = |happening: &&Happening| {
-                    matches!(happening, Happening::ClicksGainedInRun)
-                };
-                self.history.iter().filter(gained).count() >= *times
-            }
-            Condition::DerezzedIceThisRun => self.run.is_some() && self.last_run.derezzed_ice,
             Condition::PrintedUnbrokenBy(subtype) => {
                 self.last_encounter.as_ref().is_some_and(|encounter| {
                     !encounter.breaks.iter().any(|(index, with)| {
@@ -330,24 +256,14 @@ impl State {
             Condition::PickedAny => self.just_picked > 0,
             Condition::FaceupInArchives(like) => {
                 let mut archives = self.players[Side::Corp].discard.iter();
-                archives.any(|discarded| {
-                    discarded.faceup && like.fits(discarded.card, None, self.turn)
-                })
+                archives
+                    .any(|discarded| discarded.faceup && like.fits(discarded.card, None, self.turn))
             }
             Condition::IsStolen => runner.score_area.iter().any(|agenda| agenda.id == source),
             Condition::GripAtLeast(cards) => runner.hand.len() >= *cards,
             Condition::CorpRicher => self.players[Side::Corp].credits > runner.credits,
             Condition::IceWhereRun => !self.ice_where_run(None).is_empty(),
-            Condition::SuccessfulRunOn(servers) => self.history.iter().any(|happening| {
-                matches!(happening, Happening::RunSucceeded { server, .. } if self.include(*servers, *server))
-            }),
             Condition::RunOnMark => self.is_run_on(|server| self.mark == Some(server)),
-            Condition::BreachedThisRun => self.last_run.breached,
-            Condition::StoleThisTurn => {
-                let stole = |happening: &Happening| matches!(happening, Happening::Stolen { .. });
-                self.history.iter().any(stole)
-            }
-            Condition::StoleLastTurn => self.stole_last_turn,
             Condition::BrokeThisEncounter => {
                 let encounter = self.encounter.as_ref();
                 encounter.is_some_and(|encounter| !encounter.breaks.is_empty())
@@ -386,18 +302,6 @@ impl State {
         let mut servers = self.servers.iter();
         let server = servers.find(|server| Some(server.id) == wanted);
         server.map_or(&[], |server| &server.ice)
-    }
-
-    /// Whether the Runner has made a successful run on this server this turn.
-    pub fn has_succeeded_on(&self, wanted: ServerId) -> bool {
-        self.history.iter().any(|happening| {
-            matches!(happening, Happening::RunSucceeded { server, .. } if *server == wanted)
-        })
-    }
-
-    pub fn has_run_successfully(&self) -> bool {
-        let mut history = self.history.iter();
-        history.any(|happening| matches!(happening, Happening::RunSucceeded { .. }))
     }
 
     /// How many there are of something, for an ability of `source`.
@@ -449,7 +353,7 @@ impl State {
                 })
             }
             Count::PointsScoredThisTurn => self.points_scored_this_turn(),
-            Count::AccessedThisRun => self.last_run.accessed,
+            Count::AccessedThisRun => self.times(Span::ThisRun, &Deed::Accessed, source),
             Count::ExcessAdvancements => {
                 let excess = |happening: &Happening| match happening {
                     Happening::Scored { card, excess, .. } if card.id == source => Some(*excess),
@@ -492,7 +396,7 @@ impl State {
                 let grip = self.players[Side::Runner].hand.len();
                 u32::try_from(grip).expect("a hand never has that many cards")
             }
-            Count::IcePassed => self.last_run.passed,
+            Count::IcePassed => self.times(Span::ThisRun, &Deed::PassedIce, source),
             Count::CardsInHq => {
                 let hand = self.players[Side::Corp].hand.len();
                 u32::try_from(hand).expect("a hand never has that many cards")
@@ -1168,12 +1072,10 @@ impl State {
 
     /// Whether the next operation with the double subtype costs a click less.
     pub fn double_is_cheaper(&self, card: Card) -> bool {
-        let double = |card: Card| card.def.is(Subtype::Double);
-        let played =
-            |happening: &Happening| matches!(happening, Happening::Played(card) if double(*card));
+        let played = Deed::Played(Filter::Is(Subtype::Double));
         let cheaper = |constant: &Constant| *constant == Constant::FirstDoubleCheaper;
-        double(card)
-            && !self.history.iter().any(played)
+        card.def.is(Subtype::Double)
+            && !self.happened(Span::ThisTurn, &played, card.id)
             && self
                 .active_cards(card.def.side)
                 .any(|card| card.def.constants().any(cheaper))

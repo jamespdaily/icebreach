@@ -123,6 +123,8 @@ pub(crate) enum Happening {
     IceApproached(ServerId),
     Encountered(Card),
     EncounterEnded(Card),
+    /// A subroutine began to resolve during a run.
+    SubroutineResolved,
     /// The Runner broke a subroutine on this ice.
     SubroutineBroken {
         ice: Card,

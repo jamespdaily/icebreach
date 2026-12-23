@@ -5,6 +5,7 @@ use super::{Frame, Owed, Pending, Position, WindowKind};
 use crate::ability::{Change, Constant, Do, Filter, Scope, Timing, Zone};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
+use crate::past::Span;
 use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
@@ -192,7 +193,6 @@ impl Position {
             pending.extend(self.hear(Happening::EncounterEnded(ice)));
         }
         if let Some(ice) = ice {
-            self.state.last_run.passed += 1;
             let there = self.state.find_installed(ice);
             let rezzed = there.filter(|ice| ice.is_faceup()).map(|ice| ice.card);
             let outermost = self.state.server(server).ice.last();
@@ -310,7 +310,9 @@ impl Position {
                 self.state.succeed(events);
                 let run = self.state.run_mut();
                 let (server, if_successful) = (run.server, run.if_successful);
-                let after_subroutine = self.state.last_run.subroutine_resolved;
+                let mut past = self.state.past(Span::ThisRun).iter();
+                let resolved = |past: &Happening| matches!(past, Happening::SubroutineResolved);
+                let after_subroutine = past.any(resolved);
                 let mut pending = self.hear(Happening::RunSucceeded {
                     server,
                     after_subroutine,
@@ -355,8 +357,6 @@ impl Position {
 
     pub(super) fn breach_step(&mut self, server: ServerId, events: &mut Vec<Event>) {
         let turned_up = self.state.begin_breach(server, events);
-        let run = self.state.run.as_ref();
-        self.state.last_run.breached |= run.is_some_and(|run| run.server == server);
         let mut pending = self.hear(Happening::Breached(server));
         if turned_up > 0 {
             pending.extend(self.hear(Happening::ArchivesTurnedUp(turned_up)));
