@@ -1,8 +1,8 @@
 //! What things are called, and how amounts are written.
 
 use icebreach_engine::ability::{
-    Amount, Change, Cost, Count, Counter, Do, Duration, Filter, Forbidden, Pick, Price, Scope,
-    Stat, Where, Which, Zone,
+    Amount, Change, Cost, Count, Counter, Do, Duration, Filter, Forbidden, Pick, Price, RigType,
+    Scope, Stat, Where, Which, Zone,
 };
 use icebreach_engine::{
     CardDef, CardType, Condition, DamageKind, Effect, Faction, IceKind, ServerId, Servers, Side,
@@ -90,7 +90,7 @@ fn number(amount: Amount, one: &str) -> String {
 }
 
 /// What an amount is counted by.
-fn each_of(count: Count) -> String {
+pub fn each_of(count: Count) -> String {
     let counted = match count {
         Count::Counters(kind) => return format!("{} on it", counter(kind)),
         Count::Icebreakers => "icebreaker",
@@ -115,6 +115,9 @@ fn each_of(count: Count) -> String {
         }
         Count::RezzedIce(subtype) => {
             return format!("rezzed piece of {} ice", self::subtype(subtype));
+        }
+        Count::UniqueResources(subtype) => {
+            return format!("unique {} resource installed", self::subtype(subtype));
         }
         Count::CoreDamage => "core damage taken",
         Count::BadPublicity => "bad publicity",
@@ -178,6 +181,7 @@ fn parts(filter: &Filter) -> (Vec<String>, Option<String>, Vec<String>) {
         Filter::Rezzed => before("rezzed"),
         Filter::Unrezzed => before("unrezzed"),
         Filter::Advanceable => (Vec::new(), None, vec!["that can be advanced".to_owned()]),
+        Filter::TrashesItself => (Vec::new(), None, vec!["that trashes itself".to_owned()]),
         Filter::NotInstalledThisTurn => (
             Vec::new(),
             None,
@@ -311,6 +315,9 @@ pub fn picking(pick: &Pick, by: Side) -> String {
         Do::AddToHand => format!("add {one}{from} to {hand}"),
         Do::ShuffleIntoDeck => format!("shuffle {one}{from} into {deck}"),
         Do::PutOnBottom => format!("put {one}{from} on the bottom of {deck}"),
+        Do::KeepOnly => {
+            format!("shuffle {one}{from} into {deck}, as the rest leave the game")
+        }
         Do::PutOnTop => format!("put {one}{from} on top of {deck}"),
         Do::Reveal | Do::RevealOthers => format!("reveal {one}{from}"),
         Do::Swap => "swap two pieces of ice".to_owned(),
@@ -357,12 +364,19 @@ pub fn cost(cost: Cost) -> String {
         Cost::TakeBadPublicity(amount) => format!("take {amount} bad publicity"),
         Cost::TrashAnother => "trash another of your cards".to_owned(),
         Cost::TrashResource => "trash a resource".to_owned(),
+        Cost::TrashProgram => "trash an installed program".to_owned(),
+        Cost::TrashWhileAccessed => "trash it".to_owned(),
+        Cost::CreditsPerAdvancedIce(each) => format!(
+            "pay {} for each advanced piece of ice there",
+            count(each as usize, "credit")
+        ),
         Cost::TrashHardwareFromHand => "trash hardware from your grip".to_owned(),
         Cost::RevealAndTrashThis => "reveal and trash it".to_owned(),
         Cost::HostFacedown(_) => "host a card from your grip facedown".to_owned(),
         Cost::HostBadPublicity => "host a bad publicity on it".to_owned(),
         Cost::JackOut => "jack out".to_owned(),
         Cost::RemoveThis => "remove it from the game".to_owned(),
+        Cost::ForfeitThis => "forfeit it".to_owned(),
         Cost::TrashFromHand(cards) => format!("trash {} from hand", count(cards, "card")),
         Cost::TakeTags(tags) => format!("take {}", count(tags as usize, "tag")),
         Cost::Forfeit => "forfeit an agenda".to_owned(),
@@ -370,10 +384,7 @@ pub fn cost(cost: Cost) -> String {
             format!("reveal and trash {} from HQ", count(cards, "card"))
         }
         Cost::TrashAtRandom(cards) => {
-            format!(
-                "reveal and trash {} from HQ at random",
-                count(cards, "card")
-            )
+            format!("trash {} from your grip at random", count(cards, "card"))
         }
         Cost::ReturnHosted(cards) => format!("return {} to HQ", count(cards, "card")),
         Cost::BottomAtRandom(cards) => format!(
@@ -429,6 +440,7 @@ pub fn option(effects: &[Effect]) -> String {
             let price = match install.price {
                 Price::Full => String::new(),
                 Price::Less(less) => format!(", paying {} less", count(less as usize, "credit")),
+                Price::LessEach(of) => format!(", paying 1 credit less for each {}", each_of(of)),
                 Price::Free | Price::NoCredits => " for free".to_owned(),
             };
             let from = place_of(&install.from, Side::Runner);
@@ -456,6 +468,7 @@ pub fn option(effects: &[Effect]) -> String {
             format!("add it to your score area as an agenda worth {points} {unit}")
         }
         Effect::RemoveThis => "it is removed from the game".to_owned(),
+        Effect::Trash(Which::This) => "trash it".to_owned(),
         Effect::Pay { costs, then } => {
             let costs: Vec<String> = costs.iter().map(|cost| self::cost(*cost)).collect();
             if then.is_empty() {
@@ -542,6 +555,34 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         }
         Effect::GiveTags(amount) => (format!("Take {}", number(*amount, "tag")), String::new()),
         Effect::EndRun => ("End the run".to_owned(), String::new()),
+        Effect::Trace { base, then } => (
+            format!("Trace {base}"),
+            format!("if successful, {}", within(&in_one(then))),
+        ),
+        Effect::RevealGrip => ("Reveal your grip".to_owned(), String::new()),
+        // The Corp named a type when the encounter began.
+        Effect::If {
+            condition: Condition::TypeNamed(first),
+            ..
+        } => match first {
+            RigType::Event => (
+                "Corp may trash a card of the type it chose".to_owned(),
+                String::new(),
+            ),
+            _ => Default::default(),
+        },
+        Effect::If {
+            condition: Condition::Counters(kind, least),
+            then,
+            otherwise,
+        } if !otherwise.is_empty() => (
+            in_one(otherwise),
+            format!(
+                "or with {least} or more {}s, {}",
+                counter(*kind),
+                within(&in_one(then))
+            ),
+        ),
         Effect::If {
             condition: Condition::TrashedThisEncounter,
             otherwise,
@@ -559,6 +600,9 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
                     format!("if you have {credits} credits or fewer")
                 }
                 Condition::Tagged => "if you are tagged".to_owned(),
+                Condition::Counters(kind, least) => {
+                    format!("with {least} or more {}s", counter(*kind))
+                }
                 Condition::CorpRicher => "if the Corp has more credits than you".to_owned(),
                 Condition::DamageTrashedOddCost => "if the trashed card has an odd cost".to_owned(),
                 Condition::Threat(level) => format!("if the threat level is {level} or greater"),
@@ -595,6 +639,10 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         }
         effect if reading::trashes_from_rig(effect) == Some(&Filter::Program) => (
             "Trash a program".to_owned(),
+            "the Corp chooses which".to_owned(),
+        ),
+        effect if reading::trashes_from_rig(effect) == Some(&Filter::Hardware) => (
+            "Trash a piece of hardware".to_owned(),
             "the Corp chooses which".to_owned(),
         ),
         effect if reading::trashes_from_rig(effect) == Some(&Filter::Resource) => (

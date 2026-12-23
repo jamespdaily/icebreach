@@ -53,6 +53,18 @@ pub fn answer(game: &Game) -> Option<Choice> {
             let most = u32::try_from(decision.options.len()).map_or(0, |bids| bids - 1);
             corp.offered(Choice::Bid(reading::whim(&corp.view, most)))
         }
+        // As much as it takes to be sure of it, or nothing.
+        DecisionKind::Trace { own, other } => {
+            let sure = (other + corp.view.funds + 1).saturating_sub(own);
+            let bid = corp.offered(Choice::Bid(sure));
+            bid.or_else(|| corp.offered(Choice::Bid(0)))
+        }
+        // Damage that would win the game is not for holding back.
+        DecisionKind::PreventDamage(_, damage)
+            if damage as usize > corp.view.opponent.hand_size =>
+        {
+            corp.offered(Choice::Pass)
+        }
         _ => corp.first(|choice| choice != Choice::Pass),
     };
     choice.or_else(|| decision.options.first().copied())
@@ -240,6 +252,12 @@ impl Corp<'_> {
             .iter()
             .flat_map(Effect::all)
             .all(|effect| match effect {
+                // It waits for an agenda to score with them.
+                Effect::GainClicks(_) => !costs.contains(&Cost::TrashThis),
+                Effect::Damage(_, damage) if costs.contains(&Cost::TrashThis) => {
+                    let damage = reading::amount(&self.view, *damage, installed);
+                    damage >= 3 || damage as usize > self.view.opponent.hand_size
+                }
                 // It takes them all, and then has to be installed again.
                 Effect::TakeCredits(u32::MAX) => credits >= 6,
                 Effect::Pick(pick)
@@ -328,7 +346,14 @@ impl Corp<'_> {
     /// An operation in hand that gives clicks: the choice to play it, how many
     /// it gives and what it costs.
     fn more_clicks(&self) -> Option<(Choice, u32, u32)> {
-        self.view.own.hand.iter().find_map(|card| {
+        let installed = self.options.iter().find_map(|choice| {
+            let Choice::Use { card, .. } = choice else {
+                return None;
+            };
+            Some((*choice, gives_clicks_once(self.def(*card)?)?, 0))
+        });
+        let mut hand = self.view.own.hand.iter();
+        let in_hand = hand.find_map(|card| {
             let mut effects = reading::played(card.def).iter();
             let clicks = effects.find_map(|effect| match effect {
                 Effect::GainClicks(clicks) => Some(*clicks),
@@ -336,7 +361,8 @@ impl Corp<'_> {
             })?;
             let play = self.offered(Choice::Play(card.id))?;
             Some((play, clicks, card.def.cost))
-        })
+        });
+        installed.or(in_hand)
     }
 
     /// Rezzes the dearest card it can while it costs less.
@@ -651,7 +677,10 @@ impl Corp<'_> {
             return rich.then(in_the_open)?;
         };
         let at = Destination::Server(server.id);
-        let ready = self.credits() >= 4 && self.has_space(server, Some(Use::Bluff(1)));
+        let replaces_income = self.remote_limit() == Some(1);
+        let has_space = self.has_space(server, Some(Use::Bluff(1)))
+            || replaces_income && self.has_space(server, Some(Use::Income));
+        let ready = self.credits() >= 4 && has_space;
         let bluff = || {
             self.has_space(server, None)
                 .then(|| self.install(|used| matches!(used, Use::Bluff(_)), at))?
@@ -689,17 +718,34 @@ impl Corp<'_> {
     fn install_an_asset(&self) -> Option<Choice> {
         let remotes = self.view.servers.iter().filter(|s| s.id.is_remote());
         // One of them has to be left to score in.
-        let limits = self.view.own.identity.def.abilities.iter();
-        let limits = limits.filter_map(|ability| match ability {
-            Ability::Always(Constant::RemoteLimit(most)) => Some(*most),
-            _ => None,
-        });
+        let limit = self.remote_limit();
         let kept = usize::from(self.scoring_remote().is_none());
-        let most = limits.min().map_or(4, |most| most.saturating_sub(kept));
-        if self.credits() < 2 || remotes.count() >= most {
+        let most = limit.map_or(4, |most| most.saturating_sub(kept));
+        if self.credits() < 2 {
             return None;
         }
-        self.install(|used| used == Use::Income, Destination::NewRemote)
+        let income = |at| self.install(|used| used == Use::Income, at);
+        if remotes.count() < most {
+            return income(Destination::NewRemote);
+        }
+        // The only one there can be earns its keep until there is an agenda.
+        let idle = self.scoring_remote().filter(|remote| {
+            let mut hand = self.view.own.hand.iter();
+            limit == Some(1)
+                && self.has_space(remote, None)
+                && !hand.any(|card| is_agenda(card.def))
+        });
+        income(Destination::Server(idle?.id))
+    }
+
+    /// How many remotes the Corp's identity lets it have, if that is limited.
+    fn remote_limit(&self) -> Option<usize> {
+        let limits = self.view.own.identity.def.constants();
+        let limits = limits.filter_map(|constant| match constant {
+            Constant::RemoteLimit(most) => Some(*most),
+            _ => None,
+        });
+        limits.min()
     }
 
     /// Builds somewhere to score, and thickens what is there.
@@ -1032,6 +1078,9 @@ impl Corp<'_> {
                     && abilities
                         .any(|(index, ability)| affordable(ability) && self.keeps_out(id, index))
             }
+            (CardType::Asset { .. }, None) if gives_clicks_once(def).is_some() => {
+                self.scores_with_more_clicks(def)
+            }
             (CardType::Asset { .. }, None) if self.view.active == Side::Corp => {
                 // The Corp's turn has a window before it formally begins
                 // [5.6.1b]. Rezzed there, a card that waits for that pays at
@@ -1052,6 +1101,25 @@ impl Corp<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the clicks this gives are the ones an agenda needs this turn.
+    fn scores_with_more_clicks(&self, def: &CardDef) -> bool {
+        let own = &self.view.own;
+        if self.view.active != Side::Corp || own.clicks == 0 {
+            return false;
+        }
+        let clicks = own.clicks + gives_clicks_once(def).unwrap_or(0) - 1;
+        let can_pay = |counters: u32| def.cost + counters <= self.credits();
+        let installed = self
+            .agendas()
+            .any(|(_, needs)| needs > own.clicks && needs <= clicks && can_pay(needs));
+        // One in hand has to be installed first.
+        let in_hand = own.hand.iter().any(|card| match card.def.card_type {
+            CardType::Agenda { requirement, .. } => requirement < clicks && can_pay(requirement),
+            _ => false,
+        });
+        installed || in_hand
     }
 
     /// Uses everything it may, but waits with damage until it hurts.
@@ -1420,6 +1488,19 @@ fn scores(def: &CardDef) -> bool {
     effects.any(|effect| matches!(effect, Effect::AddToScoreArea(_)))
 }
 
+/// How many clicks an installed card gives when it is trashed for them.
+fn gives_clicks_once(def: &CardDef) -> Option<u32> {
+    def.abilities.iter().find_map(|ability| match ability {
+        Ability::Action { costs, effects, .. } if costs.contains(&Cost::TrashThis) => {
+            effects.iter().find_map(|effect| match effect {
+                Effect::GainClicks(clicks) => Some(*clicks),
+                _ => None,
+            })
+        }
+        _ => None,
+    })
+}
+
 /// How many clicks it takes to play an operation.
 fn clicks_to_play(def: &CardDef) -> u32 {
     let more = def.abilities.iter().map(|ability| match ability {
@@ -1436,11 +1517,18 @@ fn works_early(def: &CardDef) -> bool {
         matches!(ability, Ability::Always(Constant::Change(change))
             if change.stat == Stat::RezCost && change.less)
     };
+    let mut at_turn_start = reading::set_off_by(def, &Trigger::TurnBegan);
+    let advances = at_turn_start.any(|effect| {
+        matches!(effect, Effect::Pick(pick)
+            if matches!(pick.then, Do::Place(Counter::Advancement, _)))
+    });
     def.abilities.iter().any(cheaper)
+        || advances
         || reading::triggers(def).any(|trigger| {
             matches!(
                 trigger,
                 Trigger::ActionPhaseEnded
+                    | Trigger::InstalledInRootHere
                     | Trigger::IceApproachedHere
                     | Trigger::IceEncounteredHere
                     | Trigger::TrashedHere

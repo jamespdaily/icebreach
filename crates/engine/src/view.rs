@@ -61,7 +61,7 @@ pub struct RunView {
     pub server: ServerId,
     /// The server the Runner will get to, which an event can make another.
     pub bound_for: ServerId,
-    /// The ice at the Runner's position.
+    /// The ice being encountered, or else the ice at the Runner's position.
     pub ice: Option<ObjectId>,
     /// How many more pieces of ice are ahead.
     pub ice_ahead: usize,
@@ -95,6 +95,8 @@ pub struct EncounterView {
 pub struct ServerView {
     /// Which server.
     pub id: ServerId,
+    /// What it costs the Runner to run it, on top of anything else.
+    pub run_cost: u32,
     /// Ice protecting it, innermost first.
     pub ice: Vec<InstalledView>,
     /// Cards in its root, oldest first.
@@ -260,6 +262,7 @@ impl View {
                 .iter()
                 .map(|server| ServerView {
                     id: server.id,
+                    run_cost: state.cost_to_run(server.id),
                     ice: installed(state, &server.ice, viewer),
                     root: installed(state, &server.root, viewer),
                 })
@@ -298,10 +301,10 @@ impl View {
                         .unwrap_or(run.server),
                     fund: run.fund,
                     server: run.server,
-                    ice: run.ice,
+                    ice: state.encounter.as_ref().map(|now| now.ice).or(run.ice),
                     ice_ahead: run.inward,
                     cannot_break: run.cannot_break.clone(),
-                    encounter: run.encounter.as_ref().map(|encounter| EncounterView {
+                    encounter: state.encounter.as_ref().map(|encounter| EncounterView {
                         subroutines: match state.softened() {
                             Some(instead) => vec![instead; encounter.subroutines.len()],
                             None => encounter.subroutines.clone(),

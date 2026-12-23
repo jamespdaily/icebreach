@@ -35,6 +35,7 @@ FACTS = {
     "requirement": "advancement_requirement",
     "points": "agenda_points",
     "minimum_deck_size": "minimum_deck_size",
+    "base_link": "base_link",
     "influence_limit": "influence_limit",
     "influence": "influence_cost",
     "deck_limit": "deck_limit",
@@ -69,7 +70,7 @@ def printed(printing):
         facts["text"] = card.get("text")
         cards.append({
             name: fact for name, fact in facts.items()
-            if fact not in (None, []) and fact is not False
+            if fact not in (None, []) and fact is not False and (name, fact) != ("base_link", 0)
         })
     return cards
 

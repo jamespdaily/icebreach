@@ -137,7 +137,7 @@ fn anarch() -> Vec<CardDef> {
             .on_play([draw(3)])
             .may_when([InDiscard(Box::new(TrashedUnplayed))], [draw(2)]),
         card("the_twinning")
-            .when([SpentFromInstalled], [place(Power, 1)])
+            .when([SpentFromInstalled(Filter::Any)], [place(Power, 1)])
             .first_each_turn()
             .may_when(
                 [Breached(ServerId::Hq), Breached(ServerId::Rd)],
@@ -247,6 +247,7 @@ fn shaper() -> Vec<CardDef> {
         card("deep_dive")
             .always(PlayOnlyIf(RanEveryCentral))
             .on_play([SetAside {
+                deck: Corp,
                 cards: 8,
                 then: vec![access_one(), runner_may([pay(Clicks(1), [access_one()])])],
             }]),

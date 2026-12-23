@@ -121,6 +121,12 @@ pub enum Event {
     },
     /// Both players revealed how many credits they bid.
     BidsRevealed { corp: u32, runner: u32 },
+    /// The Corp turned every card in Archives face down.
+    ArchivesTurnedDown,
+    /// The Corp settled how strong a trace is.
+    TraceSet { strength: u32 },
+    /// The Runner answered a trace, which succeeded if it was stronger.
+    Traced { strength: u32, link: u32 },
     /// An installed card went back to its owner's hand or deck.
     TakenBack {
         side: Side,
@@ -478,6 +484,8 @@ impl Event {
                 | Self::LookedAt { .. }
                 | Self::Revealed { .. }
                 | Self::BidsRevealed { .. }
+                | Self::TraceSet { .. }
+                | Self::ArchivesTurnedDown
                 | Self::Hosted {
                     side: Side::Corp,
                     ..

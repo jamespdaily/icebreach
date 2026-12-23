@@ -5,7 +5,7 @@ use super::{Frame, Owed, Pending, Position, WindowKind};
 use crate::ability::{Change, Constant, Do, Filter, Scope, Timing, Zone};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
-use crate::run::{Accessed, AccessedFrom, Promise, RunPlan};
+use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
     ServerId, Side,
@@ -48,6 +48,23 @@ pub(super) enum AccessStep {
 }
 
 impl Position {
+    /// Has the Runner pay what it costs to run a server, then run it. They pay
+    /// before there is a run that anything could pay for [6.3.2b].
+    pub(super) fn announce_run(
+        &mut self,
+        server: ServerId,
+        plan: Option<(Card, Option<ObjectId>, &'static RunPlan)>,
+        events: &mut Vec<Event>,
+    ) {
+        let cost = self.state.cost_to_run(server);
+        if cost == 0 {
+            self.begin_run(server, plan, events);
+            return;
+        }
+        self.frames.push(Frame::BeginRun { server, plan });
+        self.owe(Side::Runner, cost, Spending::Other);
+    }
+
     pub(super) fn begin_run(
         &mut self,
         server: ServerId,
@@ -76,13 +93,21 @@ impl Position {
         let Some(ice) = self.state.encountered() else {
             return;
         };
+        events.push(Event::IceBypassed { card: ice.id });
         while let Some(frame) = self.frames.pop() {
-            if matches!(frame, Frame::Run(_)) {
-                break;
+            match frame {
+                Frame::Run(_) => {
+                    self.frames.push(Frame::Run(RunStep::Pass));
+                    break;
+                }
+                Frame::ForcedEncounter { outer, .. } => {
+                    self.frames
+                        .push(Frame::ForcedEncounter { outer, over: true });
+                    break;
+                }
+                _ => {}
             }
         }
-        events.push(Event::IceBypassed { card: ice.id });
-        self.frames.push(Frame::Run(RunStep::Pass));
         self.announce(Happening::Bypassed(ice));
     }
 
@@ -114,8 +139,8 @@ impl Position {
         let encountered = self.state.encountered();
         let fully_broken = self.state.has_fully_broken();
         let run = self.state.run_mut();
-        let rezzed = run.encounter.is_some();
         let (server, ice) = (run.server, run.ice);
+        let rezzed = self.state.encounter.is_some();
         self.state.last_encounter = None;
         self.state.end_encounter();
         events.push(Event::IcePassed { rezzed });
@@ -412,6 +437,10 @@ impl Position {
     /// windows finish first [6.8.2c]; no card yet leaves anything in one.
     pub(super) fn end_the_run(&mut self) {
         if self.state.run.is_none() {
+            // An encounter without a run is all there is to end.
+            if self.state.encounter.is_some() {
+                self.end_forced_encounter();
+            }
             return;
         }
         while let Some(frame) = self.frames.pop() {
@@ -420,6 +449,58 @@ impl Position {
             }
         }
         self.frames.push(Frame::Run(RunStep::End));
+    }
+
+    /// Has the Runner encounter a piece of ice wherever it is, in the middle of
+    /// whatever they are doing [6.5.9].
+    pub(super) fn force_encounter(&mut self, id: ObjectId, events: &mut Vec<Event>) {
+        let ice = self.state.find_installed(id);
+        let Some(ice) = ice.filter(|ice| ice.is_faceup()).map(|ice| ice.card) else {
+            return;
+        };
+        let outer = self.state.encounter.take().map(Box::new);
+        self.state.begin_encounter(ice, events);
+        self.frames
+            .push(Frame::ForcedEncounter { outer, over: false });
+        self.frames.push(Frame::Window {
+            priority: Side::Runner,
+            kind: WindowKind::Encounter,
+            passes: 0,
+        });
+        self.announce(Happening::Encountered(ice));
+    }
+
+    fn end_forced_encounter(&mut self) {
+        while let Some(frame) = self.frames.pop() {
+            if let Frame::ForcedEncounter { outer, .. } = frame {
+                self.frames
+                    .push(Frame::ForcedEncounter { outer, over: true });
+                break;
+            }
+        }
+    }
+
+    /// Resolves the next subroutine of such an encounter. After the last, the
+    /// Runner goes back to what they were doing.
+    pub(super) fn forced_encounter_step(
+        &mut self,
+        outer: Option<Box<Encounter>>,
+        over: bool,
+        events: &mut Vec<Event>,
+    ) {
+        let next = (!over).then(|| self.state.next_subroutine(events));
+        if let Some((ice, effects)) = next.flatten() {
+            self.frames.push(Frame::ForcedEncounter { outer, over });
+            self.resolve(Context::new(Side::Corp, ice), effects);
+            return;
+        }
+        let ice = self.state.encountered();
+        self.state.last_encounter = None;
+        self.state.end_encounter();
+        self.state.encounter = outer.map(|outer| *outer);
+        if let Some(ice) = ice {
+            self.announce(Happening::EncounterEnded(ice));
+        }
     }
 
     pub(super) fn access(&mut self, candidate: Candidate, events: &mut Vec<Event>) {
@@ -582,6 +663,7 @@ impl Position {
         self.state.used.push((id, index));
         let context = Context::new(Side::Runner, card);
         self.use_ability(context, then, events);
+        self.note_use(card);
         self.frames.push(Frame::Access(if *hosts {
             AccessStep::Host(id)
         } else {
@@ -678,14 +760,14 @@ impl Position {
         let card = context.source;
         let on = match effect {
             Effect::Break { kind, each, .. } => {
-                if *each > state.funds(context.side, Spending::Other) {
+                if *each > state.funds(context.side, Spending::Using(card)) {
                     return false;
                 }
                 *kind
             }
             Effect::BreakOnHost => None,
             Effect::MoveRunner(server) => return state.can_move_runner(*server),
-            Effect::Run(plan) => return !state.servers_to_run(plan.servers).is_empty(),
+            Effect::Run(plan) => return !state.affordable_runs(plan.servers).is_empty(),
             Effect::Install(install) => return !self.installs(install, context).is_empty(),
             Effect::Pick(pick)
                 if pick.from.contains(&Zone::RootHere)
@@ -775,11 +857,10 @@ impl Position {
         {
             self.announce(Happening::SpentFromCards(run.server));
         }
-        if credits > 0
-            && self.state.find_installed(card).is_some()
-            && !std::mem::replace(&mut owed.from_installed, true)
-        {
-            self.announce(Happening::SpentFromInstalled(owed.side));
+        let installed = self.state.find_installed(card).filter(|_| credits > 0);
+        if let Some(from) = installed.map(|installed| installed.card) {
+            self.announce(Happening::SpentFromInstalled(from));
+            self.note_use(from);
         }
         self.frames.push(Frame::Pay(owed));
         if credits > 0
@@ -801,7 +882,7 @@ impl Position {
         self.state.break_subroutine(index, with, events);
         self.hear_of_broken();
         if price > 0 {
-            self.owe(Side::Runner, price, Spending::Other);
+            self.owe(Side::Runner, price, Spending::Using(with));
         }
     }
 
@@ -810,9 +891,17 @@ impl Position {
         let Some(ice) = self.state.encountered() else {
             return;
         };
-        let encounter = self.state.run_mut().encounter.as_ref();
+        let encounter = self.state.encounter.as_ref();
         let first = encounter.is_some_and(|encounter| encounter.breaks.len() == 1);
-        let mut pending = self.hear(Happening::SubroutineBroken { ice, first });
+        let last = encounter.and_then(|encounter| {
+            let (index, _) = encounter.breaks.last()?;
+            Some(encounter.printed.contains(index))
+        });
+        let mut pending = self.hear(Happening::SubroutineBroken {
+            ice,
+            first,
+            printed: last == Some(true),
+        });
         if self.state.strength(ice.id) == Some(0) {
             pending.extend(self.hear(Happening::WeakIceBroken));
         }
@@ -835,7 +924,7 @@ impl Position {
         events: &mut Vec<Event>,
     ) {
         let unbroken = self.state.unbroken(with);
-        let affordable = each <= self.state.funds(Side::Runner, Spending::Other);
+        let affordable = each <= self.state.funds(Side::Runner, Spending::Using(with));
         if left == 0 || unbroken.is_empty() || !affordable {
             return;
         }

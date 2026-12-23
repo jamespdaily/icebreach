@@ -110,19 +110,30 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("bangun", include_str!("../decks/bangun.txt")),
         ("baz", include_str!("../decks/baz.txt")),
         ("dewi", include_str!("../decks/dewi.txt")),
+        ("earth-station", include_str!("../decks/earth-station.txt")),
         (
             "editorial-division",
             include_str!("../decks/editorial-division.txt"),
         ),
         ("epiphany", include_str!("../decks/epiphany.txt")),
         ("esa", include_str!("../decks/esa.txt")),
+        ("gamenet", include_str!("../decks/gamenet.txt")),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
+        (
+            "haas-fabricator",
+            include_str!("../decks/haas-fabricator.txt"),
+        ),
         ("haas-harmonic", include_str!("../decks/haas-harmonic.txt")),
         ("haas-overtime", include_str!("../decks/haas-overtime.txt")),
         ("hiram", include_str!("../decks/hiram.txt")),
+        ("hoshiko", include_str!("../decks/hoshiko.txt")),
         ("humanity", include_str!("../decks/humanity.txt")),
         ("issuaq", include_str!("../decks/issuaq.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
+        (
+            "jinteki-hidden",
+            include_str!("../decks/jinteki-hidden.txt"),
+        ),
         (
             "jinteki-mitosis",
             include_str!("../decks/jinteki-mitosis.txt"),
@@ -165,6 +176,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ),
         ("synapse", include_str!("../decks/synapse.txt")),
         ("tao", include_str!("../decks/tao.txt")),
+        ("tao-chips", include_str!("../decks/tao-chips.txt")),
         ("tao-spree", include_str!("../decks/tao-spree.txt")),
         ("thule", include_str!("../decks/thule.txt")),
         ("thunderbolt", include_str!("../decks/thunderbolt.txt")),
@@ -181,6 +193,7 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
             include_str!("../decks/zahya-little-knife.txt"),
         ),
         ("zahya-mark", include_str!("../decks/zahya-mark.txt")),
+        ("zahya-stealth", include_str!("../decks/zahya-stealth.txt")),
         ("zwicky", include_str!("../decks/zwicky.txt")),
         (
             "zwicky-borehole",
@@ -401,8 +414,33 @@ impl Matchup {
         corp: "ob",
         runner: "esa",
     };
+    /// Hoshiko Shiro against Earth Station.
+    pub const HOSHIKO_AGAINST_EARTH_STATION: Self = Self {
+        corp: "earth-station",
+        runner: "hoshiko",
+    };
+    /// Zahya against GameNET.
+    pub const ZAHYA_AGAINST_GAMENET: Self = Self {
+        corp: "gamenet",
+        runner: "zahya-stealth",
+    };
+    /// Tāo against Haas-Bioroid.
+    pub const TAO_AGAINST_FABRICATOR: Self = Self {
+        corp: "haas-fabricator",
+        runner: "tao-chips",
+    };
+    /// Hoshiko Shiro against Jinteki.
+    pub const HOSHIKO_AGAINST_JINTEKI: Self = Self {
+        corp: "jinteki-hidden",
+        runner: "hoshiko",
+    };
+    /// Zahya against Earth Station.
+    pub const ZAHYA_AGAINST_EARTH_STATION: Self = Self {
+        corp: "earth-station",
+        runner: "zahya-stealth",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 44] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -442,6 +480,11 @@ impl Matchup {
         Self::PADMA_AGAINST_OB,
         Self::NYUSHA_AGAINST_HAAS_BIOROID,
         Self::ESA_AGAINST_OB,
+        Self::HOSHIKO_AGAINST_EARTH_STATION,
+        Self::ZAHYA_AGAINST_GAMENET,
+        Self::TAO_AGAINST_FABRICATOR,
+        Self::HOSHIKO_AGAINST_JINTEKI,
+        Self::ZAHYA_AGAINST_EARTH_STATION,
     ];
 
     /// The Corp's deck.

@@ -809,6 +809,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::Run(server) => Shown {
             server: Some(text::server(server)),
             detail: defences(view, server),
+            costs: run_cost(view, server),
             ..shown("run", &format!("Run {}", text::server(server)), "")
         },
         Choice::Continue => match view.run.as_ref() {
@@ -998,6 +999,26 @@ fn otherwise(decision: &Decision) -> String {
     match decision.asked_by.map(|asked| asked.effect) {
         Some(Effect::UnlessRunnerPays { effects, .. }) => outcome(effects),
         _ => outcome(&[]),
+    }
+}
+
+/// What it costs to run a server besides the click.
+fn run_cost(view: &View, server: ServerId) -> Vec<(u32, &'static str)> {
+    let mut servers = view.servers.iter();
+    let cost = servers
+        .find(|it| it.id == server)
+        .map_or(0, |it| it.run_cost);
+    match cost {
+        0 => Vec::new(),
+        cost => vec![(cost, "credit")],
+    }
+}
+
+/// The same, or that nothing happens.
+fn if_any(effects: &[Effect]) -> String {
+    match effects {
+        [] => "nothing happens".to_owned(),
+        effects => outcome(effects),
     }
 }
 
@@ -1205,12 +1226,24 @@ fn question(game: &Game, view: &View) -> (String, String) {
             let detail = match decision.asked_by.map(|asked| asked.effect) {
                 Some(Effect::Psi { differ, same }) => format!(
                     "If your bids match, {}. If they differ, {}.",
-                    outcome(same),
-                    outcome(differ)
+                    if_any(same),
+                    if_any(differ)
                 ),
                 _ => String::new(),
             };
             ask("Bid credits in secret", detail)
+        }
+        DecisionKind::Trace { own, other } => {
+            let detail = match decision.asked_by.map(|asked| asked.effect) {
+                Some(Effect::Trace { then, .. }) => format!(
+                    "The trace strength is {other} and your link is {own}. Spend {} to \
+                     get away. If you don't, {}.",
+                    count(other.saturating_sub(own) as usize, "credit"),
+                    outcome(then)
+                ),
+                _ => String::new(),
+            };
+            ask("Spend credits on your link strength", detail)
         }
         DecisionKind::Play => ask("Play a card?", from_asker()),
         DecisionKind::Access => ask("Choose a card to access", String::new()),
@@ -1385,6 +1418,7 @@ fn price_of_installing(decision: &Decision) -> String {
         Some(Effect::Install(install)) => match install.price {
             Price::Full => "You pay its cost.".to_owned(),
             Price::Less(less) => format!("You pay {} less.", count(less as usize, "credit")),
+            Price::LessEach(of) => format!("You pay 1 credit less for each {}.", text::each_of(of)),
             Price::Free | Price::NoCredits => "You pay nothing.".to_owned(),
         },
         _ => String::new(),

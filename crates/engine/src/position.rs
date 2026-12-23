@@ -12,10 +12,10 @@ use crate::ability::{
 };
 use crate::happening::Happening;
 use crate::ongoing::Spending;
-use crate::run::{Detour, Promise, RunPlan};
+use crate::run::{Detour, Encounter, Promise, RunPlan};
 use crate::server::Installed;
 use crate::setup::ResolvedDeck;
-use crate::state::{Installing, STARTING_HAND, State, Tossed};
+use crate::state::{Installing, STARTING_HAND, State, Tossed, Whence};
 use crate::{
     Ability, Card, CardDef, CardType, Choice, DamageKind, Decision, DecisionKind, Destination,
     Effect, Event, Instruction, ObjectId, ServerId, Servers, Side, Subtype, Waiting, WinReason,
@@ -103,8 +103,8 @@ enum Frame {
     },
     /// Whatever cards someone was looking at go back.
     LookedAt,
-    /// Whatever cards were set aside from R&D are shuffled back.
-    ShuffleBack,
+    /// Whatever cards were set aside from this player's deck are shuffled back.
+    ShuffleBack(Side),
     /// A card has the Corp rez one for so many credits less.
     MayRez(u32),
     /// The Corp has to pick a subroutine to resolve.
@@ -198,6 +198,17 @@ enum Frame {
     Finished(Card),
     /// Trash this resource, now that everything it takes is paid.
     TrashResource(ObjectId),
+    /// A run begins, now that it is paid for.
+    BeginRun {
+        server: ServerId,
+        plan: Option<(Card, Option<ObjectId>, &'static RunPlan)>,
+    },
+    /// An encounter that a card forced on the Runner, whether or not they are
+    /// on a run. Holds the one it interrupted, and whether it is over.
+    ForcedEncounter {
+        outer: Option<Box<Encounter>>,
+        over: bool,
+    },
     /// The Runner begins to access cards in this server.
     Breach(ServerId),
     /// The Runner accesses whatever is left in the server they are breaching.
@@ -208,12 +219,22 @@ enum Frame {
         threat: Threat,
         side: Side,
         chances: u8,
+        /// Cards that prevented some of it already and cannot again: those
+        /// that cost nothing to use, which work once each time.
+        used: Vec<ObjectId>,
     },
     /// Both players bid in secret, the Corp first.
     Psi {
         context: Context,
         effect: &'static Effect,
         corp: Option<u32>,
+    },
+    /// Both players spend on a trace, the Corp first. Holds the trace strength
+    /// once that is settled.
+    Trace {
+        context: Context,
+        effect: &'static Effect,
+        strength: Option<u32>,
     },
 }
 
@@ -243,8 +264,6 @@ struct Owed {
     settled: Vec<ObjectId>,
     /// Whether any came from a card yet.
     from_cards: bool,
-    /// Whether any came from an installed card yet.
-    from_installed: bool,
 }
 
 /// What can be done in a paid ability window, besides using paid abilities.
@@ -366,17 +385,17 @@ impl Position {
     fn catch_up(&mut self, events: &mut Vec<Event>) {
         let returning = std::mem::take(&mut self.state.returning_publicity);
         self.take_bad_publicity(returning, events);
+        let mut unplayed = Vec::new();
         for tossed in std::mem::take(&mut self.state.tossed) {
-            let Tossed {
-                card,
-                installed,
-                by,
-            } = tossed;
-            self.announce(Happening::Tossed {
-                card,
-                installed,
-                by,
-            });
+            let Tossed { card, from, by, .. } = tossed;
+            if from == Whence::Unplayed {
+                unplayed.push(card);
+            }
+            self.announce(Happening::Tossed { card, from, by });
+        }
+        if !unplayed.is_empty() {
+            self.state.just_discarded = unplayed;
+            self.announce(Happening::TossedUnplayed);
         }
         for (server, rezzed) in std::mem::take(&mut self.state.trashed_from) {
             self.announce(Happening::TrashedFrom { server, rezzed });
@@ -471,6 +490,10 @@ impl Position {
                 each,
                 broken_any,
             } => self.break_step(with, left, each, broken_any, events),
+            Frame::BeginRun { server, plan } => self.begin_run(server, plan, events),
+            Frame::ForcedEncounter { outer, over } => {
+                self.forced_encounter_step(outer, over, events);
+            }
             Frame::Breach(server) => self.breach_step(server, events),
             Frame::Accesses => self.accesses_step(events),
             Frame::Psi {
@@ -478,11 +501,17 @@ impl Position {
                 effect,
                 corp,
             } => self.psi_step(context, effect, corp, events),
+            Frame::Trace {
+                context,
+                effect,
+                strength,
+            } => self.trace_step(context, effect, strength, events),
             Frame::Threatened {
                 threat,
                 side,
                 chances,
-            } => self.threat_step(threat, side, chances, events),
+                used,
+            } => self.threat_step(threat, side, chances, used, events),
             Frame::TrashFromHand {
                 side,
                 cards,
@@ -540,9 +569,9 @@ impl Position {
                 chosen,
             } => self.sabotage_step(context, effect, cards, chosen, events),
             Frame::LookedAt => self.state.looking = None,
-            Frame::ShuffleBack => {
+            Frame::ShuffleBack(deck) => {
                 self.state.looking = None;
-                self.state.shuffle(Side::Corp, events);
+                self.state.shuffle(deck, events);
             }
             Frame::Score(id) => self.score(id, events),
             Frame::TrashWhereAttacked(subtype) => {
@@ -564,7 +593,9 @@ impl Position {
             Frame::Installed => self.finish_install(events),
             Frame::Rez(id) => self.rez(id, events),
             Frame::TrashPlayed { side, card } => {
-                self.state.trash_from_play(side, card.id, events);
+                if !card.def.lingers() {
+                    self.state.trash_from_play(side, card.id, events);
+                }
                 if card.def.is(Subtype::Terminal) {
                     self.state.action_phase_over = true;
                 }
@@ -598,6 +629,11 @@ impl Position {
             TurnStep::Begin => {
                 let turn = self.state.turn;
                 events.push(Event::TurnBegan { side, turn });
+                // Before anything can hear that the turn began [8.6.6c].
+                let lingering: Vec<Card> = self.state.lingering().collect();
+                for card in lingering.iter().filter(|card| card.def.side == side) {
+                    self.state.trash_from_play(side, card.id, events);
+                }
                 let active: Vec<Card> = self.state.active_cards(side).collect();
                 for card in active {
                     self.state.refill(card, events);
@@ -686,7 +722,7 @@ impl Position {
         let player = &state.players[side];
         let mut actions = vec![Choice::GainCredit, Choice::Draw];
         if side == Side::Runner {
-            let servers = state.servers_to_run(Servers::Any);
+            let servers = state.affordable_runs(Servers::Any);
             actions.extend(servers.into_iter().map(Choice::Run));
         }
         if side == Side::Corp && player.clicks >= PURGE_CLICKS {
@@ -801,10 +837,15 @@ impl Position {
             Constant::PlayAlsoCosts(Cost::Clicks(more)) => {
                 clicks + more - spared <= state.players[side].clicks
             }
-            Constant::PlayAlsoCosts(cost) => state.can_pay(side, *cost, card.id),
+            Constant::PlayAlsoCosts(cost) => {
+                // The card itself is no longer in hand to pay with.
+                let hand = &state.players[side].hand;
+                let others = hand.iter().filter(|it| it.id != card.id).count();
+                cost.cards_from_hand() <= others && state.can_pay(side, *cost, card.id)
+            }
             _ => true,
         });
-        allowed && state.play_cost(card) <= state.funds(side, Spending::Other)
+        allowed && state.play_cost(card) <= state.funds(side, Spending::Playing(card))
     }
 
     /// Every way to install a card at this price.
@@ -952,6 +993,7 @@ impl Position {
         match price {
             Price::Full => cost,
             Price::Less(less) => cost.saturating_sub(less),
+            Price::LessEach(_) => unreachable!("what it comes to is settled first"),
             Price::Free | Price::NoCredits => 0,
         }
     }
@@ -1048,6 +1090,7 @@ impl Position {
             then,
             was,
             from_hand: from_hq,
+            from_host,
             ..
         } = self.state.finish_install(events);
         // What a card goes on to say about the one it had installed.
@@ -1060,7 +1103,11 @@ impl Position {
         }
         let mut pending = if card.def.side == Side::Runner {
             self.state.refill(card, events);
-            self.hear(Happening::Installed { card, for_nothing })
+            self.hear(Happening::Installed {
+                card,
+                for_nothing,
+                from_host,
+            })
         } else {
             let server = self.state.whereabouts(card.id);
             self.hear(Happening::CorpInstalled {
@@ -1192,7 +1239,6 @@ impl Position {
             spending,
             settled: Vec::new(),
             from_cards: false,
-            from_installed: false,
         }));
     }
 
@@ -1306,15 +1352,26 @@ impl Position {
             once,
             on_encounter,
             effects,
-            ..
+            optional,
         } = self.reaction_mut().remove(index);
         if let Some(ability) = once {
             self.state.used.push((source, ability));
+        }
+        // Something mandatory is not used, but happens [9.1.6].
+        if optional {
+            self.note_use(context.source);
         }
         if on_encounter {
             self.threaten(Threat::Ability { context, effects });
         } else {
             self.use_ability(context, effects, events);
+        }
+    }
+
+    /// Lets abilities hear that an installed card was used, if there is a run.
+    fn note_use(&mut self, card: Card) {
+        if self.state.run.is_some() && self.state.find_installed(card.id).is_some() {
+            self.announce(Happening::UsedInRun(card));
         }
     }
 
@@ -1553,7 +1610,7 @@ impl Position {
             },
             Choice::Run(server) => match self.frames.pop() {
                 Some(Frame::ChooseServer { context, plan }) => {
-                    self.begin_run(server, Some((context.source, context.it, plan)), events);
+                    self.announce_run(server, Some((context.source, context.it, plan)), events);
                 }
                 Some(Frame::Detour(card, detour)) => {
                     self.state.redirect(server, events);
@@ -1564,7 +1621,7 @@ impl Position {
                 turn => {
                     self.frames.extend(turn);
                     self.state.spend_click(side, events);
-                    self.begin_run(server, None, events);
+                    self.announce_run(server, None, events);
                 }
             },
             Choice::UsePaid { card, ability } => {
@@ -1591,7 +1648,12 @@ impl Position {
                     effect,
                     corp,
                 }) => self.bid(context, effect, corp, credits, events),
-                other => unreachable!("only a Psi Game asks for bids, not {other:?}"),
+                Some(Frame::Trace {
+                    context,
+                    effect,
+                    strength,
+                }) => self.spend_on_trace(context, effect, strength, credits, events),
+                other => unreachable!("nothing else asks how much to spend, not {other:?}"),
             },
             Choice::HostInstead { card, on } => self.state.host_instead(card, on, events),
             Choice::Resolve { card, subroutine } => {
@@ -1716,11 +1778,11 @@ impl Position {
                 _ => {}
             }
         }
-        if self.state.purses(side, Spending::Other).is_empty() {
+        if self.state.purses(side, Spending::Playing(card)).is_empty() {
             // Paid at once, in case the card locks the player's pool.
             self.state.spend_credits(side, price, events);
         } else {
-            self.owe(side, price, Spending::Other);
+            self.owe(side, price, Spending::Playing(card));
         }
     }
 
@@ -1810,7 +1872,7 @@ impl Position {
         }) = self.frames.last_mut()
         {
             *left -= 1;
-            price = install.price;
+            price = self.state.settled(install.price, context.source.id);
             revealed = install.revealed;
             searched = Some(*install);
             if !install.then.is_empty() {

@@ -126,6 +126,15 @@ pub enum DecisionKind {
     Steal,
     /// Bid credits in secret.
     Bid,
+    /// Spend credits on a trace, for all to see.
+    Trace {
+        /// The trace strength for the Corp, or the link strength for the Runner,
+        /// before spending anything.
+        own: u32,
+        /// The same for the other player. Theirs may still go up if they are the
+        /// Runner.
+        other: u32,
+    },
     /// Prevent some of this much damage, or pass.
     PreventDamage(DamageKind, u32),
     /// Keep an ability from resolving, or pass.

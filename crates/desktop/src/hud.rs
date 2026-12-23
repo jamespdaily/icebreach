@@ -46,6 +46,7 @@ pub struct Letters {
     subroutine: Handle<Image>,
     trash: Handle<Image>,
     recurring: Handle<Image>,
+    link: Handle<Image>,
 }
 
 impl FromWorld for Letters {
@@ -68,6 +69,7 @@ impl FromWorld for Letters {
             subroutine: symbol("subroutine"),
             trash: symbol("trash_ability"),
             recurring: symbol("recurring"),
+            link: symbol("link"),
         }
     }
 }
@@ -135,6 +137,7 @@ impl Letters {
                     "subroutine" => &self.subroutine,
                     "trash" => &self.trash,
                     "recurring-credit" => &self.recurring,
+                    "link" => &self.link,
                     unit => self.unit(unit),
                 };
                 word.spawn(self.symbol(image, SIZE, INK));

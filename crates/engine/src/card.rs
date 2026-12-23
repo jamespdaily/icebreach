@@ -35,6 +35,8 @@ pub struct CardDef {
     /// The influence a deck with this identity can spend, if it is an identity
     /// with a limit.
     pub influence_limit: Option<u32>,
+    /// The link printed on it, if it is a Runner's identity.
+    pub base_link: u32,
     /// The most copies a deck may have.
     pub deck_limit: usize,
     /// The id of what is printed on the other side, if that is not a card back.
@@ -240,6 +242,7 @@ impl CardDef {
             unique: printed.unique,
             subtypes: &printed.subtypes,
             influence: printed.influence,
+            base_link: printed.base_link,
             influence_limit: printed.influence_limit,
             deck_limit: printed.deck_limit,
             other_side: printed.other_side.as_deref(),
@@ -459,7 +462,17 @@ impl CardDef {
             what,
             costs: costs.into(),
             only_if: None,
+            then: Vec::new(),
         })
+    }
+
+    /// Has the prevention just added do something more.
+    pub(crate) fn and_does(mut self, effects: impl Into<Vec<Effect>>) -> Self {
+        match self.abilities.last_mut() {
+            Some(Ability::Prevents { then, .. }) => *then = effects.into(),
+            other => unreachable!("{other:?} prevents nothing"),
+        }
+        self
     }
 
     /// Trashes a card like this while the Runner is accessing it.

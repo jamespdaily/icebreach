@@ -6,6 +6,7 @@ mod parhelion;
 mod rebellion_without_rehearsal;
 mod system_gateway;
 mod the_automata_initiative;
+mod uprising;
 mod vantage_point;
 mod words;
 
@@ -21,6 +22,7 @@ static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
     cards.extend(the_automata_initiative::cards());
     cards.extend(parhelion::cards());
     cards.extend(midnight_sun::cards());
+    cards.extend(uprising::cards());
     cards
 });
 

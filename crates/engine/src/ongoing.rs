@@ -4,12 +4,12 @@ use std::mem::discriminant;
 
 use crate::ability::{
     Ability, Agendas, Amount, Change, Condition, Constant, Cost, Count, Counter, Duration, Filter,
-    Forbidden, Purpose, Scope, Stat, Trigger,
+    Forbidden, Price, Purpose, Scope, Stat, Trigger,
 };
 use crate::happening::Happening;
-use crate::run::{Accessed, Run};
+use crate::run::{Accessed, AccessedFrom, Run};
 use crate::server::{Counters, Installed, Server};
-use crate::state::State;
+use crate::state::{State, Whence};
 use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
 
 const MAXIMUM_HAND_SIZE: u32 = 5;
@@ -28,11 +28,15 @@ pub(crate) struct Lasting {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Spending {
     Installing(Card),
+    Playing(Card),
+    /// Paying for an ability of a card.
+    Using(Card),
     Rezzing(Card),
     /// Trashing a card while accessing it.
     Trashing,
-    /// Anything that takes credits from cards with the stealth subtype only.
-    Stealth,
+    /// Anything that takes credits from cards with the stealth subtype only, for
+    /// an ability of a card if it is on one.
+    Stealth(Option<Card>),
     Other,
 }
 
@@ -143,7 +147,29 @@ impl State {
                 |happening| matches!(happening, Happening::Scored { card, .. } if card.id == source),
             ),
             Condition::RunnerOutOfClicks => runner.clicks == 0,
+            Condition::RunnerClicksAtLeast(clicks) => runner.clicks >= *clicks,
             Condition::Untagged => self.tags == 0,
+            Condition::TypeNamed(named) => {
+                let encounter = self.encounter.as_ref();
+                encounter.is_some_and(|encounter| encounter.named == Some(*named))
+            }
+            Condition::HqLeftAloneLastTurn => !self.hq_run_last_turn,
+            Condition::AdvancedIceHere => self.advanced_ice_around(source) > 0,
+            Condition::AnotherCopyScored => {
+                let sides = [Side::Corp, Side::Runner].into_iter();
+                let scored = sides.flat_map(|side| &self.players[side].score_area);
+                let scored: Vec<&Card> = scored.collect();
+                let this = scored.iter().find(|card| card.id == source);
+                this.is_some_and(|this| {
+                    let mut others = scored.iter().filter(|card| card.id != source);
+                    others.any(|card| card.def.id == this.def.id)
+                })
+            }
+            Condition::NoneActive(subtype) => {
+                let sides = [Side::Corp, Side::Runner].into_iter();
+                let mut active = sides.flat_map(|side| self.active_cards(side));
+                !active.any(|card| card.def.is(*subtype))
+            }
             Condition::TurnOf(side) => self.active == *side,
             Condition::MoreInHqThanGrip => {
                 self.players[Side::Corp].hand.len() > runner.hand.len()
@@ -163,11 +189,43 @@ impl State {
                 matches!(
                     happening,
                     Happening::Tossed {
-                        installed: true,
+                        from: Whence::Rig,
+                        by: Side::Runner,
                         ..
                     }
                 )
             }),
+            Condition::Not(condition) => !self.holds(condition, source),
+            Condition::LinkAtLeast(link) => self.link() >= *link,
+            Condition::IdentityIs(subtype) => {
+                self.players[self.owner(source)].identity.def.is(*subtype)
+            }
+            Condition::AccessedThisTurn => {
+                let mut history = self.history.iter();
+                history.any(|happening| matches!(happening, Happening::Accessed { .. }))
+            }
+            Condition::RigTrashedThisTurn(filter) => {
+                self.history.iter().any(|happening| match happening {
+                    Happening::Tossed {
+                        card,
+                        from: Whence::Rig,
+                        ..
+                    } => filter.fits(*card, None, self.turn),
+                    _ => false,
+                })
+            }
+            Condition::EncounteringChosen => self.encountered().is_some_and(|ice| {
+                self.chosen_cards.contains(&(source, ice.id))
+            }),
+            Condition::NoneInstalledFromHere => !self.history.iter().any(|happening| {
+                matches!(happening, Happening::Installed { from_host, .. } if *from_host == Some(source))
+            }),
+            Condition::InstalledAtLeast(side, cards, filter) => {
+                let like = self.installed(*side).filter(|installed| {
+                    filter.fits(installed.card, Some(installed), self.turn)
+                });
+                like.count() >= *cards
+            }
             Condition::NoIceHere => self
                 .whereabouts(source)
                 .is_some_and(|server| self.server(server).ice.is_empty()),
@@ -186,7 +244,7 @@ impl State {
                 strength.is_some_and(|strength| strength <= *most)
             }
             Condition::TrashedThisEncounter => {
-                let encounter = self.run.as_ref().and_then(|run| run.encounter.as_ref());
+                let encounter = self.encounter.as_ref();
                 encounter.is_some_and(|encounter| encounter.trashed)
             }
             Condition::AccessesLeft(cards) => {
@@ -257,7 +315,7 @@ impl State {
             }
             Condition::StoleLastTurn => self.stole_last_turn,
             Condition::BrokeThisEncounter => {
-                let encounter = self.run.as_ref().and_then(|run| run.encounter.as_ref());
+                let encounter = self.encounter.as_ref();
                 encounter.is_some_and(|encounter| !encounter.breaks.is_empty())
             }
             Condition::OtherInstalled(side, filter) => self.installed(*side).any(|installed| {
@@ -275,6 +333,10 @@ impl State {
     pub fn include(&self, servers: Servers, server: ServerId) -> bool {
         match servers {
             Servers::Mark => self.mark == Some(server),
+            Servers::ProtectedByIce => {
+                let mut servers = self.servers.iter();
+                servers.any(|there| there.id == server && !there.ice.is_empty())
+            }
             _ => servers.include(server),
         }
     }
@@ -292,7 +354,7 @@ impl State {
     }
 
     /// Whether the Runner has made a successful run on this server this turn.
-    fn has_succeeded_on(&self, wanted: ServerId) -> bool {
+    pub fn has_succeeded_on(&self, wanted: ServerId) -> bool {
         self.history.iter().any(|happening| {
             matches!(happening, Happening::RunSucceeded { server, .. } if *server == wanted)
         })
@@ -378,6 +440,13 @@ impl State {
                 let ice = self.servers.iter().flat_map(|server| &server.ice);
                 let others = ice.filter(|ice| !ice.is_faceup() && ice.card.id != source);
                 u32::try_from(others.count()).expect("there is never that much ice")
+            }
+            Count::UniqueResources(subtype) => {
+                let unique = self.rig.iter().map(|installed| installed.card.def);
+                let unique = unique.filter(|def| {
+                    def.unique && def.card_type == CardType::Resource && def.is(subtype)
+                });
+                u32::try_from(unique.count()).expect("there are never that many")
             }
             Count::CostOfLookedAt => {
                 let looking = self.looking.map(|looking| looking.by);
@@ -560,7 +629,9 @@ impl State {
         let mut purses = Vec::new();
         if side == Side::Runner && self.run.is_some() {
             // Credits on an event are for anything, unless it says what for.
-            let played = self.play_area.iter().filter(|played| {
+            let events = self.play_area.iter();
+            let events = events.filter(|played| played.card.def.side == side);
+            let played = events.filter(|played| {
                 let constants = played.card.def.constants();
                 let mut purposes = constants.filter_map(|constant| match constant {
                     Constant::PaysFor(purpose) => Some(purpose),
@@ -581,7 +652,7 @@ impl State {
             installed.is_faceup() && self.constants_of(installed.card).any(pays)
         });
         purses.extend(paying.map(|card| (card.card, card.counters[Counter::Credit])));
-        let stealth = matches!(spending, Spending::Stealth);
+        let stealth = matches!(spending, Spending::Stealth(_));
         purses
             .into_iter()
             .filter(|(card, credits)| *credits > 0 && (!stealth || card.def.is(Subtype::Stealth)))
@@ -592,6 +663,10 @@ impl State {
     fn pays(&self, purpose: &Purpose, source: Card, spending: Spending) -> bool {
         match (purpose, spending) {
             (Purpose::Installing(filter), Spending::Installing(card)) => {
+                filter.fits(card, None, self.turn)
+            }
+            (Purpose::Playing(filter), Spending::Playing(card))
+            | (Purpose::Using(filter), Spending::Using(card) | Spending::Stealth(Some(card))) => {
                 filter.fits(card, None, self.turn)
             }
             (Purpose::Trashing, Spending::Trashing) => true,
@@ -641,7 +716,7 @@ impl State {
     /// What of the credits in a player's pool they could spend on this.
     pub fn pool_for(&self, side: Side, spending: Spending) -> u32 {
         match spending {
-            Spending::Stealth => 0,
+            Spending::Stealth(_) => 0,
             _ if self.cannot_spend(side) => 0,
             _ => self.pool(side),
         }
@@ -679,6 +754,12 @@ impl State {
 
     pub fn memory_limit(&self) -> u32 {
         MEMORY_LIMIT.saturating_add_signed(self.change_to_player(Stat::Memory, Side::Runner))
+    }
+
+    /// What the Runner's link strength starts from in a trace [10.7].
+    pub fn link(&self) -> u32 {
+        let base = self.players[Side::Runner].identity.def.base_link;
+        base.saturating_add_signed(self.change_to_player(Stat::Link, Side::Runner))
     }
 
     pub fn memory_used(&self) -> u32 {
@@ -808,7 +889,7 @@ impl State {
 
     /// How many subroutines the ice being encountered has.
     fn subroutines_encountered(&self) -> Option<u32> {
-        let encounter = self.run.as_ref()?.encounter.as_ref()?;
+        let encounter = self.encounter.as_ref()?;
         u32::try_from(encounter.subroutines.len()).ok()
     }
 
@@ -817,11 +898,21 @@ impl State {
         self.subroutines_encountered().unwrap_or(0)
     }
 
+    /// What a price set by an ability of `source` comes to.
+    pub fn settled(&self, price: Price, source: ObjectId) -> Price {
+        match price {
+            Price::LessEach(count) => Price::Less(self.amount(Amount::Each(1, count), source)),
+            price => price,
+        }
+    }
+
     /// Whether a player can pay this for an ability of `source`.
     pub fn can_pay(&self, side: Side, cost: Cost, source: ObjectId) -> bool {
         let player = &self.players[side];
+        let user = self.find_installed(source).map(|installed| installed.card);
+        let using = user.map_or(Spending::Other, Spending::Using);
         match cost {
-            Cost::Credits(amount) => amount <= self.funds(side, Spending::Other),
+            Cost::Credits(amount) => amount <= self.funds(side, using),
             Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount <= player.clicks,
             Cost::Counters(counter, amount) => self
                 .counters(source)
@@ -829,18 +920,28 @@ impl State {
             Cost::TrashThis | Cost::RemoveThis | Cost::AddThisToHand => {
                 self.find_installed(source).is_some()
             }
+            Cost::CreditsPerAdvancedIce(each) => {
+                each * self.advanced_ice_around(source) <= self.funds(side, using)
+            }
+            Cost::TrashWhileAccessed => self.accessing.is_some_and(|accessed| {
+                accessed.card.id == source && accessed.from != AccessedFrom::Discard
+            }),
             Cost::TrashAnother => self.installed(side).any(|card| card.card.id != source),
             Cost::TrashResource => self
                 .installed(side)
                 .any(|card| card.card.def.card_type == CardType::Resource),
+            Cost::TrashProgram => {
+                let mut rig = self.rig.iter();
+                rig.any(|card| Filter::Program.fits(card.card, None, self.turn))
+            }
             Cost::TrashHardwareFromHand => {
                 let mut hand = player.hand.iter();
                 hand.any(|card| Filter::Hardware.fits(*card, None, self.turn))
             }
             Cost::RevealAndTrashThis => player.hand.iter().any(|card| card.id == source),
-            Cost::StealthCredits(amount) => amount <= self.funds(side, Spending::Stealth),
+            Cost::StealthCredits(amount) => amount <= self.funds(side, Spending::Stealth(user)),
             Cost::StealthForAccessed => self.accessing.is_some_and(|accessed| {
-                accessed.card.def.cost <= self.funds(side, Spending::Stealth)
+                accessed.card.def.cost <= self.funds(side, Spending::Stealth(user))
             }),
             Cost::HostFacedown(most) => {
                 self.find_installed(source).is_some()
@@ -858,7 +959,7 @@ impl State {
             Cost::TakeTags(_) | Cost::Suffer(..) | Cost::TakeBadPublicity(_) => true,
             Cost::CreditPerSubroutine => self
                 .subroutines_encountered()
-                .is_some_and(|credits| credits <= self.funds(side, Spending::Other)),
+                .is_some_and(|credits| credits <= self.funds(side, using)),
             Cost::DerezThis => self
                 .find_installed(source)
                 .is_some_and(Installed::is_faceup),
@@ -869,6 +970,7 @@ impl State {
             Cost::TurnHostedDown => !self.hosted_faceup(source).is_empty(),
             Cost::DerezOther(subtype) => self.rezzed_ice(subtype).any(|ice| ice.id != source),
             Cost::Forfeit => !self.forfeitable(side).is_empty(),
+            Cost::ForfeitThis => self.forfeitable(side).iter().any(|card| card.id == source),
             Cost::ReturnHosted(cards) => cards <= self.hosted_on(source).count(),
         }
     }
@@ -948,13 +1050,17 @@ impl State {
         let outlasting = self.outlasting.iter().map(|(card, _)| *card);
         for card in [agenda].into_iter().chain(active).chain(outlasting) {
             for constant in card.def.constants() {
+                if let Constant::StealingCostsPerAdvancement(each) = constant {
+                    let on = self.counters(agenda.id);
+                    credits += each * on.map_or(0, |on| on[Counter::Advancement]);
+                }
                 let Constant::StealingAlsoCosts(agendas, cost) = constant else {
                     continue;
                 };
                 let applies = match agendas {
                     Agendas::This => card.id == agenda.id,
                     Agendas::FromHere => self.whereabouts(card.id) == Some(from),
-                    Agendas::Any => self.find_installed(card.id).is_some(),
+                    Agendas::Any => self.find_installed(card.id).is_some() || card.def.lingers(),
                 };
                 match cost {
                     _ if !applies => {}
@@ -1018,7 +1124,37 @@ impl State {
             })
     }
 
-    /// Servers a card can run now.
+    /// How many pieces of ice with advancement counters protect the server this
+    /// card is in.
+    pub fn advanced_ice_around(&self, card: ObjectId) -> u32 {
+        let Some(here) = self.whereabouts(card) else {
+            return 0;
+        };
+        let ice = self.server(here).ice.iter();
+        let advanced = ice.filter(|ice| ice.counters[Counter::Advancement] > 0);
+        u32::try_from(advanced.count()).unwrap_or(u32::MAX)
+    }
+
+    /// What the Runner has to pay to run this server, on top of anything else.
+    pub fn cost_to_run(&self, server: ServerId) -> u32 {
+        let active = self.active_cards(Side::Corp);
+        let costs = active.flat_map(|card| card.def.constants());
+        let costs = costs.filter_map(|constant| match constant {
+            Constant::RunningAlsoCosts(servers, cost) if servers.include(server) => Some(*cost),
+            _ => None,
+        });
+        costs.sum()
+    }
+
+    /// The same, but only those the Runner can pay to run.
+    pub fn affordable_runs(&self, servers: Servers) -> Vec<ServerId> {
+        let funds = self.funds(Side::Runner, Spending::Other);
+        let mut servers = self.servers_to_run(servers);
+        servers.retain(|server| self.cost_to_run(*server) <= funds);
+        servers
+    }
+
+    /// Servers a card can run now, whatever it costs.
     pub fn servers_to_run(&self, servers: Servers) -> Vec<ServerId> {
         let has_run = |id: ServerId| {
             let mut history = self.history.iter();
@@ -1102,6 +1238,12 @@ impl CardDef {
             Constant::OnlyIn(servers) => servers.include(server),
             _ => true,
         })
+    }
+
+    /// Whether an operation stays in play for a while.
+    pub(crate) fn lingers(&self) -> bool {
+        let mut constants = self.constants();
+        constants.any(|constant| *constant == Constant::StaysUntilNextTurn)
     }
 
     /// Agenda points, or 0 for anything else.

@@ -16,6 +16,7 @@ static TEXTS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
         include_str!("../../../tools/text/the_automata_initiative.json"),
         include_str!("../../../tools/text/parhelion.json"),
         include_str!("../../../tools/text/midnight_sun.json"),
+        include_str!("../../../tools/text/uprising.json"),
     ];
     let set = |json| -> HashMap<String, String> {
         serde_json::from_str(json).expect("the card texts are sound")
@@ -75,7 +76,14 @@ fn words(mut line: &str, look: &mut Look) -> Vec<Word> {
         } else if first == '['
             && let Some((symbol, rest)) = marked(']')
         {
-            add(&mut words, Piece::Symbol(symbol.to_owned()));
+            if symbol.chars().all(|c| c.is_ascii_digit()) {
+                // How strong a trace is, printed small beside the word.
+                words.push(Word::new());
+                let text = symbol.to_owned();
+                add(&mut words, Piece::Letters { text, look: *look });
+            } else {
+                add(&mut words, Piece::Symbol(symbol.to_owned()));
+            }
             line = rest;
         } else if first == ' ' {
             words.push(Word::new());
@@ -133,10 +141,19 @@ mod tests {
     }
 
     #[test]
+    fn the_strength_of_a_trace_is_a_number() {
+        let read = lines("Trace[4]. If");
+        let words = ["Trace", "4", ".", "If"].map(|text| letters(text, Look::Plain));
+        let [trace, four, stop, then] = words;
+        assert_eq!(read, [vec![vec![trace], vec![four, stop], vec![then]]]);
+    }
+
+    #[test]
     fn every_card_in_a_deck_can_be_read() {
-        const SYMBOLS: [&str; 6] = [
+        const SYMBOLS: [&str; 7] = [
             "click",
             "credit",
+            "link",
             "mu",
             "recurring-credit",
             "subroutine",

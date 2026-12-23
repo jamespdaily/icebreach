@@ -7,8 +7,8 @@
 
 use icebreach_engine::ability::Constant;
 use icebreach_engine::{
-    Ability, Card, CardType, Cards, Counter, DamageKind, Effect, Event, InstalledView, ObjectId,
-    Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
+    Ability, Card, CardDef, CardType, Cards, Counter, DamageKind, Effect, Event, InstalledView,
+    ObjectId, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
 };
 use serde::Serialize;
 
@@ -77,6 +77,8 @@ pub struct Board {
     /// The server that is the Runner's mark, by its name.
     pub mark: Option<String>,
     pub servers: Vec<ServerShown>,
+    /// Operations that stay in play for a while.
+    pub lasting: Vec<Name>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -361,6 +363,9 @@ fn subroutines(view: &View, ice: Card) -> Vec<&'static [Effect]> {
                 {
                     Some(&effects[..])
                 }
+                Ability::Always(Constant::SubroutineWhile(_, effects)) if !wanted => {
+                    Some(&effects[..])
+                }
                 _ => None,
             });
             effects
@@ -443,7 +448,15 @@ pub fn board(view: &View) -> Board {
             .map(|agenda| counters_on(view, agenda.id, Counter::Agenda))
             .collect(),
         servers: in_order(&view.servers).into_iter().map(server).collect(),
+        lasting: lasting(view),
     }
+}
+
+/// The Corp's operations that are not trashed until its next turn.
+fn lasting(view: &View) -> Vec<Name> {
+    let stays = |def: &CardDef| def.constants().any(|c| *c == Constant::StaysUntilNextTurn);
+    let played = view.play_area.iter().map(|played| played.card.def);
+    played.filter(|def| stays(def)).map(|def| def.id).collect()
 }
 
 /// Counters of this kind on a card that is not installed.
@@ -951,6 +964,18 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         Event::BidsRevealed { corp, runner } => Beat {
             say: format!("The Corp bid {corp} and you bid {runner}"),
             ..plain("bids", Side::Corp, *corp)
+        },
+        Event::TraceSet { strength } => Beat {
+            say: format!("The trace strength is {strength}"),
+            ..plain("trace", Side::Corp, *strength)
+        },
+        Event::Traced { strength, link } => Beat {
+            say: if strength > link {
+                format!("The trace succeeded, {strength} to your link of {link}")
+            } else {
+                format!("You beat the trace with a link of {link}")
+            },
+            ..plain("traced", Side::Runner, *link)
         },
         Event::TakenBack { side, card, to, .. } => Beat {
             cards: name(card).into_iter().collect(),

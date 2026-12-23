@@ -41,6 +41,12 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
         // Whoever removes any number of tags may as well remove them all.
         Count::TagsJustRemoved => view.tags,
         Count::Tags => view.tags,
+        Count::UniqueResources(subtype) => {
+            let known = view.rig.iter().filter_map(|installed| installed.card.known);
+            let resources = known.filter(|card| card.def.card_type == CardType::Resource);
+            let like_it = resources.filter(|card| card.def.unique && card.def.is(subtype));
+            u32::try_from(like_it.count()).unwrap_or(0)
+        }
         Count::IceProtecting(server) => {
             let server = view.servers.iter().find(|it| it.id == server);
             server.map_or(0, |server| u32::try_from(server.ice.len()).unwrap_or(0))
@@ -158,7 +164,7 @@ pub fn trashes_from_rig(effect: &Effect) -> Option<&Filter> {
         Effect::Pick(Pick {
             from,
             like,
-            then: Do::Trash,
+            then: Do::Trash | Do::Remove,
             ..
         }) if from[..] == [Zone::Installed(Side::Runner)] => Some(like),
         _ => None,
@@ -173,6 +179,7 @@ pub fn fits(filter: &Filter, def: &CardDef) -> bool {
         | Filter::Unrezzed
         | Filter::NotInstalledThisTurn
         | Filter::With(_) => true,
+        Filter::TrashesItself => def.abilities.iter().any(Ability::trashes_itself),
         Filter::PointsAtMost(most) => {
             matches!(def.card_type, CardType::Agenda { points, .. } if points <= *most)
         }
@@ -448,7 +455,9 @@ pub fn set_off_by<'a>(def: &'a CardDef, by: &'a Trigger) -> impl Iterator<Item =
 /// picks and whichever card damage hits.
 pub fn stops_runs(def: &CardDef) -> bool {
     let gained = def.abilities.iter().filter_map(|ability| match ability {
-        Ability::Always(Constant::SubroutineForEach { effects, .. }) => Some(&effects[..]),
+        Ability::Always(
+            Constant::SubroutineForEach { effects, .. } | Constant::SubroutineWhile(_, effects),
+        ) => Some(&effects[..]),
         _ => None,
     });
     let mut effects = def.subroutines().chain(gained).flatten();

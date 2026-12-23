@@ -331,6 +331,13 @@ impl Thinking<'_> {
                 let most = u32::try_from(most).unwrap_or(0);
                 Some(Choice::Bid(reading::whim(&self.view, most)))
             }
+            // What it takes to get away, if that leaves enough to go on with.
+            DecisionKind::Trace { own, other } => {
+                let needed = Choice::Bid(other.saturating_sub(own));
+                let cheap = other.saturating_sub(own) <= self.view.own.credits / 2;
+                let away = cheap && self.options.contains(&needed);
+                Some(if away { needed } else { Choice::Bid(0) })
+            }
             DecisionKind::EndTurn
             | DecisionKind::Rez
             | DecisionKind::Subroutine
@@ -415,6 +422,10 @@ impl Thinking<'_> {
                 let less = match install.price {
                     Price::Full => 0,
                     Price::Less(less) => less.min(card.def.cost),
+                    Price::LessEach(count) => {
+                        let less = reading::amount(&self.view, Amount::Each(1, count), None);
+                        less.min(card.def.cost)
+                    }
                     Price::Free | Price::NoCredits => card.def.cost,
                 };
                 let at = Destination::Rig;
@@ -1046,7 +1057,12 @@ impl Thinking<'_> {
             0.0
         };
         let lost = lost + self.price_of_failing(plan);
-        Some(through * (prize + lost) - lost - way.cost - trouble)
+        // What it takes to start one, unless it already has.
+        let to_start = match self.view.run {
+            Some(_) => 0,
+            None => self.server(server)?.run_cost,
+        };
+        Some(through * (prize + lost) - lost - way.cost - trouble - to_start as f32)
     }
 
     /// What the card that starts a run does to the Runner if it fails.

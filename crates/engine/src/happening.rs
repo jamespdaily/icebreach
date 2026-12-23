@@ -2,7 +2,7 @@
 
 use crate::ability::{Ability, Agendas, Filter, Trigger};
 use crate::server::Installed;
-use crate::state::State;
+use crate::state::{State, Whence};
 use crate::{Card, CardType, ObjectId, ServerId, Side};
 
 /// Something that happened. Those from this turn are remembered, so that
@@ -25,6 +25,8 @@ pub(crate) enum Happening {
         card: Card,
         /// Whether they spent no credits on it.
         for_nothing: bool,
+        /// The card it was on before, if it was on one.
+        from_host: Option<ObjectId>,
     },
     /// The Corp installed this card.
     CorpInstalled {
@@ -87,11 +89,10 @@ pub(crate) enum Happening {
     Purged,
     /// The Corp trashed cards from R&D.
     TrashedFromRd,
-    /// This card of the Runner's was trashed, by themselves if it was
-    /// installed.
+    /// This card of the Runner's was trashed.
     Tossed {
         card: Card,
-        installed: bool,
+        from: Whence,
         by: Side,
     },
     /// This player finished an action, which they have now taken this many
@@ -125,7 +126,12 @@ pub(crate) enum Happening {
         ice: Card,
         /// Whether it was the first in this encounter.
         first: bool,
+        /// Whether it is printed on the ice.
+        printed: bool,
     },
+    /// An ability of a card of the Corp's had the Runner spend or lose credits
+    /// during a run.
+    CorpCostRunnerInRun,
     /// The Runner broke a subroutine on ice without any strength.
     WeakIceBroken,
     FullyBroken {
@@ -147,8 +153,8 @@ pub(crate) enum Happening {
     /// The Runner spent credits that were not in their pool during a run on
     /// this server.
     SpentFromCards(ServerId),
-    /// This player spent credits that were on an installed card.
-    SpentFromInstalled(Side),
+    /// Its controller spent credits that were on this installed card.
+    SpentFromInstalled(Card),
     ServerApproached(ServerId),
     RunSucceeded {
         server: ServerId,
@@ -165,6 +171,10 @@ pub(crate) enum Happening {
         /// Whether it was in Archives.
         discarded: bool,
     },
+    /// Cards of the Runner's were trashed from their grip or stack.
+    TossedUnplayed,
+    /// A player used this installed card during a run.
+    UsedInRun(Card),
     /// The Runner trashed a card of the Corp's.
     RunnerTrashed {
         /// Whether they were accessing it.
@@ -266,9 +276,12 @@ impl State {
             (Trigger::FullyBroke(kind), Happening::FullyBroken { ice, by }) => {
                 by == Some(source) && kind.is_none_or(|kind| self.is_kind(ice, kind))
             }
-            (Trigger::HostFirstBroken, Happening::SubroutineBroken { ice, first: true }) => {
-                self.host_of(source.id) == Some(ice.id)
-            }
+            (
+                Trigger::HostFirstBroken,
+                Happening::SubroutineBroken {
+                    ice, first: true, ..
+                },
+            ) => self.host_of(source.id) == Some(ice.id),
             // The ice has this ability, so it goes with its others.
             (Trigger::IceEncounteredHere, Happening::Encountered(ice)) => {
                 self.whereabouts(ice.id).is_some_and(here) && !self.is_blank(ice.id)
@@ -291,7 +304,7 @@ impl State {
                 Trigger::TrashedUnplayed,
                 Happening::Tossed {
                     card,
-                    installed: false,
+                    from: Whence::Unplayed,
                     ..
                 },
             ) => this(card.id),
@@ -382,7 +395,6 @@ impl State {
             | (Trigger::YouDidDamage, Happening::DidDamage(side))
             | (Trigger::YouTrashedFromHand, Happening::TrashedFromHand(side))
             | (Trigger::YouRemovedTags, Happening::TagsRemoved(side))
-            | (Trigger::SpentFromInstalled, Happening::SpentFromInstalled(side))
             | (Trigger::DiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
                 side == source.def.side
             }
@@ -399,12 +411,43 @@ impl State {
             (Trigger::RunSucceededElsewhere, Happening::RunSucceeded { server, .. }) => self
                 .whereabouts(source.id)
                 .is_some_and(|here| here != server),
+            (
+                Trigger::PrintedSubroutineBroken,
+                Happening::SubroutineBroken {
+                    ice, printed: true, ..
+                },
+            ) => ice.id == source.id,
+            (Trigger::RunnerTurnBegan, Happening::TurnBegan(side)) => side == Side::Runner,
+            (
+                Trigger::InstalledInRootHere,
+                Happening::CorpInstalled {
+                    card,
+                    in_root: true,
+                    ..
+                },
+            ) => {
+                self.whereabouts(card).is_some()
+                    && self.whereabouts(card) == self.whereabouts(source.id)
+            }
+            (Trigger::RunSucceededOnChosen, Happening::RunSucceeded { server, .. }) => {
+                self.chosen_servers.contains(&(source.id, server))
+            }
             (Trigger::RunSucceededOnHost, Happening::RunSucceeded { server, .. }) => {
                 let host = self.host_of(source.id);
                 host.and_then(|host| self.whereabouts(host)) == Some(server)
             }
-            (Trigger::YouTrashed(filter), Happening::Tossed { card, by, .. }) => {
-                by == source.def.side && card.def.side == by && filter.fits(card, None, self.turn)
+            (Trigger::YouTrashed(filter), Happening::Tossed { card, by, from }) => {
+                by == source.def.side
+                    && card.def.side == by
+                    && from != Whence::Play
+                    && filter.fits(card, None, self.turn)
+            }
+            (Trigger::RunnersTrashed(filter), Happening::Tossed { card, .. }) => {
+                filter.fits(card, None, self.turn)
+            }
+            (Trigger::SpentFromInstalled(filter), Happening::SpentFromInstalled(card))
+            | (Trigger::UsedInRun(filter), Happening::UsedInRun(card)) => {
+                card.def.side == source.def.side && filter.fits(card, None, self.turn)
             }
             (Trigger::YouInstalled(filter), Happening::Installed { card, .. })
             | (Trigger::YouPlayed(filter), Happening::Played(card)) => {
@@ -415,6 +458,7 @@ impl State {
                 Happening::Installed {
                     card,
                     for_nothing: true,
+                    ..
                 },
             ) => card.def.side == source.def.side,
             (Trigger::ServerApproached, Happening::ServerApproached(server))
@@ -464,6 +508,8 @@ impl State {
             | (Trigger::BecameTagged, Happening::TagsTaken { first: true })
             | (Trigger::TagsRemoved, Happening::TagsRemoved(_))
             | (Trigger::Purged, Happening::Purged)
+            | (Trigger::TrashedFromGripOrStack, Happening::TossedUnplayed)
+            | (Trigger::CorpCostRunnerInRun, Happening::CorpCostRunnerInRun)
             | (Trigger::TrashedFromRd, Happening::TrashedFromRd)
             | (Trigger::CoreDamageSuffered, Happening::CoreDamaged)
             | (Trigger::AnyIceBypassed, Happening::Bypassed(_))
@@ -584,6 +630,7 @@ impl Filter {
             Self::Advanceable => card.def.is_advanceable(),
             Self::Upgrade => matches!(card.def.card_type, CardType::Upgrade { .. }),
             Self::Unique => card.def.unique,
+            Self::TrashesItself => card.def.abilities.iter().any(Ability::trashes_itself),
             Self::Rezzed => installed.is_some_and(Installed::is_faceup),
             Self::Ice => card.def.is_ice(),
             Self::Called(id) => card.def.id == *id,

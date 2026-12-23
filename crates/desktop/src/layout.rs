@@ -318,6 +318,16 @@ fn corp(board: &Board) -> Vec<Place> {
         width: 0.78,
         turn: 0.0,
     }];
+    // Between the servers and the Corp's identity, for as long as they are in force.
+    places.extend(board.lasting.iter().enumerate().map(|(i, &name)| Place {
+        key: format!("lasting {name}"),
+        name: Some(name),
+        zone: Zone::Scored,
+        at: Vec2::new(4.63, 3.3 - 0.2 * i as f32),
+        height: 0.03 * i as f32,
+        width: 0.5,
+        turn: 0.0,
+    }));
     places.extend(board.scored.iter().enumerate().map(|(i, &name)| Place {
         key: format!("scored {i}"),
         name: Some(name),
