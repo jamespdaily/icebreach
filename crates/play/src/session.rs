@@ -1114,7 +1114,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
         if card.is_empty() {
             String::new()
         } else {
-            format!("{card}.")
+            format!("{}.", card.trim_end_matches('!'))
         }
     };
     match decision.kind {
@@ -1185,7 +1185,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
             _ => ask("Ice passed", format!("Your grip holds {cards}.")),
         },
         DecisionKind::Server if decision.options.contains(&Choice::Pass) => {
-            ask("Make another run?", from_asker())
+            ask("Make a run?", from_asker())
         }
         DecisionKind::Server => ask("Run which server?", from_asker()),
         DecisionKind::NameServer => ask("Choose a server", from_asker()),
@@ -1385,7 +1385,7 @@ fn price_of_installing(decision: &Decision) -> String {
         Some(Effect::Install(install)) => match install.price {
             Price::Full => "You pay its cost.".to_owned(),
             Price::Less(less) => format!("You pay {} less.", count(less as usize, "credit")),
-            Price::Free => "You pay nothing.".to_owned(),
+            Price::Free | Price::NoCredits => "You pay nothing.".to_owned(),
         },
         _ => String::new(),
     }
@@ -1543,11 +1543,17 @@ mod tests {
 
     #[test]
     fn every_game_ends_and_every_option_reads_as_words() {
-        for seed in 1..=30 {
-            for matchup in Matchup::ALL {
-                play(&mut Session::between(matchup, seed), seed * 7_919);
+        thread::scope(|scope| {
+            for matchups in Matchup::ALL.chunks(10) {
+                scope.spawn(move || {
+                    for matchup in matchups {
+                        for seed in 1..=30 {
+                            play(&mut Session::between(*matchup, seed), seed * 7_919);
+                        }
+                    }
+                });
             }
-        }
+        });
     }
 
     /// Any cards at all, so that every one of them gets to be read.

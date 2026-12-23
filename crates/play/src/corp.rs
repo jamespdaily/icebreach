@@ -3,7 +3,7 @@
 //! never looks at the Runner's hand. A proper opponent comes later.
 
 use icebreach_engine::ability::{
-    Agendas, Amount, Constant, Count, Do, Filter, Stat, Trigger, Zone,
+    Agendas, Amount, Constant, Count, Do, Filter, Stat, Trigger, Where, Zone,
 };
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Choice, Cost, Counter, DecisionKind, Destination, Effect,
@@ -57,6 +57,9 @@ pub fn answer(game: &Game) -> Option<Choice> {
     };
     choice.or_else(|| decision.options.first().copied())
 }
+
+/// Virus counters worth giving up a card to be rid of.
+const SOME_VIRUSES: u32 = 2;
 
 /// Virus counters worth giving up a whole turn to be rid of.
 const MANY_VIRUSES: u32 = 6;
@@ -401,13 +404,7 @@ impl Corp<'_> {
     }
 
     fn purge(&self) -> Option<Choice> {
-        let counters: u32 = self
-            .view
-            .rig
-            .iter()
-            .map(|card| card.counters[Counter::Virus])
-            .sum();
-        (counters >= MANY_VIRUSES).then(|| self.offered(Choice::Purge))?
+        (self.viruses() >= MANY_VIRUSES).then(|| self.offered(Choice::Purge))?
     }
 
     /// Strengthens ice that gains from it. An identity may make the first
@@ -589,7 +586,8 @@ impl Corp<'_> {
             .agendas()
             .filter(|(agenda, _)| server.is_some_and(|s| holds(s, *agenda)));
         let ours = self.view.active == Side::Corp && self.view.own.clicks == 0;
-        ours && agendas.any(|(_, needs)| needs > 0 && needs <= counters)
+        ours && self.can_pay_with_counters(id)
+            && agendas.any(|(_, needs)| needs > 0 && needs <= counters)
     }
 
     /// How many advancement counters an operation would place on a card now.
@@ -672,9 +670,14 @@ impl Corp<'_> {
         let bluff = || {
             let mut cards = self.installed();
             cards.find(|card| {
-                let used = card.card.known.and_then(|known| Use::of(known.def));
+                let Some(def) = card.card.known.map(|known| known.def) else {
+                    return false;
+                };
                 let counters = card.counters[Counter::Advancement];
-                matches!(used, Some(Use::Bluff(most)) if counters < most)
+                // Some pass them on to an agenda when it matters.
+                let passes_on = def.is_advanceable() && places_by_itself(def).is_some();
+                matches!(Use::of(def), Some(Use::Bluff(most)) if counters < most)
+                    || (passes_on && counters < 2)
             })
         };
         let target = agenda
@@ -756,6 +759,7 @@ impl Corp<'_> {
             .or_else(|| self.first(is_wise))
             .or_else(|| self.first(|choice| matches!(choice, Choice::UsePaid { card, .. } if self.finishes_an_agenda(card))))
             .or_else(|| self.first(|choice| matches!(choice, Choice::UsePaid { card, .. } if self.saves_agendas(card))))
+            .or_else(|| self.first(|choice| matches!(choice, Choice::UsePaid { card, ability } if self.is_timely(card, ability))))
             .or_else(|| self.first(|choice| matches!(choice, Choice::UsePaid { card, ability } if self.keeps_out(card, ability))))
             .or_else(|| self.offered(Choice::Pass))
     }
@@ -774,13 +778,62 @@ impl Corp<'_> {
     fn saves_agendas(&self, id: ObjectId) -> bool {
         let shuffles = |effect: &Effect| {
             matches!(effect, Effect::Pick(pick)
-                if pick.from[..] == [Zone::Discard] && pick.then == Do::ShuffleIntoDeck)
+                if matches!(pick.from[..], [Zone::Discard | Zone::FacedownArchives])
+                    && pick.then == Do::ShuffleIntoDeck)
         };
-        let paid = |ability: &Ability| matches!(ability, Ability::Paid { effects, .. } if effects.iter().any(shuffles));
+        let paid = |ability: &Ability| {
+            matches!(ability, Ability::Paid { effects, .. }
+                if effects.iter().flat_map(Effect::all).any(shuffles))
+        };
         let able = self
             .def(id)
             .is_some_and(|def| def.abilities.iter().any(paid));
-        able && self.view.own.discard.iter().any(|card| is_agenda(card.def))
+        // One that empties HQ first can hide agendas that pile up there too.
+        let hand = self.view.own.hand.iter();
+        let flooded = hand.filter(|card| is_agenda(card.def)).count() >= 2;
+        able && (self.view.own.discard.iter().any(|card| is_agenda(card.def))
+            || flooded && self.def(id).is_some_and(empties_hand))
+    }
+
+    /// Whether this is the moment for an ability that does something to the
+    /// Runner: purging what is worth purging, or tagging one who has no tag
+    /// while the Corp still has clicks to make use of it.
+    fn is_timely(&self, id: ObjectId, ability: usize) -> bool {
+        let ability = self.def(id).and_then(|def| def.abilities.get(ability));
+        let Some(Ability::Paid { effects, .. }) = ability else {
+            return false;
+        };
+        match effects[..] {
+            [Effect::Purge] => self.viruses() >= SOME_VIRUSES,
+            [Effect::GiveTags(_)] => {
+                self.view.tags == 0 && self.view.active == Side::Corp && self.view.own.clicks > 0
+            }
+            _ => false,
+        }
+    }
+
+    /// Virus counters on the Runner's cards.
+    fn viruses(&self) -> u32 {
+        let rig = self.view.rig.iter();
+        rig.map(|card| card.counters[Counter::Virus]).sum()
+    }
+
+    /// Whether an installed card has the counters its abilities take.
+    fn can_pay_with_counters(&self, id: ObjectId) -> bool {
+        let Some(installed) = self.installed().find(|card| card.card.id == id) else {
+            return false;
+        };
+        let abilities = self.def(id).map_or(&[][..], |def| &def.abilities[..]);
+        let mut costs = abilities.iter().filter_map(|ability| match ability {
+            Ability::Paid { costs, .. } => Some(costs),
+            _ => None,
+        });
+        costs.all(|costs| {
+            costs.iter().all(|cost| match cost {
+                Cost::Counters(kind, amount) => installed.counters[*kind] >= *amount,
+                _ => true,
+            })
+        })
     }
 
     /// Whether an ability keeps the Runner from an agenda they are about to
@@ -816,6 +869,11 @@ impl Corp<'_> {
     /// agenda or something that pays. An agenda is not put where the Runner is
     /// running.
     fn install_for_free(&self) -> Option<Choice> {
+        if let Some(Effect::Install(install)) = self.asked_by.map(|asked| asked.effect)
+            && install.to == Where::NewRemote
+        {
+            return self.install_advanced();
+        }
         let ice = |choice: &Choice| match choice {
             Choice::Install {
                 card,
@@ -834,6 +892,26 @@ impl Corp<'_> {
             .or_else(|| self.install(|used| used == Use::Income, Destination::NewRemote))
             .or_else(|| self.install_what_it_sees())
             .or_else(|| self.offered(Choice::Pass))
+    }
+
+    /// Installs agendas, and what looks like them, where they are advanced as
+    /// they arrive. An agenda that takes little scores itself soon enough.
+    fn install_advanced(&self) -> Option<Choice> {
+        let at = Destination::NewRemote;
+        let slow = self.options.iter().copied().filter(|choice| {
+            let Choice::Install { card, .. } = choice else {
+                return false;
+            };
+            let kind = self.def(*card).map(|def| def.card_type);
+            matches!(kind, Some(CardType::Agenda { requirement, .. }) if requirement >= 3)
+        });
+        let worth = |choice: &Choice| match choice {
+            Choice::Install { card, .. } => self.def(*card).map(CardDef::points),
+            _ => None,
+        };
+        slow.max_by_key(worth)
+            .or_else(|| self.install(|used| matches!(used, Use::Bluff(1..)), at))
+            .or_else(|| self.no_more())
     }
 
     /// Puts an agenda in the remote it scores in, if that is free. One that has
@@ -925,6 +1003,7 @@ impl Corp<'_> {
                 _ => true,
             },
             (CardType::Upgrade { .. }, None) if self.finishes_an_agenda(id) => true,
+            (CardType::Upgrade { .. }, None) if purges(def) => self.viruses() >= SOME_VIRUSES,
             // What refills every turn cannot start too soon.
             (CardType::Upgrade { .. }, None) if refills(def) => self.view.active == Side::Corp,
             // Nor can what works at the end of a turn or before a run gets far.
@@ -968,7 +1047,7 @@ impl Corp<'_> {
                 } else if waits {
                     first
                 } else {
-                    does_something && !reading::is_trap(def)
+                    does_something && !reading::is_trap(def) && self.can_pay_with_counters(id)
                 }
             }
             _ => false,
@@ -1035,6 +1114,8 @@ impl Corp<'_> {
                 let mut known = rezzed.filter_map(|ice| ice.card.known);
                 !known.any(|card| card.def.cost <= 2)
             }
+            // Nothing comes of it but having to pay again.
+            Effect::Pick(pick) if pick.then == Do::Derez && pick.after.is_empty() => true,
             Effect::Pick(pick) if pick.then == Do::Derez => {
                 hidden == 0 && pick.from[..] == [Zone::Installed(Side::Corp)]
             }
@@ -1176,6 +1257,14 @@ impl Corp<'_> {
             if pick.from[..] == [Zone::Hand]
                 && matches!(pick.then, Do::Trash | Do::ShuffleIntoDeck))
             || matches!(asked, Some(Effect::Sabotage(_)));
+        // What it gives up now goes back into R&D with the rest.
+        let hides = self
+            .asked_by
+            .is_some_and(|asked| empties_hand(asked.card.def));
+        if trashes && hides {
+            let agenda = |choice| matches!(choice, Choice::Target(id) if self.def(id).is_some_and(is_agenda));
+            return self.first(agenda).or_else(|| self.no_more());
+        }
         if trashes {
             return self.offered(Choice::Done).or_else(|| self.discard());
         }
@@ -1375,10 +1464,15 @@ fn pays_by_counters(def: &CardDef) -> bool {
 }
 
 /// How many advancement counters an installed card places on another when it
-/// is used, for nothing but itself.
+/// is used, for nothing but itself or counters of its own.
 fn places_by_itself(def: &CardDef) -> Option<u32> {
     def.abilities.iter().find_map(|ability| match ability {
-        Ability::Paid { costs, effects, .. } if costs[..] == [Cost::TrashThis] => {
+        Ability::Paid { costs, effects, .. }
+            if matches!(
+                costs[..],
+                [Cost::TrashThis | Cost::Counters(Counter::Advancement, _)]
+            ) =>
+        {
             effects.iter().find_map(|effect| match effect {
                 Effect::Pick(pick) => match pick.then {
                     Do::Place(Counter::Advancement, counters) => Some(counters.least()),
@@ -1401,6 +1495,27 @@ fn places_advancement(def: &CardDef) -> Option<Amount> {
         },
         _ => None,
     })
+}
+
+/// Whether it can be used to be rid of virus counters.
+fn purges(def: &CardDef) -> bool {
+    let purges = |ability: &Ability| matches!(ability, Ability::Paid { effects, .. } if effects[..] == [Effect::Purge]);
+    def.abilities.iter().any(purges)
+}
+
+/// Whether it puts cards from HQ in Archives to shuffle them into R&D.
+fn empties_hand(def: &CardDef) -> bool {
+    let picks = |from: Zone, then: Do| {
+        let mut effects = def
+            .abilities
+            .iter()
+            .flat_map(Ability::effects)
+            .flat_map(Effect::all);
+        effects.any(|effect| {
+            matches!(effect, Effect::Pick(pick) if pick.from[..] == [from] && pick.then == then)
+        })
+    };
+    picks(Zone::Hand, Do::Trash) && picks(Zone::FacedownArchives, Do::ShuffleIntoDeck)
 }
 
 fn refills(def: &CardDef) -> bool {

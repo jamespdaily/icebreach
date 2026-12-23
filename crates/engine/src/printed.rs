@@ -15,6 +15,7 @@ static ALL: LazyLock<Vec<Printed>> = LazyLock::new(|| {
         include_str!("../data/rebellion_without_rehearsal.json"),
         include_str!("../data/the_automata_initiative.json"),
         include_str!("../data/parhelion.json"),
+        include_str!("../data/midnight_sun.json"),
     ];
     let cards = |set| -> Vec<Printed> { serde_json::from_str(set).expect("the data is sound") };
     sets.into_iter().flat_map(cards).collect()
@@ -111,7 +112,8 @@ impl Printed {
                 trash_cost: self.trash_cost,
             },
             Kind::Agenda => CardType::Agenda {
-                requirement: must(self.requirement),
+                // A card that works it out for itself has none printed.
+                requirement: self.requirement.unwrap_or_default(),
                 points: must(self.points),
             },
             Kind::Asset => CardType::Asset {

@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use icebreach_engine::ability::{
-    Amount, Change, Constant, Count, Do, Filter, Install, Limit, Price, Purpose, Stat, Trigger,
-    Which, Zone,
+    Amount, Change, Constant, Count, Do, Filter, Install, Limit, Pick, Price, Purpose, Stat,
+    Trigger, Which, Zone,
 };
 use icebreach_engine::{
     Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Cost, Counter,
@@ -339,6 +339,7 @@ impl Thinking<'_> {
             | DecisionKind::SplitPayment
             | DecisionKind::Play
             | DecisionKind::Root
+            | DecisionKind::Score
             | DecisionKind::Forfeit => None,
             DecisionKind::Search => self.best(|choice| {
                 let found = self.view.own.searching.iter().find(|card| match choice {
@@ -414,7 +415,7 @@ impl Thinking<'_> {
                 let less = match install.price {
                     Price::Full => 0,
                     Price::Less(less) => less.min(card.def.cost),
-                    Price::Free => card.def.cost,
+                    Price::Free | Price::NoCredits => card.def.cost,
                 };
                 let at = Destination::Rig;
                 self.worth_of_installing(card.def, at) + less as f32
@@ -559,6 +560,9 @@ impl Thinking<'_> {
         if pick.then == Do::AddToHand && pick.like == Filter::Unrezzed {
             return self.most_in_the_way();
         }
+        if matches!(pick.then, Do::Access { .. }) {
+            return self.best_to_access();
+        }
         if !matches!(pick.then, Do::Derez | Do::Trash) {
             return None;
         }
@@ -569,6 +573,31 @@ impl Thinking<'_> {
         offered
             .max_by_key(|(_, cost)| *cost)
             .map(|(choice, _)| choice)
+    }
+
+    /// The card most worth accessing, among those a card lets the Runner pick
+    /// from: the most points, then whatever the Corp would miss most.
+    fn best_to_access(&self) -> Option<Choice> {
+        self.best(|choice| {
+            let Choice::Target(id) = choice else {
+                return 0.0;
+            };
+            let installed = self.view.servers.iter().flat_map(|server| &server.root);
+            let installed = installed.clone().find(|card| card.card.id == id);
+            let mut seen = self.view.own.searching.iter();
+            let def = match installed {
+                Some(installed) => self.known(installed),
+                None => seen.find(|card| card.id == id).map(|card| card.def),
+            };
+            match def {
+                Some(def) if reading::is_trap(def) => -2.0,
+                Some(def) => match points(def) {
+                    Some(points) => 10.0 * points as f32,
+                    None => self.worth_of_trashing(def, installed).max(0.1),
+                },
+                None => 1.0,
+            }
+        })
     }
 
     /// The Corp's unrezzed card that cost most to put there: whatever has been
@@ -815,10 +844,11 @@ impl Thinking<'_> {
     /// Rezzed ice that ends the run and that no installed icebreaker breaks.
     fn stuck_at(&self) -> Option<ObjectId> {
         let breaks = |ice: &InstalledView| {
-            self.rig().any(|def| match broken_kinds(def)[..] {
-                [kind] => reading::is_kind(&self.view, ice, kind),
-                _ => false,
-            })
+            !ice.unbreakable
+                && self.rig().any(|def| match broken_kinds(def)[..] {
+                    [kind] => reading::is_kind(&self.view, ice, kind),
+                    _ => false,
+                })
         };
         let mut ice = self.view.servers.iter().flat_map(|server| &server.ice);
         ice.find(|ice| ice.card.known.is_some() && !breaks(ice))
@@ -959,6 +989,19 @@ impl Thinking<'_> {
                 Effect::GainCredits(amount) => amount.least() as f32,
                 Effect::GiveTags(tags) => -(tags.least() as f32 * TAG),
                 Effect::Install(install) => self.best_install(install),
+                // Nothing is accessed after all.
+                Effect::InsteadOfBreach => -self.worth_of_breaching(server, more_accesses(plan)),
+                Effect::Sabotage(_)
+                | Effect::TrashRoot
+                | Effect::OneOf { .. }
+                | Effect::Pick(Pick {
+                    then: Do::Access { .. },
+                    ..
+                }) => self.scales().effects(
+                    std::slice::from_ref(effect),
+                    self.view.own.identity.def,
+                    None,
+                ),
                 _ => 0.0,
             };
         }

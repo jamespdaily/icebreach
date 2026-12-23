@@ -151,6 +151,8 @@ pub enum Event {
     Marked { server: ServerId },
     /// The Runner chose a server for a card.
     ServerChosen { card: Card, server: ServerId },
+    /// A card was chosen for another, which goes on affecting it.
+    CardChosen { by: ObjectId, card: ObjectId },
     /// A card on another was turned face up, or down. Both players still know
     /// it.
     HostedTurned { card: Card, down: bool },

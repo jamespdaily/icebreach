@@ -103,6 +103,8 @@ enum Frame {
     },
     /// Whatever cards someone was looking at go back.
     LookedAt,
+    /// Whatever cards were set aside from R&D are shuffled back.
+    ShuffleBack,
     /// A card has the Corp rez one for so many credits less.
     MayRez(u32),
     /// The Corp has to pick a subroutine to resolve.
@@ -152,6 +154,10 @@ enum Frame {
     HoldOut,
     /// A card allows its controller to play one.
     MayPlay,
+    /// A card allows the Corp to score one.
+    MayScore,
+    /// An agenda is scored once whatever that costs is paid.
+    Score(ObjectId),
     /// The next step of the run in progress. Everything above it belongs to
     /// the run and goes if the run ends.
     Run(RunStep),
@@ -237,6 +243,8 @@ struct Owed {
     settled: Vec<ObjectId>,
     /// Whether any came from a card yet.
     from_cards: bool,
+    /// Whether any came from an installed card yet.
+    from_installed: bool,
 }
 
 /// What can be done in a paid ability window, besides using paid abilities.
@@ -373,6 +381,15 @@ impl Position {
         for (server, rezzed) in std::mem::take(&mut self.state.trashed_from) {
             self.announce(Happening::TrashedFrom { server, rezzed });
         }
+        for card in std::mem::take(&mut self.state.scrapped) {
+            self.announce(Happening::Scrapped(card));
+        }
+        for card in std::mem::take(&mut self.state.reached) {
+            self.announce(Happening::Reached(card));
+        }
+        if std::mem::take(&mut self.state.core_damaged) {
+            self.announce(Happening::CoreDamaged);
+        }
         for card in std::mem::take(&mut self.state.derezzed) {
             self.announce(Happening::Derezzed(card));
         }
@@ -506,6 +523,7 @@ impl Position {
             | Frame::NameServer(_)
             | Frame::TakeFromTop
             | Frame::HoldOut
+            | Frame::MayScore
             | Frame::MayPlay => {
                 unreachable!("{frame:?} is answered before the game goes on")
             }
@@ -522,6 +540,11 @@ impl Position {
                 chosen,
             } => self.sabotage_step(context, effect, cards, chosen, events),
             Frame::LookedAt => self.state.looking = None,
+            Frame::ShuffleBack => {
+                self.state.looking = None;
+                self.state.shuffle(Side::Corp, events);
+            }
+            Frame::Score(id) => self.score(id, events),
             Frame::TrashWhereAttacked(subtype) => {
                 self.trash_where_attacked_step(subtype, events);
             }
@@ -619,6 +642,7 @@ impl Position {
                 let pending = self.hear(Happening::ActionPhaseEnded(side));
                 (TurnStep::Discard, Some(Frame::Reaction(pending)))
             }
+            TurnStep::Discard if self.state.skips_discard => (TurnStep::AfterDiscard, None),
             TurnStep::Discard => {
                 let Ok(limit) = usize::try_from(self.state.maximum_hand_size(side)) else {
                     self.state
@@ -928,7 +952,7 @@ impl Position {
         match price {
             Price::Full => cost,
             Price::Less(less) => cost.saturating_sub(less),
-            Price::Free => 0,
+            Price::Free | Price::NoCredits => 0,
         }
     }
 
@@ -982,7 +1006,7 @@ impl Position {
             card, price, at, ..
         } = installing;
         match (installing.side, at) {
-            _ if price == Price::Free => 0,
+            _ if matches!(price, Price::Free | Price::NoCredits) => 0,
             (Side::Runner, _) => self.rig_price(&self.state, card, price, at),
             (Side::Corp, Destination::Server(id)) if installing.card.def.is_ice() => {
                 let ice = self.state.server(id).ice.len();
@@ -1005,6 +1029,9 @@ impl Position {
                 ..installing
             });
             self.state.spare = less.saturating_sub(full);
+        }
+        if installing.price == Price::NoCredits {
+            self.state.spare = u32::MAX;
         }
         self.state.installing = Some(Installing {
             for_nothing: cost == 0,
@@ -1043,13 +1070,18 @@ impl Position {
                 in_remote: server.is_some_and(ServerId::is_remote),
             })
         };
-        if let Some((source, effects)) = then {
-            pending.push(Pending::promised(Promise {
+        if let Some((source, install)) = then {
+            let promise = Pending::promised(Promise {
                 source,
                 it: Some(card.id),
                 server: None,
-                effects,
-            }));
+                effects: &install.then,
+            });
+            if install.at_once {
+                pending.push(promise);
+            } else {
+                self.frames.push(Frame::Reaction(vec![promise]));
+            }
         }
         self.frames.push(Frame::Reaction(pending));
     }
@@ -1083,15 +1115,11 @@ impl Position {
             (Some(run), WindowKind::RezIce) => run.ice,
             _ => None,
         };
-        let may_score =
-            kind == WindowKind::RezAndScore && !self.state.is_forbidden(Forbidden::Scoring);
+        let may_score = kind == WindowKind::RezAndScore;
         for installed in self.state.installed(side) {
             let Card { id, def } = installed.card;
-            if let Some(requirement) = self.state.requirement(installed.card) {
-                if may_score
-                    && installed.counters[Counter::Advancement] >= requirement
-                    && !self.state.unscorable.contains(&id)
-                {
+            if matches!(def.card_type, CardType::Agenda { .. }) {
+                if may_score && self.can_score(installed) {
                     options.push(Choice::Score(id));
                 }
             } else if !installed.is_faceup() && (def.rezzes_in_a_window() || approached == Some(id))
@@ -1147,7 +1175,7 @@ impl Position {
             Constant::RezForLess(cost, less) if Some(*cost) == with => Some(*less),
             _ => None,
         });
-        let less = less.unwrap_or(0) + allowance;
+        let less = less.unwrap_or(0).saturating_add(allowance);
         let price = self.state.rez_cost(card).saturating_sub(less);
         self.frames.push(Frame::Rez(id));
         self.owe(Side::Corp, price, Spending::Rezzing(card));
@@ -1164,6 +1192,7 @@ impl Position {
             spending,
             settled: Vec::new(),
             from_cards: false,
+            from_installed: false,
         }));
     }
 
@@ -1468,8 +1497,14 @@ impl Position {
             Choice::Rez(id) => self.begin_rez(id, None, events),
             Choice::RezWith { card, cost } => self.begin_rez(card, Some(cost), events),
             Choice::Score(id) => {
+                if matches!(self.frames.last(), Some(Frame::MayScore)) {
+                    self.frames.pop();
+                }
                 self.acted();
-                self.score(id, events);
+                self.frames.push(Frame::Score(id));
+                let card = self.installed_mut(id).card;
+                let costs = scoring_costs(card);
+                self.pay_all(&costs, Context::new(side, card), events);
             }
             Choice::Trigger(id) => self.resolve_pending(id, events),
             Choice::Target(id) => match self.frames.last_mut() {
@@ -1491,7 +1526,7 @@ impl Position {
                 }
                 Some(Frame::TrashWhereAttacked(_)) => {
                     self.frames.pop();
-                    self.state.trash_installed(id, events);
+                    self.state.trash_own(id, events);
                 }
                 Some(&mut Frame::Search { to_top }) => {
                     self.frames.pop();
@@ -1630,6 +1665,7 @@ impl Position {
                 Some(
                     Frame::MayPlay
                     | Frame::MayRez(_)
+                    | Frame::MayScore
                     | Frame::ChooseServer { .. }
                     | Frame::ChooseSubroutine { .. }
                     | Frame::NameServer(_)
@@ -1688,11 +1724,23 @@ impl Position {
         }
     }
 
+    /// Whether the Corp could score this agenda now, if it had the chance.
+    pub(super) fn can_score(&self, agenda: &Installed) -> bool {
+        let card = agenda.card;
+        let requirement = self.state.requirement(card);
+        requirement.is_some_and(|enough| agenda.counters[Counter::Advancement] >= enough)
+            && !self.state.is_forbidden(Forbidden::Scoring)
+            && !self.state.unscorable.contains(&card.id)
+            && self.can_pay_all(&scoring_costs(card), Context::new(Side::Corp, card))
+    }
+
     /// Scores an agenda. If it was installed this turn, some of the Runner's
     /// cards go to the Corp's score area first.
     fn score(&mut self, id: ObjectId, events: &mut Vec<Event>) {
-        let from = self.state.whereabouts(id);
-        let from = from.expect("agendas are scored from a server");
+        // What scoring it cost may have led to another card taking its place.
+        let Some(from) = self.state.whereabouts(id) else {
+            return;
+        };
         let fresh = self.installed_mut(id).installed_on == self.state.turn;
         if fresh {
             let burden = |card: &Card| {
@@ -1766,7 +1814,7 @@ impl Position {
             revealed = install.revealed;
             searched = Some(*install);
             if !install.then.is_empty() {
-                then = Some((context.source, install.then.as_slice()));
+                then = Some((context.source, *install));
             }
         } else {
             self.state.spend_click(side, events);
@@ -1801,6 +1849,16 @@ fn hosting(host: Card, card: Card, turn: u32) -> Option<u32> {
         Constant::HostsInstalls(like, less) if like.fits(card, None, turn) => Some(*less),
         _ => None,
     })
+}
+
+/// Whatever scoring this agenda takes besides its counters.
+fn scoring_costs(agenda: Card) -> Vec<Cost> {
+    let constants = agenda.def.constants();
+    let costs = constants.filter_map(|constant| match constant {
+        Constant::ScoringAlsoCosts(cost) => Some(*cost),
+        _ => None,
+    });
+    costs.collect()
 }
 
 /// Whether two choices are the same action. Which card it is about matters only

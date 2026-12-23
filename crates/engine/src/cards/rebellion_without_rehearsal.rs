@@ -160,7 +160,7 @@ fn anarch() -> Vec<CardDef> {
             TrashThis,
             [Effect::OneOf {
                 by: Runner,
-                times: 1,
+                times: 1.into(),
                 options: vec![
                     Alternative {
                         only_if: None,
@@ -325,17 +325,19 @@ fn shaper() -> Vec<CardDef> {
                 )],
             )
             .usable_if(Running),
-        card("trick_shot").always(PaysFor(DuringRuns)).on_play([
-            place(Credit, 4),
-            Effect::Run(RunPlan {
-                if_successful: vec![place(Credit, 2), AccessMore(1.into())],
-                afterwards: vec![Effect::Run(RunPlan {
-                    optional: true,
-                    ..plan(Servers::Remote)
-                })],
-                ..plan(Servers::Rd)
-            }),
-        ]),
+        card("trick_shot")
+            .always(PaysFor(DuringRuns(Servers::Any)))
+            .on_play([
+                place(Credit, 4),
+                Effect::Run(RunPlan {
+                    if_successful: vec![place(Credit, 2), AccessMore(1.into())],
+                    afterwards: vec![Effect::Run(RunPlan {
+                        optional: true,
+                        ..plan(Servers::Remote)
+                    })],
+                    ..plan(Servers::Rd)
+                }),
+            ]),
         card("cataloguer")
             .when([Installed], [place(Power, 2)])
             .when([Emptied], [Effect::Trash(Which::This)])
@@ -410,7 +412,7 @@ fn neutral_runner() -> Vec<CardDef> {
                         TurnOf(Runner),
                         [Effect::OneOf {
                             by: Runner,
-                            times: 1,
+                            times: 1.into(),
                             options: vec![
                                 Alternative {
                                     only_if: Some(Tagged),
@@ -485,7 +487,7 @@ fn haas_bioroid() -> Vec<CardDef> {
             ],
         ),
         card("working_prototype")
-            .when([AnyRezzed], [place(Power, 1)])
+            .when([AnyRezzed(Filter::Any)], [place(Power, 1)])
             .action([one_of(
                 Corp,
                 [

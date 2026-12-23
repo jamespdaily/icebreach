@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ability::{Change, Constant, Cost, Counter, Duration, Forbidden};
 use crate::server::Counters;
-use crate::state::{DiscardedCard, State, new_object, take};
+use crate::state::{State, new_object, take};
 use crate::{Ability, Card, CardDef, Effect, Event, ObjectId, Origin, SeenCard, ServerId, Side};
 
 /// A run that a card starts.
@@ -31,6 +31,9 @@ pub struct RunPlan {
     /// the Corp trashes a random card from HQ for each card in the root of the
     /// server.
     pub holds_out: bool,
+    /// Whether cards in the root of the attacked server have no abilities
+    /// during the run.
+    pub blanks_root: bool,
 }
 
 /// A change of server at the last moment.
@@ -58,6 +61,8 @@ pub(crate) struct Promise {
 pub(crate) struct LastRun {
     /// How many times the Runner accessed a card.
     pub accessed: u32,
+    /// How many times they passed ice.
+    pub passed: u32,
     /// Whether they stole an agenda.
     pub stole: bool,
     /// The server that was last attacked.
@@ -94,6 +99,8 @@ pub enum Servers {
     Remote,
     /// Any server with ice protecting it.
     ProtectedByIce,
+    /// The Runner's mark, if they have one.
+    Mark,
 }
 
 impl Servers {
@@ -107,7 +114,7 @@ impl Servers {
             Self::Hq => matches!(server, ServerId::Hq),
             Self::Archives => matches!(server, ServerId::Archives),
             Self::HqOrRd => matches!(server, ServerId::Hq | ServerId::Rd),
-            Self::Central | Self::CentralNotRunThisTurn => !server.is_remote(),
+            Self::Central | Self::CentralNotRunThisTurn | Self::Mark => !server.is_remote(),
         }
     }
 }
@@ -147,6 +154,8 @@ pub(crate) struct Run {
     pub successful: bool,
     /// The card that will keep the run going once, if one still will.
     pub holds_out: Option<Card>,
+    /// Whether cards in the root of the attacked server have no abilities.
+    pub blanks_root: bool,
     pub extra_access: usize,
     /// Whether something happens instead of the breach.
     pub skips_breach: bool,
@@ -208,6 +217,8 @@ pub(crate) struct Accessed {
     pub from: AccessedFrom,
     /// The server it was in when the Runner accessed it.
     pub server: ServerId,
+    /// Whether the Runner cannot steal or trash it if it is an agenda.
+    pub spares_agendas: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +291,7 @@ impl State {
             if_successful: plan.map(|(card, _, plan)| (card, plan.if_successful.as_slice())),
             successful: false,
             holds_out: plan.and_then(|(card, _, plan)| plan.holds_out.then_some(card)),
+            blanks_root: plan.is_some_and(|(_, _, plan)| plan.blanks_root),
             extra_access: 0,
             after: plan
                 .filter(|(_, _, plan)| !plan.afterwards.is_empty())
@@ -372,13 +384,9 @@ impl State {
     }
 
     pub fn begin_encounter(&mut self, ice: Card, events: &mut Vec<Event>) {
-        let mut subroutines: Vec<_> = ice.def.subroutines().collect();
-        let printed = 0..subroutines.len();
-        let blank = self.is_blank(ice.id);
+        let (subroutines, printed) = self.subroutines(ice);
         let softened_by = self.softener();
         let run = self.run_mut();
-        let gained = run.gained.iter().filter(|(id, _)| *id == ice.id && !blank);
-        subroutines.extend(gained.map(|(_, effects)| *effects));
         run.encounter = Some(Encounter {
             broken: vec![false; subroutines.len()],
             subroutines,
@@ -390,6 +398,33 @@ impl State {
         });
         self.used_this_encounter.clear();
         events.push(Event::IceEncountered { card: ice });
+    }
+
+    /// Every subroutine a piece of ice has now, and which of them are printed on
+    /// it.
+    pub fn subroutines(&self, ice: Card) -> (Vec<&'static [Effect]>, Range<usize>) {
+        let own = |wanted: bool| {
+            self.constants_of(ice)
+                .filter_map(move |constant| match constant {
+                    Constant::SubroutineForEach {
+                        each,
+                        first,
+                        effects,
+                    } if *first == wanted => Some((*each, effects.as_slice())),
+                    _ => None,
+                })
+                .flat_map(|(each, effects)| (0..self.count(each, ice.id)).map(move |_| effects))
+        };
+        let mut subroutines: Vec<_> = own(true).collect();
+        let before = subroutines.len();
+        subroutines.extend(ice.def.subroutines());
+        let printed = before..subroutines.len();
+        subroutines.extend(own(false));
+        let blank = self.is_blank(ice.id);
+        let gained = self.run.iter().flat_map(|run| &run.gained);
+        let gained = gained.filter(|(id, _)| *id == ice.id && !blank);
+        subroutines.extend(gained.map(|(_, effects)| *effects));
+        (subroutines, printed)
     }
 
     /// The card that this encounter is the first for at the server chosen for
@@ -525,7 +560,9 @@ impl State {
             return Vec::new();
         };
         let run = self.run.as_ref();
-        if run.is_some_and(|run| run.cannot_break.contains(&by.id)) {
+        if run.is_some_and(|run| run.cannot_break.contains(&by.id))
+            || (by.def.side == Side::Runner && self.is_unbreakable(ice.id))
+        {
             return Vec::new();
         }
         let but = self.constants_of(ice).find_map(|constant| match constant {
@@ -541,6 +578,19 @@ impl State {
             .filter(|index| !encounter.broken[*index])
             .filter(|index| !(full && encounter.printed.contains(index)))
             .collect()
+    }
+
+    /// Whether a card keeps the Runner's cards from breaking subroutines on this
+    /// ice.
+    pub fn is_unbreakable(&self, ice: ObjectId) -> bool {
+        let guards = |card: &Card| {
+            let mut constants = card.def.constants();
+            constants.any(|constant| *constant == Constant::ChosenUnbreakable)
+        };
+        self.chosen_cards.iter().any(|(by, chosen)| {
+            let mut active = self.active_cards(Side::Corp);
+            *chosen == ice && active.any(|card| card.id == *by && guards(&card))
+        })
     }
 
     pub fn break_subroutine(&mut self, index: usize, by: Card, events: &mut Vec<Event>) {
@@ -581,7 +631,7 @@ impl State {
     /// Whether a card keeps a run on this server from being successful.
     pub fn denies_success(&self, server: ServerId) -> bool {
         self.server(server).root.iter().any(|installed| {
-            let mut constants = installed.card.def.constants();
+            let mut constants = self.constants_of(installed.card);
             installed.is_faceup() && constants.any(|c| *c == Constant::NoSuccessHere)
         })
     }
@@ -630,7 +680,7 @@ impl State {
         cards.find_map(|card| {
             let others = breach.accessed.iter().filter(|a| a.card.id != card.id);
             let others = others.count();
-            let mut constants = card.def.constants();
+            let mut constants = self.constants_of(card);
             let full = |c: &Constant| matches!(c, Constant::AccessesHere(most) if others >= *most);
             constants.any(full).then_some(card.id)
         })
@@ -718,11 +768,13 @@ impl State {
                         .expect("only candidates are offered"),
                     from: AccessedFrom::Discard,
                     server,
+                    spares_agendas: false,
                 },
                 |installed| Accessed {
                     card: installed.card,
                     from: AccessedFrom::Root,
                     server,
+                    spares_agendas: false,
                 },
             ),
             Candidate::FromHand => {
@@ -731,6 +783,7 @@ impl State {
                     card: *cards[self.rng.index(cards.len())],
                     from: AccessedFrom::Hand,
                     server,
+                    spares_agendas: false,
                 }
             }
             Candidate::FromDeck => Accessed {
@@ -742,6 +795,7 @@ impl State {
                     .expect("only candidates are offered"),
                 from: AccessedFrom::Deck,
                 server,
+                spares_agendas: false,
             },
         };
         if self.run.is_some() {
@@ -775,6 +829,7 @@ impl State {
             card: hand[self.rng.index(hand.len())],
             from: AccessedFrom::Hand,
             server: ServerId::Hq,
+            spares_agendas: false,
         };
         self.accessing = Some(accessed);
         events.push(Event::Accessed {
@@ -782,6 +837,41 @@ impl State {
             server: ServerId::Hq,
             from_deck: false,
         });
+    }
+
+    /// Accesses a card that an effect picked, in a root or set aside from R&D.
+    pub fn access_picked(
+        &mut self,
+        id: ObjectId,
+        spares_agendas: bool,
+        events: &mut Vec<Event>,
+    ) -> Option<Accessed> {
+        let installed = self.find_installed(id).map(|installed| installed.card);
+        let accessed = match (installed, self.whereabouts(id)) {
+            (Some(card), Some(server)) => Accessed {
+                card,
+                from: AccessedFrom::Root,
+                server,
+                spares_agendas,
+            },
+            _ => Accessed {
+                card: self.looked_at(Side::Runner).find(|card| card.id == id)?,
+                from: AccessedFrom::Deck,
+                server: ServerId::Rd,
+                spares_agendas,
+            },
+        };
+        if self.run.is_some() {
+            self.last_run.accessed += 1;
+        }
+        self.accessing = Some(accessed);
+        self.picked_accesses.push(id);
+        events.push(Event::Accessed {
+            card: accessed.card.into(),
+            server: accessed.server,
+            from_deck: false,
+        });
+        Some(accessed)
     }
 
     fn breach_mut(&mut self) -> &mut Breach {
@@ -802,7 +892,13 @@ impl State {
         match accessed.from {
             AccessedFrom::Root => self.uninstall(id).card.def,
             AccessedFrom::Hand => take(&mut corp.hand, id).def,
-            AccessedFrom::Deck => take(&mut corp.deck, id).def,
+            AccessedFrom::Deck => {
+                // Cards set aside from the top are being looked at, too.
+                if let Some(taken) = self.take_looked_at(Side::Corp, id) {
+                    return taken.def;
+                }
+                take(&mut self.players[Side::Corp].deck, id).def
+            }
             AccessedFrom::Discard => {
                 let index = corp.discard.iter().position(|d| d.card.id == id);
                 corp.discard
@@ -825,9 +921,7 @@ impl State {
         self.note_trashed(accessed.id);
         let def = self.remove_accessed();
         let card = new_object(&mut self.next_object, def);
-        self.players[Side::Corp]
-            .discard
-            .push(DiscardedCard { card, faceup: true });
+        self.players[Side::Corp].bury(card, true);
         events.push(Event::Trashed {
             side: Side::Corp,
             card: card.into(),

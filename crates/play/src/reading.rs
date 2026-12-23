@@ -67,6 +67,20 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
             let types: HashSet<_> = types.collect();
             u32::try_from(types.len()).unwrap_or(0)
         }
+        Count::CardsInGrip => {
+            let cards = match view.own.identity.def.side {
+                Side::Corp => view.opponent.hand_size,
+                Side::Runner => view.own.hand.len(),
+            };
+            u32::try_from(cards).unwrap_or(0)
+        }
+        // Outside a run, the server a run is made on has some ice.
+        Count::IcePassed => view.run.as_ref().map_or(1, |run| {
+            let server = view.servers.iter().find(|it| it.id == run.server);
+            let ice = server.map_or(0, |server| server.ice.len());
+            let ahead = run.ice_ahead + usize::from(run.ice.is_some());
+            u32::try_from(ice.saturating_sub(ahead)).unwrap_or(0)
+        }),
         // The card that counts them has yet to leave HQ.
         Count::CardsInHq => {
             let cards = match view.own.identity.def.side {
@@ -96,6 +110,7 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
         Count::CostOfLookedAt => 2,
         // As many as anyone is likely to pick.
         Count::JustPicked => 3,
+        Count::AgendasPicked => 1,
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
         | Count::ExcessAdvancements
@@ -432,7 +447,11 @@ pub fn set_off_by<'a>(def: &'a CardDef, by: &'a Trigger) -> impl Iterator<Item =
 /// Whether ice can keep out a Runner who breaks nothing, whatever the Corp
 /// picks and whichever card damage hits.
 pub fn stops_runs(def: &CardDef) -> bool {
-    let mut effects = def.subroutines().flatten();
+    let gained = def.abilities.iter().filter_map(|ability| match ability {
+        Ability::Always(Constant::SubroutineForEach { effects, .. }) => Some(&effects[..]),
+        _ => None,
+    });
+    let mut effects = def.subroutines().chain(gained).flatten();
     effects.any(|effect| {
         *effect == Effect::EndRun
             || matches!(effect, Effect::UnlessRunnerPays { costs, effects }

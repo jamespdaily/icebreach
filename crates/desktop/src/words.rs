@@ -15,6 +15,7 @@ static TEXTS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
         include_str!("../../../tools/text/rebellion_without_rehearsal.json"),
         include_str!("../../../tools/text/the_automata_initiative.json"),
         include_str!("../../../tools/text/parhelion.json"),
+        include_str!("../../../tools/text/midnight_sun.json"),
     ];
     let set = |json| -> HashMap<String, String> {
         serde_json::from_str(json).expect("the card texts are sound")

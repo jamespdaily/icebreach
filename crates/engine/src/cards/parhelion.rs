@@ -38,8 +38,8 @@ use crate::ability::Stat::{MaximumHandSize, PointsToWin, Requirement, Strength};
 use crate::ability::Trigger::{
     AccessedAnywhere, AccessedWhileInstalled, Breached, Emptied, Encountered, FullyBroke,
     HostFirstBroken, IceEncounteredHere, Installed, Rezzed as WasRezzed, RezzedDuringRunHere,
-    RunOnMarkEnded, RunSucceeded, RunnerTrashedAnyInstalled, Scored, ScoredUntouched,
-    ServerApproached, Stolen, TrashedHere, TurnBegan,
+    RunEnded, RunSucceeded, RunnerTrashedAnyInstalled, Scored, ScoredUntouched, ServerApproached,
+    Stolen, TrashedHere, TurnBegan,
 };
 use crate::ability::{
     Alternative, Condition, Cost, Count, Do, Duration, Effect, Filter, Install, Price, Stat, Which,
@@ -154,7 +154,10 @@ fn criminal() -> Vec<CardDef> {
         ]),
         card("info_bounty")
             .when([TurnBegan], [IdentifyMark])
-            .when([RunOnMarkEnded], [when_true(BreachedThisRun, [gain(2)])])
+            .when(
+                [RunEnded(Servers::Mark)],
+                [when_true(BreachedThisRun, [gain(2)])],
+            )
             .first_each_turn(),
         card("poison_vial")
             .when([Installed], [place(Power, 3)])
@@ -250,7 +253,7 @@ fn shaper() -> Vec<CardDef> {
                 [RunSucceeded(Servers::Any)],
                 [Effect::OneOf {
                     by: Runner,
-                    times: 1,
+                    times: 1.into(),
                     options: vec![
                         traded_for(|| Program),
                         traded_for(|| Hardware),

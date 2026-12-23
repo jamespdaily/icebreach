@@ -248,7 +248,8 @@ impl Tools {
             .map_or(u32::MAX, |most| u32::try_from(most).unwrap_or(u32::MAX));
         let silenced = |card: ObjectId| run.is_some_and(|run| run.cannot_break.contains(&card));
         let stealth = stealth_credits(view);
-        for (installed, card) in rig().filter(|(installed, _)| !silenced(installed.card.id)) {
+        let able = |card: ObjectId| !ice.unbreakable && !silenced(card);
+        for (installed, card) in rig().filter(|(installed, _)| able(installed.card.id)) {
             let mut breaks = None;
             let mut blunts = false;
             // How often it may be used on one piece of ice.

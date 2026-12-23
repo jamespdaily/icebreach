@@ -5,9 +5,10 @@
     reason = "the names say it; what they don't say is written down"
 )]
 
+use icebreach_engine::ability::Constant;
 use icebreach_engine::{
-    Card, CardType, Cards, Counter, DamageKind, Effect, Event, InstalledView, ObjectId, Origin,
-    Pile, SeenCard, ServerId, ServerView, Side, View,
+    Ability, Card, CardType, Cards, Counter, DamageKind, Effect, Event, InstalledView, ObjectId,
+    Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
 };
 use serde::Serialize;
 
@@ -349,7 +350,29 @@ fn subroutines(view: &View, ice: Card) -> Vec<&'static [Effect]> {
     let run = view.run.as_ref().filter(|run| run.ice == Some(ice.id));
     let encounter = run.and_then(|run| run.encounter.as_ref());
     let now = encounter.map(|encounter| encounter.subroutines.clone());
-    now.unwrap_or_else(|| ice.def.subroutines().collect())
+    now.unwrap_or_else(|| {
+        let mut installed = view.servers.iter().flat_map(|server| &server.ice);
+        let installed = installed.find(|installed| installed.card.id == ice.id);
+        let (before, after) = installed.map_or((0, 0), |ice| ice.extra_subroutines);
+        let gained = |wanted: bool, times: usize| {
+            let effects = ice.def.abilities.iter().find_map(|ability| match ability {
+                Ability::Always(Constant::SubroutineForEach { first, effects, .. })
+                    if *first == wanted =>
+                {
+                    Some(&effects[..])
+                }
+                _ => None,
+            });
+            effects
+                .into_iter()
+                .flat_map(move |it| std::iter::repeat_n(it, times))
+        };
+        let printed = ice.def.subroutines();
+        gained(true, before)
+            .chain(printed)
+            .chain(gained(false, after))
+            .collect()
+    })
 }
 
 fn face_up_ice(view: &View, card: Card, strength: Option<u32>) -> IceShown {
@@ -525,6 +548,7 @@ pub const fn changes_rig(event: &Event) -> bool {
             | Event::Hosted { .. }
             | Event::Attached { .. }
             | Event::ServerChosen { .. }
+            | Event::CardChosen { .. }
             | Event::HostedTurned { .. }
             | Event::Removed { .. }
             | Event::Trashed {
@@ -546,6 +570,7 @@ pub const fn changes_score_area(event: &Event) -> bool {
         event,
         Event::Stolen { .. }
             | Event::Forfeited { .. }
+            | Event::MadeAgenda { .. }
             | Event::Returned {
                 side: Side::Corp,
                 ..
@@ -1059,6 +1084,22 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             server: named(*server),
             ..plain("server_chosen", Side::Runner, 0)
         },
+        Event::CardChosen { by, card } => {
+            let installed = view
+                .servers
+                .iter()
+                .flat_map(|it| it.root.iter().chain(&it.ice));
+            let titled = |id: ObjectId| {
+                let card = installed.clone().find(|card| card.card.id == id)?;
+                Some(card.card.known?.def)
+            };
+            let (by, card) = (titled(*by)?, titled(*card)?);
+            Beat {
+                cards: vec![card.id],
+                say: format!("{} protects {}", by.title, card.title),
+                ..plain("card_chosen", Side::Corp, 0)
+            }
+        }
         Event::HostedTurned { down, .. } => Beat {
             say: if *down {
                 ""

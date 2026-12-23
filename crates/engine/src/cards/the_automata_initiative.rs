@@ -39,7 +39,7 @@ use crate::ability::Preventable::{NetDamage, WhenEncountered};
 use crate::ability::Purpose::{DuringItsRuns, Installing, Trashing};
 use crate::ability::Stat::{Memory, RezCost, Strength};
 use crate::ability::Trigger::{
-    Accessed, AccessedWhileInstalled, AnyIceBypassed, AnyIceEncountered, AnyIceRezzed, Breached,
+    Accessed, AccessedWhileInstalled, AnyIceBypassed, AnyIceEncountered, AnyRezzed, Breached,
     DiscardPhaseEnded, Emptied, Encountered, FullyBroke, HostDerezzed, HostPassed, HostRezzed,
     InDiscard, Installed, InstalledInRemote, InstalledInRoot, Passed, RezzedDuringRunHere,
     RunBegan, RunSucceededHere, RunnerTrashed, Scored, Stolen, TookSameAction, TrashedUnplayed,
@@ -314,7 +314,7 @@ fn neutral_runner() -> Vec<CardDef> {
                 Servers::Any,
                 [Effect::OneOf {
                     by: Runner,
-                    times: 2,
+                    times: 2.into(),
                     options: vec![
                         option(vec![draw(2)]),
                         option(vec![Effect::Install(Install {
@@ -551,7 +551,7 @@ fn weyland() -> Vec<CardDef> {
             )
             .while_in_hand(),
         card("cybersand_harvester")
-            .when([AnyIceRezzed], [place(Credit, 2)])
+            .when([AnyRezzed(Ice)], [place(Credit, 2)])
             .always(PaysFor(Installing(Filter::Any)))
             .anytime(TrashThis, [TakeCredits(u32::MAX)]),
         card("tree_line")

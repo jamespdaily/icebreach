@@ -90,7 +90,7 @@ pub(super) fn one_of<const N: usize>(by: Side, options: [Vec<Effect>; N]) -> Eff
     };
     Effect::OneOf {
         by,
-        times: 1,
+        times: 1.into(),
         options: options.into_iter().map(option).collect(),
     }
 }
@@ -128,6 +128,7 @@ pub(super) const fn plan(servers: Servers) -> RunPlan {
         if_successful: Vec::new(),
         afterwards: Vec::new(),
         holds_out: false,
+        blanks_root: false,
     }
 }
 
@@ -264,6 +265,7 @@ pub(super) fn install(from: impl Into<Vec<Zone>>, like: Filter) -> Install {
         to: Where::Anywhere,
         revealed: false,
         then: Vec::new(),
+        at_once: false,
     }
 }
 

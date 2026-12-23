@@ -121,6 +121,11 @@ pub struct InstalledView {
     /// How many advancement counters it takes to score it now, if it is a
     /// known agenda.
     pub requirement: Option<u32>,
+    /// How many subroutines it has before its printed ones, and after them, if
+    /// it is known ice.
+    pub extra_subroutines: (usize, usize),
+    /// Whether the Runner's cards cannot break its subroutines.
+    pub unbreakable: bool,
 }
 
 /// A card that sits on another without being installed.
@@ -341,6 +346,13 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
                 } else {
                     None
                 },
+                extra_subroutines: if visible && installed.card.def.is_ice() {
+                    let (all, printed) = state.subroutines(installed.card);
+                    (printed.start, all.len() - printed.end)
+                } else {
+                    (0, 0)
+                },
+                unbreakable: state.is_unbreakable(id),
             }
         })
         .collect()

@@ -124,6 +124,7 @@ impl Position {
             pending.extend(self.hear(Happening::EncounterEnded(ice)));
         }
         if let Some(ice) = ice {
+            self.state.last_run.passed += 1;
             let there = self.state.find_installed(ice);
             let rezzed = there.filter(|ice| ice.is_faceup()).map(|ice| ice.card);
             let outermost = self.state.server(server).ice.last();
@@ -264,7 +265,6 @@ impl Position {
                 pending.extend(self.hear(Happening::RunEnded {
                     server: run.server,
                     successful: run.successful,
-                    marked: self.state.mark == Some(run.server),
                 }));
                 self.state.outlasting.clear();
                 self.frames.push(Frame::Reaction(pending));
@@ -437,6 +437,19 @@ impl Position {
         }
     }
 
+    /// Accesses a card that an effect had the Runner pick.
+    pub(super) fn access_picked(
+        &mut self,
+        id: ObjectId,
+        spares_agendas: bool,
+        events: &mut Vec<Event>,
+    ) {
+        if let Some(accessed) = self.state.access_picked(id, spares_agendas, events) {
+            self.frames.push(Frame::Access(AccessStep::OfferTrash));
+            self.announce_access(accessed);
+        }
+    }
+
     fn announce_access(&mut self, accessed: Accessed) {
         self.announce(Happening::Accessed {
             card: accessed.card.id,
@@ -474,7 +487,9 @@ impl Position {
             AccessStep::Host(on) => self.state.host_accessed(on, events),
             AccessStep::Trash => {
                 let card = self.state.find_installed(accessed.card.id);
-                let rezzed = card.filter(|card| card.is_faceup()).map(|card| card.card);
+                let rezzed = card
+                    .filter(|card| card.is_faceup() && !self.state.is_blank(card.card.id))
+                    .map(|card| card.card);
                 self.state.trash_accessed(events);
                 self.announce(Happening::RunnerTrashed {
                     accessing: true,
@@ -682,6 +697,7 @@ impl Position {
                             | Do::Protect
                             | Do::SwapWith(_)
                             | Do::MoveToAnotherRoot
+                            | Do::Access { .. }
                     ) =>
             {
                 return !self.to_pick_from(pick, context).is_empty();
@@ -758,6 +774,12 @@ impl Position {
             && let Some(run) = &self.state.run
         {
             self.announce(Happening::SpentFromCards(run.server));
+        }
+        if credits > 0
+            && self.state.find_installed(card).is_some()
+            && !std::mem::replace(&mut owed.from_installed, true)
+        {
+            self.announce(Happening::SpentFromInstalled(owed.side));
         }
         self.frames.push(Frame::Pay(owed));
         if credits > 0

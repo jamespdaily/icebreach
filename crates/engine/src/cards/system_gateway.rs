@@ -11,8 +11,8 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::{Each, Plus};
 use crate::ability::Condition::{
-    DamageTrashedOddCost, FacedownInArchives, NoneInstalledThisTurn, ProtectsRemote,
-    RunnerCreditsAtMost, StoleThisRun, SuccessfulRunLastTurn, SuccessfulRunThisTurn, Tagged,
+    DamageTrashedOddCost, FacedownInArchives, NoneInstalledThisTurn, Protects, RunnerCreditsAtMost,
+    StoleThisRun, SuccessfulRunLastTurn, SuccessfulRunThisTurn, Tagged,
 };
 use crate::ability::Constant::{Advanceable, FirstBasicDraw, PlayOnlyIf};
 use crate::ability::Cost::{Clicks, Credits, LoseClicks as LosingClicks, TrashThis};
@@ -264,7 +264,7 @@ fn corp() -> Vec<CardDef> {
             .subroutine([net_damage(2), MayJackOut])
             .subroutine([net_damage(2)]),
         card("palisade")
-            .always(more(Strength, 2).only_if(ProtectsRemote))
+            .always(more(Strength, 2).only_if(Protects(Servers::Remote)))
             .subroutine([EndRun]),
         card("ping")
             .when([RezzedDuringRunHere], [tag(1)])
@@ -293,7 +293,7 @@ fn corp() -> Vec<CardDef> {
         card("neurospike").on_play([net_damage(Each(1, Count::PointsScoredThisTurn))]),
         card("predictive_planogram").on_play([Effect::OneOf {
             by: Corp,
-            times: 1,
+            times: 1.into(),
             options: vec![
                 Alternative {
                     only_if: None,

@@ -118,6 +118,9 @@ fn each_of(count: Count) -> String {
         }
         Count::CoreDamage => "core damage taken",
         Count::BadPublicity => "bad publicity",
+        Count::AgendasPicked => "agenda picked",
+        Count::CardsInGrip => "card in your grip",
+        Count::IcePassed => "piece of ice you passed",
     };
     counted.to_owned()
 }
@@ -242,8 +245,9 @@ fn subtype(subtype: Subtype) -> String {
 fn place_of(zones: &[Zone], by: Side) -> String {
     let places = zones.iter().map(|zone| match (zone, by) {
         (Zone::Hand, Side::Corp) => "HQ",
-        (Zone::Deck, Side::Corp) => "R&D",
-        (Zone::Deck, Side::Runner) => "your stack",
+        (Zone::Deck | Zone::DeckJustBelow, Side::Corp) => "R&D",
+        (Zone::Deck | Zone::DeckJustBelow, Side::Runner) => "your stack",
+        (Zone::OtherRoots, _) => "another server",
         (Zone::FacedownArchives, _) => "Archives",
         (Zone::Discard | Zone::JustDiscarded, Side::Corp) => "Archives",
         (Zone::Grip, _) | (Zone::Hand, Side::Runner) => "your grip",
@@ -290,7 +294,8 @@ pub fn picking(pick: &Pick, by: Side) -> String {
         ("HQ", "R&D")
     };
     match pick.then {
-        Do::Choose => format!("choose {one}{from}"),
+        Do::Choose | Do::Remember => format!("choose {one}{from}"),
+        Do::Access { .. } => format!("access {one}{from}"),
         Do::Trash => format!("trash {one}{from}"),
         Do::Remove => format!("remove {one}{from} from the game"),
         Do::Rez => format!("rez {one}"),
@@ -417,14 +422,14 @@ pub fn option(effects: &[Effect]) -> String {
     let all = effects.iter().map(|effect| match effect {
         Effect::GainClicks(clicks) => format!("gain {}", count(*clicks as usize, "click")),
         Effect::Run(plan) => format!("run {}", servers(plan.servers)),
-        Effect::Place(kind, amount, Which::This) => {
+        Effect::Place(kind, amount, Which::This | Which::It) => {
             format!("place {} on it", number(*amount, counter(*kind)))
         }
         Effect::Install(install) => {
             let price = match install.price {
                 Price::Full => String::new(),
                 Price::Less(less) => format!(", paying {} less", count(less as usize, "credit")),
-                Price::Free => " for free".to_owned(),
+                Price::Free | Price::NoCredits => " for free".to_owned(),
             };
             let from = place_of(&install.from, Side::Runner);
             format!("install {} from {from}{price}", a(&install.like))
@@ -478,6 +483,7 @@ fn servers(servers: Servers) -> &'static str {
         Servers::Hq => "HQ",
         Servers::Rd => "R&D",
         Servers::Archives => "Archives",
+        Servers::Mark => "your mark",
         Servers::HqOrRd => "HQ or R&D",
         Servers::CentralNotRunThisTurn => "a central server you have not run this turn",
         Servers::ProtectedByIce => "a server protected by ice",

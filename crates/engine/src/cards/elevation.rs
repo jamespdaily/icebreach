@@ -37,7 +37,7 @@ use crate::ability::Filter::{Asset, Hardware, Ice, Is, Operation, Program, Resou
 use crate::ability::Purpose::{Installing, RezzingHere, Trashing};
 use crate::ability::Stat::{InstallCost, Memory, RezCost, Strength, TrashCost};
 use crate::ability::Trigger::{
-    Accessed, ActionPhaseEnded, AnyIceEncountered, AnyIceRezzed, Breached, DiscardPhaseEnded,
+    Accessed, ActionPhaseEnded, AnyIceEncountered, AnyRezzed, Breached, DiscardPhaseEnded,
     DiscardedDown, Emptied, Encountered, FaceupAgendaAccessed, Forfeited, GainedCreditsFrom,
     IceApproachedHere, Installed, InstalledForNothing, Rezzed, RezzedDuringRunHere, RunBegan,
     RunSucceeded, RunSucceededAfterSubroutine, RunnerTrashed, RunnerTrashedInstalled, Scored,
@@ -90,6 +90,7 @@ fn anarch() -> Vec<CardDef> {
             .action([Effect::Install(Install {
                 price: Price::Less(2),
                 then: vec![meat_damage(1)],
+                at_once: true,
                 ..install([Zone::Hand], Filter::Any)
             })])
             .once_per_turn(),
@@ -207,7 +208,7 @@ fn criminal() -> Vec<CardDef> {
     let run_event = both([Is(Subtype::Run), Filter::Event]);
     vec![
         card("barry_baz_wong_tri_maf_veteran").when(
-            [AnyIceRezzed],
+            [AnyRezzed(Ice)],
             [may_install([Zone::Hand], either([Resource, Hardware]))],
         ),
         card("muslihat_multifarious_marketeer").when(
@@ -369,7 +370,7 @@ fn jinteki() -> Vec<CardDef> {
     };
     let up_to_two_counters = Effect::OneOf {
         by: Corp,
-        times: 1,
+        times: 1.into(),
         options: (0..=2)
             .map(|removed| Alternative {
                 only_if: (removed > 0).then_some(Condition::Counters(Power, removed)),
@@ -672,7 +673,7 @@ fn weyland() -> Vec<CardDef> {
             .subroutine([net_damage(1)]),
         card("key_performance_indicators").on_play([Effect::OneOf {
             by: Corp,
-            times: 2,
+            times: 2.into(),
             options: indicators.into(),
         }]),
         card("measured_response")

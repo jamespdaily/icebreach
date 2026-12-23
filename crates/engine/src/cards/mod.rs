@@ -1,6 +1,7 @@
 //! Every card the engine can play, grouped by set.
 
 mod elevation;
+mod midnight_sun;
 mod parhelion;
 mod rebellion_without_rehearsal;
 mod system_gateway;
@@ -19,6 +20,7 @@ static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
     cards.extend(rebellion_without_rehearsal::cards());
     cards.extend(the_automata_initiative::cards());
     cards.extend(parhelion::cards());
+    cards.extend(midnight_sun::cards());
     cards
 });
 

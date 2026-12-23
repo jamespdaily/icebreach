@@ -79,6 +79,8 @@ pub enum DecisionKind {
     Play,
     /// Rez a card because another card allows it, or pass.
     Rez,
+    /// Score an agenda because a card allows it, or pass.
+    Score,
     /// Pick a subroutine on another piece of ice to resolve.
     Subroutine,
     /// Pick how many tags to remove.

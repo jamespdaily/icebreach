@@ -12,9 +12,9 @@ use crate::Side::{Corp, Runner};
 use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::Each;
 use crate::ability::Condition::{
-    AgendaTakenThisTurn, Hosts, IceRezzedThisTurn, LastRunSuccessful, ProtectsRemote,
-    RanEveryCentral, RezzedIceWhereRun, RunElsewhere, RunHere, RunnerOutOfClicks, Running,
-    ScoredThisTurn, SubroutineResolvedThisRun, Tagged,
+    AgendaTakenThisTurn, Hosts, IceRezzedThisTurn, LastRunSuccessful, Protects, RanEveryCentral,
+    RezzedIceWhereRun, RunElsewhere, RunHere, RunnerOutOfClicks, Running, ScoredThisTurn,
+    SubroutineResolvedThisRun, Tagged,
 };
 use crate::ability::Constant::{
     AccessesHere, BurdensHaste, FirstDoubleCheaper, HostsInstalls, InstalledFaceup, NoSuccessHere,
@@ -131,7 +131,7 @@ fn criminal() -> Vec<CardDef> {
     let derez = pick(1, Rezzed, [Zone::IceWhereRun], Do::Derez);
     let or_be_exposed = Effect::OneOf {
         by: Corp,
-        times: 1,
+        times: 1.into(),
         options: vec![
             Alternative {
                 only_if: Some(RezzedIceWhereRun),
@@ -231,11 +231,11 @@ fn shaper() -> Vec<CardDef> {
                 [RunBegan(Servers::Any)],
                 [pay([TrashHardwareFromHand], [place(Credit, 2)])],
             )
-            .always(PaysFor(DuringRuns)),
+            .always(PaysFor(DuringRuns(Servers::Any))),
         card("touchstone")
             .when([YouPlayed(Filter::Event)], [place(Credit, 1)])
             .first_each_turn()
-            .always(PaysFor(DuringRuns)),
+            .always(PaysFor(DuringRuns(Servers::Any))),
         card("read_write_share")
             .may_when([Installed, TurnBegan], [pay([HostFacedown(4)], [draw(1)])])
             .anytime(TrashThis, [ShuffleHostedIn]),
@@ -486,7 +486,7 @@ fn nbn() -> Vec<CardDef> {
             .when(
                 [Trigger::Rezzed],
                 [Effect::If {
-                    condition: ProtectsRemote,
+                    condition: Protects(Servers::Remote),
                     then: Vec::new(),
                     otherwise: vec![BAD_PUBLICITY],
                 }],

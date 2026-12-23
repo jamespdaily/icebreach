@@ -3,10 +3,11 @@
 use std::mem::discriminant;
 
 use crate::ability::{
-    Agendas, Amount, Change, Condition, Constant, Cost, Count, Counter, Duration, Filter,
-    Forbidden, Purpose, Scope, Stat,
+    Ability, Agendas, Amount, Change, Condition, Constant, Cost, Count, Counter, Duration, Filter,
+    Forbidden, Purpose, Scope, Stat, Trigger,
 };
 use crate::happening::Happening;
+use crate::run::{Accessed, Run};
 use crate::server::{Counters, Installed, Server};
 use crate::state::State;
 use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
@@ -87,9 +88,13 @@ impl State {
             Condition::DamageTrashedOddCost => {
                 self.damaged.iter().any(|card| card.def.cost % 2 == 1)
             }
-            Condition::ProtectsRemote => self.servers.iter().any(|server| {
-                server.is_remote() && server.ice.iter().any(|ice| ice.card.id == source)
+            Condition::Protects(servers) => self.servers.iter().any(|server| {
+                self.include(*servers, server.id) && server.ice.iter().any(|ice| ice.card.id == source)
             }),
+            Condition::ThisIs(like) => self
+                .find_installed(source)
+                .is_some_and(|this| like.fits(this.card, Some(this), self.turn)),
+            Condition::ArchivesUntouched => !self.players[Side::Corp].buried,
             Condition::Counters(counter, enough) => {
                 self.count(Count::Counters(*counter), source) >= *enough
             }
@@ -242,7 +247,7 @@ impl State {
             Condition::CorpRicher => self.players[Side::Corp].credits > runner.credits,
             Condition::IceWhereRun => !self.ice_where_run(None).is_empty(),
             Condition::SuccessfulRunOn(servers) => self.history.iter().any(|happening| {
-                matches!(happening, Happening::RunSucceeded { server, .. } if servers.include(*server))
+                matches!(happening, Happening::RunSucceeded { server, .. } if self.include(*servers, *server))
             }),
             Condition::RunOnMark => self.is_run_on(|server| self.mark == Some(server)),
             Condition::BreachedThisRun => self.last_run.breached,
@@ -263,6 +268,14 @@ impl State {
                 let mut on_it = self.rig.iter().filter(|card| card.host == Some(source));
                 on_it.any(|card| filter.fits(card.card, Some(card), self.turn))
             }),
+        }
+    }
+
+    /// Whether this server is one of these, as things stand.
+    pub fn include(&self, servers: Servers, server: ServerId) -> bool {
+        match servers {
+            Servers::Mark => self.mark == Some(server),
+            _ => servers.include(server),
         }
     }
 
@@ -349,6 +362,14 @@ impl State {
             Count::JustPicked => {
                 u32::try_from(self.just_picked).expect("nobody picks that many cards")
             }
+            Count::AgendasPicked => {
+                u32::try_from(self.agendas_picked).expect("nobody picks that many cards")
+            }
+            Count::CardsInGrip => {
+                let grip = self.players[Side::Runner].hand.len();
+                u32::try_from(grip).expect("a hand never has that many cards")
+            }
+            Count::IcePassed => self.last_run.passed,
             Count::CardsInHq => {
                 let hand = self.players[Side::Corp].hand.len();
                 u32::try_from(hand).expect("a hand never has that many cards")
@@ -391,7 +412,14 @@ impl State {
     pub fn is_blank(&self, id: ObjectId) -> bool {
         let blanks = |constant: &Constant| *constant == Constant::HostIsBlank;
         let mut on_it = self.rig.iter().filter(|card| card.host == Some(id));
+        let run = self.run.as_ref().filter(|run| run.blanks_root);
+        let burns = |run: &Run| {
+            let mut servers = self.servers.iter();
+            let attacked = servers.find(|server| server.id == run.server);
+            attacked.is_some_and(|server| server.root.iter().any(|card| card.card.id == id))
+        };
         self.blank.iter().any(|(card, _)| *card == id)
+            || run.is_some_and(burns)
             || on_it.any(|card| card.card.def.constants().any(blanks))
     }
 
@@ -567,7 +595,9 @@ impl State {
                 filter.fits(card, None, self.turn)
             }
             (Purpose::Trashing, Spending::Trashing) => true,
-            (Purpose::DuringRuns, _) => self.run.is_some(),
+            (Purpose::DuringRuns(servers), _) => {
+                self.is_run_on(|server| self.include(*servers, server))
+            }
             (Purpose::DuringItsRuns, _) => self
                 .run
                 .as_ref()
@@ -871,11 +901,25 @@ impl State {
         if amount == 0 {
             return;
         }
-        if let Some(counters) = self.counters_mut(id) {
-            counters[counter] += amount;
-        } else {
+        let Some(counters) = self.counters_mut(id) else {
             return;
-        }
+        };
+        let before = counters[counter];
+        counters[counter] += amount;
+        let now = before + amount;
+        let reaches = |trigger: &Trigger| match trigger {
+            Trigger::Reached(kind, enough) => {
+                *kind == counter && before < *enough && now >= *enough
+            }
+            _ => false,
+        };
+        let card = self.find_installed(id).map(|installed| installed.card);
+        self.reached.extend(card.filter(|card| {
+            card.def.abilities.iter().any(|ability| match ability {
+                Ability::When { triggers, .. } => triggers.iter().any(reaches),
+                _ => false,
+            })
+        }));
         events.push(Event::CountersPlaced {
             card: id,
             counter,
@@ -886,7 +930,11 @@ impl State {
     /// Whether the Runner may steal or trash this card, as far as other cards
     /// allow.
     pub fn may_take(&self, card: Card) -> bool {
-        !self.is_forbidden(Forbidden::StealingAndTrashing) && !self.protected.contains(&card.def.id)
+        let is_agenda = matches!(card.def.card_type, CardType::Agenda { .. });
+        let spared = |accessed: Accessed| accessed.spares_agendas && accessed.card == card;
+        !self.is_forbidden(Forbidden::StealingAndTrashing)
+            && !self.protected.contains(&card.def.id)
+            && !(is_agenda && self.accessing.is_some_and(spared))
     }
 
     /// What the Runner has to pay to steal this agenda, which is in this
@@ -963,10 +1011,11 @@ impl State {
 
     /// Whether a card of the Corp's can be rezzed now, whatever it costs.
     pub fn may_be_rezzed(&self, card: Card) -> bool {
-        self.constants_of(card).all(|constant| match constant {
-            Constant::RezOnlyIf(condition) => self.holds(condition, card.id),
-            _ => true,
-        })
+        !self.unrezzable.contains(&card.id)
+            && self.constants_of(card).all(|constant| match constant {
+                Constant::RezOnlyIf(condition) => self.holds(condition, card.id),
+                _ => true,
+            })
     }
 
     /// Servers a card can run now.
@@ -979,7 +1028,7 @@ impl State {
         self.servers
             .iter()
             .map(|server| server.id)
-            .filter(|id| servers.include(*id) && !(no_remotes && id.is_remote()))
+            .filter(|id| self.include(servers, *id) && !(no_remotes && id.is_remote()))
             .filter(|id| match servers {
                 Servers::CentralNotRunThisTurn => !has_run(*id),
                 Servers::ProtectedByIce => !self.server(*id).ice.is_empty(),

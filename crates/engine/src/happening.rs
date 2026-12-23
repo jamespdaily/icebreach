@@ -48,6 +48,11 @@ pub(crate) enum Happening {
     /// This card moved to the root of another server.
     Moved(Card),
     Emptied(Card),
+    /// This card got as many counters as it was waiting for.
+    Reached(Card),
+    /// The Corp trashed this rezzed card of its own, and not to install
+    /// another.
+    Scrapped(Card),
     /// The Corp advanced this card.
     Advanced {
         card: ObjectId,
@@ -106,6 +111,8 @@ pub(crate) enum Happening {
     Flipped(Side, Option<ServerId>),
     /// This player did damage.
     DidDamage(Side),
+    /// The Runner suffered core damage.
+    CoreDamaged,
     /// This player trashed cards from their hand.
     TrashedFromHand(Side),
     RunBegan(ServerId),
@@ -140,6 +147,8 @@ pub(crate) enum Happening {
     /// The Runner spent credits that were not in their pool during a run on
     /// this server.
     SpentFromCards(ServerId),
+    /// This player spent credits that were on an installed card.
+    SpentFromInstalled(Side),
     ServerApproached(ServerId),
     RunSucceeded {
         server: ServerId,
@@ -174,8 +183,6 @@ pub(crate) enum Happening {
     RunEnded {
         server: ServerId,
         successful: bool,
-        /// Whether the server was the Runner's mark.
-        marked: bool,
     },
 }
 
@@ -186,6 +193,8 @@ impl Happening {
             Self::Installed { card, .. }
             | Self::Rezzed { card, .. }
             | Self::Emptied(card)
+            | Self::Reached(card)
+            | Self::Scrapped(card)
             | Self::Scored { card, .. }
             | Self::Stolen { card, .. }
             | Self::Forfeited(card)
@@ -218,7 +227,9 @@ impl State {
     pub fn sets_off(&self, trigger: &Trigger, happening: Happening, source: Card) -> bool {
         // From the discard pile a card hears only what it says it does there.
         let mut discard = self.players[source.def.side].discard.iter();
-        let in_discard = discard.any(|discarded| discarded.card.id == source.id);
+        // Unless the Runner is accessing it there.
+        let in_discard = discard.any(|discarded| discarded.card.id == source.id)
+            && !self.is_accessing(source.id);
         if let Trigger::InDiscard(trigger) = trigger {
             return in_discard && self.is_met(trigger, happening, source);
         }
@@ -245,6 +256,7 @@ impl State {
                 },
             )
             | (Trigger::Emptied, Happening::Emptied(card))
+            | (Trigger::Reached(..), Happening::Reached(card))
             | (Trigger::Forfeited, Happening::Forfeited(card))
             | (Trigger::Encountered, Happening::Encountered(card))
             | (Trigger::EncounterEnded, Happening::EncounterEnded(card))
@@ -306,7 +318,10 @@ impl State {
             }
             (Trigger::Passed, Happening::Passed { ice, .. }) => this(ice),
             (Trigger::Advanced, Happening::Advanced { card, .. }) => this(card),
-            (Trigger::AnyIceRezzed, Happening::Rezzed { card, .. }) => card.def.is_ice(),
+            (Trigger::AnyRezzed(filter), Happening::Rezzed { card, .. })
+            | (Trigger::CorpTrashedRezzed(filter), Happening::Scrapped(card)) => {
+                filter.fits(card, None, self.turn)
+            }
             (Trigger::GainedCreditsFrom(filter), Happening::GainedCredits(card)) => {
                 card.def.side == source.def.side && filter.fits(card, None, self.turn)
             }
@@ -367,6 +382,7 @@ impl State {
             | (Trigger::YouDidDamage, Happening::DidDamage(side))
             | (Trigger::YouTrashedFromHand, Happening::TrashedFromHand(side))
             | (Trigger::YouRemovedTags, Happening::TagsRemoved(side))
+            | (Trigger::SpentFromInstalled, Happening::SpentFromInstalled(side))
             | (Trigger::DiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
                 side == source.def.side
             }
@@ -416,7 +432,7 @@ impl State {
                     successful: true,
                     ..
                 },
-            ) => servers.include(server),
+            ) => self.include(*servers, server),
             (Trigger::Breached(wanted), Happening::Breached(server)) => *wanted == server,
             (Trigger::AdvancedUntouched, Happening::Advanced { untouched, .. }) => untouched,
             (Trigger::BadPublicityTaken, Happening::BadPublicityTaken)
@@ -430,7 +446,6 @@ impl State {
                     ..
                 },
             )
-            | (Trigger::RunOnMarkEnded, Happening::RunEnded { marked: true, .. })
             | (
                 Trigger::RunnerTrashedAnyInstalled,
                 Happening::RunnerTrashed {
@@ -450,7 +465,7 @@ impl State {
             | (Trigger::TagsRemoved, Happening::TagsRemoved(_))
             | (Trigger::Purged, Happening::Purged)
             | (Trigger::TrashedFromRd, Happening::TrashedFromRd)
-            | (Trigger::AnyRezzed, Happening::Rezzed { .. })
+            | (Trigger::CoreDamageSuffered, Happening::CoreDamaged)
             | (Trigger::AnyIceBypassed, Happening::Bypassed(_))
             | (Trigger::AnyTurnEnded, Happening::DiscardPhaseEnded(_))
             | (Trigger::InstalledInRoot, Happening::CorpInstalled { in_root: true, .. })

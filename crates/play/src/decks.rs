@@ -115,12 +115,18 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
             include_str!("../decks/editorial-division.txt"),
         ),
         ("epiphany", include_str!("../decks/epiphany.txt")),
+        ("esa", include_str!("../decks/esa.txt")),
         ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
+        ("haas-harmonic", include_str!("../decks/haas-harmonic.txt")),
         ("haas-overtime", include_str!("../decks/haas-overtime.txt")),
         ("hiram", include_str!("../decks/hiram.txt")),
         ("humanity", include_str!("../decks/humanity.txt")),
         ("issuaq", include_str!("../decks/issuaq.txt")),
         ("jinteki", include_str!("../decks/jinteki.txt")),
+        (
+            "jinteki-mitosis",
+            include_str!("../decks/jinteki-mitosis.txt"),
+        ),
         ("leo", include_str!("../decks/leo.txt")),
         ("leo-luxury", include_str!("../decks/leo-luxury.txt")),
         ("loup", include_str!("../decks/loup.txt")),
@@ -137,7 +143,11 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
         ("nebula", include_str!("../decks/nebula.txt")),
         ("nova", include_str!("../decks/nova.txt")),
         ("nuvem", include_str!("../decks/nuvem.txt")),
+        ("nyusha", include_str!("../decks/nyusha.txt")),
+        ("ob", include_str!("../decks/ob.txt")),
+        ("padma", include_str!("../decks/padma.txt")),
         ("poetri", include_str!("../decks/poetri.txt")),
+        ("pravdivost", include_str!("../decks/pravdivost.txt")),
         ("pt-untaian", include_str!("../decks/pt-untaian.txt")),
         ("reality-plus", include_str!("../decks/reality-plus.txt")),
         (
@@ -366,8 +376,33 @@ impl Matchup {
         corp: "zwicky-borehole",
         runner: "zahya-mark",
     };
+    /// Esâ against Jinteki.
+    pub const ESA_AGAINST_JINTEKI: Self = Self {
+        corp: "jinteki-mitosis",
+        runner: "esa",
+    };
+    /// Nyusha against Pravdivost Consulting.
+    pub const NYUSHA_AGAINST_PRAVDIVOST: Self = Self {
+        corp: "pravdivost",
+        runner: "nyusha",
+    };
+    /// Padma against Ob Superheavy Logistics.
+    pub const PADMA_AGAINST_OB: Self = Self {
+        corp: "ob",
+        runner: "padma",
+    };
+    /// Nyusha against Haas-Bioroid.
+    pub const NYUSHA_AGAINST_HAAS_BIOROID: Self = Self {
+        corp: "haas-harmonic",
+        runner: "nyusha",
+    };
+    /// Esâ against Ob Superheavy Logistics.
+    pub const ESA_AGAINST_OB: Self = Self {
+        corp: "ob",
+        runner: "esa",
+    };
     /// Every one there is, in the order they are offered.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 39] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
@@ -402,6 +437,11 @@ impl Matchup {
         Self::ZAHYA_AGAINST_REALITY_PLUS,
         Self::MAGDALENE_AGAINST_ISSUAQ,
         Self::ZAHYA_AGAINST_ZWICKY,
+        Self::ESA_AGAINST_JINTEKI,
+        Self::NYUSHA_AGAINST_PRAVDIVOST,
+        Self::PADMA_AGAINST_OB,
+        Self::NYUSHA_AGAINST_HAAS_BIOROID,
+        Self::ESA_AGAINST_OB,
     ];
 
     /// The Corp's deck.

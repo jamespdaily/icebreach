@@ -274,8 +274,14 @@ pub enum Count {
     TypesInArchives,
     /// Cards picked for the last instruction that had you pick some.
     JustPicked,
+    /// Agendas among those.
+    AgendasPicked,
     /// Cards in HQ.
     CardsInHq,
+    /// Cards in the grip.
+    CardsInGrip,
+    /// Times the Runner passed ice in this run.
+    IcePassed,
     /// Credits printed as the cost of the top card you are looking at.
     CostOfLookedAt,
     /// Installed pieces of hardware with this subtype.
@@ -324,6 +330,8 @@ pub enum Trigger {
     RezzedDuringRunHere,
     /// The last credit was taken from the card [10.9].
     Emptied,
+    /// The card came to have at least this many counters of this kind.
+    Reached(Counter, u32),
     /// The Runner encountered this ice.
     Encountered,
     /// The Runner encountered any ice.
@@ -352,10 +360,8 @@ pub enum Trigger {
     WeakIceBroken,
     /// The Runner approached ice protecting the server this card is in.
     IceApproachedHere,
-    /// The Corp rezzed any ice.
-    AnyIceRezzed,
-    /// The Corp rezzed a card.
-    AnyRezzed,
+    /// The Corp rezzed a card like this.
+    AnyRezzed(Filter),
     /// The Corp rezzed a card like this during a run.
     RezzedDuringRun(Filter),
     /// The Corp rezzed a card like this during a run on the server this card
@@ -414,6 +420,9 @@ pub enum Trigger {
     YouInstalled(Filter),
     /// You trashed a card of yours like this, wherever it was.
     YouTrashed(Filter),
+    /// The Corp trashed a rezzed card of its own like this, and not to install
+    /// another.
+    CorpTrashedRezzed(Filter),
     /// This card was trashed from a hand or a deck, whoever did it.
     TrashedUnplayed,
     /// The Corp advanced a card that had no advancement counters.
@@ -449,6 +458,8 @@ pub enum Trigger {
     InDiscard(Box<Self>),
     /// You did damage.
     YouDidDamage,
+    /// The Runner suffered core damage, whoever did it.
+    CoreDamageSuffered,
     /// You trashed one or more cards from your hand.
     YouTrashedFromHand,
     /// You played a card like this.
@@ -469,6 +480,8 @@ pub enum Trigger {
     /// The Runner spent credits from outside their credit pool during a run on
     /// this card's server.
     SpentFromCardsHere,
+    /// You spent credits from an installed card.
+    SpentFromInstalled,
     /// This identity was turned to this side during a run on this server.
     FlippedDuringRunOn(ServerId),
     /// The Runner made a successful run in which a subroutine resolved.
@@ -479,8 +492,6 @@ pub enum Trigger {
     RunEnded(Servers),
     /// A successful run on one of these servers ended.
     SuccessfulRunEnded(Servers),
-    /// A run on the Runner's mark ended.
-    RunOnMarkEnded,
     /// A run ended on the server this card is in or protecting.
     RunEndedHere,
     /// The Runner trashed a card they were accessing.
@@ -543,6 +554,21 @@ pub enum Constant {
     RezOnlyIf(Condition),
     /// Rezzing this card costs one of these too [1.16.10].
     RezAlsoCosts(Vec<Cost>),
+    /// Scoring this agenda costs this too [1.16.10].
+    ScoringAlsoCosts(Cost),
+    /// This ice has this subroutine for each of something, before its others or
+    /// after them.
+    SubroutineForEach {
+        /// What there is one for each of.
+        each: Count,
+        /// Whether they come before the printed ones.
+        first: bool,
+        /// What each does.
+        effects: Vec<Effect>,
+    },
+    /// The Runner's cards cannot break subroutines on the ice chosen for this
+    /// card.
+    ChosenUnbreakable,
     /// Rezzing this card can cost this many credits less for something else.
     RezForLess(Cost, u32),
     /// The card refills to this many credits when it becomes active and before
@@ -638,8 +664,8 @@ pub enum Purpose {
     Installing(Filter),
     /// Trashing cards while accessing them.
     Trashing,
-    /// Anything, during a run.
-    DuringRuns,
+    /// Anything, during a run on one of these servers.
+    DuringRuns(Servers),
     /// Anything, during a run that this card started.
     DuringItsRuns,
     /// Rezzing assets in the root of this server and ice protecting it.
@@ -728,6 +754,8 @@ pub enum Forbidden {
     /// The Runner cannot break printed subroutines on the ice being
     /// encountered.
     BreakingPrinted,
+    /// The Runner cannot use paid abilities printed on ice with this subtype.
+    PayingIce(Subtype),
 }
 
 /// A card an instruction is about.
@@ -767,6 +795,11 @@ pub enum Zone {
     Heap,
     /// Your deck. It is shuffled once you have searched it.
     Deck,
+    /// The same, but only cards printed as costing exactly 1 credit less than
+    /// the card that set the ability off.
+    DeckJustBelow,
+    /// The roots of every server but the attacked one.
+    OtherRoots,
     /// The cards in Archives that are face down.
     FacedownArchives,
     /// Cards that have just been revealed and are still in a hand.
@@ -928,6 +961,14 @@ pub enum Do {
     Blank,
     /// They cannot break subroutines for the rest of the run.
     CannotBreak,
+    /// Remember it as the card chosen for this one.
+    Remember,
+    /// The Runner accesses it. If it is an agenda, they may not be able to
+    /// steal or trash it.
+    Access {
+        /// Whether agendas are safe.
+        spares_agendas: bool,
+    },
 }
 
 /// What a card costs to install.
@@ -939,6 +980,8 @@ pub enum Price {
     Less(u32),
     /// Nothing at all.
     Free,
+    /// No credits, and none to rez it afterwards, but whatever else it costs.
+    NoCredits,
 }
 
 /// Where a card can be installed.
@@ -948,6 +991,8 @@ pub enum Where {
     Anywhere,
     /// In or protecting a remote server.
     Remote,
+    /// In or protecting a new remote server.
+    NewRemote,
     /// In or protecting another server than this card.
     AnotherServer,
     /// In or protecting another remote server than the card that set the
@@ -976,8 +1021,11 @@ pub struct Install {
     pub to: Where,
     /// Whether you reveal it first.
     pub revealed: bool,
-    /// What happens when the card is installed. It is [`Which::It`].
+    /// What happens to the card once it is installed. It is [`Which::It`].
     pub then: Vec<Effect>,
+    /// Whether that happens along with whatever else happens when the card is
+    /// installed, and not after it.
+    pub at_once: bool,
 }
 
 /// One of several things to choose between.
@@ -1054,6 +1102,24 @@ pub enum Effect {
     Rez(Which),
     /// The Corp cannot score a card for the rest of the turn.
     CannotScore(Which),
+    /// The Corp cannot rez a card for the rest of the turn.
+    CannotRez(Which),
+    /// The Corp may score a card, if it can be scored.
+    MayScore(Which),
+    /// Your discard step does not happen this turn.
+    SkipDiscard,
+    /// Do this so many times.
+    Repeat(Amount, Vec<Self>),
+    /// The Corp sets aside this many cards from the top of R&D, face up, for
+    /// you to do something with before they are shuffled back.
+    SetAside {
+        /// How many cards.
+        cards: usize,
+        /// What happens to them.
+        then: Vec<Self>,
+    },
+    /// Trash every card in the root of the attacked server.
+    TrashRoot,
     /// This ice is of this kind too for as long as it is rezzed.
     BecomeKind(IceKind),
     /// Remove every virus counter.
@@ -1166,7 +1232,7 @@ pub enum Effect {
         /// Who picks.
         by: Side,
         /// How many they pick, each a different one.
-        times: usize,
+        times: Amount,
         /// What there is to pick from.
         options: Vec<Alternative>,
     },
@@ -1380,8 +1446,12 @@ pub enum Condition {
     PlayedFromDiscard,
     /// The last damage trashed a card with an odd printed cost.
     DamageTrashedOddCost,
-    /// This ice protects a remote server.
-    ProtectsRemote,
+    /// This ice protects one of these servers.
+    Protects(Servers),
+    /// This card is like this.
+    ThisIs(Filter),
+    /// No card has gone to Archives this turn.
+    ArchivesUntouched,
     /// At least this many counters are on this card.
     Counters(Counter, u32),
     /// Archives has a card face down.
@@ -1474,10 +1544,13 @@ impl Effect {
             | Self::As(_, effects)
             | Self::IfIt(_, effects)
             | Self::GainSubroutine(_, _, effects)
+            | Self::Repeat(_, effects)
             | Self::WhenTurnEnds(effects)
             | Self::AfterRun(effects) => Box::new(effects.iter()),
             Self::Pick(pick) => Box::new(pick.after.iter()),
-            Self::LookAtTop { then, .. } | Self::Dig { then, .. } => Box::new(then.iter()),
+            Self::LookAtTop { then, .. } | Self::Dig { then, .. } | Self::SetAside { then, .. } => {
+                Box::new(then.iter())
+            }
             Self::Psi { differ, same } => Box::new(differ.iter().chain(same)),
             Self::Run(plan) => Box::new(
                 plan.at_first
