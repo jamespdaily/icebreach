@@ -1,0 +1,840 @@
+//! Decks that people have published on NetrunnerDB. They are asked for a page
+//! at a time, no faster than anyone could read them, and what was fetched is
+//! kept so that it can be looked at again without the site.
+
+use std::collections::hash_map::DefaultHasher;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use bevy::prelude::*;
+use icebreach_engine::{CardDef, CardType, Deck, Faction, Side, cards};
+use icebreach_play::show::Name;
+use icebreach_play::{Decklist, simplified};
+use serde_json::{Value, json};
+use ureq::tls::{RootCerts, TlsConfig};
+
+use crate::library::DeckId;
+use crate::saves::write_whole;
+
+const DECKLISTS: &str = "https://api-preview.netrunnerdb.com/api/v3/public/decklists";
+/// Everything about a deck that is shown. What its author wrote is left out, as
+/// that is most of it.
+const FIELDS: &str = "name,user_id,created_at,identity_card_id,card_slots";
+const PER_PAGE: usize = 50;
+/// At least this long between two questions.
+const PAUSE: Duration = Duration::from_millis(500);
+/// For this long the site is not asked the same thing again.
+const FRESH: Duration = Duration::from_secs(600);
+/// How many pages are kept.
+const KEPT: usize = 200;
+/// How long a page may be, in bytes.
+const LONGEST: u64 = 4_000_000;
+/// After this many pages with nothing to show, the player is asked whether to
+/// go on.
+const PATIENCE: usize = 4;
+
+/// A deck that somebody published.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Published {
+    number: u128,
+    /// Without the cards that are not in the game.
+    pub list: Arc<Decklist>,
+    pub by: String,
+    /// When, the way the site writes it, which sorts as it should.
+    at: String,
+    /// How many of its cards are not in the game.
+    pub missing: usize,
+}
+
+impl Published {
+    pub const fn id(&self) -> DeckId {
+        DeckId::Published(self.number)
+    }
+
+    /// The day it was published.
+    pub fn day(&self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let day = self.at.split('T').next().unwrap_or_default();
+        let parts: Vec<usize> = day.split('-').flat_map(str::parse).collect();
+        match parts[..] {
+            [year, month @ 1..=12, day] => format!("{} {day}, {year}", MONTHS[month - 1]),
+            _ => String::new(),
+        }
+    }
+}
+
+/// What is looked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Search {
+    pub side: Side,
+    pub faction: Option<Faction>,
+    /// Part of its name, who published it, or a card in it.
+    pub words: String,
+}
+
+impl Search {
+    /// The questions that find it. The site can't be asked for one thing or
+    /// another at once.
+    fn questions(&self) -> Vec<String> {
+        let side = match self.side {
+            Side::Runner => "runner",
+            Side::Corp => "corp",
+        };
+        let mut all = format!("filter[side_id]={side}");
+        if let Some(faction) = self.faction {
+            all += &format!("&filter[faction_id]={}", id_of(faction));
+        }
+        // These mean something to the site.
+        let words = self.words.replace([',', '{', '}', '"'], " ");
+        let words = words.trim();
+        if words.is_empty() {
+            return vec![all];
+        }
+        let card = card_called(words, self.side).map(|card| format!("card_id]={card}"));
+        let words = encoded(words);
+        let ways = [format!("name][match]={words}"), format!("user_id]={words}")];
+        let ways = ways.into_iter().chain(card);
+        ways.map(|way| format!("{all}&filter[{way}")).collect()
+    }
+}
+
+const fn id_of(faction: Faction) -> &'static str {
+    match faction {
+        Faction::Anarch => "anarch",
+        Faction::Criminal => "criminal",
+        Faction::Shaper => "shaper",
+        Faction::NeutralRunner => "neutral_runner",
+        Faction::HaasBioroid => "haas_bioroid",
+        Faction::Jinteki => "jinteki",
+        Faction::Nbn => "nbn",
+        Faction::WeylandConsortium => "weyland_consortium",
+        Faction::NeutralCorp => "neutral_corp",
+    }
+}
+
+/// The only card that could be meant.
+fn card_called(words: &str, side: Side) -> Option<Name> {
+    /// Fewer letters could mean anything.
+    const LEAST: usize = 3;
+    let words = simplified(words);
+    if words.chars().count() < LEAST {
+        return None;
+    }
+    let ours = || {
+        cards::all()
+            .iter()
+            .filter(|def| def.side == side && !def.back)
+    };
+    if let Some(exactly) = ours().find(|def| simplified(def.title) == words) {
+        return Some(exactly.id);
+    }
+    let mut found = ours().filter(|def| begins_word(&simplified(def.title), &words));
+    let first = found.next()?;
+    found.next().is_none().then_some(first.id)
+}
+
+/// Whether a word in the text begins like this.
+pub fn begins_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        !before.is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// As it has to be written in an address.
+fn encoded(words: &str) -> String {
+    let bytes = words.bytes().map(|byte| match byte {
+        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => char::from(byte).into(),
+        _ => format!("%{byte:02X}"),
+    });
+    bytes.collect()
+}
+
+fn address(question: &str, page: usize) -> String {
+    let address = format!(
+        "{DECKLISTS}?{question}&fields[decklists]={FIELDS}&sort=-created_at\
+         &page[size]={PER_PAGE}&page[number]={page}"
+    );
+    address.replace('[', "%5B").replace(']', "%5D")
+}
+
+/// Shows a deck's own page in the browser.
+pub fn open_page(number: u128) {
+    // Only ever digits and dashes behind the address of the site.
+    let hex = format!("{number:032x}");
+    let parts = [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ];
+    let page = format!("https://netrunnerdb.com/en/decklist/{}", parts.join("-"));
+    if let Err(error) = open::that_detached(page) {
+        warn!("The browser could not be opened: {error}");
+    }
+}
+
+/// How far one question has been followed.
+#[derive(Debug)]
+struct Way {
+    question: String,
+    /// The next page.
+    page: usize,
+    /// When the last deck that was fetched was published.
+    reached: Option<String>,
+    more: bool,
+}
+
+/// How looking for decks is going.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Looking,
+    /// There is more, once the player gets to the end.
+    More,
+    /// There may be more, but nothing was found for a while.
+    Tired,
+    All,
+    /// The site did not answer. These are pages from before, if there are any.
+    Unreachable,
+}
+
+/// The published decks that have been fetched.
+#[derive(Resource)]
+pub struct Site {
+    folder: Option<PathBuf>,
+    /// To the thread that asks, once there is one.
+    line: Option<Line>,
+    search: Option<Search>,
+    ways: Vec<Way>,
+    /// Newest first.
+    found: Vec<Published>,
+    /// The number of the last round of questions, and whether it is answered.
+    round: u32,
+    waiting: bool,
+    failed: bool,
+    /// How many were shown when more were asked for, and how often that was
+    /// for nothing.
+    shown: usize,
+    vain: usize,
+}
+
+struct Line {
+    asks: Sender<Ask>,
+    answers: Mutex<Receiver<Answer>>,
+}
+
+struct Ask {
+    round: u32,
+    addresses: Vec<String>,
+}
+
+struct Answer {
+    round: u32,
+    /// Each address and what was there.
+    pages: Vec<(String, Fetched)>,
+}
+
+/// A page of decks, if there is one, and whether the site could not be reached.
+struct Fetched {
+    page: Option<Page>,
+    failed: bool,
+}
+
+struct Page {
+    decks: Vec<Published>,
+    /// When its last deck was published.
+    reached: Option<String>,
+    more: bool,
+}
+
+impl Site {
+    /// Keeps what it fetches in a folder in this one.
+    pub fn new(folder: Option<PathBuf>) -> Self {
+        Self {
+            folder: folder.map(|folder| folder.join("netrunnerdb")),
+            line: None,
+            search: None,
+            ways: Vec::new(),
+            found: Vec::new(),
+            round: 0,
+            waiting: false,
+            failed: false,
+            shown: 0,
+            vain: 0,
+        }
+    }
+
+    pub fn state(&self) -> State {
+        match () {
+            () if self.waiting => State::Looking,
+            () if self.failed => State::Unreachable,
+            () if self.ways.iter().all(|way| !way.more) => State::All,
+            () if self.vain >= PATIENCE => State::Tired,
+            () => State::More,
+        }
+    }
+
+    pub fn find(&self, id: DeckId) -> Option<&Published> {
+        self.found.iter().find(|deck| deck.id() == id)
+    }
+
+    /// The decks up to where every question has been followed, or others would
+    /// turn up between them later.
+    pub fn found(&self) -> impl Iterator<Item = &Published> {
+        let unread = self.unread().and_then(|way| way.reached.as_ref());
+        let there = move |deck: &&Published| unread.is_none_or(|reached| deck.at >= *reached);
+        self.found.iter().filter(there)
+    }
+
+    /// Which question with more to it has got the least far back.
+    fn unread(&self) -> Option<&Way> {
+        let more = self.ways.iter().filter(|way| way.more);
+        more.max_by_key(|way| way.reached.as_ref())
+    }
+
+    /// Begins looking for something else, unless that is what was looked for.
+    pub fn look_for(&mut self, search: &Search) -> bool {
+        if self.search.as_ref() == Some(search) {
+            return false;
+        }
+        let way = |question| Way {
+            question,
+            page: 1,
+            reached: None,
+            more: true,
+        };
+        self.ways = search.questions().into_iter().map(way).collect();
+        self.search = Some(search.clone());
+        self.found.clear();
+        self.go_on();
+        true
+    }
+
+    /// Tries again, or looks further than it did.
+    pub fn go_on(&mut self) {
+        self.failed = false;
+        self.shown = 0;
+        self.vain = 0;
+        self.ask();
+    }
+
+    /// Fetches more if there is any, when this many of the decks are shown.
+    pub fn want_more(&mut self, shown: usize) -> bool {
+        if self.state() != State::More {
+            return false;
+        }
+        self.vain = if shown > self.shown { 0 } else { self.vain + 1 };
+        self.shown = shown;
+        if self.vain < PATIENCE {
+            self.ask();
+        }
+        true
+    }
+
+    fn ask(&mut self) {
+        // Every question once, and then whichever holds up the others.
+        let mut next: Vec<_> = self
+            .ways
+            .iter()
+            .filter(|way| way.reached.is_none())
+            .collect();
+        next.retain(|way| way.more);
+        if next.is_empty() {
+            next.extend(self.unread());
+        }
+        let addresses = next.iter().map(|way| address(&way.question, way.page));
+        let addresses: Vec<_> = addresses.collect();
+        if addresses.is_empty() {
+            return;
+        }
+        self.round += 1;
+        self.waiting = true;
+        let ask = Ask {
+            round: self.round,
+            addresses,
+        };
+        let line = self
+            .line
+            .get_or_insert_with(|| connect(self.folder.clone()));
+        let sent = line.asks.send(ask);
+        sent.expect("the thread that asks NetrunnerDB stopped");
+    }
+
+    /// Takes in what was fetched, if anything was.
+    pub fn hear(&mut self) -> bool {
+        let Some(line) = &mut self.line else {
+            return false;
+        };
+        let answers = line.answers.get_mut().expect("only used here");
+        let round = self.round;
+        // Whatever was asked before the last question no longer matters.
+        let Some(answer) = answers.try_iter().find(|answer| answer.round == round) else {
+            return false;
+        };
+        self.waiting = false;
+        for (from, fetched) in answer.pages {
+            self.failed |= fetched.failed;
+            let mut ways = self.ways.iter_mut();
+            let way = ways.find(|way| address(&way.question, way.page) == from);
+            let (Some(way), Some(page)) = (way, fetched.page) else {
+                continue;
+            };
+            way.page += 1;
+            way.more = page.more;
+            way.reached = page.reached;
+            for deck in page.decks {
+                if self.found.iter().all(|other| other.number != deck.number) {
+                    self.found.push(deck);
+                }
+            }
+        }
+        self.found
+            .sort_by(|one, other| (&other.at, other.number).cmp(&(&one.at, one.number)));
+        true
+    }
+}
+
+/// Starts the thread that asks the site.
+fn connect(folder: Option<PathBuf>) -> Line {
+    let (asks, asked) = channel::<Ask>();
+    let (done, answers) = channel();
+    thread::spawn(move || {
+        let agent = agent();
+        while let Ok(mut ask) = asked.recv() {
+            let mut pages = Vec::new();
+            let mut number = 0;
+            while let Some(address) = ask.addresses.get(number) {
+                let (fetched, asked_site) = fetch(&agent, folder.as_deref(), address);
+                pages.push((address.clone(), fetched));
+                number += 1;
+                if asked_site {
+                    thread::sleep(PAUSE);
+                }
+                // Something else is wanted by now.
+                if let Some(newer) = asked.try_iter().last() {
+                    ask = newer;
+                    pages.clear();
+                    number = 0;
+                }
+            }
+            let round = ask.round;
+            if done.send(Answer { round, pages }).is_err() {
+                break;
+            }
+        }
+    });
+    Line {
+        asks,
+        answers: Mutex::new(answers),
+    }
+}
+
+fn agent() -> ureq::Agent {
+    // The certificates that the rest of the computer trusts.
+    let certificates = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier);
+    let agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .user_agent("deck-browser/1.0")
+        .timeout_global(Some(Duration::from_secs(20)))
+        .tls_config(certificates.build());
+    agent.build().new_agent()
+}
+
+/// Fetches a page, or takes it from those that were kept. Says as well whether
+/// the site was asked for it.
+fn fetch(agent: &ureq::Agent, folder: Option<&Path>, address: &str) -> (Fetched, bool) {
+    let file = folder.map(|folder| folder.join(file_for(address)));
+    let kept = file.as_deref().and_then(|file| Kept::read(file, address));
+    let fetched = |page, failed| Fetched { page, failed };
+    if let Some(kept) = kept.as_ref().filter(|kept| kept.age < FRESH) {
+        return (fetched(read_page(&kept.text), false), false);
+    }
+    let answer = get(agent, address, kept.as_ref().map(|kept| &*kept.tag));
+    let answer = answer.map(|new| match (new, &kept) {
+        (Some((text, tag)), _) => (text, tag),
+        (None, Some(kept)) => (kept.text.clone(), kept.tag.clone()),
+        (None, None) => Default::default(),
+    });
+    let read = |(text, tag): (String, String)| {
+        let page = read_page(&text).ok_or("this is not a page of decks")?;
+        Ok::<_, Box<dyn std::error::Error>>((page, text, tag))
+    };
+    match answer.and_then(read) {
+        Ok((page, text, tag)) => {
+            if let (Some(folder), Some(file)) = (folder, &file) {
+                let kept = json!({ "address": address, "tag": tag, "text": text });
+                let done = write_whole(file, &kept.to_string()).and_then(|()| tidy_up(folder));
+                if let Err(error) = done {
+                    warn!("Decks from NetrunnerDB could not be kept: {error}");
+                }
+            }
+            (fetched(Some(page), false), true)
+        }
+        Err(error) => {
+            warn!("NetrunnerDB did not answer: {error}");
+            let page = kept.and_then(|kept| read_page(&kept.text));
+            (fetched(page, true), true)
+        }
+    }
+}
+
+/// What is there now and its tag, or nothing if it still has the tag it had.
+fn get(
+    agent: &ureq::Agent,
+    address: &str,
+    tag: Option<&str>,
+) -> Result<Option<(String, String)>, Box<dyn std::error::Error>> {
+    let mut ask = agent.get(address);
+    if let Some(tag) = tag.filter(|tag| !tag.is_empty()) {
+        ask = ask.header("If-None-Match", tag);
+    }
+    let mut answer = ask.call()?;
+    if answer.status() == ureq::http::StatusCode::NOT_MODIFIED {
+        return Ok(None);
+    }
+    let tag = answer
+        .headers()
+        .get("etag")
+        .and_then(|tag| tag.to_str().ok());
+    let tag = tag.unwrap_or_default().to_owned();
+    let text = answer.body_mut().with_config().limit(LONGEST);
+    Ok(Some((text.read_to_string()?, tag)))
+}
+
+/// A page that was kept.
+struct Kept {
+    text: String,
+    /// How the site calls this state of it.
+    tag: String,
+    age: Duration,
+}
+
+impl Kept {
+    fn read(file: &Path, address: &str) -> Option<Self> {
+        let written = fs::metadata(file).and_then(|about| about.modified()).ok()?;
+        let kept: Value = serde_json::from_str(&fs::read_to_string(file).ok()?).ok()?;
+        // Two addresses may have the same file.
+        (kept["address"] == address).then_some(())?;
+        Some(Self {
+            text: kept["text"].as_str()?.to_owned(),
+            tag: kept["tag"].as_str()?.to_owned(),
+            // One from the future is as good as any old one.
+            age: SystemTime::now().duration_since(written).unwrap_or(FRESH),
+        })
+    }
+}
+
+fn file_for(address: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    address.hash(&mut hasher);
+    format!("{:016x}.json", hasher.finish())
+}
+
+/// Throws away the oldest pages when there are too many.
+fn tidy_up(folder: &Path) -> std::io::Result<()> {
+    let mut all = Vec::new();
+    for file in fs::read_dir(folder)? {
+        let file = file?;
+        if file.path().extension().is_some_and(|kind| kind == "json") {
+            all.push((file.metadata()?.modified()?, file.path()));
+        }
+    }
+    all.sort();
+    let extra = all.len().saturating_sub(KEPT);
+    all[..extra]
+        .iter()
+        .try_for_each(|(_, file)| fs::remove_file(file))
+}
+
+fn read_page(text: &str) -> Option<Page> {
+    let page: Value = serde_json::from_str(text).ok()?;
+    let decks = page["data"].as_array()?;
+    let last = decks
+        .last()
+        .and_then(|deck| deck["attributes"]["created_at"].as_str());
+    Some(Page {
+        reached: last.map(str::to_owned),
+        more: decks.len() >= PER_PAGE && last.is_some(),
+        decks: decks.iter().filter_map(read_deck).collect(),
+    })
+}
+
+/// A deck the way the site describes it, unless it is for somebody who is not
+/// in the game.
+fn read_deck(deck: &Value) -> Option<Published> {
+    /// More copies than anyone would have of a card.
+    const MOST: u64 = 99;
+    let number = deck["id"].as_str()?.replace('-', "");
+    let about = &deck["attributes"];
+    let who = cards::find(about["identity_card_id"].as_str()?)?;
+    let is_identity = |def: &CardDef| matches!(def.card_type, CardType::Identity { .. });
+    if !is_identity(who) || who.back {
+        return None;
+    }
+    let mut missing = 0;
+    let mut list = Decklist {
+        name: tidy(&about["name"], 80).unwrap_or_else(|| "Untitled".to_owned()),
+        deck: Deck::new(who.id),
+    };
+    for (card, copies) in about["card_slots"].as_object()? {
+        let copies = usize::try_from(copies.as_u64()?.min(MOST)).ok()?;
+        match cards::find(card) {
+            Some(card) if is_identity(card) => {}
+            Some(card) => list.set_copies(card.id, copies),
+            None => missing += copies,
+        }
+    }
+    Some(Published {
+        number: u128::from_str_radix(&number, 16).ok()?,
+        list: Arc::new(list),
+        by: tidy(&about["user_id"], 40).unwrap_or_else(|| "Somebody".to_owned()),
+        at: about["created_at"].as_str()?.to_owned(),
+        missing,
+    })
+}
+
+/// What somebody wrote, on one line and without what can't be shown.
+fn tidy(words: &Value, most: usize) -> Option<String> {
+    let shown = |letter: &char| {
+        // Arrows and other signs, pictures, and marks that turn text around.
+        !letter.is_control()
+            && !matches!(letter,
+                '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+                | '\u{2190}'..='\u{2bff}' | '\u{e000}'..='\u{f8ff}' | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}' | '\u{1f000}'..)
+    };
+    let words = words.as_str()?.replace(char::is_whitespace, " ");
+    let words: String = words.chars().filter(shown).collect();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words: String = words.chars().take(most).collect();
+    (!words.is_empty()).then_some(words)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::saves::tests::Folder;
+
+    const LOUP: &str = "rene_loup_arcemont_party_animal";
+
+    fn deck(number: u32, at: &str) -> Value {
+        json!({
+            "id": format!("e4894b0d-5552-4444-a829-{number:012x}"),
+            "type": "decklists",
+            "attributes": {
+                "name": format!("Deck {number}"),
+                "user_id": "Someone",
+                "created_at": at,
+                "identity_card_id": LOUP,
+                "card_slots": { LOUP: 1, "sure_gamble": 3, "a_card_from_long_ago": 2 },
+            },
+        })
+    }
+
+    /// A page of decks published on these days.
+    fn page(days: impl IntoIterator<Item = (u32, String)>) -> String {
+        let decks = days.into_iter().map(|(number, at)| deck(number, &at));
+        json!({ "data": decks.collect::<Vec<_>>() }).to_string()
+    }
+
+    fn search(words: &str) -> Search {
+        Search {
+            side: Side::Runner,
+            faction: None,
+            words: words.to_owned(),
+        }
+    }
+
+    /// A site that only answers what a test makes it answer.
+    fn silent() -> (Site, Receiver<Ask>, Sender<Answer>) {
+        let (asks, asked) = channel();
+        let (done, answers) = channel();
+        let line = Line {
+            asks,
+            answers: Mutex::new(answers),
+        };
+        let site = Site {
+            line: Some(line),
+            ..Site::new(None)
+        };
+        (site, asked, done)
+    }
+
+    /// One with this deck on it, for tests of what is done with it.
+    pub fn with_a_deck(list: &Decklist, missing: usize) -> (Site, DeckId) {
+        let deck = Published {
+            number: 7,
+            list: Arc::new(list.clone()),
+            by: "Someone".to_owned(),
+            at: "2026-12-23T15:16:57+00:00".to_owned(),
+            missing,
+        };
+        let id = deck.id();
+        let site = Site {
+            found: vec![deck],
+            ..Site::new(None)
+        };
+        (site, id)
+    }
+
+    #[test]
+    fn a_deck_is_read_without_what_is_not_in_the_game() {
+        let found = read_deck(&deck(3, "2026-12-03T15:16:57+00:00")).expect("it is a deck");
+        assert_eq!(found.list.deck.identity, LOUP);
+        assert_eq!(found.list.deck.cards, [("sure_gamble".to_owned(), 3)]);
+        assert_eq!(found.missing, 2);
+        assert_eq!(found.day(), "Dec 3, 2026");
+        let mut other = deck(4, "2026-12-03T15:16:57+00:00");
+        other["attributes"]["identity_card_id"] = json!("somebody_from_long_ago");
+        assert_eq!(read_deck(&other), None);
+        // Something that is no page at all.
+        assert!(read_page("<html>").is_none());
+        assert!(read_page(r#"{"errors":[]}"#).is_none());
+    }
+
+    #[test]
+    fn names_are_shown_plainly() {
+        let tidied = |words: &str| tidy(&json!(words), 12);
+        assert_eq!(tidied(" 🎨 Tāo\n tricks 🪃"), Some("Tāo tricks".to_owned()));
+        assert_eq!(tidied("🎨\u{202e}"), None);
+        assert_eq!(tidied("A very long name"), Some("A very long ".to_owned()));
+    }
+
+    #[test]
+    fn words_look_for_names_players_and_cards() {
+        assert_eq!(search(" ").questions(), ["filter[side_id]=runner"]);
+        let questions = search("Loup").questions();
+        assert_eq!(questions.len(), 3);
+        assert!(questions[2].ends_with(&format!("filter[card_id]={LOUP}")));
+        // Nothing gets out of its place in the address.
+        let questions = search("a&b=ü, {c}").questions();
+        assert!(questions[0].ends_with("filter[name][match]=a%26b%3D%C3%BC%20%20%20c"));
+        let anarchs = Search {
+            faction: Some(Faction::Anarch),
+            ..search("")
+        };
+        assert!(anarchs.questions()[0].ends_with("&filter[faction_id]=anarch"));
+        // It could be any of them.
+        assert_eq!(card_called("the", Side::Runner), None);
+        assert_eq!(card_called("sure gam", Side::Runner), Some("sure_gamble"));
+        assert_eq!(card_called("sure gam", Side::Corp), None);
+    }
+
+    /// Answers a question with a page of decks from this day of the month back
+    /// to that many days earlier, and says what had been asked.
+    fn answer(asked: &Receiver<Ask>, done: &Sender<Answer>, pages: &[&str]) -> Vec<String> {
+        let ask = asked.try_recv().expect("something was asked");
+        assert_eq!(ask.addresses.len(), pages.len());
+        let read = pages.iter().map(|text| Fetched {
+            page: read_page(text),
+            failed: text.is_empty(),
+        });
+        let sent = done.send(Answer {
+            round: ask.round,
+            pages: ask.addresses.iter().cloned().zip(read).collect(),
+        });
+        sent.expect("the test is listening");
+        ask.addresses
+    }
+
+    #[test]
+    fn decks_come_newest_first_from_every_question() {
+        let (mut site, asked, done) = silent();
+        assert!(site.look_for(&search("someone")));
+        assert!(!site.look_for(&search("someone")));
+        assert_eq!(site.state(), State::Looking);
+        // There are fifty more by name, and only one from the player.
+        let day = |number: u32| (number, format!("2026-12-01T12:{:02}:00+00:00", 59 - number));
+        let old = page([(90, "2025-01-01T00:00:00+00:00".to_owned()), day(0)]);
+        answer(&asked, &done, &[&page((0..50).map(day)), &old]);
+        assert!(site.hear());
+        // The old one waits until everything between has been found.
+        assert_eq!(site.found().count(), 50);
+        assert_eq!(site.state(), State::More);
+        assert!(site.want_more(50));
+        let next = answer(&asked, &done, &[&page([])]);
+        assert!(next[0].contains("match") && next[0].ends_with("page%5Bnumber%5D=2"));
+        assert!(site.hear());
+        assert_eq!(site.found().count(), 51);
+        assert_eq!(site.state(), State::All);
+        assert!(!site.want_more(51));
+    }
+
+    #[test]
+    fn an_answer_to_an_older_question_is_ignored() {
+        let (mut site, asked, done) = silent();
+        site.look_for(&search(""));
+        answer(&asked, &done, &[&page([(1, "2026-12-01".to_owned())])]);
+        site.look_for(&search("x"));
+        assert!(!site.hear());
+        assert_eq!(site.found().count(), 0);
+    }
+
+    #[test]
+    fn it_can_be_tried_again() {
+        let (mut site, asked, done) = silent();
+        site.look_for(&search(""));
+        answer(&asked, &done, &[""]);
+        assert!(site.hear());
+        assert_eq!(site.state(), State::Unreachable);
+        // Only when the player asks for it.
+        assert!(!site.want_more(0));
+        site.go_on();
+        answer(&asked, &done, &[&page([(1, "2026-12-01".to_owned())])]);
+        assert!(site.hear());
+        assert_eq!(site.state(), State::All);
+        assert_eq!(site.found().count(), 1);
+    }
+
+    #[test]
+    fn it_does_not_look_for_ever_when_there_is_nothing_to_show() {
+        let (mut site, asked, done) = silent();
+        site.look_for(&search(""));
+        let full = |round: u32| page((0..50).map(|n| (round * 50 + n, format!("{}", 9 - round))));
+        let mut rounds = 0;
+        loop {
+            answer(&asked, &done, &[&full(rounds)]);
+            assert!(site.hear());
+            rounds += 1;
+            site.want_more(0);
+            if site.state() == State::Tired {
+                break;
+            }
+            assert!(rounds < 9);
+        }
+        site.go_on();
+        assert_eq!(site.state(), State::Looking);
+        assert!(asked.try_recv().is_ok());
+    }
+
+    #[test]
+    fn pages_are_kept_and_the_oldest_are_thrown_away() {
+        let folder = Folder::new("netrunnerdb");
+        let address = address("filter[side_id]=runner", 1);
+        let file = folder.0.join(file_for(&address));
+        assert!(Kept::read(&file, &address).is_none());
+        let kept = json!({ "address": address, "tag": "W/\"1\"", "text": page([]) });
+        write_whole(&file, &kept.to_string()).expect("it can be written");
+        let there = Kept::read(&file, &address).expect("it was kept");
+        assert!(there.age < FRESH);
+        assert!(Kept::read(&file, "somewhere else").is_none());
+        // So nobody needs to be asked.
+        let (fetched, asked) = fetch(&agent(), Some(&folder.0), &address);
+        assert!(!asked && !fetched.failed && fetched.page.is_some());
+
+        for number in 0..KEPT {
+            fs::write(folder.0.join(format!("{number}.json")), "").expect("it can be written");
+        }
+        tidy_up(&folder.0).expect("they can be removed");
+        let left = fs::read_dir(&folder.0).expect("it is there").count();
+        assert_eq!(left, KEPT);
+    }
+}

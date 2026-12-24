@@ -106,6 +106,11 @@ pub const SHELF: Shape = Shape {
     wide: 208.0,
     under: 64.0,
 };
+/// How decks from NetrunnerDB do, under more to choose from.
+pub const PUBLISHED: Shape = Shape {
+    top: 158.0,
+    ..SHELF
+};
 /// How the cards that a deck could have are laid out.
 pub const POOL: Shape = Shape {
     top: 150.0,
@@ -160,6 +165,12 @@ impl Grid {
     pub fn back_to_top(&mut self) {
         self.scrolled = 0.0;
         self.to = 0.0;
+    }
+
+    /// Whether there is little left below what can be seen.
+    pub fn ends_soon(&self) -> bool {
+        let ahead = 2.0 * self.shape.row();
+        self.to + ahead >= self.shape.furthest(self.cells.len())
     }
 
     /// Scrolls just far enough to show this cell.
@@ -481,7 +492,8 @@ fn caption(
                         TextLayout::no_wrap(),
                     ));
                     let colour = if *warning { WARNING } else { SOFT };
-                    lines.spawn(l.text(about, Size::Small, colour));
+                    let about = l.text(about, Size::Small, colour);
+                    lines.spawn((about, TextLayout::no_wrap()));
                 });
         }
         Under::Copies {

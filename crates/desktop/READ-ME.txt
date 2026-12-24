@@ -37,6 +37,16 @@ DECKS OF YOUR OWN
   Click the deck's own name to change it. Everything is kept as you go. What the
   deck still breaks is said above the keys, and it can be played when nothing is.
 
+DECKS FROM NETRUNNERDB
+  The third tab under Decks shows what people have published on netrunnerdb.com,
+  the newest first. Type part of a deck's name, a player's whole name or a card
+  to look for those. Play this deck, or Keep a copy, makes it one of yours. Decks
+  with cards that Icebreach does not have yet are left out until you click Only
+  cards we have.
+  This is the only part of Icebreach that uses the internet, and only while you
+  look at it. It asks for decks and sends nothing about you. What you have seen
+  is kept, so that it is still there without a connection.
+
 KEYS
   F11  Full screen
   U    Take back the last choice, if nothing was revealed since. Ctrl+Z takes back
