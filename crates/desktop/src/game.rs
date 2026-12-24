@@ -229,6 +229,11 @@ impl Table {
         self.scene.ending.as_ref().is_some_and(|ending| ending.won)
     }
 
+    /// The game, once there is one.
+    pub fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
+    }
+
     /// Whether there is a game that is not over yet.
     pub fn unfinished(&self) -> bool {
         self.on == Screen::Game && self.scene.ending.is_none()

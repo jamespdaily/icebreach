@@ -1,9 +1,12 @@
 use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
-    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, RunCost, SeenCard, ServerId,
-    ServerView, Side, View, WinReason,
+    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ReplayError, RunCost,
+    SeenCard, ServerId, ServerView, Side, View, WinReason,
 };
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::corp;
 use crate::decks::Matchup;
@@ -32,6 +35,29 @@ pub struct Session {
     asked_in: u32,
     /// Positions that may still be returned to, and what the Corp knew then.
     undo: Vec<Before>,
+}
+
+/// A game that was left at one of the player's choices, to be put away and
+/// picked up again later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    replay: Replay,
+    /// How many choices there were at the window that was passed by.
+    window: Option<usize>,
+    asked_in: u32,
+    /// How things stood, in case another version plays it back differently.
+    stands: String,
+}
+
+/// Why a game could not be picked up again.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum RestoreError {
+    /// It cannot be played back.
+    #[error(transparent)]
+    Replay(#[from] ReplayError),
+    /// It can, but it comes out differently.
+    #[error("the cards or rules have changed since, so it plays out differently")]
+    Changed,
 }
 
 /// A position that may be returned to.
@@ -107,6 +133,52 @@ impl Session {
     pub fn resume(replay: Replay) -> Option<Self> {
         let game = Game::from_replay(replay).ok()?;
         Some(Self::from_game(game, None))
+    }
+
+    /// Everything it takes to go on from here another time. The one thing that is
+    /// left out is what could be taken back.
+    #[must_use]
+    pub fn save(&self) -> Saved {
+        Saved {
+            replay: self.game.replay(),
+            window: self.window.as_ref().map(Game::choices_made),
+            asked_in: self.asked_in,
+            stands: stands(&self.game),
+        }
+    }
+
+    /// Goes on with a game from [`Session::save`], against a Corp that thinks
+    /// ahead and still knows whatever it knew.
+    pub fn restore(saved: Saved, effort: Effort) -> Result<Self, RestoreError> {
+        let mut corp = Thinker::corp(effort).trained(Net::ours());
+        let mut window = None;
+        let game = Game::from_replay_telling(saved.replay, |game, events| {
+            for event in events {
+                corp.saw(&event.seen_by(Side::Corp));
+            }
+            if saved.window == Some(game.choices_made()) {
+                window = Some(game.clone());
+            }
+        })?;
+        let mut session = Self {
+            game,
+            options: Vec::new(),
+            corp: Some(corp),
+            window,
+            asked_in: saved.asked_in,
+            undo: Vec::new(),
+        };
+        session.options = session.offers();
+        if stands(&session.game) != saved.stands || session.options.is_empty() {
+            return Err(RestoreError::Changed);
+        }
+        Ok(session)
+    }
+
+    /// Whether somebody has won.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        self.game.outcome().is_some()
     }
 
     /// The game so far.
@@ -364,6 +436,24 @@ impl Session {
         self.options = self.offers();
         true
     }
+}
+
+/// Everything that is easy to tell apart about a game, in words.
+fn stands(game: &Game) -> String {
+    let of = |side| {
+        let own = game.view(side).own;
+        format!(
+            "{} points, {} credits, {} clicks, {} in the deck, holding {}, discarded {}",
+            own.points,
+            own.credits,
+            own.clicks,
+            own.deck_size,
+            show::names(&own.hand).join(" "),
+            show::names(&own.discard).join(" "),
+        )
+    };
+    let (corp, runner) = (of(Side::Corp), of(Side::Runner));
+    format!("Turn {}. Corp: {corp}. Runner: {runner}.", game.turn())
 }
 
 struct Step<'a> {
@@ -2136,6 +2226,68 @@ mod tests {
             let in_rig = |id: &String| scene.rig.iter().any(|card| card.id == *id);
             assert!(option.with.iter().all(in_rig), "{option:?}");
         }
+    }
+
+    #[test]
+    fn a_saved_game_goes_on_as_if_it_had_never_been_away() {
+        let effort = Effort {
+            games: 1,
+            rounds: 1,
+            turns: 1,
+            threads: 1,
+        };
+        for (number, matchup) in Matchup::ALL.into_iter().enumerate().step_by(5) {
+            let mut session = Session::thinking(matchup, number as u64, effort);
+            let mut random = number as u64 + 1;
+            let mut choose = |sessions: &mut [&mut Session]| {
+                random = random
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                let options = sessions[0].options.len().max(1);
+                for session in sessions {
+                    session.choose((random >> 33) as usize % options);
+                }
+            };
+            for _ in 0..40 {
+                let before = session.clone();
+                choose(&mut [&mut session]);
+                if session.is_over() {
+                    session = before;
+                    break;
+                }
+            }
+            let looks = |session: &Session| {
+                let scene = Scene {
+                    can_undo: false,
+                    ..session.scene()
+                };
+                serde_json::to_string(&scene).expect("plain data")
+            };
+            let text = serde_json::to_string(&session.save()).expect("plain data");
+            let saved = serde_json::from_str(&text).expect("it was just written");
+            let mut restored = Session::restore(saved, effort).expect("nothing has changed");
+            assert_eq!(restored.save(), session.save(), "{matchup}");
+            for _ in 0..6 {
+                assert_eq!(looks(&restored), looks(&session), "{matchup}");
+                choose(&mut [&mut session, &mut restored]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_game_that_plays_out_differently_is_not_picked_up() {
+        let saved = Session::between(Matchup::STARTER, 4).save();
+        let effort = Effort::default();
+        let other_seed = Saved {
+            stands: Session::between(Matchup::STARTER, 5).save().stands,
+            ..saved.clone()
+        };
+        let refused = Session::restore(other_seed, effort).map(|_| ());
+        assert_eq!(refused, Err(RestoreError::Changed));
+        let mut old = saved;
+        old.replay.rules = "old".to_owned();
+        let refused = Session::restore(old, effort).map(|_| ());
+        assert!(matches!(refused, Err(RestoreError::Replay(_))));
     }
 
     #[test]

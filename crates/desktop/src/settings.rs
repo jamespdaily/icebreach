@@ -54,7 +54,7 @@ pub struct Remembered {
 impl Remembered {
     /// What the player chose last time.
     pub fn last() -> Self {
-        let text = file().and_then(|file| std::fs::read_to_string(file).ok());
+        let text = folder().and_then(|folder| std::fs::read_to_string(folder.join(FILE)).ok());
         text.map_or_else(Self::default, |text| Self::read(&text))
     }
 
@@ -86,22 +86,25 @@ impl Remembered {
     }
 
     fn remember(self) -> std::io::Result<()> {
-        let Some(file) = file() else { return Ok(()) };
-        if let Some(folder) = file.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::write(file, self.written())
+        let Some(folder) = folder() else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join(FILE), self.written())
     }
 }
 
-/// Where settings are kept on this computer.
-fn file() -> Option<PathBuf> {
+/// The file with the settings.
+const FILE: &str = "settings.txt";
+
+/// Where everything of the player's is kept on this computer.
+pub fn folder() -> Option<PathBuf> {
     let folder = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     let base = folder("APPDATA")
         .or_else(|| folder("XDG_CONFIG_HOME"))
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(folder("HOME")?).join(".config")))?;
-    Some(base.join("icebreach/settings.txt"))
+    Some(base.join("icebreach"))
 }
 
 /// Whether the list of settings is open.

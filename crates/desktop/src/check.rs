@@ -7,8 +7,9 @@
 //! first two decks with that in their names. `--backgrounds city` shows those
 //! pictures behind the cards. `--screen result` shows how a game went that the
 //! practice Runner played. `--screen home` and `--screen matchup` begin there,
-//! as the game does when none of these ask for anything else. `--script` takes steps separated
-//! by `;` and quits after the last:
+//! as the game does when none of these ask for anything else. `--folder somewhere`
+//! keeps the game that is being played there: a script leaves the player's own
+//! alone. `--script` takes steps separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
 //! - `?` lists the options
@@ -35,7 +36,7 @@ use bevy::window::{CursorMoved, WindowEvent};
 use icebreach_play::Matchup;
 
 use crate::game::{Pick, Playback, Screen, Table};
-use crate::settings::Backgrounds;
+use crate::settings::{self, Backgrounds};
 use crate::table::at;
 
 #[derive(Resource)]
@@ -50,6 +51,7 @@ pub struct Check {
     pub screen: Option<Screen>,
     /// The decks were asked for.
     decks: bool,
+    folder: Option<PathBuf>,
     script: Option<VecDeque<String>>,
     wait: f32,
 }
@@ -65,6 +67,7 @@ impl Check {
             backgrounds: None,
             screen: None,
             decks: false,
+            folder: None,
             script: None,
             wait: 0.0,
         };
@@ -90,6 +93,7 @@ impl Check {
                     }
                 }
                 "--backgrounds" => check.backgrounds = Backgrounds::named(&value),
+                "--folder" => check.folder = Some(value.into()),
                 "--seed" => check.seed = value.parse().ok(),
                 "--played" => check.played = value.parse().unwrap_or(0),
                 "--script" => check.script = Some(value.split(';').map(str::to_owned).collect()),
@@ -123,6 +127,12 @@ impl Check {
     /// Whether nobody is playing.
     pub fn scripted(&self) -> bool {
         self.script.is_some()
+    }
+
+    /// Where the game that is being played is kept.
+    pub fn folder(&self) -> Option<PathBuf> {
+        let usual = || (!self.scripted()).then(settings::folder).flatten();
+        self.folder.clone().or_else(usual)
     }
 
     /// How time passes. A script gets the same steps on any computer, however

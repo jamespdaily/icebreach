@@ -18,10 +18,12 @@ PLAYING
 
   You play the Runner. Pick yours and the Corp from the small portraits, or the
   ? to be surprised, then one of their decks. Your deck is listed at the right:
-  point at a card's name to see it. Then choose Jack in. Leaving for Home keeps your game
-  waiting there until you close Icebreach.
+  point at a card's name to see it. Then choose Jack in.
+  Your game is saved after every choice. Close Icebreach whenever you like, and
+  choose Continue the next time. Only Undo doesn't reach back past that.
   After a game, a line shows how likely you were to win after every turn, and
-  which turn decided it. See the table shows how everything stood at the end.
+  which turn decided it. Credits shows what both of you had, and which cards
+  yours came from. See the table shows how everything stood at the end.
   The Corp thinks ahead: it knows which cards are in your deck, but never looks
   at your grip.
 

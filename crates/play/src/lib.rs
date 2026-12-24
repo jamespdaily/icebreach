@@ -23,6 +23,6 @@ mod worth;
 pub use corp::Scripted;
 pub use decks::{DeckPool, Decklist, HELD_OUT, Matchup, PoolError, all_decks};
 pub use runner::Runner;
-pub use session::{Landing, Session};
+pub use session::{Landing, RestoreError, Saved, Session};
 pub use story::{Story, Turn};
 pub use thinker::{Effort, Thinker};

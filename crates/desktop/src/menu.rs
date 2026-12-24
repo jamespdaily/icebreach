@@ -23,8 +23,7 @@ use crate::theme::{Theme, accent};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(UiMaterialPlugin::<Hexagon>::default())
-        .init_resource::<Portraits>()
-        .init_resource::<Left>();
+        .init_resource::<Portraits>();
 }
 
 /// The decks for the next game.
@@ -58,12 +57,29 @@ impl Picked {
 
 /// The game that was left to come here, just as it was.
 #[derive(Resource, Default)]
-pub struct Left(Option<(Table, Playback)>);
+pub struct Left {
+    game: Option<(Table, Playback)>,
+    /// Whether there was one that this version cannot go on with.
+    lost: bool,
+}
 
 impl Left {
+    /// What was left when Icebreach was closed.
+    pub fn since(kept: std::io::Result<Option<Table>>) -> Self {
+        let lost = kept.is_err();
+        if let Err(error) = &kept {
+            warn!("The game that was left cannot go on: {error}");
+        }
+        let game = kept.ok().flatten();
+        Self {
+            game: game.map(|game| (game, Playback::default())),
+            lost,
+        }
+    }
+
     /// Home, with whoever is in the middle of a game or was picked last.
     pub fn home(&self, picked: Picked) -> Table {
-        match &self.0 {
+        match &self.game {
             Some((game, _)) => Table::empty(Screen::Home, game.matchup, false),
             None => Table::empty(Screen::Home, picked.matchup, picked.surprise),
         }
@@ -93,7 +109,7 @@ pub fn go(
                 let before = std::mem::replace(&mut *table, empty);
                 let shown = std::mem::take(&mut *playback);
                 if before.unfinished() {
-                    left.0 = Some((before, shown));
+                    left.game = Some((before, shown));
                 }
                 if to == Go::Home {
                     *table = left.home(*picked);
@@ -115,12 +131,12 @@ pub fn go(
             }
             Go::Start => {
                 let seed = seed_from_clock();
-                left.0 = None;
+                *left = Left::default();
                 *playback = Playback::default();
                 *table = Table::new(picked.decided(seed), seed);
             }
             Go::Continue => {
-                if let Some((game, shown)) = left.0.take() {
+                if let Some((game, shown)) = left.game.take() {
                     (*table, *playback) = (game, shown);
                 }
             }
@@ -351,7 +367,7 @@ pub fn draw(
     commands
         .spawn(centred(at(0.0, -0.06, 0.0)))
         .with_children(|spot| {
-            let warning = left.0.as_ref().map(|_| "Ends the game you left");
+            let warning = left.game.as_ref().map(|_| "Ends the game you left");
             let size = Vec2::new(440.0, 112.0);
             pen.wide_key(spot, "Jack in", warning, size, Pick::Go(Go::Start));
         });
@@ -422,7 +438,7 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                 .with_child(l.text("Break in. Steal the agendas. Get out.", Size::Figure, SOFT));
             let size = Vec2::new(480.0, 108.0);
             page.spawn((spot(112.0, 336.0), Pickable::IGNORE))
-                .with_children(|spot| match &left.0 {
+                .with_children(|spot| match &left.game {
                     Some((game, _)) => {
                         let stands = standing(game);
                         pen.wide_key(
@@ -438,6 +454,11 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                         pen.wide_key(spot, "Play", about, size, Pick::Go(Go::Matchup));
                     }
                 });
+            if left.lost {
+                let sorry = "The game you left can't go on in this version.";
+                page.spawn((spot(116.0, 455.0), Pickable::IGNORE))
+                    .with_child(l.text(sorry, Size::Words, INK));
+            }
             page.spawn((
                 Node {
                     flex_direction: FlexDirection::Column,
@@ -447,7 +468,7 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                 Pickable::IGNORE,
             ))
             .with_children(|rows| {
-                if left.0.is_some() {
+                if left.game.is_some() {
                     pen.row(rows, "Play", "Pick a Runner and a Corp", Go::Matchup);
                 }
                 pen.row(rows, "Settings", "", Go::Settings);
@@ -768,7 +789,7 @@ mod tests {
             app.world_mut().write_message(Pick::Go(to));
             app.update();
             let table = app.world().resource::<Table>();
-            let kept = app.world().resource::<Left>().0.is_some();
+            let kept = app.world().resource::<Left>().game.is_some();
             (table.on, table.scene.credits, kept)
         };
         assert_eq!(to(Go::Home), (Screen::Home, 0, true));

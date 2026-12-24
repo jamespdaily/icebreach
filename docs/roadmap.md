@@ -25,7 +25,7 @@ need no graphics card or connection for it.
 ## The game
 
 1. **Fix what turns up in play** on Windows. Open: whether ice should be bigger.
-2. **Save and resume.** *Idea.*
+2. **Save and resume.** Built: a game goes on after Icebreach was closed.
 3. **Design pass: from launch to a game.** Pictures first, then building. See
    below.
 4. **Deck screen and editor**, with decks from NetrunnerDB.

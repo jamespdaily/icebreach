@@ -25,6 +25,7 @@ mod mesh;
 mod places;
 mod result;
 mod run;
+mod saves;
 mod scene;
 mod settings;
 mod shafts;
@@ -74,6 +75,12 @@ fn main() -> AppExit {
         lobby => Table::empty(lobby, matchup, picked.surprise),
     };
     table.skip(check.played);
+    let shelf = saves::Shelf::new(check.folder());
+    let mut left = menu::Left::default();
+    if table.on == Screen::Home {
+        left = menu::Left::since(shelf.take_up());
+        table = left.home(picked);
+    }
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -108,6 +115,8 @@ fn main() -> AppExit {
     .insert_resource(backgrounds)
     .insert_resource(picked)
     .init_resource::<settings::Open>()
+    .insert_resource(left)
+    .insert_resource(shelf)
     .insert_resource(table)
     .insert_resource(check.clock())
     .insert_resource(check)
@@ -138,7 +147,7 @@ fn main() -> AppExit {
                 drag::raise,
             )
                 .chain(),
-            (settings::keep, settings::draw),
+            (settings::keep, settings::draw, saves::keep),
             (theme::choose, cards::fetch, cards::find_glows),
             (table::clear, scene::build, counters::build, run::set_up)
                 .chain()
