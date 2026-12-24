@@ -21,5 +21,5 @@ mod worth;
 pub use corp::Scripted;
 pub use decks::{DeckPool, HELD_OUT, Matchup, PoolError};
 pub use runner::Runner;
-pub use session::{Landing, Session, Spot};
+pub use session::{Landing, Session};
 pub use thinker::{Effort, Thinker};

@@ -13,6 +13,7 @@
 //! - `@out.png` takes a picture
 //! - `swap` starts a new game between the next two decks
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
+//! - `grip 9` shows that many cards in the grip
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
 //! - `hold` presses the button there and `release` lets go, to drag a card
@@ -149,6 +150,15 @@ pub fn drive(
         table.scene.core_damage = amount.parse().unwrap_or(0);
     } else if let Some(amount) = step.strip_prefix("tags ") {
         table.scene.tags = amount.parse().unwrap_or(0);
+    } else if let Some(count) = step.strip_prefix("grip ") {
+        let hand = &mut table.scene.hand;
+        let held = hand.clone();
+        let count = count.parse().unwrap_or(held.len());
+        let copies = held.iter().cycle().take(count).cloned();
+        *hand = copies.collect();
+        for (number, card) in hand.iter_mut().enumerate().skip(held.len()) {
+            card.id = format!("copy {number}");
+        }
     } else if let Some(side) = step.strip_prefix("turn ") {
         table.scene.yours = side == "runner";
     } else if step == "!" || step == "hold" || step == "release" {

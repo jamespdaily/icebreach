@@ -4,7 +4,7 @@
 //! player.
 
 use bevy::math::Vec2;
-use icebreach_play::show::{Board, CardShown, Name, Prompt, Scene};
+use icebreach_play::show::{Board, CardShown, Name, Scene};
 
 /// Height of an upright card for a width of 1.
 pub const CARD: f32 = 1.397;
@@ -27,6 +27,9 @@ pub const STACK: Vec2 = Vec2::new(2.9, -3.02);
 pub const HEAP: Vec2 = Vec2::new(3.72, -3.02);
 /// How wide cards in the stack and heap are.
 pub const PILE: f32 = 0.7;
+/// How far the grip reaches. It hangs above the table, so from the camera it
+/// looks wider than this, and still has to be clear of the stack.
+const GRIP: (f32, f32) = (-5.35, 2.1);
 /// The Runner's credits and clicks, and the end of the turn.
 pub const DIAL: Vec2 = Vec2::new(5.25, -2.78);
 /// The Runner's memory, at the end of the rig where the programs are.
@@ -124,7 +127,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     let rig = rig(&scene.rig);
     places.extend(on_rig(&scene.rig, &rig));
     places.extend(rig);
-    places.extend(hand(&scene.hand, hand_is_low(scene)));
+    places.extend(hand(&scene.hand, Grip::of(scene)));
     places.push(Place {
         key: scene.identity_id.clone(),
         name: Some(scene.identity),
@@ -172,11 +175,27 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     places
 }
 
-/// Whether the grip is out of the way: during a run, unless cards are to be
-/// picked from it.
-pub fn hand_is_low(scene: &Scene) -> bool {
-    let picking = |prompt: &Prompt| prompt.kind == "TrashFromHand";
-    scene.run.is_some() && !scene.prompt.as_ref().is_some_and(picking)
+/// How the player holds their cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    /// Laid out over the table, to decide whether to keep them.
+    Laid,
+    /// A fan at the player's edge of the table.
+    Fan,
+    /// Out of the way, while a run is on.
+    Low,
+}
+
+impl Grip {
+    pub fn of(scene: &Scene) -> Self {
+        let asked = scene.prompt.as_ref().map(|prompt| prompt.kind.as_str());
+        match asked {
+            Some("Mulligan") => Self::Laid,
+            Some("TrashFromHand") => Self::Fan,
+            _ if scene.run.is_some() => Self::Low,
+            _ => Self::Fan,
+        }
+    }
 }
 
 /// Trojans lie across the text of their ice, clear of its art and strength and of
@@ -285,24 +304,67 @@ fn rig(cards: &[CardShown]) -> Vec<Place> {
         .collect()
 }
 
-/// A fan at the player's edge of the table, lower while a run is on.
-fn hand(cards: &[CardShown], running: bool) -> Vec<Place> {
-    let middle = (cards.len() as f32 - 1.0) / 2.0;
-    let step = (4.6 / cards.len().max(1) as f32).min(0.86);
+fn hand(cards: &[CardShown], grip: Grip) -> Vec<Place> {
+    let places = match grip {
+        Grip::Laid => laid(cards.len()),
+        Grip::Fan => fan(cards.len(), -3.2),
+        Grip::Low => fan(cards.len(), -3.95),
+    };
     cards
         .iter()
-        .enumerate()
-        .map(|(i, card)| {
-            let off = i as f32 - middle;
-            let y = if running { -3.95 } else { -3.33 };
+        .zip(places)
+        .map(|(card, place)| Place {
+            key: card.id.clone(),
+            name: Some(card.name),
+            ..place
+        })
+        .collect()
+}
+
+/// Side by side and large enough to read, over the middle of the table and clear
+/// of the scores.
+fn laid(count: usize) -> Vec<Place> {
+    const GAP: f32 = 0.12;
+    let step = (8.0 / count.max(1) as f32).min(1.48 + GAP);
+    let middle = (count as f32 - 1.0) / 2.0;
+    (0..count)
+        .map(|i| Place {
+            key: String::new(),
+            name: None,
+            zone: Zone::Hand,
+            at: Vec2::new((i as f32 - middle) * step - 0.35, -0.55),
+            height: 2.6,
+            width: step - GAP,
+            turn: 0.0,
+        })
+        .collect()
+}
+
+/// A fan bends as much however many cards are in it, so that a large one does
+/// not curl up. Each card lies clear above the one to its left.
+pub fn fan(count: usize, y: f32) -> Vec<Place> {
+    const WIDTH: f32 = 0.98;
+    const ABOVE: f32 = 0.045;
+    let gaps = (count as f32 - 1.0).max(1.0);
+    let step = ((GRIP.1 - GRIP.0 - WIDTH) / gaps).min(0.86);
+    // Left of the middle of the table, and further so the wider it is.
+    let half = (step * (count as f32 - 1.0) + WIDTH) / 2.0;
+    let centre = (GRIP.1 - half).min(-0.5);
+    let bend = (count as f32 / 7.0).min(1.0);
+    (0..count)
+        .map(|i| {
+            let off = (i as f32 - (count as f32 - 1.0) / 2.0) / (gaps / 2.0);
             Place {
-                key: card.id.clone(),
-                name: Some(card.name),
+                key: String::new(),
+                name: None,
                 zone: Zone::Hand,
-                at: Vec2::new(-0.5 + off * step, y - 0.018 * off * off),
-                height: 1.0 + 0.02 * i as f32,
-                width: 0.98,
-                turn: -0.035 * off,
+                at: Vec2::new(
+                    centre + off * step * gaps / 2.0,
+                    y - 0.09 * bend * off * off,
+                ),
+                height: 1.0 + ABOVE * i as f32,
+                width: WIDTH,
+                turn: -0.07 * bend * off,
             }
         })
         .collect()
@@ -464,6 +526,27 @@ mod tests {
         let few = rig(&[card(0, "Program")]);
         let many: Vec<CardShown> = (0..12).map(|i| card(i, "Program")).collect();
         assert!(few[0].width > rig(&many)[0].width);
+    }
+
+    #[test]
+    fn the_grip_stays_clear_of_the_stack() {
+        for count in 1..20 {
+            for place in fan(count, 0.0) {
+                assert!(place.at.x - place.width / 2.0 >= GRIP.0 - 0.001, "{count}");
+                assert!(place.at.x + place.width / 2.0 <= GRIP.1 + 0.001, "{count}");
+            }
+        }
+        const { assert!(GRIP.1 < STACK.x - PILE / 2.0) };
+    }
+
+    #[test]
+    fn an_opening_grip_lies_side_by_side() {
+        for count in 1..10 {
+            let places = laid(count);
+            for (i, a) in places.iter().enumerate() {
+                assert!(places[i + 1..].iter().all(|b| !overlap(a, b, CARD)));
+            }
+        }
     }
 
     #[test]

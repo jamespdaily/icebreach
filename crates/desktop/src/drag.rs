@@ -6,12 +6,12 @@
 
 use bevy::picking::pointer::{PointerId, PointerLocation};
 use bevy::prelude::*;
-use icebreach_play::{Landing, Spot};
+use icebreach_play::Landing;
 
 use crate::cards::Card;
 use crate::depths::fade;
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, HEAP, ICE, PILE, Place, Zone, hand_is_low, lanes};
+use crate::layout::{CARD, Grip, HEAP, ICE, PILE, Place, Zone};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_WAY_UP, TEAL, Unreflected, at, glow};
 
@@ -46,12 +46,16 @@ impl Dragging {
         self.0.as_ref().is_some_and(|held| held.key == key)
     }
 
-    /// While a card is held, whether it can go here, and whether it is about
-    /// to.
-    pub fn onto(&self, spot: &Spot) -> Option<(bool, bool)> {
+    /// While a card is held, whether it can go on this one, and whether it is
+    /// about to.
+    pub fn onto(&self, card: &str) -> Option<(bool, bool)> {
         let held = self.0.as_ref()?;
-        let can = !held.dropped && held.landings.iter().any(|to| to.on.as_ref() == Some(spot));
-        let will = held.landing().and_then(|to| to.on.as_ref()) == Some(spot);
+        let can = !held.dropped
+            && held
+                .landings
+                .iter()
+                .any(|to| to.on.as_deref() == Some(card));
+        let will = held.landing().and_then(|to| to.on.as_deref()) == Some(card);
         Some((can, can && will))
     }
 }
@@ -97,7 +101,8 @@ pub fn raise(
     let mouse = pointers.iter().find(|(id, _)| id.is_mouse());
     let pointer = mouse.and_then(|(_, place)| Some(place.location()?.position));
     let spot = pointer.and_then(|pointer| under(*camera, pointer, 1.0));
-    let spot = spot.filter(|_| on_the_fan && dragging.0.is_none() && !hand_is_low(&table.scene));
+    let spot =
+        spot.filter(|_| on_the_fan && dragging.0.is_none() && Grip::of(&table.scene) == Grip::Fan);
     let Some(spot) = spot else {
         raised.set_if_neq(Raised(None));
         return;
@@ -169,28 +174,19 @@ pub fn pick_up(
     if let Some(spot) = under(*camera, pointer, 0.0) {
         let spot = Vec2::new(spot.x, -spot.z);
         let places: Vec<&Place> = cards.iter().map(|card| &card.place).collect();
-        held.over = landing_at(&held.landings, spot, &places, &table);
+        held.over = landing_at(&held.landings, spot, &places);
     }
 }
 
 /// Where a card dropped here would go: the nearest thing it can go on, or else
 /// the table itself.
-fn landing_at(landings: &[Landing], spot: Vec2, places: &[&Place], table: &Table) -> Option<usize> {
+fn landing_at(landings: &[Landing], spot: Vec2, places: &[&Place]) -> Option<usize> {
     if spot.y < EDGE {
         return None;
     }
-    let servers = &table.scene.board.servers;
-    let away = |on: &Spot| match on {
-        Spot::Card(id) => {
-            let place = places.iter().find(|place| place.key == *id)?;
-            Some(beside(place, spot))
-        }
-        Spot::Server(name) => {
-            let number = servers.iter().position(|server| server.name == *name)?;
-            let lane = lanes(servers.len())[number];
-            let inside = (spot.x - lane.x).abs() <= lane.width / 2.0 && spot.y > -0.3;
-            inside.then_some(0.0)
-        }
+    let away = |on: &String| {
+        let place = places.iter().find(|place| place.key == *on)?;
+        Some(beside(place, spot))
     };
     let nearest = landings.iter().enumerate().filter_map(|(number, landing)| {
         let away = away(landing.on.as_ref()?)?;
@@ -378,13 +374,11 @@ mod tests {
         let ice: Vec<&Place> = ice.iter().collect();
         let landing = |id: &str, option| Landing {
             option,
-            on: Some(Spot::Card(id.to_owned())),
+            on: Some(id.to_owned()),
             does: String::new(),
         };
         let landings = [landing("a", 0), landing("b", 1)];
-        let session = icebreach_play::Session::new(1);
-        let table = Table::playing(icebreach_play::Matchup::STARTER, session);
-        let over = |x, y| landing_at(&landings, Vec2::new(x, y), &ice, &table);
+        let over = |x, y| landing_at(&landings, Vec2::new(x, y), &ice);
         assert_eq!(over(0.0, 2.1), Some(0));
         assert_eq!(over(0.5, 1.3), Some(1));
         assert_eq!(over(0.8, 1.0), Some(1));

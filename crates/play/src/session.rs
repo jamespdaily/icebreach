@@ -49,22 +49,14 @@ struct Offer {
     in_window: bool,
 }
 
-/// Something on the table that a card can be put on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Spot {
-    /// This installed card.
-    Card(String),
-    /// This server.
-    Server(String),
-}
-
 /// A way to use a card by dragging it somewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Landing {
     /// The number of the option this picks.
     pub option: usize,
-    /// Where the card has to be dropped, if not just anywhere on the table.
-    pub on: Option<Spot>,
+    /// The installed card it has to be dropped on, if not just anywhere on the
+    /// table.
+    pub on: Option<String>,
     /// What dropping it there does.
     pub does: String,
 }
@@ -216,13 +208,13 @@ impl Session {
         self.choose_onto(option, None, tell);
     }
 
-    /// As [`Session::choose_and_tell`], for a card that was dropped on this. If
-    /// the option asks what the card goes on, or which server it runs, that is
-    /// the answer.
+    /// As [`Session::choose_and_tell`], for a card that was dropped on this
+    /// installed card. If the option asks what the card goes on, that is the
+    /// answer.
     pub fn choose_onto(
         &mut self,
         option: usize,
-        on: Option<&Spot>,
+        on: Option<&str>,
         tell: &mut dyn FnMut(Vec<Beat>),
     ) {
         let Some(offer) = self.options.get(option).cloned() else {
@@ -248,7 +240,7 @@ impl Session {
                 self.take(&mut step, Choice::Pass);
             }
             let mut spots = spots(&self.game).into_iter();
-            if let Some((_, choice, _)) = spots.find(|(spot, ..)| spot == on) {
+            if let Some((_, choice, _)) = spots.find(|(card, ..)| card == on) {
                 self.take(&mut step, choice);
             }
         }
@@ -261,7 +253,8 @@ impl Session {
         self.options = self.offers();
     }
 
-    /// Everywhere this card can be dropped to use it.
+    /// Everywhere this card can be dropped to use it. A card that runs a server
+    /// goes anywhere, and asks which server afterwards.
     pub fn landings(&self, card: &str) -> Vec<Landing> {
         let options = self.options.iter().enumerate();
         let about = options.filter(|(_, offer)| offer.shown.card.as_deref() == Some(card));
@@ -271,7 +264,7 @@ impl Session {
             if let Some(ice) = &offer.shown.onto {
                 landings.push(Landing {
                     option,
-                    on: Some(Spot::Card(ice.clone())),
+                    on: Some(ice.clone()),
                     does: format!("{label} {}", text::within(&offer.shown.detail)),
                 });
                 continue;
@@ -287,9 +280,9 @@ impl Session {
                     does: label.clone(),
                 });
             }
-            landings.extend(spots.into_iter().map(|(spot, _, there)| Landing {
+            landings.extend(spots.into_iter().map(|(card, _, there)| Landing {
                 option,
-                on: Some(spot),
+                on: Some(card),
                 does: format!("{label}: {there}"),
             }));
         }
@@ -532,7 +525,7 @@ fn in_any_order(game: &Game, options: &[Choice]) -> bool {
 
 /// Where the player would be asked to use a card once they have picked this.
 /// Nothing is given away, because it looks no further than what could be undone.
-fn look_ahead(game: &Game, choice: Choice) -> Vec<(Spot, Choice, String)> {
+fn look_ahead(game: &Game, choice: Choice) -> Vec<(String, Choice, String)> {
     let mut game = game.clone();
     let mut next = choice;
     loop {
@@ -549,18 +542,12 @@ fn look_ahead(game: &Game, choice: Choice) -> Vec<(Spot, Choice, String)> {
     }
 }
 
-/// What is on the table to pick from, if the player is to pick just that: how
-/// each is picked, and what it is called.
-fn spots(game: &Game) -> Vec<(Spot, Choice, String)> {
+/// The installed cards to pick from, if the player is to pick just one of those:
+/// how each is picked, and what it is called.
+fn spots(game: &Game) -> Vec<(String, Choice, String)> {
     let asked = game.decision().filter(|decision| {
         decision.side == Side::Runner
-            && matches!(
-                decision.kind,
-                DecisionKind::Server
-                    | DecisionKind::NameServer
-                    | DecisionKind::Target
-                    | DecisionKind::Install
-            )
+            && matches!(decision.kind, DecisionKind::Target | DecisionKind::Install)
     });
     let Some(decision) = asked else {
         return Vec::new();
@@ -576,12 +563,8 @@ fn spots(game: &Game) -> Vec<(Spot, Choice, String)> {
     let real = real.filter(|choice| !matches!(choice, Choice::Pass | Choice::Done));
     let spots = real.map(|&choice| {
         let shown = describe(&view, decision, choice);
-        let spot = match (shown.onto.or(shown.card), shown.server) {
-            (Some(card), _) if installed(&card) => Spot::Card(card),
-            (None, Some(server)) => Spot::Server(server),
-            _ => return None,
-        };
-        Some((spot, choice, text::within(&shown.label)))
+        let card = shown.onto.or(shown.card).filter(installed)?;
+        Some((card, choice, text::within(&shown.label)))
     });
     spots.collect::<Option<Vec<_>>>().unwrap_or_default()
 }
@@ -2140,7 +2123,7 @@ mod tests {
     /// asking where, and is a single step to take back.
     #[test]
     fn dropping_a_card_answers_where_it_goes() {
-        let (mut on_cards, mut on_servers, mut anywhere) = (0, 0, 0);
+        let (mut on_cards, mut anywhere, mut runs) = (0, 0, 0);
         for (number, matchup) in Matchup::ALL.into_iter().enumerate() {
             let mut session = Session::between(matchup, number as u64);
             let mut random = 7 * number as u64 + 1;
@@ -2149,24 +2132,19 @@ mod tests {
                 for landing in held.iter().flat_map(|card| session.landings(&card.id)) {
                     let mut after = session.clone();
                     let steps = after.undo.len();
-                    after.choose_onto(landing.option, landing.on.as_ref(), &mut |_| ());
+                    after.choose_onto(landing.option, landing.on.as_deref(), &mut |_| ());
                     assert!(after.undo.is_empty() || after.undo.len() == steps + 1);
-                    let Some(on) = landing.on else {
-                        anywhere += 1;
+                    if landing.on.is_some() {
+                        on_cards += 1;
                         continue;
-                    };
-                    match on {
-                        Spot::Card(_) => on_cards += 1,
-                        Spot::Server(server) => {
-                            on_servers += 1;
-                            let run = after.game.view(Side::Runner).run;
-                            let elsewhere = |at| text::server(at) != server;
-                            assert!(
-                                run.is_none_or(|run| !elsewhere(run.server)),
-                                "{} did not go to {server}",
-                                landing.does
-                            );
-                        }
+                    }
+                    anywhere += 1;
+                    // One that makes a run asks for the server on the table.
+                    let asked = after.scene().prompt;
+                    if let Some(asked) = asked.filter(|asked| asked.kind == "Server") {
+                        runs += 1;
+                        let servers = asked.options.iter().filter(|o| o.server.is_some());
+                        assert!(servers.count() > 0, "{} runs nowhere", landing.does);
                     }
                 }
                 if session.options.is_empty() {
@@ -2178,8 +2156,8 @@ mod tests {
             }
         }
         assert!(
-            on_cards > 20 && on_servers > 100 && anywhere > 100,
-            "{on_cards} on cards, {on_servers} on servers, {anywhere} anywhere"
+            on_cards > 20 && anywhere > 100 && runs > 50,
+            "{on_cards} on cards, {anywhere} anywhere, {runs} to make a run"
         );
     }
 

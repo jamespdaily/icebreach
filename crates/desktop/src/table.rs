@@ -11,7 +11,6 @@ use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
 use icebreach_engine::Side;
-use icebreach_play::Spot;
 
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
@@ -495,32 +494,36 @@ pub fn light_lanes(
     ports: Query<(&Port, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let held = |name: &str| dragging.onto(&Spot::Server(name.to_owned()));
-    let open = |name: &str| match held(name) {
-        Some((can, _)) => can,
-        None => !playback.busy() && table.about_server(name).is_some(),
-    };
+    let choosing = !playback.busy() && dragging.0.is_none();
+    let open = |name: &str| choosing && table.about_server(name).is_some();
+    // A card that makes a run has just been played, so nothing else can be done.
+    let asked = matches!(table.asking(), "Server" | "NameServer");
+    let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.5).sin();
     let ease = 1.0 - (-time.delta_secs() * 12.0).exp();
     let mut pointed = None;
     let mut fade =
         |handle: &MeshMaterial3d<StandardMaterial>, to| fade(&mut materials, handle, to, ease);
     for (pad, hovered, material) in &pads {
-        let here = held(&pad.0).map_or(hovered.0, |(_, will)| will);
-        let lit = here && open(&pad.0);
+        let lit = hovered.0 && open(&pad.0);
         if lit {
             pointed = Some(pad.0.as_str());
         }
-        fade(material, TEAL * if lit { 0.07 } else { 0.0 });
+        let to = match () {
+            () if lit && asked => ACID * 0.09,
+            () if lit => TEAL * 0.07,
+            () if asked && open(&pad.0) => TEAL * 0.07 * pulse,
+            () => TEAL * 0.0,
+        };
+        fade(material, to);
     }
     for (frame, material) in &frames {
         let to = match () {
             () if pointed == Some(frame.0.as_str()) => ACID * 1.6,
-            () if open(&frame.0) => TEAL * 1.1,
+            () if open(&frame.0) => TEAL * if asked { 2.2 * pulse } else { 1.1 },
             () => theme.corp.accent * 0.22,
         };
         fade(material, to);
     }
-    let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.5).sin();
     for (port, material) in &ports {
         let running = table
             .scene

@@ -6,8 +6,8 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use icebreach_play::Matchup;
 use icebreach_play::show::Name;
-use icebreach_play::{Matchup, Spot};
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Table};
@@ -107,7 +107,14 @@ pub fn fetch(
             continue;
         }
         let front = assets.load(format!("fronts/{name}.jpg"));
-        art.fronts.insert(name, materials.add(printed(front, 0.3)));
+        // The table's coloured light would tint what is printed on them, and
+        // they have to be read, so nearly all of it is their own.
+        let front = StandardMaterial {
+            base_color: Color::srgb(0.42, 0.42, 0.42),
+            reflectance: 0.12,
+            ..printed(front, 0.66)
+        };
+        art.fronts.insert(name, materials.add(front));
         if def.is_ice() {
             let painting = assets.load(format!("art/{name}.jpg"));
             art.paintings.insert(name, painting);
@@ -507,12 +514,8 @@ pub fn glide(
         {
             // Smaller over what it would go on, so as not to hide it, and
             // leaning the way it is being moved.
-            let on = held.landing().map(|landing| &landing.on);
-            let size = match on {
-                Some(Some(Spot::Card(_))) => 0.5,
-                Some(Some(Spot::Server(_))) => 0.72,
-                _ => 0.95,
-            };
+            let on = held.landing().is_some_and(|landing| landing.on.is_some());
+            let size = if on { 0.5 } else { 0.95 };
             let lean = (held.at - glide.now.translation) * 0.45;
             let lean = lean.clamp(Vec3::splat(-0.35), Vec3::splat(0.35));
             glide.now.translation = glide.now.translation.lerp(held.at, fast(step, 34.0));
@@ -571,7 +574,7 @@ pub fn outline(
             continue;
         };
         let key = &card.place.key;
-        let (usable, pointed) = match dragging.onto(&Spot::Card(key.clone())) {
+        let (usable, pointed) = match dragging.onto(key) {
             Some((can, will)) if !dragging.holds(key) => (can, will),
             Some(_) => {
                 let landing = dragging.0.as_ref().and_then(|held| held.landing());
@@ -616,6 +619,34 @@ mod tests {
             }
             for file in files {
                 assert!(assets.join(&file).is_file(), "{file} is missing");
+            }
+        }
+    }
+
+    /// Cards in the grip are tipped up, so one that lies lower on the table can
+    /// cut through its neighbour.
+    #[test]
+    fn each_card_of_a_fan_lies_on_the_one_before() {
+        for count in 2..=16 {
+            let cards: Vec<Transform> = crate::layout::fan(count, -3.2)
+                .into_iter()
+                .map(|place| {
+                    resting(&Place {
+                        name: Some("cleaver"),
+                        ..place
+                    })
+                })
+                .collect();
+            for (i, pair) in cards.windows(2).enumerate() {
+                let under = pair[0].compute_affine().inverse();
+                for spot in 0..121 {
+                    let (x, y) = ((spot % 11) as f32 / 10.0, (spot / 11) as f32 / 10.0);
+                    let corner = Vec3::new(x - 0.5, 0.0, (y - 0.5) * CARD);
+                    let seen = under.transform_point3(pair[1].transform_point(corner));
+                    if seen.x.abs() <= 0.5 && seen.z.abs() <= CARD / 2.0 {
+                        assert!(seen.y > 0.0, "card {i} of {count} shows through the next");
+                    }
+                }
             }
         }
     }
