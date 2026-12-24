@@ -926,6 +926,14 @@ impl State {
             .is_some_and(|accessed| accessed.card.id == id)
     }
 
+    /// A card that has moved is no longer the one being accessed [7.1.7].
+    pub fn lose_moved_access(&mut self) {
+        let card = self.accessing.map(|accessed| accessed.card.id);
+        if card.is_some_and(|card| self.locate(card).is_none()) {
+            self.accessing = None;
+        }
+    }
+
     /// Takes the accessed card from wherever it is.
     pub fn remove_accessed(&mut self) -> &'static CardDef {
         let accessed = self.accessing.take().expect("a card is being accessed");

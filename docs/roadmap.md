@@ -1,0 +1,132 @@
+# Roadmap
+
+What is planned, in rough order. Two tracks take turns, so that there is
+regularly something new to play. Anything marked *idea* has been talked about
+and not agreed on.
+
+## The opponent
+
+1. **A Corp that judges with the network.** Being tested. It goes into the game
+   once it clearly beats the hand-written score on decks it never saw.
+2. **Learn from real decks.** Fetch published decks from NetrunnerDB and train
+   on those that use only cards we have. The site has agreed to this.
+3. **Self-play.** The network also suggests moves, and learns from what the
+   search makes of them, against a pool of its older versions. The Corp comes
+   first, since that is who the player meets.
+4. **A small transformer**, against the simple network at equal thinking time.
+   It stays only if it wins. If a big one is better still, it teaches a small one.
+5. **Difficulty levels.**
+6. **Deck helper.** Suggests cards and finds synergies while a deck is built.
+7. **Balance pass** over the decks that come with the game.
+
+The network is trained beforehand and comes with the game as a file. Players
+need no graphics card or connection for it.
+
+## The game
+
+1. **Fix what turns up in play** on Windows. Open: whether ice should be bigger.
+2. **Save and resume.** *Idea.*
+3. **Design pass: from launch to a game.** Pictures first, then building. See
+   below.
+4. **Deck screen and editor**, with decks from NetrunnerDB.
+5. **Sound, and bigger moments for steals and scores.** *Idea.*
+6. **Boards for the other factions, playing as the Corp, a web version.** *Ideas.*
+
+## Features to come
+
+Agreed on, but not yet in an order. The network has to judge well before the
+first four are any good.
+
+- **Rivals.** Named Corps with a style of their own: one that rushes, one that
+  sets traps, one that taxes. Each has decks that suit it and a network that
+  learned to value its way of winning, and not just another portrait.
+- **Puzzles.** A position and a goal, such as winning this turn. Candidates come
+  out of games played for training, and each is solved by the engine before it
+  goes in. It must have a solution whatever the hidden cards are, or say what is
+  known about them. Maybe a daily one, picked by date so it needs no server.
+- **Game review.** Step back through a game and see the turns that decided it.
+- **Advice.** Ask what the network would do and how much better it is. It only
+  goes by what the player can see, and can be turned off.
+- **Why not?** Trying something that is not allowed says why, next to the card.
+- **Tutorial.** A few short guided games. Wanted before a public release.
+- **Deck statistics.** How often each deck wins, against what, and with which
+  cards.
+- **A run of games.** Start with a small deck, beat one rival after another and
+  pick new cards in between. The biggest of these, so after the rest is solid.
+
+## From launch to a game
+
+A proposal to start the design pass from:
+
+    Launch -> Home -+- Continue -> the saved game
+                    +- Play     -> Matchup -> game -> Result -+- Rematch
+                    +- Decks    -> library -> editor          +- Change decks
+                    +- Settings                               +- Home
+
+- **Home** is the table itself, with the last deck on it.
+- **Matchup** shows both identities, the difficulty and one button to start.
+  The Corp's deck can be a surprise.
+- **Decks** are identity cards on a shelf: yours, built in, NetrunnerDB.
+- **Editor**: the card pool on one side and the deck on the other, by dragging.
+  What breaks a deck-building rule is said next to it, and an unfinished deck
+  can be saved.
+- **Result** says who won and how, with a rematch one click away.
+- No pop-ups, going back loses nothing, and a new player can ignore decks.
+
+To decide:
+
+- Does Play always go through Matchup, or straight into the last one again?
+- How are decks sorted and searched when there are thousands?
+
+## NetrunnerDB
+
+Where it comes in:
+
+| Where | What | When |
+|---|---|---|
+| Training | Real decks for the network to learn from | Before self-play |
+| Deck shelf | Browse, search and save published decks | With the deck screen |
+| Editor | Import a list, and export one of ours | With the deck screen |
+| Account | Sign in, open your own decks and save to them | After those work |
+
+What we know, from looking in December 2026:
+
+- `api-preview.netrunnerdb.com/api/v3/public/decklists` had 13,982 decks. They
+  name cards as we do, can be filtered by side and faction, sorted by date, and
+  fetched 100 at a time. It is still called a preview, so it may change.
+- Of 500 decks sampled from April to December 2026, 396 used only cards we have.
+  Older ones will do worse.
+
+- Reading published decks needs no account. Anything of a player's own does:
+  `/api/v3/private` answers 401 and wants an OAuth2 token. The game has to be
+  registered for that, by an email with its name, its website and a redirect
+  URI, as the [older documentation](https://netrunnerdb.com/api/2.0/doc) says.
+  The [newer one](https://api-preview.netrunnerdb.com/api/docs/) says nothing
+  about it, so check that it is the same there.
+- Neither documentation names a limit on requests. The older one asks for proper
+  HTTP caching, and the newer API sends an `ETag` to do that with.
+- The site's `robots.txt` says no to training AI on it. The site's own people
+  have said yes to us, so keep that email.
+- Decks can also be searched by identity, and by cards they must or must not
+  have, which suits finding decks like the one being built.
+
+How to go about it:
+
+- Signing in is optional and happens on the site's own page in the browser. The
+  game never sees the password, and keeps what it gets in the system's own safe
+  place for such things.
+- Save to an account only when the player presses the button for it.
+
+- The site has agreed to training on its decks, to browsing them from inside
+  the game, and to players signing in to their accounts.
+- Fetch slowly, keep what was fetched, and never need the site in order to play.
+- Show each deck's author and link to its page.
+- Our own decks come with the game. We do not post them to the site; a player
+  can export one, or save it to their own account.
+
+## Fixed points
+
+- **January 21, 2027:** Ante Up is released. Load its cards once the data is
+  out, and train again.
+- **Before a public release:** have Null Signal Games confirm that their
+  permission covers it, with whole card fronts, card backs and donations.

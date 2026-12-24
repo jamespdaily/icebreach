@@ -222,6 +222,9 @@ enum Frame {
         outer: Option<Box<Encounter>>,
         over: bool,
     },
+    /// The Runner may interact with the ice they encounter, if it is still there
+    /// after whatever meeting it set off [8.5.10].
+    Interact,
     /// The Runner begins to access cards in this server.
     Breach(ServerId),
     /// The Runner accesses whatever is left in the server they are breaching.
@@ -411,6 +414,7 @@ impl Position {
             if self.state.outcome.is_some() {
                 return;
             }
+            self.state.lose_moved_access();
             self.catch_up(events);
             if self.ask_to_fit_memory() {
                 return;
@@ -539,6 +543,15 @@ impl Position {
             Frame::BeginRun { server, plan } => self.begin_run(server, plan, events),
             Frame::ForcedEncounter { outer, over } => {
                 self.forced_encounter_step(outer, over, events);
+            }
+            Frame::Interact => {
+                if self.state.encountered().is_some() {
+                    self.frames.push(Frame::Window {
+                        priority: Side::Runner,
+                        kind: WindowKind::Encounter,
+                        passes: 0,
+                    });
+                }
             }
             Frame::Breach(server) => self.breach_step(server, events),
             Frame::Accesses => self.accesses_step(events),

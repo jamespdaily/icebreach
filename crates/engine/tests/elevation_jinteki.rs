@@ -384,3 +384,21 @@ fn a_fracter_breaks_semak_samun() {
     let broke = |event: &Event| matches!(event, Event::SubroutineBroken { .. });
     assert!(broken.flatten().any(|event| broke(&event)));
 }
+
+/// Drawing it makes it another object, so there is nothing left to trash
+/// [7.1.7].
+#[test]
+fn an_accessed_card_the_corp_draws_is_no_longer_accessed() {
+    let mut game = corp_turn(Deck::new("nbn_reality_plus").with("byte", 45), &[]);
+    next_action(&mut game, Side::Runner);
+    run(&mut game, ServerId::Rd);
+    until(&mut game, DecisionKind::Trigger);
+    take_trigger(&mut game);
+    until(&mut game, DecisionKind::Option);
+    let cards = hand_size(&game, Side::Corp);
+    choose(&mut game, Choice::Option(1));
+    assert_eq!(hand_size(&game, Side::Corp), cards + 2);
+    assert_eq!(game.view(Side::Runner).accessing, None);
+    assert!(!offers(&game, Choice::TrashAccessed));
+    next_action(&mut game, Side::Corp);
+}

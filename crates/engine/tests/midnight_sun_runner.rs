@@ -4,8 +4,8 @@ mod common;
 
 use common::{
     CORP, HQ, RIG, act, advance, choose, corp_deck, credits, damage, face, hand_size, in_hand,
-    install, installed, kind, offers, on_card, play, quietly, ready_to_act, rez, run, run_through,
-    score, started_with, table, table_for, through,
+    install, installed, kind, next_action, offers, on_card, play, quietly, ready_to_act, rez, run,
+    run_through, score, started_with, table, table_for, through,
 };
 use icebreach_engine::{
     Choice, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId,
@@ -198,6 +198,22 @@ fn esa_turns_core_damage_into_sabotage_once_a_turn() {
         assert_eq!(archives(&game), before + total);
     }
     assert_eq!(clicks(&game), 4 - 2 + 6);
+}
+
+/// A card that would remove itself is another by then [7.1.7].
+#[test]
+fn an_accessed_card_lost_to_sabotage_is_no_longer_accessed() {
+    let me = "esa_afontov_eco_insurrectionist";
+    let corp = Deck::new(CORP).with("nightmare_archive", 45);
+    let mut game = started_with(corp, Deck::new(me).with("sure_gamble", 45), &[]);
+    next_action(&mut game, Side::Runner);
+    let identity = game.view(Side::Runner).own.identity.id;
+    let before = archives(&game);
+    run(&mut game, ServerId::Rd);
+    through(&mut game, &[Choice::Option(1), Choice::Trigger(identity)]);
+    assert_eq!(game.view(Side::Runner).core_damage, 1);
+    assert_eq!(archives(&game), before + 2);
+    assert!(game.view(Side::Corp).own.removed.is_empty());
 }
 
 #[test]
