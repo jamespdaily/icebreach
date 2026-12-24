@@ -98,10 +98,15 @@ What we know, from looking in December 2026:
   Older ones will do worse.
 
 - Reading published decks needs no account. Anything of a player's own does:
-  `/api/v3/private` answers 401. The [documentation](https://api-preview.netrunnerdb.com/api/docs/)
-  covers only the public part and does not say how to sign in, so we still
-  need the site's answer on how a desktop game should, whether it has to be
-  registered with them, and how many requests are too many.
+  `/api/v3/private` answers 401 and wants an OAuth2 token. The game has to be
+  registered for that, by an email with its name, its website and a redirect
+  URI, as the [older documentation](https://netrunnerdb.com/api/2.0/doc) says.
+  The [newer one](https://api-preview.netrunnerdb.com/api/docs/) says nothing
+  about it, so check that it is the same there.
+- Neither documentation names a limit on requests. The older one asks for proper
+  HTTP caching, and the newer API sends an `ETag` to do that with.
+- The site's `robots.txt` says no to training AI on it. The site's own people
+  have said yes to us, so keep that email.
 - Decks can also be searched by identity, and by cards they must or must not
   have, which suits finding decks like the one being built.
 
