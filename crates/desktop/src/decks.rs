@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use bevy::clipboard::Clipboard;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
@@ -18,13 +19,13 @@ use icebreach_play::{Decklist, KINDS, kind_of, simplified};
 
 use crate::cards::Hovered;
 use crate::choices::{Face, Look, Pen, picked_by};
-use crate::decklist::columns;
+use crate::decklist::{Beside, columns};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::grid::{Carried, Cell, Grid, Item, POOL, PUBLISHED, SHELF, Shape, Under, cut, dot};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, spot};
-use crate::netrunnerdb::{Published, Search, Site, State, begins_word, open_page};
+use crate::netrunnerdb::{Paste, Published, Search, Site, State, begins_word, open_page};
 use crate::table::{TEAL, VIEW, at};
 use crate::theme::{Theme, accent, colour_of};
 use crate::words::plain_text_of;
@@ -48,6 +49,10 @@ pub enum Act {
     Copy(DeckId),
     /// Makes one that was published the player's own, unless it is already.
     Keep(DeckId, Then),
+    /// Takes in what is on the clipboard: a deck, a link to one, or words.
+    Paste,
+    /// Puts the deck that is listed on the clipboard.
+    CopyText,
     /// Shows its own page in the browser.
     OpenPage(DeckId),
     /// Looks only for decks of this faction.
@@ -109,6 +114,8 @@ pub struct Bench {
     /// Where the player came from.
     from: Screen,
     wanted: Wanted,
+    /// Something to say about what was just done.
+    notice: Option<String>,
     editing: Option<Editing>,
 }
 
@@ -122,6 +129,7 @@ impl Default for Bench {
             sure: false,
             from: Screen::Home,
             wanted: Wanted::default(),
+            notice: None,
             editing: None,
         }
     }
@@ -184,6 +192,7 @@ impl Bench {
     /// Whether Escape has something to stop here, which it then does.
     pub fn stop(&mut self) -> bool {
         self.sure = false;
+        self.notice = None;
         let making = std::mem::take(&mut self.making);
         let Some(editing) = &mut self.editing else {
             let searching = self.tab == Tab::Published && !self.wanted.words.is_empty();
@@ -195,6 +204,22 @@ impl Bench {
         let naming = editing.naming.take().is_some();
         let searching = !std::mem::take(&mut editing.search).is_empty();
         naming || searching
+    }
+
+    fn is_naming(&self) -> bool {
+        let editing = self.editing.as_ref();
+        editing.is_some_and(|editing| editing.naming.is_some())
+    }
+
+    /// What is being typed on this screen, if anything can be.
+    fn words(&mut self, on: Screen) -> Option<&mut String> {
+        match (on, &mut self.editing) {
+            (Screen::Editor, Some(editing)) => {
+                Some(editing.naming.as_mut().unwrap_or(&mut editing.search))
+            }
+            (Screen::Decks, _) if self.tab == Tab::Published => Some(&mut self.wanted.words),
+            _ => None,
+        }
     }
 
     /// Stops changing the deck, and takes a name that was still being typed.
@@ -223,7 +248,56 @@ impl Bench {
     fn published<'a>(&self, site: &'a Site) -> impl Iterator<Item = &'a Published> {
         let incomplete = self.wanted.incomplete;
         site.found()
-            .filter(move |deck| incomplete || deck.missing == 0)
+            .filter(move |deck| incomplete || deck.missing.is_empty())
+    }
+
+    /// Lists the deck that was pasted, or says why there is none.
+    fn take_in(&mut self, paste: Paste, site: &Site) {
+        let said = match paste {
+            Paste::Deck(id) => {
+                if let Some(deck) = site.find(id) {
+                    self.turn_to(side_of(&deck.list));
+                }
+                self.making = false;
+                self.chosen = Some(id);
+                self.notice = None;
+                return;
+            }
+            Paste::Coming => "Fetching that deck from NetrunnerDB\u{2026}",
+            Paste::Private => {
+                "Only its owner can open that link. Copy the deck as text there instead."
+            }
+            Paste::Lost => "NetrunnerDB did not have that deck, or did not answer.",
+            Paste::Stranger => "That deck is for an identity that is not in Icebreach.",
+            Paste::Nothing => {
+                "There is no deck to paste. Copy a list with its identity, or a link to one."
+            }
+        };
+        self.notice = Some(said.to_owned());
+    }
+
+    fn turn_to(&mut self, side: Side) {
+        if self.side != side {
+            self.wanted.faction = None;
+        }
+        self.side = side;
+    }
+
+    /// The deck that is listed, with any cards that are not in the game.
+    fn listed<'a>(
+        &'a self,
+        library: &'a Library,
+        site: &'a Site,
+    ) -> Option<(&'a Decklist, &'a [(String, usize)])> {
+        if let Some(editing) = &self.editing {
+            return Some((&editing.list, &[]));
+        }
+        let id = self.chosen?;
+        let published = || site.find(id).map(|deck| (&*deck.list, &*deck.missing));
+        library
+            .find(id)
+            .map(|list| (&**list, &[][..]))
+            .or_else(published)
     }
 
     /// Lists the first deck there is if the one that was is no longer there.
@@ -321,11 +395,13 @@ pub fn act(
     mut library: ResMut<Library>,
     mut site: ResMut<Site>,
     mut table: ResMut<Table>,
+    mut clipboard: ResMut<Clipboard>,
     mut commands: Commands,
 ) {
     for pick in picks.read() {
         let Pick::Deck(act) = *pick else { continue };
         let asked = std::mem::take(&mut bench.sure);
+        bench.notice = None;
         match act {
             Act::Tab(tab) => {
                 bench.tab = tab;
@@ -333,10 +409,7 @@ pub fn act(
                 bench.choose_one(&library, &site);
             }
             Act::Side(side) => {
-                if bench.side != side {
-                    bench.wanted.faction = None;
-                }
-                bench.side = side;
+                bench.turn_to(side);
                 bench.choose_one(&library, &site);
             }
             Act::Of(faction) => bench.wanted.faction = faction,
@@ -345,6 +418,35 @@ pub fn act(
                 bench.choose_one(&library, &site);
             }
             Act::LookOn => site.go_on(),
+            Act::Paste => {
+                let text = clipboard.fetch_text().poll_result();
+                let text = text.and_then(Result::ok).unwrap_or_default();
+                if let Some(words) = bench.words(table.on).filter(|_| table.on == Screen::Editor) {
+                    write_down(words, &text);
+                    continue;
+                }
+                let paste = site.paste(&text);
+                match bench.words(table.on) {
+                    // Then it is something to look for.
+                    Some(words) if paste == Paste::Nothing && !text.trim().is_empty() => {
+                        write_down(words, &text);
+                    }
+                    _ => bench.take_in(paste, &site),
+                }
+            }
+            Act::CopyText => {
+                let Some((list, missing)) = bench.listed(&library, &site) else {
+                    continue;
+                };
+                let said = match clipboard.set_text(as_text(list, missing)) {
+                    Ok(()) => "Copied. Paste the list wherever you like.",
+                    Err(error) => {
+                        warn!("The deck could not be copied: {error}");
+                        "The list could not be copied."
+                    }
+                };
+                bench.notice = Some(said.to_owned());
+            }
             Act::OpenPage(id) => {
                 if let DeckId::Published(number) = id {
                     open_page(number);
@@ -355,7 +457,13 @@ pub fn act(
                 let copy = library.copy_of(&deck.list);
                 let own = copy.unwrap_or_else(|| library.add(Decklist::clone(&deck.list)));
                 let go = match then {
-                    Then::Stay => continue,
+                    Then::Stay if bench.tab == Tab::Published => continue,
+                    Then::Stay => {
+                        // It came from the clipboard, and is on this shelf now.
+                        bench.tab = Tab::Own;
+                        bench.chosen = Some(own);
+                        continue;
+                    }
                     Then::Play => Go::Play(own),
                     Then::Edit => Go::Edit(own),
                 };
@@ -456,6 +564,27 @@ impl Editing {
     }
 }
 
+/// A deck to be pasted elsewhere, with all of its cards.
+fn as_text(list: &Decklist, missing: &[(String, usize)]) -> String {
+    let mut text = list.written();
+    if !missing.is_empty() {
+        text.push_str("\nNot in Icebreach\n");
+        for (card, copies) in missing {
+            text.push_str(&format!("{copies}x {card}\n"));
+        }
+    }
+    text
+}
+
+/// Adds as much of this as fits where it is shown.
+fn write_down(words: &mut String, more: &str) {
+    const MOST: usize = 40;
+    let room = MOST.saturating_sub(words.chars().count());
+    let more = more.trim_start_matches(['\r', '\n']);
+    let line = more.chars().take_while(|letter| !letter.is_control());
+    words.extend(line.take(room));
+}
+
 /// Looks for published decks while they are shown, and for more of them as the
 /// player gets to the last.
 pub fn browse(
@@ -469,7 +598,13 @@ pub fn browse(
 ) {
     /// In seconds, so that not every letter is looked for.
     const PAUSE: f32 = 0.5;
-    if table.on != Screen::Decks || bench.tab != Tab::Published || bench.making {
+    if table.on != Screen::Decks {
+        return;
+    }
+    if let Some(paste) = site.bypass_change_detection().hear_pasted() {
+        bench.take_in(paste, &site);
+    }
+    if bench.tab != Tab::Published || bench.making {
         return;
     }
     let (words, quiet) = &mut *typed;
@@ -487,7 +622,10 @@ pub fn browse(
     let changed = if *quiet <= 0.0 && quietly.look_for(&search) {
         true
     } else if quietly.hear() {
-        bench.choose_one(&library, quietly);
+        // One that was pasted stays.
+        if bench.chosen.and_then(|id| quietly.find(id)).is_none() {
+            bench.choose_one(&library, quietly);
+        }
         true
     } else {
         // What was heard is in the grid by now.
@@ -508,8 +646,6 @@ pub fn type_in(
     mut bench: ResMut<Bench>,
     mut picks: MessageWriter<Pick>,
 ) {
-    /// More would not fit where it is shown.
-    const MOST: usize = 40;
     if typed.is_empty() {
         return;
     }
@@ -525,38 +661,34 @@ pub fn type_in(
         .read()
         .filter(|key| key.state == ButtonState::Pressed)
         .collect();
-    let shelf = table.on == Screen::Decks && bench.tab == Tab::Published;
-    if table.on != Screen::Editor && !shelf || pressed.is_empty() {
+    if !matches!(table.on, Screen::Decks | Screen::Editor) || pressed.is_empty() {
         return;
     }
-    let Bench {
-        wanted, editing, ..
-    } = &mut *bench;
     for key in pressed {
-        let (words, naming) = match editing {
-            _ if shelf => (&mut wanted.words, false),
-            Some(Editing {
-                naming: Some(name), ..
-            }) => (name, true),
-            Some(editing) => (&mut editing.search, false),
-            None => return,
+        if let Key::Character(letter) = &key.logical_key
+            && command
+        {
+            let act = match &*letter.to_lowercase() {
+                "z" => Act::Undo,
+                "v" => Act::Paste,
+                "c" => Act::CopyText,
+                _ => continue,
+            };
+            picks.write(Pick::Deck(act));
+            continue;
+        }
+        let naming = bench.is_naming();
+        let Some(words) = bench.words(table.on) else {
+            return;
         };
         match &key.logical_key {
-            Key::Character(letter) if command => {
-                if letter.eq_ignore_ascii_case("z") {
-                    picks.write(Pick::Deck(Act::Undo));
-                }
-            }
             Key::Backspace => drop(words.pop()),
             Key::Enter if naming => {
                 picks.write(Pick::Deck(Act::Rename));
             }
             _ => {
-                let letters = key.text.iter().flat_map(|text| text.chars());
-                for letter in letters.filter(|letter| !letter.is_control()) {
-                    if words.chars().count() < MOST {
-                        words.push(letter);
-                    }
+                if let Some(text) = &key.text {
+                    write_down(words, text);
                 }
             }
         }
@@ -614,17 +746,21 @@ pub fn fill(
 }
 
 fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
-    let new = Cell {
-        item: Item::New,
+    let new = [
+        (Item::New, "New deck", "Pick an identity first"),
+        (Item::Paste, "Paste a deck", "A list, or a link to one"),
+    ];
+    let new = new.map(|(item, name, about)| Cell {
+        item,
         front: None,
         chosen: false,
         full: false,
         under: Under::Words {
-            name: "New deck".to_owned(),
-            about: "Pick an identity first".to_owned(),
+            name: name.to_owned(),
+            about: about.to_owned(),
             warning: false,
         },
-    };
+    });
     let decks = bench.shelved(library, site).into_iter().map(|(id, list)| {
         let published = site.find(id);
         let missing = published.and_then(missing_from);
@@ -647,7 +783,7 @@ fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
         }
     });
     let new = (bench.tab == Tab::Own).then_some(new);
-    new.into_iter().chain(decks).collect()
+    new.into_iter().flatten().chain(decks).collect()
 }
 
 /// Everyone a deck can be made for.
@@ -694,8 +830,8 @@ fn in_pool(editing: &Editing, def: &'static CardDef) -> Cell {
 
 /// That some of its cards are not in the game, if they are not.
 fn missing_from(deck: &Published) -> Option<String> {
-    let missing = count(deck.missing, "card");
-    (deck.missing > 0).then(|| format!("{missing} not in Icebreach"))
+    let missing = deck.count_missing();
+    (missing > 0).then(|| format!("{} not in Icebreach", count(missing, "card")))
 }
 
 /// What is wrong with a deck, in a few words.
@@ -811,8 +947,13 @@ pub fn draw(
                 Some(editing) => over_pool(page, editing, grid.cells.len(), &pen),
                 None => over_shelf(page, &bench, &pen),
             }
-            if editing.is_none() && bench.tab == Tab::Published {
+            let published_tab = editing.is_none() && bench.tab == Tab::Published;
+            if published_tab {
                 over_published(page, &bench, &pen);
+            }
+            if let Some(notice) = &bench.notice {
+                say(page, notice, None, LOW, &mut pen);
+            } else if published_tab {
                 // The grid is only filled again after this.
                 let empty = bench.published(&site).next().is_none();
                 how_it_goes(page, &site, empty, &mut pen);
@@ -863,7 +1004,13 @@ pub fn draw(
                                 let out = editing.is_some();
                                 let said = problems_of(list, published).len() as f32 * 29.0;
                                 let tall = over_keys(out) - said - 12.0 - top;
-                                columns(under, list, INSIDE, tall, adding, out, &letters);
+                                let beside = Beside {
+                                    adding,
+                                    loose: out,
+                                    missing: published.map_or(&[], |deck| &deck.missing),
+                                };
+                                let room = Vec2::new(INSIDE, tall);
+                                columns(under, list, room, beside, &letters);
                             });
                         match published {
                             Some(deck) => {
@@ -879,7 +1026,7 @@ pub fn draw(
                         } else if bench.tab == Tab::Published {
                             "Decks that people have published. Pick one to see what is in it."
                         } else {
-                            "Nothing here yet. Make a new deck, or copy one that comes with Icebreach."
+                            "Nothing here yet. Make a new deck, paste one, or copy one that comes with Icebreach."
                         };
                         panel
                             .spawn((
@@ -1055,10 +1202,25 @@ fn how_it_goes(page: &mut ChildSpawnerCommands, site: &Site, empty: bool, pen: &
         (State::All, true) => ("Nobody has published a deck like that.".to_owned(), None),
         _ => return,
     };
+    let top = if empty { 520.0 } else { LOW };
+    say(page, &words, key.map(|key| (key, Act::LookOn)), top, pen);
+}
+
+/// Where something is said below the cards.
+const LOW: f32 = 990.0;
+
+/// Says something over the cards, with a key for what can be done about it.
+fn say(
+    page: &mut ChildSpawnerCommands,
+    words: &str,
+    key: Option<(&str, Act)>,
+    top: f32,
+    pen: &mut Pen,
+) {
     let node = Node {
         width: px(PANEL_LEFT),
         justify_content: JustifyContent::Center,
-        ..spot(0.0, if empty { 520.0 } else { 990.0 })
+        ..spot(0.0, top)
     };
     page.spawn(row(0.0, node)).with_children(|line| {
         line.spawn((
@@ -1074,9 +1236,9 @@ fn how_it_goes(page: &mut ChildSpawnerCommands, site: &Site, empty: bool, pen: &
             Pickable::IGNORE,
         ))
         .with_children(|line| {
-            line.spawn(pen.letters.text(&words, Size::Words, INK));
-            if let Some(key) = key {
-                pen.key(line, key, &[], Look::Dark, Some(Pick::Deck(Act::LookOn)));
+            line.spawn(pen.letters.text(words, Size::Words, INK));
+            if let Some((key, act)) = key {
+                pen.key(line, key, &[], Look::Dark, Some(Pick::Deck(act)));
             }
         });
     });
@@ -1229,7 +1391,11 @@ fn who(
             } else if editing.is_some() {
                 words.spawn(l.text("Kept as you go", Size::Small, SOFT));
             } else if let Some(deck) = published {
-                let by = format!("By {}, {}", cut(&deck.by, 28), deck.day());
+                let by = if deck.has_page() {
+                    format!("By {}, {}", cut(&deck.by, 28), deck.day())
+                } else {
+                    "Pasted just now".to_owned()
+                };
                 words.spawn(l.text(&by, Size::Small, SOFT));
             }
         });
@@ -1484,6 +1650,14 @@ fn large_key(panel: &mut ChildSpawnerCommands, words: &str, pick: Pick, pen: &mu
         .with_children(|keys| pen.wide_key(keys, words, None, large, pick));
 }
 
+/// A key no wider than its words, as there can be four beside each other.
+fn small_key(keys: &mut ChildSpawnerCommands, words: &str, pick: Pick, pen: &mut Pen) {
+    let key = pen.key(keys, words, &[], Look::Dark, Some(pick));
+    let mut key = keys.commands_mut().entity(key);
+    key.entry::<Node>()
+        .and_modify(|mut node| node.min_width = px(0));
+}
+
 /// What a published deck breaks, and the keys. `copy` is the player's own.
 fn what_to_do_with(
     panel: &mut ChildSpawnerCommands,
@@ -1507,15 +1681,18 @@ fn what_to_do_with(
         ..spot(22.0, 958.0)
     };
     panel.spawn(row(0.0, node)).with_children(|keys| {
-        let (words, then) = match copy {
-            Some(_) => ("Edit your copy", Then::Edit),
-            None => ("Keep a copy", Then::Stay),
+        let small = match copy {
+            None => Some(("Keep a copy", Then::Stay)),
+            // The large key does that already.
+            Some(_) if then == Then::Edit => None,
+            Some(_) => Some(("Edit your copy", Then::Edit)),
         };
-        for (words, act) in [
-            (words, Act::Keep(id, then)),
-            ("See it on NetrunnerDB", Act::OpenPage(id)),
-        ] {
-            pen.key(keys, words, &[], Look::Dark, Some(Pick::Deck(act)));
+        if let Some((words, then)) = small {
+            small_key(keys, words, Pick::Deck(Act::Keep(id, then)), pen);
+        }
+        small_key(keys, "Copy as text", Pick::Deck(Act::CopyText), pen);
+        if deck.has_page() {
+            small_key(keys, "See its page", Pick::Deck(Act::OpenPage(id)), pen);
         }
     });
 }
@@ -1566,23 +1743,26 @@ fn what_to_do(
         }
     }
     panel.spawn(row(0.0, node)).with_children(|keys| {
-        let mut small = |words, pick| pen.key(keys, words, &[], Look::Dark, Some(pick));
+        let mut small = |words, pick| small_key(keys, words, pick, pen);
         match editing {
             Some(editing) => {
                 if !editing.before.is_empty() {
                     small("Undo", Pick::Deck(Act::Undo));
                 }
+                small("Copy as text", Pick::Deck(Act::CopyText));
             }
             None if id.is_own() => {
                 if ready {
                     small("Edit", Pick::Go(Go::Edit(id)));
                 }
-                small("Copy", Pick::Deck(Act::Copy(id)));
-                let words = if sure { "Really delete" } else { "Delete" };
+                small("Duplicate", Pick::Deck(Act::Copy(id)));
+                small("Copy as text", Pick::Deck(Act::CopyText));
+                let words = if sure { "Sure?" } else { "Delete" };
                 small(words, Pick::Deck(Act::Delete(id)));
             }
             None => {
                 small("Edit a copy", Pick::Go(Go::Edit(id)));
+                small("Copy as text", Pick::Deck(Act::CopyText));
             }
         }
     });
@@ -1612,6 +1792,7 @@ mod tests {
             .insert_resource(table)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Grid>()
+            .init_resource::<Clipboard>()
             .add_message::<KeyboardInput>()
             .add_message::<Pick>()
             .add_systems(Update, (type_in, act, fill).chain());
@@ -1680,7 +1861,7 @@ mod tests {
     #[test]
     fn a_published_deck_is_played_as_a_copy_of_ones_own() {
         let list = Matchup::ANARCH_AGAINST_WEYLAND.runner();
-        let (site, id) = with_a_deck(list, 0);
+        let (site, id) = with_a_deck(list, &[]);
         let bench = Bench {
             tab: Tab::Published,
             ..Bench::default()
@@ -1705,9 +1886,49 @@ mod tests {
     }
 
     #[test]
+    fn a_deck_that_was_pasted_is_looked_at_before_it_is_kept() {
+        let corp = Matchup::STARTER.corp();
+        let missing = [("Black Lotus".to_owned(), 2)];
+        let text = as_text(corp, &missing);
+        let mut site = Site::new(None);
+        let paste = site.paste(&text);
+        let mut bench = Bench::default();
+        bench.take_in(paste, &site);
+        assert_eq!(bench.side, Side::Corp);
+        let library = Library::new(None);
+        let (list, left_out) = bench.listed(&library, &site).expect("it is listed");
+        assert_eq!(list.written(), corp.written());
+        assert_eq!(left_out, missing);
+        // It goes out as it came in.
+        assert_eq!(as_text(list, left_out), text);
+
+        let keep = Act::Keep(bench.chosen.expect("it is listed"), Then::Stay);
+        let mut app = app(bench, library);
+        app.insert_resource(site);
+        app.world_mut().resource_mut::<Table>().on = Screen::Decks;
+        assert_eq!(app.world().resource::<Library>().own(Side::Corp).count(), 0);
+        doing(&mut app, &[keep]);
+        let bench = app.world().resource::<Bench>();
+        assert!(bench.chosen.is_some_and(DeckId::is_own));
+
+        let mut bench = Bench::default();
+        bench.take_in(Paste::Nothing, &Site::new(None));
+        assert!(bench.notice.is_some() && bench.chosen.is_none());
+    }
+
+    #[test]
+    fn only_one_line_is_written_down() {
+        let mut words = "sure".to_owned();
+        write_down(&mut words, " gam\nble");
+        assert_eq!(words, "sure gam");
+        write_down(&mut words, &"\u{101}".repeat(99));
+        assert_eq!(words.chars().count(), 40);
+    }
+
+    #[test]
     fn decks_with_cards_that_are_not_there_are_only_shown_when_asked_for() {
         let list = Matchup::ANARCH_AGAINST_WEYLAND.runner();
-        let (site, id) = with_a_deck(list, 2);
+        let (site, id) = with_a_deck(list, &[("Black Lotus", 2)]);
         let library = Library::new(None);
         let mut bench = Bench {
             tab: Tab::Published,

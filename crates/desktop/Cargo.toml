@@ -28,6 +28,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "mesh_picking",
     "ui_picking",
     "jpeg",
+    "system_clipboard",
 ] }
 
 [lints]

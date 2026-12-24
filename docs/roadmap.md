@@ -90,8 +90,10 @@ Where it comes in:
 |---|---|---|
 | Training | Real decks for the network to learn from | Before self-play |
 | Deck shelf | Browse, search and keep published decks | Done |
-| Editor | Import a list, and export one of ours | With the deck screen |
-| Account | Sign in, open your own decks and save to them | After those work |
+| Deck shelf | Paste a list or a link, and copy a deck as text | Done |
+| Deck shelf | Kept decks remember their author and their page | Next |
+| Editor | "Decks like this": published decks with the same identity | Next |
+| Account | Sign in, open your own decks and save to them | Waits for the site's answer, below |
 
 What we know, from looking in December 2026:
 
@@ -102,11 +104,12 @@ What we know, from looking in December 2026:
   Older ones will do worse.
 
 - Reading published decks needs no account. Anything of a player's own does:
-  `/api/v3/private` answers 401 and wants an OAuth2 token. The game has to be
-  registered for that, by an email with its name, its website and a redirect
-  URI, as the [older documentation](https://netrunnerdb.com/api/2.0/doc) says.
-  The [newer one](https://api-preview.netrunnerdb.com/api/docs/) says nothing
-  about it, so check that it is the same there.
+  `/api/v3/private` answers 401 and wants an OAuth2 token. The
+  [older documentation](https://netrunnerdb.com/api/2.0/doc) has the game itself
+  registered for that, but the site's people told us not to: every player would
+  then come under one account. Each player has to give access to their own. Still
+  to ask them: how does a player do that, and can they make a key of their own on
+  the site?
 - Neither documentation names a limit on requests. The older one asks for proper
   HTTP caching, and the newer API sends an `ETag` to do that with.
 - The site's `robots.txt` says no to training AI on it. The site's own people
@@ -127,7 +130,7 @@ How to go about it:
 - Fetch slowly, keep what was fetched, and never need the site in order to play.
 - Show each deck's author and link to its page.
 - Our own decks come with the game. We do not post them to the site; a player
-  can export one, or save it to their own account.
+  can copy one as text, or save it to their own account.
 
 ## Fixed points
 

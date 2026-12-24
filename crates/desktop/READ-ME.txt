@@ -37,14 +37,23 @@ DECKS OF YOUR OWN
   Click the deck's own name to change it. Everything is kept as you go. What the
   deck still breaks is said above the keys, and it can be played when nothing is.
 
+PASTING AND COPYING A DECK
+  Copy a deck's list, or the link to a deck published on netrunnerdb.com, and
+  press Ctrl+V under Decks, or click Paste a deck. You can look at it first, then
+  play it or keep it. Cards that Icebreach does not have are named, and you can
+  keep the rest and finish the deck yourself. A link to a private deck cannot be
+  opened: copy that deck as text instead.
+  Copy as text puts any deck on the clipboard as a list, to paste wherever you
+  like. Ctrl+C does the same.
+
 DECKS FROM NETRUNNERDB
   The third tab under Decks shows what people have published on netrunnerdb.com,
   the newest first. Type part of a deck's name, a player's whole name or a card
   to look for those. Play this deck, or Keep a copy, makes it one of yours. Decks
   with cards that Icebreach does not have yet are left out until you click Only
   cards we have.
-  This is the only part of Icebreach that uses the internet, and only while you
-  look at it. It asks for decks and sends nothing about you. What you have seen
+  Icebreach uses the internet only for this, and for a link that you paste. It
+  asks for decks and sends nothing about you. What you have seen
   is kept, so that it is still there without a connection.
 
 KEYS

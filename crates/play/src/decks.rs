@@ -17,6 +17,16 @@ pub struct Decklist {
     pub deck: Deck,
 }
 
+/// A deck that was written down somewhere else, and may have cards that are not
+/// in the game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pasted {
+    /// All of it that is in the game.
+    pub list: Decklist,
+    /// What the other cards are called, and how many there are of each.
+    pub missing: Vec<(String, usize)>,
+}
+
 /// Why a list could not be read.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum DecklistError {
@@ -40,10 +50,38 @@ impl Decklist {
     /// 3x Sure Gamble (System Gateway)
     /// ```
     pub fn read(text: &str) -> Result<Self, DecklistError> {
+        let Pasted { list, missing } = Self::understand(text)?;
+        match missing.into_iter().next() {
+            Some((card, _)) => Err(DecklistError::UnknownCard(card)),
+            None => Ok(list),
+        }
+    }
+
+    /// Reads a list from anywhere else: any of those that NetrunnerDB exports,
+    /// or one that somebody typed. Cards that are not in the game are named.
+    pub fn pasted(text: &str) -> Result<Pasted, DecklistError> {
+        /// No deck is longer than this, whatever else was copied with it.
+        const LINES: usize = 200;
+        let lines = text.lines().filter(|line| !line.trim().is_empty());
+        let lines = lines.take(LINES).filter_map(|line| {
+            let line = line.trim();
+            match line.strip_prefix(";;") {
+                // What jinteki.net leaves out.
+                Some(about) => about.trim().strip_prefix("title:").map(str::to_owned),
+                None => Some(without_marks(line)),
+            }
+        });
+        Self::understand(&lines.collect::<Vec<_>>().join("\n"))
+    }
+
+    fn understand(text: &str) -> Result<Pasted, DecklistError> {
+        /// More copies than anyone would have of a card.
+        const MOST: usize = 99;
         let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         let name = lines.next().unwrap_or_default().to_owned();
         let mut identity = None;
         let mut deck = Vec::new();
+        let mut missing = Vec::new();
         for line in lines {
             let digits = line.bytes().take_while(u8::is_ascii_digit).count();
             // Anything else without a number is a heading or a comment.
@@ -52,20 +90,65 @@ impl Decklist {
                 identity = identity.or(title);
                 continue;
             };
+            let copies = copies.min(MOST);
             let rest = &line[digits..];
             let title = rest.strip_prefix('x').unwrap_or(rest).trim();
-            let card = titled(title).ok_or_else(|| DecklistError::UnknownCard(title.to_owned()))?;
-            deck.push((card.id.to_owned(), copies));
+            match titled(title) {
+                Some(card) if is_identity(card) => identity = identity.or(Some(card)),
+                Some(card) => deck.push((card.id.to_owned(), copies)),
+                None if is_total(title) => {}
+                None => {
+                    let end = title.rfind(" (").unwrap_or(title.len());
+                    let title = title[..end].trim_end_matches(|c: char| !c.is_alphanumeric());
+                    missing.push((title.to_owned(), copies));
+                }
+            }
         }
-        let identity = identity.ok_or(DecklistError::NoIdentity)?;
-        Ok(Self {
+        // A deck without a name begins with who it is for.
+        let first = || titled(&name).filter(|def| is_identity(def));
+        let identity = identity.or_else(first).ok_or(DecklistError::NoIdentity)?;
+        let list = Self {
             name,
             deck: Deck {
                 identity: identity.id.to_owned(),
                 cards: deck,
             },
-        })
+        };
+        Ok(Pasted { list, missing })
     }
+}
+
+/// Whether the rest of a line that begins with a number sums the deck up, such
+/// as `47 cards (min 40)`.
+fn is_total(rest: &str) -> bool {
+    let rest = simplified(rest);
+    ["cards", "influence", "agenda point"]
+        .iter()
+        .any(|total| rest.starts_with(total))
+}
+
+/// A line without what makes it bold or a link where it was written.
+fn without_marks(line: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = line.trim_start_matches(['#', '*', '-', ' ']);
+    while let Some(at) = rest.find(['[', ']', '(']) {
+        plain += &rest[..at];
+        rest = &rest[at..];
+        let is_mark = |open: &str| {
+            let starts = ["[/", "[b]", "[i]", "[url", "[color", "(http"];
+            starts.iter().any(|mark| open.starts_with(mark))
+        };
+        let end = if rest.starts_with('(') { ')' } else { ']' };
+        let end = rest.find(end).filter(|_| is_mark(rest));
+        // Other brackets are around a name, and what they are around stays.
+        if end.is_none() && rest.starts_with('(') {
+            plain.push('(');
+        }
+        rest = &rest[end.unwrap_or(0) + 1..];
+    }
+    plain += rest;
+    let plain = plain.replace("_(", "(").replace(")_", ")");
+    plain.trim_matches(['*', ' ']).to_owned()
 }
 
 impl Decklist {
@@ -924,6 +1007,75 @@ mod tests {
         }
     }
 
+    /// The same deck in every way that NetrunnerDB exports one.
+    #[test]
+    fn whatever_netrunnerdb_exports_can_be_read() {
+        let plain = "Loup it\n\nRen\u{e9} \u{201c}Loup\u{201d} Arcemont: Party Animal\n\n\
+             Event (5)\n3x Sure Gamble\n2x Bravado  \u{25cf}\u{25cf}\n\nHardware (2)\n\
+             2x Maglectric Rapid (748 Mod)\n\nIcebreaker (1)\n1x Gordian Blade  \u{25cf}\u{25cf}\u{25cf}\n\n\
+             7 influence spent (maximum 15, available 8)\n8 cards (min 40)\n\
+             Cards up to Elevation\n\nDecklist published on https://netrunnerdb.com.";
+        let markdown = "## Loup it\n\n\
+             [Ren\u{e9} \u{201c}Loup\u{201d} Arcemont: Party Animal](https://netrunnerdb.com/en/card/33001) _(Midnight Sun)_\n\n\
+             ###Event (5)\n* 3x [Sure Gamble](https://netrunnerdb.com/en/card/30030) _(System Gateway)_ \n\
+             * 2x [Bravado](https://netrunnerdb.com/en/card/1) _(Downfall)_ \u{25cf}\u{25cf}\n\
+             * 2x [Maglectric Rapid (748 Mod)](https://netrunnerdb.com/en/card/2) _(Elevation)_ \n\
+             * 1x [Gordian Blade](https://netrunnerdb.com/en/card/3) _(Core Set)_ \u{25cf}\n\n\
+             7 influence spent (maximum 15, available 8)  \n8 cards (min 40)  \n\n\
+             Deck built on [NetrunnerDB](https://netrunnerdb.com).";
+        let bbcode = "[b]Loup it[/b]\n\n\
+             [url=https://netrunnerdb.com/en/card/33001]Ren\u{e9} \u{201c}Loup\u{201d} Arcemont: Party Animal[/url] (Midnight Sun)\n\n\
+             [b]Event (5)[/b]\n3x [url=https://netrunnerdb.com/en/card/1]Sure Gamble[/url] [i](System Gateway)[/i] \n\
+             2x [url=https://netrunnerdb.com/en/card/1]Bravado[/url] [i](Downfall)[/i] [color=#1]\u{25cf}\u{25cf}[/color]\n\
+             2x [url=https://netrunnerdb.com/en/card/1]Maglectric Rapid (748 Mod)[/url] [i](Elevation)[/i] \n\
+             1x [url=https://netrunnerdb.com/en/card/1]Gordian Blade[/url] [i](Core Set)[/i] \n\
+             8 cards (min 40)";
+        for text in [plain, markdown, bbcode] {
+            let read = Decklist::pasted(text).expect("it is a deck");
+            assert_eq!(read.list.name, "Loup it");
+            assert_eq!(read.list.deck.identity, "rene_loup_arcemont_party_animal");
+            let cards = [
+                ("sure_gamble", 3),
+                ("bravado", 2),
+                ("maglectric_rapid_748_mod", 2),
+            ];
+            let cards = cards.map(|(card, copies)| (card.to_owned(), copies));
+            assert_eq!(read.list.deck.cards, cards);
+            assert_eq!(read.missing, [("Gordian Blade".to_owned(), 1)]);
+        }
+        // This one does not say who it is for.
+        let jinteki_net = ";; identity-code: 33001\n;; title: Loup it\n\n3 Sure Gamble";
+        let read = Decklist::pasted(jinteki_net);
+        assert_eq!(read, Err(DecklistError::NoIdentity));
+    }
+
+    #[test]
+    fn what_we_write_can_be_pasted_again() {
+        for (file, list) in [Side::Corp, Side::Runner].into_iter().flat_map(all_decks) {
+            let read = Decklist::pasted(&list.written()).expect("it is a deck");
+            assert_eq!(read.list.written(), list.written(), "{file}");
+            assert_eq!(read.missing, [], "{file}");
+        }
+    }
+
+    #[test]
+    fn anything_else_that_was_copied_is_no_deck() {
+        for text in [
+            "",
+            "hello",
+            "3x Sure Gamble",
+            "[](((",
+            "] [url= (http",
+            "99999999999999999999 x",
+        ] {
+            assert!(Decklist::pasted(text).is_err(), "{text:?}");
+        }
+        // Whoever a deck is for is enough.
+        let list = Decklist::pasted("Mine\n1x Topan: Ormas Leader\n999999x Sure Gamble")
+            .expect("it is one");
+        assert_eq!(list.list.copies_of("sure_gamble"), 99);
+    }
+
     #[test]
     fn every_file_is_used() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("decks");
@@ -983,7 +1135,7 @@ mod tests {
     #[test]
     fn a_list_that_makes_no_sense_says_why() {
         assert_eq!(Decklist::read("A deck\n"), Err(DecklistError::NoIdentity));
-        let unknown = Decklist::read("A deck\n\n2x Black Lotus\n");
+        let unknown = Decklist::read("A deck\n\nTopan: Ormas Leader\n\n2x Black Lotus\n");
         assert_eq!(
             unknown,
             Err(DecklistError::UnknownCard("Black Lotus".to_owned()))

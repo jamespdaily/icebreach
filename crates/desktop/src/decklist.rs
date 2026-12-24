@@ -12,7 +12,7 @@ use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::decks::{Act, PANEL_LEFT};
 use crate::game::{Pick, Screen, Table};
 use crate::grid::{Carried, dot, loose};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size};
+use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING};
 use crate::layout::{CARD, RUNNER_SEAT, SEAT};
 use crate::library::Library;
 use crate::menu::{Listed, Picked};
@@ -110,33 +110,46 @@ fn list(commands: &mut Commands, deck: &Decklist, l: &Letters) {
                 None => format!("{spent} influence"),
             };
             panel.spawn(l.text(&format!("{size} cards, {influence}"), Size::Words, SOFT));
-            columns(panel, deck, WIDE - 36.0, TALL, None, false, l);
+            let room = Vec2::new(WIDE - 36.0, TALL);
+            columns(panel, deck, room, Beside::default(), l);
         });
 }
 
-/// The cards of a deck in two columns, in a space of this size. One more copy of
-/// a card can be shown where it would go, and with `loose` a card can be taken
-/// out by clicking or dragging its name.
+/// What else there is to a list than its cards.
+#[derive(Clone, Copy, Default)]
+pub struct Beside<'a> {
+    /// One more copy of this card, shown where it would go.
+    pub adding: Option<Name>,
+    /// A card can be taken out by clicking or dragging its name.
+    pub loose: bool,
+    /// Cards that are not in the game, and how many there are of each.
+    pub missing: &'a [(String, usize)],
+}
+
+/// The cards of a deck in two columns, in a space of this size.
 pub fn columns(
     parent: &mut ChildSpawnerCommands,
     deck: &Decklist,
-    wide: f32,
-    tall: f32,
-    adding: Option<Name>,
-    loose: bool,
+    room: Vec2,
+    beside: Beside,
     l: &Letters,
 ) {
     const APART: f32 = 20.0;
     let mut deck = deck.clone();
-    if let Some(card) = adding {
+    if let Some(card) = beside.adding {
         deck.set_copies(card, deck.copies_of(card) + 1);
     }
     let groups = deck.groups();
     // Each has a line more for what it is called.
-    let lengths: Vec<_> = groups.iter().map(|(_, cards)| cards.len() + 1).collect();
+    let mut lengths: Vec<_> = groups.iter().map(|(_, cards)| cards.len() + 1).collect();
+    if !beside.missing.is_empty() {
+        lengths.push(beside.missing.len() + 1);
+    }
     let (first, lines) = halves(&lengths);
-    let high = (tall / lines.max(1) as f32).min(LINE);
-    let (one, other) = groups.split_at(first);
+    let high = (room.y / lines.max(1) as f32).min(LINE);
+    let (one, other) = groups.split_at(first.min(groups.len()));
+    // Those come last, wherever that is.
+    let last = usize::from(first < lengths.len());
     parent
         .spawn((
             Node {
@@ -146,11 +159,11 @@ pub fn columns(
             Pickable::IGNORE,
         ))
         .with_children(|columns| {
-            for groups in [one, other] {
+            for (number, groups) in [one, other].into_iter().enumerate() {
                 columns
                     .spawn((
                         Node {
-                            width: px((wide - APART) / 2.0),
+                            width: px((room.x - APART) / 2.0),
                             flex_direction: FlexDirection::Column,
                             ..default()
                         },
@@ -158,7 +171,10 @@ pub fn columns(
                     ))
                     .with_children(|column| {
                         for (kind, cards) in groups {
-                            group(column, &deck, kind, cards, high, (adding, loose), l);
+                            group(column, &deck, kind, cards, high, beside, l);
+                        }
+                        if number == last && !beside.missing.is_empty() {
+                            absent(column, beside.missing, high, l);
                         }
                     });
             }
@@ -176,13 +192,37 @@ fn line(high: f32) -> Node {
     }
 }
 
+/// Names the cards that are not in the game.
+fn absent(column: &mut ChildSpawnerCommands, missing: &[(String, usize)], high: f32, l: &Letters) {
+    let count: usize = missing.iter().map(|(_, copies)| copies).sum();
+    let heading = [("Not in Icebreach", count.to_string())];
+    let names = missing.iter().map(|(card, copies)| (copies, card));
+    for (kind, count) in heading {
+        column
+            .spawn((line(high), Pickable::IGNORE))
+            .with_children(|line| {
+                line.spawn(l.text(kind, Size::Small, WARNING));
+                line.spawn(l.text(&count, Size::Small, SOFT));
+            });
+    }
+    for (copies, card) in names {
+        column
+            .spawn((line(high), Pickable::IGNORE))
+            .with_children(|line| {
+                line.spawn(l.text(&copies.to_string(), Size::Small, SOFT));
+                let name = l.text(card, Size::Small, SOFT);
+                line.spawn((name, TextLayout::no_wrap()));
+            });
+    }
+}
+
 fn group(
     column: &mut ChildSpawnerCommands,
     deck: &Decklist,
     kind: &str,
     cards: &[(usize, &'static CardDef)],
     high: f32,
-    (adding, out): (Option<Name>, bool),
+    beside: Beside,
     l: &Letters,
 ) {
     let count: usize = cards.iter().map(|(copies, _)| copies).sum();
@@ -193,7 +233,7 @@ fn group(
             line.spawn(l.text(&count.to_string(), Size::Small, SOFT));
         });
     for (copies, card) in cards {
-        let more = adding == Some(card.id);
+        let more = beside.adding == Some(card.id);
         let name = card.id;
         let mut row = column.spawn((
             line(high),
@@ -232,7 +272,7 @@ fn group(
         })
         .observe(pointed_at)
         .observe(left_alone);
-        if out {
+        if beside.loose {
             row.observe(
                 move |_: On<PointerClick>,
                       carried: Res<Carried>,

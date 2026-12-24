@@ -22,7 +22,7 @@ mod worth;
 
 pub use corp::Scripted;
 pub use decks::{
-    DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Players, PoolError, all_decks, kind_of,
+    DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Pasted, Players, PoolError, all_decks, kind_of,
     simplified,
 };
 pub use runner::Runner;
