@@ -32,6 +32,28 @@ need no graphics card or connection for it.
 5. **Sound, and bigger moments for steals and scores.** *Idea.*
 6. **Boards for the other factions, playing as the Corp, a web version.** *Ideas.*
 
+## Features to come
+
+Agreed on, but not yet in an order. The network has to judge well before the
+first four are any good.
+
+- **Rivals.** Named Corps with a style of their own: one that rushes, one that
+  sets traps, one that taxes. Each has decks that suit it and a network that
+  learned to value its way of winning, and not just another portrait.
+- **Puzzles.** A position and a goal, such as winning this turn. Candidates come
+  out of games played for training, and each is solved by the engine before it
+  goes in. It must have a solution whatever the hidden cards are, or say what is
+  known about them. Maybe a daily one, picked by date so it needs no server.
+- **Game review.** Step back through a game and see the turns that decided it.
+- **Advice.** Ask what the network would do and how much better it is. It only
+  goes by what the player can see, and can be turned off.
+- **Why not?** Trying something that is not allowed says why, next to the card.
+- **Tutorial.** A few short guided games. Wanted before a public release.
+- **Deck statistics.** How often each deck wins, against what, and with which
+  cards.
+- **A run of games.** Start with a small deck, beat one rival after another and
+  pick new cards in between. The biggest of these, so after the rest is solid.
+
 ## From launch to a game
 
 A proposal to start the design pass from:
