@@ -1,0 +1,91 @@
+# Roadmap
+
+What is planned, in rough order. Two tracks take turns, so that there is
+regularly something new to play. Anything marked *idea* has been talked about
+and not agreed on.
+
+## The opponent
+
+1. **A Corp that judges with the network.** Being tested. It goes into the game
+   once it clearly beats the hand-written score on decks it never saw.
+2. **Learn from real decks.** Fetch published decks from NetrunnerDB and train
+   on those that use only cards we have. The site has agreed to this.
+3. **Self-play.** The network also suggests moves, and learns from what the
+   search makes of them, against a pool of its older versions. The Corp comes
+   first, since that is who the player meets.
+4. **A small transformer**, against the simple network at equal thinking time.
+   It stays only if it wins. If a big one is better still, it teaches a small one.
+5. **Difficulty levels.**
+6. **Deck helper.** Suggests cards and finds synergies while a deck is built.
+7. **Balance pass** over the decks that come with the game.
+
+The network is trained beforehand and comes with the game as a file. Players
+need no graphics card or connection for it.
+
+## The game
+
+1. **Fix what turns up in play** on Windows. Open: whether ice should be bigger.
+2. **Save and resume.** *Idea.*
+3. **Design pass: from launch to a game.** Pictures first, then building. See
+   below.
+4. **Deck screen and editor**, with decks from NetrunnerDB.
+5. **Sound, and bigger moments for steals and scores.** *Idea.*
+6. **Boards for the other factions, playing as the Corp, a web version.** *Ideas.*
+
+## From launch to a game
+
+A proposal to start the design pass from:
+
+    Launch -> Home -+- Continue -> the saved game
+                    +- Play     -> Matchup -> game -> Result -+- Rematch
+                    +- Decks    -> library -> editor          +- Change decks
+                    +- Settings                               +- Home
+
+- **Home** is the table itself, with the last deck on it.
+- **Matchup** shows both identities, the difficulty and one button to start.
+  The Corp's deck can be a surprise.
+- **Decks** are identity cards on a shelf: yours, built in, NetrunnerDB.
+- **Editor**: the card pool on one side and the deck on the other, by dragging.
+  What breaks a deck-building rule is said next to it, and an unfinished deck
+  can be saved.
+- **Result** says who won and how, with a rematch one click away.
+- No pop-ups, going back loses nothing, and a new player can ignore decks.
+
+To decide:
+
+- Does Play always go through Matchup, or straight into the last one again?
+- How are decks sorted and searched when there are thousands?
+
+## NetrunnerDB
+
+Where it comes in:
+
+| Where | What | When |
+|---|---|---|
+| Training | Real decks for the network to learn from | Before self-play |
+| Deck shelf | Browse, search and save published decks | With the deck screen |
+| Editor | Import a list, and export one of ours | With the deck screen |
+
+What we know, from looking in December 2026:
+
+- `api-preview.netrunnerdb.com/api/v3/public/decklists` had 13,982 decks. They
+  name cards as we do, can be filtered by side and faction, sorted by date, and
+  fetched 100 at a time. It is still called a preview, so it may change.
+- Of 500 decks sampled from April to December 2026, 396 used only cards we have.
+  Older ones will do worse.
+
+How to go about it:
+
+- The site has agreed to training on its decks. Ask separately about browsing
+  from inside the game.
+- Fetch slowly, keep what was fetched, and never need the site in order to play.
+- Show each deck's author and link to its page.
+- Our own decks come with the game. We do not post them to the site; a player
+  can export one and post it themselves.
+
+## Fixed points
+
+- **January 21, 2027:** Ante Up is released. Load its cards once the data is
+  out, and train again.
+- **Before a public release:** have Null Signal Games confirm that their
+  permission covers it, with whole card fronts, card backs and donations.
