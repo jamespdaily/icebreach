@@ -41,7 +41,24 @@ pub struct Played {
 /// If a player leaves its own decision unanswered or the game never ends, which
 /// are both mistakes in the player.
 pub fn play(matchup: Matchup, seed: u64, corp: &mut dyn Player, runner: &mut dyn Player) -> Played {
+    play_and_tell(matchup, seed, corp, runner, |_, _| {})
+}
+
+/// As [`play`], telling someone else about the game after every choice: how it
+/// is now, and all that just happened.
+///
+/// # Panics
+///
+/// As [`play`] does.
+pub fn play_and_tell(
+    matchup: Matchup,
+    seed: u64,
+    corp: &mut dyn Player,
+    runner: &mut dyn Player,
+    mut tell: impl FnMut(&Game, &[Event]),
+) -> Played {
     let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+    tell(&game, &[]);
     for _ in 0..MOST_CHOICES {
         let Some(decision) = game.decision() else {
             break;
@@ -56,6 +73,7 @@ pub fn play(matchup: Matchup, seed: u64, corp: &mut dyn Player, runner: &mut dyn
             corp.saw(&event.seen_by(Side::Corp));
             runner.saw(&event.seen_by(Side::Runner));
         }
+        tell(&game, &events);
     }
     let view = game.view(Side::Corp);
     Played {

@@ -14,6 +14,7 @@ pub mod show;
 mod tactics;
 pub mod text;
 mod thinker;
+pub mod watch;
 mod worth;
 
 pub use corp::Scripted;
