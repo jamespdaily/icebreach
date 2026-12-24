@@ -30,6 +30,8 @@ pub enum Item {
     Someone(Name),
     /// A deck that is not there yet.
     New,
+    /// One that was copied somewhere else.
+    Paste,
 }
 
 impl Item {
@@ -39,6 +41,7 @@ impl Item {
             Self::Deck(id) => Act::Choose(id),
             Self::Someone(who) => Act::Begin(who),
             Self::New => Act::New,
+            Self::Paste => Act::Paste,
         }
     }
 }
@@ -350,7 +353,11 @@ pub fn lay_out(
                         ));
                     }
                     None => {
-                        inside.spawn(letters.text("+", Size::Name, light(TEAL)));
+                        let (words, size) = match cell.item {
+                            Item::Paste => ("Ctrl+V", Size::Purse),
+                            _ => ("+", Size::Name),
+                        };
+                        inside.spawn(letters.text(words, size, light(TEAL)));
                     }
                 }
                 caption(inside, shape, cell, marks, &letters);
@@ -433,7 +440,7 @@ fn around(cell: &Cell, pointed: bool) -> Outline {
     let colour = match () {
         () if pointed => LIME,
         () if cell.chosen => Color::WHITE,
-        () if cell.item == Item::New => light(TEAL),
+        () if matches!(cell.item, Item::New | Item::Paste) => light(TEAL),
         () => Color::NONE,
     };
     Outline::new(px(4), px(0), colour)

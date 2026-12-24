@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use bevy::prelude::*;
 use icebreach_engine::{CardDef, CardType, Deck, Faction, Side, cards};
 use icebreach_play::show::Name;
-use icebreach_play::{Decklist, simplified};
+use icebreach_play::{Decklist, Pasted, simplified};
 use serde_json::{Value, json};
 use ureq::tls::{RootCerts, TlsConfig};
 
@@ -37,6 +37,10 @@ const LONGEST: u64 = 4_000_000;
 /// After this many pages with nothing to show, the player is asked whether to
 /// go on.
 const PATIENCE: usize = 4;
+/// How many letters of a name are kept.
+const LONGEST_NAME: usize = 80;
+/// Stands for a deck that was pasted, instead of its number.
+const PASTED: u128 = 0;
 
 /// A deck that somebody published.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,13 +51,39 @@ pub struct Published {
     pub by: String,
     /// When, the way the site writes it, which sorts as it should.
     at: String,
-    /// How many of its cards are not in the game.
-    pub missing: usize,
+    /// Its cards that are not in the game, and how many there are of each.
+    pub missing: Vec<(String, usize)>,
 }
 
 impl Published {
+    /// One that was pasted as a list, which nobody published as far as we know.
+    fn pasted(Pasted { mut list, missing }: Pasted) -> Self {
+        list.name = tidy(&list.name, LONGEST_NAME).unwrap_or_else(untitled);
+        let missing = missing.into_iter().filter_map(|(card, copies)| {
+            let card = tidy(&card, LONGEST_NAME)?;
+            Some((card, copies))
+        });
+        Self {
+            number: PASTED,
+            missing: missing.collect(),
+            list: Arc::new(list),
+            by: String::new(),
+            at: String::new(),
+        }
+    }
+
     pub const fn id(&self) -> DeckId {
         DeckId::Published(self.number)
+    }
+
+    /// Whether it has a page on the site.
+    pub const fn has_page(&self) -> bool {
+        self.number != PASTED
+    }
+
+    /// How many of its cards are not in the game.
+    pub fn count_missing(&self) -> usize {
+        self.missing.iter().map(|(_, copies)| copies).sum()
     }
 
     /// The day it was published.
@@ -157,6 +187,12 @@ fn encoded(words: &str) -> String {
     bytes.collect()
 }
 
+/// Where one deck is.
+fn address_of(number: u128) -> String {
+    let number = written(number);
+    format!("{DECKLISTS}/{number}?fields%5Bdecklists%5D={FIELDS}")
+}
+
 fn address(question: &str, page: usize) -> String {
     let address = format!(
         "{DECKLISTS}?{question}&fields[decklists]={FIELDS}&sort=-created_at\
@@ -165,9 +201,9 @@ fn address(question: &str, page: usize) -> String {
     address.replace('[', "%5B").replace(']', "%5D")
 }
 
-/// Shows a deck's own page in the browser.
-pub fn open_page(number: u128) {
-    // Only ever digits and dashes behind the address of the site.
+/// A deck's number the way the site writes it, which is only ever digits,
+/// letters and dashes.
+fn written(number: u128) -> String {
     let hex = format!("{number:032x}");
     let parts = [
         &hex[..8],
@@ -176,7 +212,26 @@ pub fn open_page(number: u128) {
         &hex[16..20],
         &hex[20..],
     ];
-    let page = format!("https://netrunnerdb.com/en/decklist/{}", parts.join("-"));
+    parts.join("-")
+}
+
+/// The number that is written like this.
+fn number_of(written: &str) -> Option<u128> {
+    let hex = written.replace('-', "");
+    let is_hex = hex.len() == 32 && hex.bytes().all(|digit| digit.is_ascii_hexdigit());
+    is_hex.then(|| u128::from_str_radix(&hex, 16).ok())?
+}
+
+/// The published deck that a link in this text leads to.
+fn linked(text: &str) -> Option<u128> {
+    const WRITTEN: usize = 36;
+    let mut links = text.split("/decklist/").skip(1);
+    links.find_map(|link| number_of(link.get(..WRITTEN)?))
+}
+
+/// Shows a deck's own page in the browser.
+pub fn open_page(number: u128) {
+    let page = format!("https://netrunnerdb.com/en/decklist/{}", written(number));
     if let Err(error) = open::that_detached(page) {
         warn!("The browser could not be opened: {error}");
     }
@@ -224,6 +279,29 @@ pub struct Site {
     /// for nothing.
     shown: usize,
     vain: usize,
+    /// The deck that was pasted last.
+    pasted: Option<Published>,
+    /// The one that is being fetched because its link was, and the thread that
+    /// does, so that what is looked for goes on meanwhile.
+    fetching: Option<u128>,
+    aside: Option<Line>,
+}
+
+/// What came of pasting something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paste {
+    /// This deck.
+    Deck(DeckId),
+    /// It is a link, and what it leads to is on its way.
+    Coming,
+    /// It is a link to a deck that only its owner can see.
+    Private,
+    /// The site did not have that deck, or did not answer.
+    Lost,
+    /// It is for somebody who is not in the game.
+    Stranger,
+    /// It is no deck.
+    Nothing,
 }
 
 struct Line {
@@ -269,6 +347,9 @@ impl Site {
             failed: false,
             shown: 0,
             vain: 0,
+            pasted: None,
+            fetching: None,
+            aside: None,
         }
     }
 
@@ -283,7 +364,56 @@ impl Site {
     }
 
     pub fn find(&self, id: DeckId) -> Option<&Published> {
-        self.found.iter().find(|deck| deck.id() == id)
+        let mut decks = self.pasted.iter().chain(&self.found);
+        decks.find(|deck| deck.id() == id)
+    }
+
+    /// Takes in a list, or fetches the deck that a link leads to.
+    pub fn paste(&mut self, text: &str) -> Paste {
+        self.fetching = None;
+        if let Ok(pasted) = Decklist::pasted(text) {
+            let deck = Published::pasted(pasted);
+            let id = deck.id();
+            self.pasted = Some(deck);
+            return Paste::Deck(id);
+        }
+        let Some(number) = linked(text) else {
+            return if text.contains("netrunnerdb.com/") && text.contains("/deck/view/") {
+                Paste::Private
+            } else {
+                Paste::Nothing
+            };
+        };
+        let ask = Ask {
+            round: 0,
+            addresses: vec![address_of(number)],
+        };
+        let line = self
+            .aside
+            .get_or_insert_with(|| connect(self.folder.clone()));
+        let sent = line.asks.send(ask);
+        sent.expect("the thread that asks NetrunnerDB stopped");
+        self.fetching = Some(number);
+        Paste::Coming
+    }
+
+    /// Takes in the deck that a link led to, once it is there.
+    pub fn hear_pasted(&mut self) -> Option<Paste> {
+        let wanted = address_of(self.fetching?);
+        let answers = self.aside.as_mut()?.answers.get_mut();
+        let answers = answers.expect("only used here");
+        let mut pages = answers.try_iter().flat_map(|answer| answer.pages);
+        let (_, fetched) = pages.find(|(from, _)| *from == wanted)?;
+        self.fetching = None;
+        let Some(page) = fetched.page else {
+            return Some(Paste::Lost);
+        };
+        let Some(deck) = page.decks.into_iter().next() else {
+            return Some(Paste::Stranger);
+        };
+        let id = deck.id();
+        self.pasted = Some(deck);
+        Some(Paste::Deck(id))
     }
 
     /// The decks up to where every question has been followed, or others would
@@ -556,7 +686,11 @@ fn tidy_up(folder: &Path) -> std::io::Result<()> {
 
 fn read_page(text: &str) -> Option<Page> {
     let page: Value = serde_json::from_str(text).ok()?;
-    let decks = page["data"].as_array()?;
+    let decks = match &page["data"] {
+        Value::Array(decks) => decks.as_slice(),
+        deck @ Value::Object(_) => std::slice::from_ref(deck),
+        _ => return None,
+    };
     let last = decks
         .last()
         .and_then(|deck| deck["attributes"]["created_at"].as_str());
@@ -572,16 +706,19 @@ fn read_page(text: &str) -> Option<Page> {
 fn read_deck(deck: &Value) -> Option<Published> {
     /// More copies than anyone would have of a card.
     const MOST: u64 = 99;
-    let number = deck["id"].as_str()?.replace('-', "");
+    let number = number_of(deck["id"].as_str()?)?;
     let about = &deck["attributes"];
     let who = cards::find(about["identity_card_id"].as_str()?)?;
     let is_identity = |def: &CardDef| matches!(def.card_type, CardType::Identity { .. });
     if !is_identity(who) || who.back {
         return None;
     }
-    let mut missing = 0;
+    let mut missing = Vec::new();
     let mut list = Decklist {
-        name: tidy(&about["name"], 80).unwrap_or_else(|| "Untitled".to_owned()),
+        name: about["name"]
+            .as_str()
+            .and_then(|name| tidy(name, LONGEST_NAME))
+            .unwrap_or_else(untitled),
         deck: Deck::new(who.id),
     };
     for (card, copies) in about["card_slots"].as_object()? {
@@ -589,20 +726,38 @@ fn read_deck(deck: &Value) -> Option<Published> {
         match cards::find(card) {
             Some(card) if is_identity(card) => {}
             Some(card) => list.set_copies(card.id, copies),
-            None => missing += copies,
+            None => missing.push((title_from(card), copies)),
         }
     }
     Some(Published {
-        number: u128::from_str_radix(&number, 16).ok()?,
+        number,
         list: Arc::new(list),
-        by: tidy(&about["user_id"], 40).unwrap_or_else(|| "Somebody".to_owned()),
+        by: about["user_id"]
+            .as_str()
+            .and_then(|name| tidy(name, 40))
+            .unwrap_or_else(|| "Somebody".to_owned()),
         at: about["created_at"].as_str()?.to_owned(),
         missing,
     })
 }
 
+fn untitled() -> String {
+    "Untitled".to_owned()
+}
+
+/// About what a card is called that the site only names by its id.
+fn title_from(id: &str) -> String {
+    let words = id.split('_').map(|word| {
+        let mut letters = word.chars();
+        let first = letters.next().into_iter().flat_map(char::to_uppercase);
+        first.chain(letters).collect::<String>()
+    });
+    let title = words.collect::<Vec<_>>().join(" ");
+    tidy(&title, LONGEST_NAME).unwrap_or_else(untitled)
+}
+
 /// What somebody wrote, on one line and without what can't be shown.
-fn tidy(words: &Value, most: usize) -> Option<String> {
+fn tidy(words: &str, most: usize) -> Option<String> {
     let shown = |letter: &char| {
         // Arrows and other signs, pictures, and marks that turn text around.
         !letter.is_control()
@@ -611,7 +766,7 @@ fn tidy(words: &Value, most: usize) -> Option<String> {
                 | '\u{2190}'..='\u{2bff}' | '\u{e000}'..='\u{f8ff}' | '\u{fe00}'..='\u{fe0f}'
                 | '\u{feff}' | '\u{1f000}'..)
     };
-    let words = words.as_str()?.replace(char::is_whitespace, " ");
+    let words = words.replace(char::is_whitespace, " ");
     let words: String = words.chars().filter(shown).collect();
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     let words: String = words.chars().take(most).collect();
@@ -669,13 +824,16 @@ pub mod tests {
     }
 
     /// One with this deck on it, for tests of what is done with it.
-    pub fn with_a_deck(list: &Decklist, missing: usize) -> (Site, DeckId) {
+    pub fn with_a_deck(list: &Decklist, missing: &[(&str, usize)]) -> (Site, DeckId) {
+        let missing = missing
+            .iter()
+            .map(|(card, copies)| ((*card).to_owned(), *copies));
         let deck = Published {
             number: 7,
             list: Arc::new(list.clone()),
             by: "Someone".to_owned(),
             at: "2026-12-23T15:16:57+00:00".to_owned(),
-            missing,
+            missing: missing.collect(),
         };
         let id = deck.id();
         let site = Site {
@@ -690,7 +848,7 @@ pub mod tests {
         let found = read_deck(&deck(3, "2026-12-03T15:16:57+00:00")).expect("it is a deck");
         assert_eq!(found.list.deck.identity, LOUP);
         assert_eq!(found.list.deck.cards, [("sure_gamble".to_owned(), 3)]);
-        assert_eq!(found.missing, 2);
+        assert_eq!(found.missing, [("A Card From Long Ago".to_owned(), 2)]);
         assert_eq!(found.day(), "Dec 3, 2026");
         let mut other = deck(4, "2026-12-03T15:16:57+00:00");
         other["attributes"]["identity_card_id"] = json!("somebody_from_long_ago");
@@ -702,7 +860,7 @@ pub mod tests {
 
     #[test]
     fn names_are_shown_plainly() {
-        let tidied = |words: &str| tidy(&json!(words), 12);
+        let tidied = |words: &str| tidy(words, 12);
         assert_eq!(tidied(" 🎨 Tāo\n tricks 🪃"), Some("Tāo tricks".to_owned()));
         assert_eq!(tidied("🎨\u{202e}"), None);
         assert_eq!(tidied("A very long name"), Some("A very long ".to_owned()));
@@ -776,6 +934,60 @@ pub mod tests {
         site.look_for(&search("x"));
         assert!(!site.hear());
         assert_eq!(site.found().count(), 0);
+    }
+
+    #[test]
+    fn a_link_leads_to_its_deck() {
+        let (_, asked, done) = silent();
+        let (mut site, ..) = silent();
+        // The thread aside is the test's, too.
+        let (aside, aside_asked, aside_done) = silent();
+        site.aside = aside.line;
+        let link =
+            "https://netrunnerdb.com/en/decklist/e4894b0d-5552-4444-a829-00000000000c/a-name";
+        assert_eq!(site.paste(link), Paste::Coming);
+        assert_eq!(site.hear_pasted(), None);
+        let one = json!({ "data": deck(12, "2026-12-01T00:00:00+00:00") }).to_string();
+        let from = answer(&aside_asked, &aside_done, &[&one]);
+        assert!(from[0].contains("/e4894b0d-5552-4444-a829-00000000000c?"));
+        let Some(Paste::Deck(id)) = site.hear_pasted() else {
+            panic!("the deck is there");
+        };
+        let found = site.find(id).expect("it was taken in");
+        assert!(found.has_page() && found.list.name == "Deck 12");
+
+        site.paste(link);
+        answer(&aside_asked, &aside_done, &[""]);
+        assert_eq!(site.hear_pasted(), Some(Paste::Lost));
+        // Whatever was pasted since is what counts.
+        site.paste(link);
+        answer(&aside_asked, &aside_done, &[&one]);
+        assert_eq!(site.paste("nothing"), Paste::Nothing);
+        assert_eq!(site.hear_pasted(), None);
+        drop((asked, done));
+    }
+
+    #[test]
+    fn a_list_or_a_link_is_told_from_anything_else() {
+        let mut site = Site::new(None);
+        let Paste::Deck(id) = site.paste("\n\u{202e}Mine\n1 Topan: Ormas Leader\n2 Black Lotus")
+        else {
+            panic!("it is a deck");
+        };
+        let deck = site.find(id).expect("it was taken in");
+        assert_eq!(deck.list.name, "Mine");
+        assert_eq!(deck.missing, [("Black Lotus".to_owned(), 2)]);
+        assert!(!deck.has_page());
+        let private = "https://netrunnerdb.com/en/deck/view/e4894b0d-5552-4444-a829-00000000000c";
+        assert_eq!(site.paste(private), Paste::Private);
+        for text in [
+            "",
+            "/decklist/",
+            "/decklist/1234",
+            "/decklist/\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+        ] {
+            assert_eq!(site.paste(text), Paste::Nothing, "{text}");
+        }
     }
 
     #[test]

@@ -22,12 +22,15 @@
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
 //! - `type gamble` types that, and `scroll -3` turns the wheel
+//! - `ctrl` holds that key down until `ctrl up`, so `ctrl;type v;ctrl up` pastes
+//! - `copy deck.txt` puts what is in that file on the clipboard
 //! - `hold` presses the button there and `release` lets go, to drag a card
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bevy::clipboard::Clipboard;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKeyCode};
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
@@ -167,6 +170,7 @@ pub fn drive(
     window: Single<Entity, With<Window>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     mut mouse: MessageWriter<WindowEvent>,
+    mut clipboard: ResMut<Clipboard>,
 ) {
     if check.script.is_none() {
         return;
@@ -228,6 +232,26 @@ pub fn drive(
             });
         }
         check.wait = 0.2;
+    } else if step == "ctrl" || step == "ctrl up" {
+        let state = if step == "ctrl" {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        };
+        commands.write_message(KeyboardInput {
+            key_code: KeyCode::ControlLeft,
+            logical_key: Key::Control,
+            state,
+            text: None,
+            repeat: false,
+            window: *window,
+        });
+        check.wait = 0.2;
+    } else if let Some(file) = step.strip_prefix("copy ") {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        if let Err(error) = clipboard.set_text(text) {
+            warn!("{file} could not be copied: {error}");
+        }
     } else if let Some(turns) = step.strip_prefix("scroll ") {
         commands.write_message(MouseWheel {
             unit: MouseScrollUnit::Line,
