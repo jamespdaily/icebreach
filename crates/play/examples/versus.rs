@@ -7,7 +7,9 @@
 //! of thumb on both sides, and once with the network in place of each. Two more
 //! numbers say how hard they think, as in `Effort`: how many games in the first
 //! round, and how many rounds. A fifth is how many turns ahead the network
-//! looks, if not as many as the other. With `none` for a network the rules of
+//! looks, if not as many as the other, and a sixth which deal to start from.
+//! Every deal is told as soon as it is played, so a long match that was stopped
+//! can go on from there. The word `corp` leaves out the network as the Runner. With `none` for a network the rules of
 //! thumb take its place, which shows what looking less far does by itself. A
 //! `.json` file from `tools/pick_decks.py`, anywhere among these, has the decks
 //! to use instead of the game's own.
@@ -27,6 +29,9 @@ const FIRST_SEED: u64 = 1 << 50;
 fn main() {
     let is_decks = |arg: &String| arg.ends_with(".json");
     let (decks, args): (Vec<String>, Vec<String>) = env::args().skip(1).partition(is_decks);
+    let (only_corp, args): (Vec<String>, Vec<String>) =
+        args.into_iter().partition(|arg| arg == "corp");
+    let only_corp = !only_corp.is_empty();
     let decks = match decks.first() {
         Some(file) => {
             let file = fs::read_to_string(file).expect("the decks can be read");
@@ -55,10 +60,11 @@ fn main() {
         turns: number(4, effort.turns),
         ..effort
     };
-    let next = AtomicU64::new(0);
+    let first = number(5, 0).into();
+    let next = AtomicU64::new(first);
     let some = || {
         let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
-        let numbers = numbers.take_while(|number| *number < deals);
+        let numbers = numbers.take_while(|number| *number < first + deals);
         let plays = |number| {
             let corp = Thinker::corp(effort);
             let runner = Thinker::runner(effort);
@@ -71,11 +77,22 @@ fn main() {
             let play = |mut corp: Thinker, mut runner: Thinker| {
                 play_and_tell(deal(&decks, number), &mut corp, &mut runner, |_, _| {})
             };
+            let neither = play(corp.clone(), runner.clone());
             let games = [
-                play(corp.clone(), runner.clone()),
+                neither,
                 play(net_corp, runner),
-                play(corp, net_runner),
+                // Played as if by the rules of thumb, so it gains nothing.
+                if only_corp {
+                    neither
+                } else {
+                    play(corp, net_runner)
+                },
             ];
+            let won = games.map(|game| match game.outcome.winner {
+                Side::Corp => "Corp",
+                Side::Runner => "Runner",
+            });
+            println!("deal {number}: {}", won.join(" "));
             (number, games)
         };
         numbers.map(plays).collect::<Vec<_>>()
@@ -93,11 +110,13 @@ fn main() {
     });
     println!("Rules of thumb on both sides\n{neither}");
     println!("The network as the Corp\n{corp}");
-    println!("The network as the Runner\n{runner}");
     let gain = corp.better_than(&neither);
     println!("As the Corp it wins {gain} more games");
-    let gain = neither.better_than(&runner);
-    println!("As the Runner it wins {gain} more games");
+    if !only_corp {
+        println!("The network as the Runner\n{runner}");
+        let gain = neither.better_than(&runner);
+        println!("As the Runner it wins {gain} more games");
+    }
 }
 
 /// Every deck comes up as often as any other, against another each time.
