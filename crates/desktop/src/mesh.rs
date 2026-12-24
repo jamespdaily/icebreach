@@ -119,33 +119,6 @@ impl Shape {
         self
     }
 
-    /// A key that comes to a point at both ends.
-    pub fn key(mut self, size: Vec2) -> Self {
-        let corners = key_corners(size);
-        let centre = self.point(Vec3::ZERO, Vec3::Y, Vec2::splat(0.5));
-        let ring: Vec<u32> = corners
-            .iter()
-            .map(|&at| self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, at / size + 0.5))
-            .collect();
-        for pair in ring.windows(2) {
-            self.indices.extend([centre, pair[0], pair[1]]);
-        }
-        self
-    }
-
-    /// A flat band around that key.
-    pub fn key_band(mut self, size: Vec2, width: f32) -> Self {
-        let mut row = |size: Vec2| -> Vec<u32> {
-            key_corners(size)
-                .iter()
-                .map(|&at| self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, Vec2::splat(0.5)))
-                .collect()
-        };
-        let (inner, outer) = (row(size), row(size + 2.0 * width));
-        self.join(&outer, &inner);
-        self
-    }
-
     /// Finishes the mesh.
     pub fn build(self) -> Mesh {
         Mesh::new(
@@ -166,21 +139,6 @@ fn six_corners() -> impl Iterator<Item = Vec2> {
         let (sin, cos) = (FRAC_PI_6 + FRAC_PI_3 * i as f32).sin_cos();
         Vec2::new(cos, -sin)
     })
-}
-
-/// The corners of a key, the same way round.
-fn key_corners(size: Vec2) -> [Vec2; 7] {
-    let half = size / 2.0;
-    let flat = half.x - half.y * 0.62;
-    [
-        Vec2::new(half.x, 0.0),
-        Vec2::new(flat, -half.y),
-        Vec2::new(-flat, -half.y),
-        Vec2::new(-half.x, 0.0),
-        Vec2::new(-flat, half.y),
-        Vec2::new(flat, half.y),
-        Vec2::new(half.x, 0.0),
-    ]
 }
 
 /// The points around a rounded rectangle, anticlockwise from above, each with
@@ -232,7 +190,5 @@ mod tests {
         assert_faces_out(Shape::default().band(size, 0.05, 0.03));
         assert_faces_out(Shape::default().hexagon(Vec2::splat(0.5), Vec2::splat(0.5)));
         assert_faces_out(Shape::default().hexagon_band(0.1));
-        assert_faces_out(Shape::default().key(Vec2::new(1.6, 0.5)));
-        assert_faces_out(Shape::default().key_band(Vec2::new(1.6, 0.5), 0.03));
     }
 }

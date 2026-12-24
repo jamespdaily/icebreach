@@ -7,8 +7,7 @@ use icebreach_engine::Side;
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::game::{Happened, Pick, Playback, Table};
 use crate::layout::{
-    CARD, CORP, CORP_CREDITS, CORP_SIZE, CREDITS, Grip, HEAP, KEY, MEMORY, PILE, RUNNER,
-    RUNNER_SIZE, STACK,
+    CARD, CORP, CORP_CREDITS, CORP_SIZE, CREDITS, HEAP, MEMORY, PILE, RUNNER, RUNNER_SIZE, STACK,
 };
 use crate::mesh::Shape;
 use crate::table::{ACID, Builder, TEAL, at, ease, flat, glow, pile_height, seen, shine};
@@ -22,9 +21,6 @@ const MOST_TAGS: u32 = 4;
 const TAG: Vec2 = Vec2::new(0.27, 0.46);
 /// However much money moves, no more coins than this fly.
 const MOST_COINS: u32 = 10;
-/// The key that ends the turn.
-const KEY_SIZE: Vec2 = Vec2::new(1.52, 0.52);
-
 /// Something counted that can be pointed at, and often clicked.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -51,10 +47,6 @@ impl Control {
 /// Lit while its control can be used.
 #[derive(Component)]
 pub struct Outline(Control);
-
-/// The key that ends the turn: dark, or bright once it is time to.
-#[derive(Component)]
-pub struct EndKey;
 
 #[derive(Component)]
 pub struct Click;
@@ -85,9 +77,6 @@ pub struct CounterArt {
     gem: Handle<Mesh>,
     chip: Handle<StandardMaterial>,
     empty: Handle<StandardMaterial>,
-    end: Handle<StandardMaterial>,
-    end_pointed: Handle<StandardMaterial>,
-    end_dark: Handle<StandardMaterial>,
     tag: Handle<StandardMaterial>,
     tag_dim: Handle<StandardMaterial>,
     tag_plain: Handle<StandardMaterial>,
@@ -161,17 +150,6 @@ pub fn build(
     let memory = Shape::default().sheet(Vec2::new(1.1, 0.6), 0.05, 0.0);
     let memory = b.put(memory, &unseen, there(MEMORY, 0.01));
 
-    let end = b.materials.add(glow(runner.accent, 0.9));
-    let key = b.put(Shape::default().key(KEY_SIZE), &night, there(KEY, 0.02));
-    b.commands.entity(key).insert(EndKey);
-    let line = b.materials.add(glow(runner.hot, 1.0));
-    let line = b.put(
-        Shape::default().key_band(KEY_SIZE, 0.026),
-        &line,
-        there(KEY, 0.021),
-    );
-    b.commands.entity(line).insert(Outline(Control::EndTurn));
-
     // The stack's outline, and one for a heap with nothing in it yet.
     let pile = Vec2::new(PILE, PILE * CARD);
     let edge = |width| Shape::default().band(pile, 0.04, width);
@@ -181,11 +159,7 @@ pub fn build(
         .materials
         .add(flat(Color::srgba(1.0, 1.0, 1.0, 0.25), None));
     b.put(edge(0.012), &faint, there(HEAP, 0.0));
-    for (entity, control) in [
-        (credits, Control::Credits),
-        (key, Control::EndTurn),
-        (memory, Control::Memory),
-    ] {
+    for (entity, control) in [(credits, Control::Credits), (memory, Control::Memory)] {
         control_with(&mut b.commands, entity, control);
     }
 
@@ -214,10 +188,7 @@ pub fn build(
                 .build(),
         ),
         chip: b.materials.add(glow(TEAL, 1.1)),
-        empty: night.clone(),
-        end,
-        end_pointed: b.materials.add(glow(runner.clicks, 1.35)),
-        end_dark: night,
+        empty: night,
         tag: b.materials.add(printed(1.0)),
         tag_dim: b.materials.add(printed(0.45)),
         tag_plain: b.materials.add(flat(yellow, None)),
@@ -326,19 +297,14 @@ pub fn show_memory(
 pub fn light(
     table: Res<Table>,
     playback: Res<Playback>,
-    art: Res<CounterArt>,
     cards: Res<CardArt>,
     controls: Query<(&Control, &Hovered)>,
-    mut outlines: Query<
-        (
-            &Outline,
-            &mut Transform,
-            &mut Visibility,
-            &mut MeshMaterial3d<StandardMaterial>,
-        ),
-        Without<EndKey>,
-    >,
-    key: Single<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility), With<EndKey>>,
+    mut outlines: Query<(
+        &Outline,
+        &mut Transform,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
 ) {
     let usable = |control: Control| !playback.busy() && control.option(&table).is_some();
     let pointed = |wanted: Control| {
@@ -358,19 +324,6 @@ pub fn light(
         if material.0 != *colour {
             material.0 = colour.clone();
         }
-    }
-    let (mut key, mut visible) = key.into_inner();
-    // What can be done in a run is there instead.
-    visible.set_if_neq(seen(
-        table.scene.run.is_none() && Grip::of(&table.scene) != Grip::Laid,
-    ));
-    let colour = match () {
-        () if !usable(Control::EndTurn) => &art.end_dark,
-        () if pointed(Control::EndTurn) => &art.end_pointed,
-        () => &art.end,
-    };
-    if key.0 != *colour {
-        key.0 = colour.clone();
     }
 }
 

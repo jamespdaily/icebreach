@@ -25,6 +25,8 @@ pub struct Table {
     pub caption: String,
     /// The card whose several uses are being listed.
     pub menu: Option<String>,
+    /// The icebreaker used last in this run.
+    breaking: Option<String>,
 }
 
 /// What is still to be played out.
@@ -128,6 +130,7 @@ impl Table {
             show: None,
             caption: String::new(),
             menu: None,
+            breaking: None,
         }
     }
 
@@ -174,6 +177,25 @@ impl Table {
             .filter(|(_, option)| option.card.as_deref() == Some(id) || onto(option))
             .map(|(number, _)| number)
             .collect()
+    }
+
+    /// The number of the best option that breaks subroutines with a card.
+    pub fn breaks_with(&self, id: &str) -> Option<usize> {
+        let mut options = self.options().iter();
+        options.position(|option| option.with.iter().any(|with| with == id))
+    }
+
+    /// Whether clicking a card does anything now.
+    pub fn usable(&self, id: &str) -> bool {
+        !self.about_card(id).is_empty() || self.breaks_with(id).is_some()
+    }
+
+    /// The icebreaker for the ice being faced: the one just used, or else the
+    /// best there is.
+    pub fn breaker(&self) -> Option<&str> {
+        self.scene.run.as_ref().filter(|run| run.at_ice)?;
+        let mut best = self.options().iter().flat_map(|option| &option.with);
+        best.next().or(self.breaking.as_ref()).map(String::as_str)
     }
 
     /// Everywhere a card in the grip can be dropped to use it.
@@ -643,6 +665,7 @@ pub fn pick(
         match pick {
             Pick::Option(number) => {
                 table.menu = None;
+                table.breaking = table.options()[number].with.first().cloned();
                 // It has been answered.
                 table.scene.prompt = None;
                 playback.start(table.session.clone(), number, None);

@@ -5,11 +5,11 @@ use bevy::prelude::*;
 use icebreach_play::show::{IceShown, Name};
 
 use crate::cards::{Card, CardArt};
-use crate::game::{Happened, Preview, Table};
+use crate::game::{Happened, Table};
 use crate::layout::{CARD, ICE, PORT_Y, Zone, ice_front, lanes};
 use crate::mesh::Shape;
 use crate::shafts::{DOOR, END};
-use crate::table::{ACID, Furniture, HALF_TURN, Soft, at, ease, glow, seen, shine};
+use crate::table::{Furniture, HALF_TURN, Soft, at, ease, glow, seen, shine};
 use crate::theme::Theme;
 
 /// How wide the ice is thrown up, and how tall.
@@ -20,8 +20,9 @@ pub const BESIDE: f32 = WIDTH / 2.0 + 0.24;
 /// How much room there is for them.
 const WORDS: f32 = 3.0;
 /// Where the first subroutine is from its middle, and the next from there.
-const FIRST_BAR: f32 = -0.06;
-const BAR_STEP: f32 = 0.37;
+pub fn bar_z(number: usize) -> f32 {
+    -0.06 + 0.37 * number as f32
+}
 /// How high it floats, and how far up the table.
 const FLOAT: (f32, f32) = (1.6, 1.12);
 /// How much larger things look at that height than on the table.
@@ -32,7 +33,6 @@ const NEARER: f32 = 1.138;
 pub struct RunArt {
     pane: Handle<Mesh>,
     edge: Handle<Mesh>,
-    bar: Handle<Mesh>,
     cube: Handle<Mesh>,
     blob: Handle<Mesh>,
 }
@@ -49,11 +49,6 @@ impl FromWorld for RunArt {
             edge: meshes.add(
                 Shape::default()
                     .band(Vec2::new(1.0, CARD) * HEIGHT, 0.045 * HEIGHT, 0.025)
-                    .build(),
-            ),
-            bar: meshes.add(
-                Shape::default()
-                    .sheet(Vec2::new(0.05, 0.30), 0.02, 0.0)
                     .build(),
             ),
             cube: meshes.add(
@@ -90,13 +85,13 @@ pub struct Hologram {
     closing: bool,
 }
 
-/// One subroutine, standing under the hologram as a bar of light.
+/// Where one subroutine stands beside the hologram. Its words are drawn there.
 #[derive(Component)]
 pub struct Bar {
     pub number: usize,
-    colour: LinearRgba,
+    pub colour: LinearRgba,
     /// How long it still flashes after taking effect.
-    flash: f32,
+    pub flash: f32,
 }
 
 /// A splinter flying off.
@@ -201,11 +196,13 @@ pub fn power(
         0.42 + 0.06 * beat,
     ));
     let port = at(lane.x, PORT_Y, -0.01);
-    // From the nearest card in the rig.
+    // From the icebreaker for what is in the way, or the nearest card in the rig.
+    let breaker = table.breaker();
     let rig = cards
         .iter()
         .map(|card| &card.place)
         .filter(|place| place.zone == Zone::Rig)
+        .filter(|place| breaker.is_none_or(|breaker| breaker == place.key))
         .map(|place| place.at + Vec2::Y * (place.width * CARD / 2.0))
         .min_by(|a, b| {
             let far = |spot: &Vec2| spot.distance(Vec2::new(lane.x, PORT_Y));
@@ -327,7 +324,6 @@ fn raise(
         if broken.get(number) == Some(&true) {
             continue;
         }
-        let z = FIRST_BAR + BAR_STEP * number as f32;
         commands.spawn((
             ChildOf(root),
             Bar {
@@ -335,9 +331,7 @@ fn raise(
                 colour,
                 flash: 0.0,
             },
-            Mesh3d(art.bar.clone()),
-            MeshMaterial3d(materials.add(glow(colour, 1.2))),
-            Transform::from_xyz(BESIDE - 0.09, 0.0, z),
+            Transform::from_xyz(BESIDE, 0.0, bar_z(number)),
         ));
     }
 }
@@ -442,35 +436,6 @@ pub fn fly(
         place.rotate_y(step * 5.0);
         if shard.left < 0.3 {
             place.scale *= 1.0 - (step * 6.0).min(0.9);
-        }
-    }
-}
-
-/// Colours the bars: those the option being pointed at would break, and those
-/// taking effect.
-pub fn colour_bars(
-    time: Res<Time>,
-    table: Res<Table>,
-    preview: Res<Preview>,
-    mut bars: Query<(&mut Bar, &MeshMaterial3d<StandardMaterial>)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let option = preview.0.and_then(|number| table.options().get(number));
-    let breaks = option.and_then(|option| option.breaks.as_ref());
-    for (mut bar, material) in &mut bars {
-        bar.flash = (bar.flash - time.delta_secs() * 1.2).max(0.0);
-        let to = if bar.flash > 0.0 {
-            LinearRgba::rgb(1.0, 0.75, 0.7) * (1.2 + 3.0 * bar.flash)
-        } else if breaks.is_some_and(|breaks| breaks.get(bar.number) == Some(&true)) {
-            ACID * 1.4
-        } else {
-            bar.colour * 1.2
-        };
-        let differs = materials
-            .get(&material.0)
-            .is_some_and(|now| now.emissive != to);
-        if differs && let Some(mut material) = materials.get_mut(&material.0) {
-            material.emissive = to;
         }
     }
 }

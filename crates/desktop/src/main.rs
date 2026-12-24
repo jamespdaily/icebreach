@@ -12,6 +12,7 @@
 mod banner;
 mod cards;
 mod check;
+mod choices;
 mod counters;
 mod drag;
 mod game;
@@ -64,7 +65,12 @@ fn main() -> AppExit {
                 ..default()
             }),
     )
-    .add_plugins((MeshPickingPlugin, scene::plugin, shafts::plugin))
+    .add_plugins((
+        MeshPickingPlugin,
+        scene::plugin,
+        shafts::plugin,
+        choices::plugin,
+    ))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
         ..default()
@@ -145,11 +151,13 @@ fn main() -> AppExit {
                 run::project,
                 run::unfold,
                 run::fly,
-                run::colour_bars,
             )
                 .chain(),
             (
                 hud::draw,
+                choices::aim,
+                choices::light_up,
+                choices::light_subroutines,
                 hud::forecast,
                 hud::explain,
                 hud::look_closer,
@@ -165,7 +173,7 @@ fn main() -> AppExit {
     )
     .add_systems(
         PostUpdate,
-        (hud::pin, hud::follow_bars)
+        (hud::pin, choices::follow_ice)
             .after(TransformSystems::Propagate)
             .before(bevy::ui::UiSystems::Prepare)
             // Or words that were just written stay hidden for a frame.

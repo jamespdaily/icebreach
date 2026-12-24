@@ -597,6 +597,7 @@ fn offers(game: &Game) -> Vec<Offer> {
             } else {
                 Vec::new()
             },
+            goes_on: goes_on(*choice),
             ..describe(&view, decision, *choice)
         },
         choices: vec![*choice],
@@ -605,10 +606,26 @@ fn offers(game: &Game) -> Vec<Offer> {
     decision.options.iter().map(offer).collect()
 }
 
+/// Whether a choice goes on, stops or declines, rather than picking one of
+/// several things.
+fn goes_on(choice: Choice) -> bool {
+    matches!(
+        choice,
+        Choice::Keep
+            | Choice::Mulligan
+            | Choice::Continue
+            | Choice::JackOut
+            | Choice::Pass
+            | Choice::Done
+            | Choice::TrashAccessed
+            | Choice::Steal
+    )
+}
+
 fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
     let left = plan.broken.iter().filter(|broken| !**broken).count();
     let label = if plan.using.is_empty() {
-        "Let the subroutines fire".to_owned()
+        "Let them fire".to_owned()
     } else if left == 0 {
         match plan.broken.len() {
             1 => "Break the subroutine".to_owned(),
@@ -661,6 +678,14 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
                 .to_owned(),
             costs,
             group: "break",
+            goes_on: plan.using.is_empty(),
+            // Not the ice itself, which some can be paid to let the Runner by.
+            with: plan
+                .using
+                .iter()
+                .filter(|(card, _)| view.rig.iter().any(|i| i.card.id == *card))
+                .map(|(card, _)| show::id(*card))
+                .collect(),
             breaks: Some(plan.broken),
             ..Shown::default()
         },
@@ -951,17 +976,13 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             Some(run) if run.encounter.is_some() => shown("step", "Stay in the encounter", ""),
             Some(run) if run.ice_ahead > 0 => shown(
                 "step",
-                "Continue the run",
+                "Continue",
                 &format!(
                     "Approach the next ice. {} left.",
                     text::pieces(run.ice_ahead)
                 ),
             ),
-            _ => shown(
-                "step",
-                "Continue the run",
-                "Approach the server and breach it.",
-            ),
+            _ => shown("step", "Continue", "Approach the server and breach it."),
         },
         Choice::JackOut => shown(
             "step",
@@ -2051,7 +2072,7 @@ mod tests {
     fn the_forecast_prices_only_ice_the_runner_can_see() {
         let mut session = midgame();
         assert!(session.forecast("Server 1").is_empty());
-        for label in ["Run Server 1", "Let the subroutines fire", "Jack out"] {
+        for label in ["Run Server 1", "Let them fire", "Jack out"] {
             pick(&mut session, label);
         }
         // Karunā is face up now, and nothing in the rig breaks a sentry.
@@ -2066,9 +2087,9 @@ mod tests {
         let mut styles = Vec::new();
         for label in [
             "Run Server 1",
-            "Let the subroutines fire",
+            "Let them fire",
             "Stay in the encounter",
-            "Continue the run",
+            "Continue",
             "Break only \"End the run\"",
         ] {
             let beats = pick(&mut session, label);
@@ -2077,6 +2098,34 @@ mod tests {
         }
         // Cleaver is the cheapest way in clicks, so it is offered first.
         assert_eq!(styles, ["anarch", "anarch"]);
+    }
+
+    #[test]
+    fn a_way_to_break_ice_says_which_cards_it_uses() {
+        let mut session = midgame();
+        for label in [
+            "Run Server 1",
+            "Let them fire",
+            "Stay in the encounter",
+            "Continue",
+        ] {
+            pick(&mut session, label);
+        }
+        let scene = session.scene();
+        let cleaver = scene.rig.iter().find(|card| card.name == "cleaver");
+        let cleaver = &cleaver.expect("it is installed").id;
+        let options = scene.prompt.expect("the ice can be broken").options;
+        let going_on: Vec<_> = options.iter().filter(|option| option.goes_on).collect();
+        assert_eq!(going_on.len(), 1);
+        assert_eq!(going_on[0].label, "Let them fire");
+        assert!(options.iter().any(|option| option.with.contains(cleaver)));
+        for option in &options {
+            // This ice can also be broken with clicks, which uses no card.
+            let uses = option.detail.contains("Cleaver");
+            assert_eq!(option.with.contains(cleaver), uses, "{option:?}");
+            let in_rig = |id: &String| scene.rig.iter().any(|card| card.id == *id);
+            assert!(option.with.iter().all(in_rig), "{option:?}");
+        }
     }
 
     #[test]

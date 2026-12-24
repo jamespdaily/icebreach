@@ -190,6 +190,11 @@ pub struct Shown {
     pub onto: Option<String>,
     /// The server it is about.
     pub server: Option<String>,
+    /// Whether it goes on, stops or declines, rather than being one of several
+    /// things to pick from.
+    pub goes_on: bool,
+    /// The cards in the rig it would break subroutines with.
+    pub with: Vec<String>,
     /// What each subroutine would do if this were picked: `true` if broken.
     pub breaks: Option<Vec<bool>>,
 }

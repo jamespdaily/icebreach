@@ -35,7 +35,7 @@ pub enum Pile {
 }
 
 /// Table units, seen from above, to a point in the scene.
-pub fn at(x: f32, y: f32, height: f32) -> Vec3 {
+pub const fn at(x: f32, y: f32, height: f32) -> Vec3 {
     Vec3::new(x, height, -y)
 }
 

@@ -554,7 +554,11 @@ fn use_card(
         return;
     };
     match table.about_card(&card.place.key)[..] {
-        [] => {}
+        [] => {
+            if let Some(number) = table.breaks_with(&card.place.key) {
+                picks.write(Pick::Option(number));
+            }
+        }
         [only] => {
             picks.write(Pick::Option(only));
         }
@@ -618,7 +622,7 @@ pub fn glide(
             speed = 20.0;
         } else if in_hand && glide.now.translation.distance(to.translation) < 2.0 {
             speed = 18.0;
-        } else if hovered.0 && !playback.busy() && !table.about_card(&card.place.key).is_empty() {
+        } else if hovered.0 && !playback.busy() && table.usable(&card.place.key) {
             to.translation.y += 0.14;
         }
         let ease = fast(step, speed);
@@ -700,7 +704,9 @@ pub fn dim(
         let place = &card.place;
         let aside = match place.zone {
             Zone::Hand | Zone::Show | Zone::Identity => false,
-            Zone::Rig | Zone::Hosted if place.at.y < 0.0 => table.about_card(&place.key).is_empty(),
+            Zone::Rig | Zone::Hosted if place.at.y < 0.0 => {
+                !table.usable(&place.key) && table.breaker() != Some(place.key.as_str())
+            }
             _ => running.is_none_or(|lane| (place.at.x - lane.x).abs() > lane.width / 2.0),
         };
         let Ok((mut visible, mut on)) = shades.get_mut(parts.shade) else {
@@ -746,7 +752,7 @@ pub fn outline(
                     Zone::Hand if raised.0.is_some() => raised.0.as_ref() == Some(key),
                     _ => hovered.0,
                 };
-                let usable = !playback.busy() && !table.about_card(key).is_empty();
+                let usable = !playback.busy() && table.usable(key);
                 (usable, pointed)
             }
         };

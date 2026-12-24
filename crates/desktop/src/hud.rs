@@ -3,29 +3,29 @@
 
 use bevy::prelude::*;
 use icebreach_engine::Side;
-use icebreach_play::show::{Board, CardShown, Name, Prompt, Scene, ServerShown, Shown, title};
+use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::count;
 
-use crate::cards::{Card, Hovered};
+use crate::cards::{Card, CardArt, Hovered};
+use crate::choices::{self, Face, Look as KeyLook, Pen};
 use crate::counters::{Control, click_spots, hidden_tags};
 use crate::drag::Dragging;
-use crate::game::{Happened, Pick, Playback, Preview, Table};
+use crate::game::{Happened, Pick, Playback, Table};
 use crate::layout::{
     CARD, CORP_CREDITS, CREDITS, Grip, HEAP, ICE, KEY, MEMORY, PILE, Place, SCORED, STACK, STOLEN,
     Zone, ice_y, lanes, places,
 };
-use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram};
 use crate::shafts::ServerPad;
-use crate::table::{VIEW, at, seen};
+use crate::table::{TEAL, VIEW, at};
 use crate::theme::Theme;
 use crate::words::{Look, Piece, text_of};
 
 /// The screen height everything is sized for.
 const HEIGHT: f32 = 1080.0;
-const INK: Color = Color::srgb(0.93, 0.96, 1.0);
+pub const INK: Color = Color::srgb(0.93, 0.96, 1.0);
 pub const SOFT: Color = Color::srgb(0.62, 0.80, 0.90);
 const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
-const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
+pub const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
 const RED: Color = Color::srgb(1.0, 0.27, 0.22);
 /// The colour of a printed virus counter.
 const VIRUS: Color = Color::srgb(1.0, 0.55, 0.22);
@@ -156,6 +156,25 @@ impl Letters {
         }
     }
 
+    /// The arrow that begins every subroutine.
+    pub fn subroutine(&self) -> impl Bundle + use<> {
+        self.symbol(&self.subroutine, 23.0, INK)
+    }
+
+    /// What something costs, after its name.
+    pub fn costs(
+        &self,
+        row: &mut ChildSpawnerCommands,
+        costs: &[(u32, &str)],
+        size: f32,
+        colour: Color,
+    ) {
+        for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
+            row.spawn(self.text(&count.to_string(), size, colour));
+            row.spawn(self.symbol(self.unit(unit), size * 0.9, colour));
+        }
+    }
+
     fn unit(&self, unit: &str) -> &Handle<Image> {
         match unit {
             "click" => &self.click,
@@ -171,7 +190,7 @@ pub struct Redrawn;
 
 /// Keeps a label over a point of the table.
 #[derive(Component)]
-pub struct Pin(Vec3);
+pub struct Pin(pub Vec3);
 
 /// The text of the card being pointed at.
 #[derive(Component)]
@@ -180,10 +199,6 @@ pub struct Closer;
 /// What a server would cost to run on, while it is pointed at.
 #[derive(Component)]
 pub struct Forecast;
-
-/// The words beside a subroutine's bar, or beside the picture of the ice.
-#[derive(Component)]
-pub struct Words(Option<usize>);
 
 /// Red at the edges of the screen when damage is done.
 #[derive(Component)]
@@ -255,6 +270,9 @@ pub fn draw(
     table: Res<Table>,
     playback: Res<Playback>,
     letters: Res<Letters>,
+    theme: Res<Theme>,
+    art: Res<CardArt>,
+    mut faces: ResMut<Assets<Face>>,
     old: Query<Entity, With<Redrawn>>,
     pads: Query<(&ServerPad, &Hovered)>,
     mut before: Local<(bool, Option<String>)>,
@@ -274,7 +292,7 @@ pub fn draw(
     let scene = &table.scene;
     let l = &*letters;
     corp(&mut commands, &table, l, pointed.as_deref());
-    runner(&mut commands, &table, l, busy);
+    runner(&mut commands, &table, l);
     on_cards(&mut commands, &table, l);
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
         commands.spawn((
@@ -306,10 +324,17 @@ pub fn draw(
         }
     }
     if let Some(run) = &scene.run {
-        ice(&mut commands, run, l);
+        let named = run.ice.as_ref().map(|ice| art.glow_of(ice.name));
+        choices::ice(&mut commands, run, named.unwrap_or(LinearRgba::WHITE), l);
     }
-    if !busy {
-        choices(&mut commands, &table, l);
+    let theme = *theme;
+    let mut pen = Pen {
+        letters: l,
+        theme,
+        faces: &mut faces,
+    };
+    if scene.ending.is_none() || busy {
+        choices::draw(&mut commands, &table, busy, &mut pen);
     }
     if let Some(ending) = &scene.ending
         && !busy
@@ -333,7 +358,7 @@ pub fn draw(
             .with_children(|screen| {
                 screen.spawn(l.text(ending.title, 72.0, if ending.won { LIME } else { PINK }));
                 screen.spawn(l.text(&ending.detail, 24.0, INK));
-                button(screen, l, "New game", "", &[], Pick::NewGame, None);
+                pen.key(screen, "New game", &[], KeyLook::Main, Some(Pick::NewGame));
             });
     }
 }
@@ -558,7 +583,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     }
 }
 
-fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool) {
+fn runner(commands: &mut Commands, table: &Table, l: &Letters) {
     let scene = &table.scene;
     commands
         .spawn(pinned(at(CREDITS.x, CREDITS.y, 0.0)))
@@ -572,21 +597,6 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool) {
         });
     for (left, spot) in click_spots(Side::Runner, scene.clicks) {
         gem(commands, l, left, spot);
-    }
-    let can_end = !busy && Control::EndTurn.option(table).is_some();
-    let words = match (scene.yours, can_end) {
-        // What can be done in the run is there instead.
-        _ if scene.run.is_some() => None,
-        (_, true) => Some(("End turn", Color::WHITE)),
-        (true, false) => Some(("End turn", SOFT.with_alpha(0.55))),
-        // The first turn has not begun.
-        (false, false) if Grip::of(&table.scene) == Grip::Laid => None,
-        (false, false) => Some(("Corp\u{2019}s turn", SOFT.with_alpha(0.75))),
-    };
-    if let Some((words, colour)) = words {
-        commands
-            .spawn(pinned(at(KEY.x, KEY.y, 0.02)))
-            .with_child(l.text(words, 24.0, colour));
     }
     if let Some((spot, more)) = hidden_tags(scene.tags) {
         let dark = Color::srgb(0.16, 0.10, 0.0);
@@ -645,7 +655,7 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool) {
 }
 
 /// A colour of the table, made light enough to read.
-fn light(colour: LinearRgba) -> Color {
+pub fn light(colour: LinearRgba) -> Color {
     colour.mix(&LinearRgba::WHITE, 0.22).into()
 }
 
@@ -680,373 +690,6 @@ pub fn pop(
             line.scale = Vec2::splat(1.0 + 0.9 * *left * *left);
         }
     }
-}
-
-/// The name and strength of the ice being faced, and what it does.
-fn ice(commands: &mut Commands, run: &icebreach_play::show::RunShown, l: &Letters) {
-    let Some(ice) = run.ice.as_ref().filter(|_| run.at_ice) else {
-        return;
-    };
-    let about = format!("{}, strength {}", ice.kind, ice.strength);
-    let name = (None, ice.title, about.as_str(), 36.0);
-    let subroutines = ice.subroutines.iter().enumerate();
-    let subroutines =
-        subroutines.map(|(i, (main, more))| (Some(i), main.as_str(), more.as_str(), 22.0));
-    for (bar, main, more, size) in std::iter::once(name).chain(subroutines) {
-        commands
-            .spawn((
-                Redrawn,
-                Words(bar),
-                Node {
-                    position_type: PositionType::Absolute,
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::new(px(8), px(60), px(5), px(5)),
-                    ..default()
-                },
-                away_to_the_right(),
-                UiTransform::from_translation(Val2::percent(0.0, -50.0)),
-                Pickable::IGNORE,
-                Visibility::Hidden,
-            ))
-            .with_children(|words| {
-                words.spawn(l.text(main, size, INK));
-                if !more.is_empty() {
-                    words.spawn(l.text(more, 16.0, SOFT));
-                }
-            });
-    }
-}
-
-/// Dark behind the start of a line, so that it can be read over anything.
-fn away_to_the_right() -> BackgroundGradient {
-    let stops = [(0.86, 0.0), (0.78, 60.0), (0.0, 100.0)];
-    let stops = stops.map(|(dark, along)| ColorStop::percent(PANEL.with_alpha(dark), along));
-    BackgroundGradient::from(LinearGradient::to_right(stops.into()))
-}
-
-/// Keeps each subroutine's words beside its bar, for as long as it stands.
-pub fn follow_bars(
-    camera: Single<(&Camera, &GlobalTransform)>,
-    scale: Res<UiScale>,
-    bars: Query<(&Bar, &GlobalTransform)>,
-    holograms: Query<&GlobalTransform, With<Hologram>>,
-    mut words: Query<(&Words, &mut Node, &mut Visibility)>,
-) {
-    let (camera, view) = *camera;
-    let beside = BESIDE;
-    for (words, mut node, mut visible) in &mut words {
-        let spot = match words.0 {
-            Some(number) => bars
-                .iter()
-                .find(|(bar, _)| bar.number == number)
-                .map(|(_, place)| place.transform_point(Vec3::X * 0.11)),
-            None => holograms.iter().next().map(|place| {
-                place.transform_point(Vec3::new(beside - 0.09, 0.0, 0.3 - ICE_HEIGHT / 2.0))
-            }),
-        };
-        let spot = spot.and_then(|spot| camera.world_to_viewport(view, spot).ok());
-        visible.set_if_neq(seen(spot.is_some()));
-        if let Some(spot) = spot {
-            node.left = px(spot.x / scale.0);
-            node.top = px(spot.y / scale.0);
-        }
-    }
-}
-
-/// Everything that can be picked but is not on the table.
-fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
-    let Some(prompt) = &table.scene.prompt else {
-        return;
-    };
-    let numbered = prompt.options.iter().enumerate();
-    if let Some(card) = &table.menu {
-        let uses: Vec<_> = numbered
-            .filter(|(_, option)| option.card.as_ref() == Some(card))
-            .collect();
-        let onto_ice = uses.iter().all(|(_, option)| option.onto.is_some());
-        let (title, detail) = if onto_ice {
-            (
-                "Install it on which ice?",
-                "You can also click the ice itself.",
-            )
-        } else {
-            ("Choose one", "")
-        };
-        panel(commands, l, title, detail, &uses, true, true);
-        return;
-    }
-    if prompt.kind == "Server" || prompt.kind == "NameServer" {
-        // The servers themselves are picked on the table.
-        let others: Vec<_> = numbered
-            .filter(|(_, option)| option.server.is_none())
-            .collect();
-        let detail = format!("{} Pick one that is lit up.", prompt.detail);
-        panel(
-            commands,
-            l,
-            &prompt.title,
-            detail.trim(),
-            &others,
-            false,
-            true,
-        );
-        undo(commands, table, l);
-        return;
-    }
-    if !table.picked_in_place() && table.scene.run.is_some() {
-        beside_the_key(commands, l, prompt, &numbered.collect::<Vec<_>>());
-        return;
-    }
-    if !table.picked_in_place() {
-        panel(
-            commands,
-            l,
-            &prompt.title,
-            &prompt.detail,
-            &numbered.collect::<Vec<_>>(),
-            false,
-            Grip::of(&table.scene) == Grip::Fan,
-        );
-        return;
-    }
-    if prompt.kind != "Action" && prompt.kind != "EndTurn" {
-        commands
-            .spawn((
-                Redrawn,
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: percent(48),
-                    width: percent(100),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|line| {
-                line.spawn((
-                    Node {
-                        padding: UiRect::axes(px(20), px(6)),
-                        border_radius: BorderRadius::all(px(20)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL),
-                    Pickable::IGNORE,
-                ))
-                .with_child(l.text(&prompt.title, 26.0, LIME));
-            });
-    }
-    undo(commands, table, l);
-}
-
-fn undo(commands: &mut Commands, table: &Table, l: &Letters) {
-    if table.scene.can_undo {
-        commands
-            .spawn((
-                Redrawn,
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: percent(56),
-                    right: px(18),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|row| button(row, l, "Undo", "", &[], Pick::Undo, None));
-    }
-}
-
-/// What can be done in a run, one above the other where the key that ends the
-/// turn is, so that the run itself stays in sight.
-fn beside_the_key(
-    commands: &mut Commands,
-    l: &Letters,
-    prompt: &Prompt,
-    options: &[(usize, &Shown)],
-) {
-    commands
-        .spawn((
-            Redrawn,
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: percent(33),
-                right: px(18),
-                width: px(330),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Stretch,
-                row_gap: px(9),
-                padding: UiRect::all(px(14)),
-                border_radius: BorderRadius::all(px(12)),
-                ..default()
-            },
-            BackgroundColor(PANEL.with_alpha(0.8)),
-            GlobalZIndex(8),
-            Pickable::IGNORE,
-        ))
-        .with_children(|list| {
-            list.spawn(l.text(&prompt.title, 24.0, LIME));
-            if !prompt.detail.is_empty() {
-                list.spawn(l.text(&prompt.detail, 17.0, INK));
-            }
-            for (number, option) in options {
-                button(
-                    list,
-                    l,
-                    &option.label,
-                    &option.detail,
-                    &option.costs,
-                    Pick::Option(*number),
-                    Some(*number),
-                );
-            }
-        });
-}
-
-fn panel(
-    commands: &mut Commands,
-    l: &Letters,
-    title: &str,
-    detail: &str,
-    options: &[(usize, &Shown)],
-    menu: bool,
-    above_hand: bool,
-) {
-    commands
-        .spawn((
-            Redrawn,
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: px(if above_hand { 292 } else { 16 }),
-                left: px(0),
-                // Beside the grip's place there is the stack.
-                right: px(if above_hand { 0 } else { 120 }),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            GlobalZIndex(8),
-            Pickable::IGNORE,
-        ))
-        .with_children(|across| {
-            across
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(px(26), px(16)),
-                        row_gap: px(9),
-                        max_width: px(1180),
-                        border_radius: BorderRadius::all(px(12)),
-                        border: UiRect::all(px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL),
-                    BorderColor::all(Color::srgba(0.1, 0.8, 0.9, 0.45)),
-                ))
-                .with_children(|panel| {
-                    panel.spawn(l.text(title, 24.0, INK));
-                    if !detail.is_empty() {
-                        panel.spawn(l.text(detail, 17.0, SOFT));
-                    }
-                    panel
-                        .spawn((
-                            Node {
-                                flex_wrap: FlexWrap::Wrap,
-                                justify_content: JustifyContent::Center,
-                                column_gap: px(10),
-                                row_gap: px(10),
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ))
-                        .with_children(|list| {
-                            for (number, option) in options {
-                                button(
-                                    list,
-                                    l,
-                                    &option.label,
-                                    &option.detail,
-                                    &option.costs,
-                                    Pick::Option(*number),
-                                    Some(*number),
-                                );
-                            }
-                            if menu {
-                                button(list, l, "Cancel", "", &[], Pick::CloseMenu, None);
-                            }
-                        });
-                });
-        });
-}
-
-const IDLE: Color = Color::srgba(0.05, 0.14, 0.20, 0.94);
-/// The same lime as anything else that is pointed at, but dark enough to read on.
-const LIT: Color = Color::srgb(0.24, 0.36, 0.05);
-
-fn button(
-    parent: &mut ChildSpawnerCommands,
-    l: &Letters,
-    label: &str,
-    detail: &str,
-    costs: &[(u32, &str)],
-    pick: Pick,
-    number: Option<usize>,
-) {
-    parent
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                padding: UiRect::axes(px(16), px(6)),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(IDLE),
-            BorderColor::all(Color::srgba(0.1, 0.85, 0.9, 0.7)),
-        ))
-        .with_children(|inside| {
-            inside
-                .spawn((
-                    Node {
-                        align_items: AlignItems::Center,
-                        column_gap: px(7),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|row| {
-                    row.spawn(l.text(label, 18.0, INK));
-                    for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
-                        row.spawn(l.text(&count.to_string(), 22.0, LIME));
-                        row.spawn(l.symbol(l.unit(unit), 20.0, LIME));
-                    }
-                });
-            if !detail.is_empty() {
-                inside.spawn(l.text(detail, 15.0, SOFT));
-            }
-        })
-        .observe(move |_: On<PointerClick>, mut picks: MessageWriter<Pick>| {
-            picks.write(pick);
-        })
-        .observe(
-            move |over: On<PointerOver>,
-                  mut colours: Query<&mut BackgroundColor>,
-                  mut preview: ResMut<Preview>| {
-                if let Ok(mut colour) = colours.get_mut(over.entity) {
-                    colour.0 = LIT;
-                }
-                preview.set_if_neq(Preview(number));
-            },
-        )
-        .observe(
-            |out: On<PointerOut>,
-             mut colours: Query<&mut BackgroundColor>,
-             mut preview: ResMut<Preview>| {
-                if let Ok(mut colour) = colours.get_mut(out.entity) {
-                    colour.0 = IDLE;
-                }
-                preview.set_if_neq(Preview(None));
-            },
-        );
 }
 
 /// Shows what the card being pointed at says, large enough to read. Cards in the
@@ -1114,12 +757,11 @@ pub fn look_closer(
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(24), px(18)),
                 row_gap: px(12),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(12)),
+                border: UiRect::left(px(4)),
                 ..default()
             },
-            BackgroundColor(PANEL.with_alpha(1.0)),
-            BorderColor::all(SOFT.with_alpha(0.5)),
+            BackgroundColor(PANEL.with_alpha(0.97)),
+            BorderColor::all(light(TEAL)),
             GlobalZIndex(9),
             Pickable::IGNORE,
         ))
@@ -1422,8 +1064,7 @@ pub fn explain(
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(16), px(10)),
                 row_gap: px(4),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(10)),
+                border: UiRect::left(px(4)),
                 ..default()
             },
             BackgroundColor(PANEL),
