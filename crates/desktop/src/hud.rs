@@ -257,7 +257,8 @@ fn pinned(spot: Vec3) -> impl Bundle {
             position_type: PositionType::Absolute,
             align_items: AlignItems::Center,
             column_gap: px(6),
-            padding: UiRect::horizontal(px(5)),
+            padding: UiRect::axes(px(9), px(3)),
+            border_radius: BorderRadius::all(px(7)),
             ..default()
         },
         UiTransform::from_translation(Val2::percent(-50.0, -50.0)),
@@ -291,7 +292,13 @@ pub fn draw(
     }
     let scene = &table.scene;
     let l = &*letters;
-    corp(&mut commands, &table, l, pointed.as_deref());
+    corp(
+        &mut commands,
+        &table,
+        l,
+        theme.corp.accent,
+        pointed.as_deref(),
+    );
     runner(&mut commands, &table, l);
     on_cards(&mut commands, &table, l);
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
@@ -363,8 +370,14 @@ pub fn draw(
     }
 }
 
-fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
-    let theirs = light(Theme::new(table).corp.accent);
+fn corp(
+    commands: &mut Commands,
+    table: &Table,
+    l: &Letters,
+    accent: LinearRgba,
+    pointed: Option<&str>,
+) {
+    let theirs = light(accent);
     let board = &table.scene.board;
     let strips = lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(&strips) {
@@ -384,7 +397,7 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
         };
         let colour = if here { LIME } else { INK };
         commands
-            .spawn(pinned(at(lane.x, 0.28, 0.0)))
+            .spawn((pinned(at(lane.x, 0.28, 0.0)), plate()))
             .with_children(|row| {
                 if let Some(symbol) = central {
                     row.spawn(l.symbol(symbol, 23.0, colour));
@@ -402,11 +415,13 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
         gem(commands, l, left, spot);
     }
     commands
-        .spawn(pinned(at(CORP_CREDITS.x, CORP_CREDITS.y, 0.0)))
+        .spawn((pinned(at(CORP_CREDITS.x, CORP_CREDITS.y, 0.0)), plate()))
         .insert(Node {
             position_type: PositionType::Absolute,
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
+            padding: UiRect::axes(px(12), px(2)),
+            border_radius: BorderRadius::all(px(9)),
             row_gap: px(2),
             ..default()
         })
@@ -455,15 +470,22 @@ fn score(
     (points, to_win): (u32, u32),
     colour: Color,
 ) {
-    commands.spawn(pinned(spot)).with_children(|row| {
-        if !word.is_empty() {
-            row.spawn(l.text(word, 18.0, SOFT));
-        }
-        row.spawn(l.symbol(&l.agenda, 27.0, colour));
-        row.spawn(l.text(&points.to_string(), 28.0, INK));
-        let of = format!("/ {to_win}");
-        row.spawn(l.text(&of, 20.0, SOFT));
-    });
+    commands
+        .spawn((pinned(spot), plate()))
+        .with_children(|row| {
+            if !word.is_empty() {
+                row.spawn(l.text(word, 18.0, SOFT));
+            }
+            row.spawn(l.symbol(&l.agenda, 27.0, colour));
+            row.spawn(l.text(&points.to_string(), 28.0, INK));
+            let of = format!("/ {to_win}");
+            row.spawn(l.text(&of, 20.0, SOFT));
+        });
+}
+
+/// Dark behind words that lie on the scene, which can be bright.
+fn plate() -> impl Bundle {
+    BackgroundColor(Color::srgba(0.01, 0.015, 0.05, 0.74))
 }
 
 /// The look of a small count lying on a card.
@@ -606,7 +628,7 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters) {
     }
 
     commands
-        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.12, 0.0)))
+        .spawn((pinned(at(MEMORY.x, MEMORY.y + 0.12, 0.0)), plate()))
         .with_children(|row| {
             let (used, limit) = scene.memory;
             row.spawn(l.symbol(&l.memory, 24.0, INK));
@@ -621,7 +643,10 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters) {
         (HEAP, "Heap", scene.heap.len()),
     ] {
         commands
-            .spawn(pinned(at(spot.x, spot.y + PILE * CARD / 2.0 + 0.18, 0.0)))
+            .spawn((
+                pinned(at(spot.x, spot.y + PILE * CARD / 2.0 + 0.18, 0.0)),
+                plate(),
+            ))
             .with_children(|row| {
                 row.spawn(l.text(name, 17.0, SOFT));
                 row.spawn(l.text(&count.to_string(), 20.0, INK));
@@ -629,7 +654,7 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters) {
     }
     if scene.core_damage > 0 {
         commands
-            .spawn((pinned(at(-5.0, -3.84, 0.0)), CoreDamage))
+            .spawn((pinned(at(-5.0, -3.84, 0.0)), CoreDamage, plate()))
             .with_children(|row| {
                 // Past a handful, a number is easier to read.
                 let symbols = scene.core_damage.min(4);
@@ -868,6 +893,7 @@ pub fn forecast(
     mut commands: Commands,
     table: Res<Table>,
     playback: Res<Playback>,
+    theme: Res<Theme>,
     letters: Res<Letters>,
     pads: Query<(&ServerPad, &Hovered)>,
     old: Query<Entity, With<Forecast>>,
@@ -898,7 +924,7 @@ pub fn forecast(
         .spawn((pinned(at(lane.x, 0.28, 0.0)), Forecast, chip()))
         .with_children(|row| {
             row.spawn(l.text(&format!("Run {}", server.name), 22.0, INK));
-            row.spawn(l.symbol(&l.click, 21.0, light(Theme::new(&table).runner.clicks)));
+            row.spawn(l.symbol(&l.click, 21.0, light(theme.runner.clicks)));
             if let Some(held) = cards_in(&table.scene.board, &server.name) {
                 row.spawn(l.text(&count(held, "card"), 17.0, SOFT));
             }
@@ -1026,6 +1052,7 @@ pub fn explain(
     mut commands: Commands,
     table: Res<Table>,
     playback: Res<Playback>,
+    theme: Res<Theme>,
     letters: Res<Letters>,
     controls: Query<(&Control, &Hovered)>,
     old: Query<Entity, With<Explanation>>,
@@ -1078,7 +1105,7 @@ pub fn explain(
                     for (count, unit, short) in costs {
                         let colour = match (short, unit) {
                             (true, _) => RED,
-                            (false, "click") => light(Theme::new(&table).runner.clicks),
+                            (false, "click") => light(theme.runner.clicks),
                             _ => INK,
                         };
                         row.spawn((

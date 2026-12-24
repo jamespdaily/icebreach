@@ -128,7 +128,7 @@ pub fn build(
     cards: Res<CardArt>,
     theme: Res<Theme>,
 ) {
-    let Theme { runner, corp } = *theme;
+    let Theme { runner, corp, .. } = *theme;
     let mut b = Builder {
         commands,
         meshes: &mut meshes,

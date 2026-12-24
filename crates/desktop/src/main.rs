@@ -19,8 +19,10 @@ mod game;
 mod hud;
 mod layout;
 mod mesh;
+mod places;
 mod run;
 mod scene;
+mod settings;
 mod shafts;
 mod table;
 mod theme;
@@ -44,6 +46,13 @@ fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
     let matchup = check.matchup;
+    let backgrounds = check.backgrounds.unwrap_or_else(|| {
+        if check.scripted() {
+            settings::Backgrounds::default()
+        } else {
+            settings::Backgrounds::remembered()
+        }
+    });
     let mut table = if check.punishing {
         Table::playing(matchup, Session::punishing(matchup, seed))
     } else {
@@ -78,7 +87,9 @@ fn main() -> AppExit {
     })
     .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
     .insert_resource(GlobalAmbientLight::NONE)
-    .insert_resource(theme::Theme::new(&table))
+    .insert_resource(theme::Theme::new(&table, backgrounds))
+    .insert_resource(backgrounds)
+    .init_resource::<settings::Open>()
     .insert_resource(table)
     .insert_resource(check.clock())
     .insert_resource(check)
@@ -107,6 +118,7 @@ fn main() -> AppExit {
                 drag::raise,
             )
                 .chain(),
+            (settings::keep, settings::draw),
             (theme::choose, cards::fetch, cards::find_glows),
             (
                 table::clear,
@@ -246,6 +258,8 @@ fn keys(
     mut asked: Local<Option<f32>>,
     mut window: Single<&mut Window>,
     mut picks: MessageWriter<Pick>,
+    mut settings: ResMut<settings::Open>,
+    dragging: Res<drag::Dragging>,
 ) {
     if keys.just_pressed(KeyCode::F11) {
         window.mode = match window.mode {
@@ -271,6 +285,11 @@ fn keys(
         picks.write(Pick::Undo);
     }
     if keys.just_pressed(KeyCode::Escape) {
-        picks.write(Pick::CloseMenu);
+        // It closes what is open, or opens the settings if nothing is.
+        if settings.0 || table.menu.is_none() && dragging.0.is_none() {
+            settings.0 = !settings.0;
+        } else {
+            picks.write(Pick::CloseMenu);
+        }
     }
 }

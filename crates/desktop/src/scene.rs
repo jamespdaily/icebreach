@@ -10,6 +10,7 @@ use icebreach_engine::Side;
 use crate::game::{Happened, Table};
 use crate::layout::{PORT_Y, lanes};
 use crate::mesh::Shape;
+use crate::places::Weather;
 use crate::table::{Builder, CAMERA, Furniture, behind, ease, fade, shine};
 use crate::theme::Theme;
 use crate::turn::Turn;
@@ -17,13 +18,13 @@ use crate::turn::Turn;
 /// How far behind the table the farthest layer is, and each one after it.
 const DEEPEST: f32 = 1.6;
 const APART: f32 = 0.1;
+/// Between the sky and what stands in front of it.
+const SKY: f32 = DEEPEST - 0.5 * APART;
 /// What is between the scenery and the table, from the back.
 const RINGS: f32 = 1.2;
 const AIR: f32 = 1.15;
 pub const NET: f32 = 1.1;
 pub const SHAFTS: f32 = 1.0;
-/// How far each layer slides, from the farthest.
-const SLIDES: [f32; 4] = [0.0, 0.04, 0.09, 0.16];
 /// Where the pictures go, in table units: the middle and the size.
 const CORP: (f32, Vec2) = (2.044, Vec2::new(19.556, 4.504));
 const RUNNER: (f32, Vec2) = (-2.178, Vec2::new(19.556, 4.237));
@@ -112,7 +113,7 @@ impl Material for Net {
 pub struct Air {
     #[uniform(0)]
     colour: Vec4,
-    /// Which kind it is: 0 for traffic, 1 for embers.
+    /// Which weather it is.
     #[uniform(1)]
     kind: Vec4,
 }
@@ -123,7 +124,8 @@ impl Material for Air {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Add
+        // Light has no alpha, so it only adds. Smoke has some.
+        AlphaMode::Premultiplied
     }
 
     fn enable_prepass() -> bool {
@@ -135,29 +137,20 @@ impl Material for Air {
     }
 }
 
-/// Whose place it is part of.
+/// Whose place it is part of, and how much its lights flicker.
 #[derive(Component)]
-pub struct Of(Side);
+pub struct Of(Side, f32);
 
-/// Something that slides sideways as the pointer moves: from where, and how
-/// far.
+/// Something that slides away from the pointer: from where, and how far.
 #[derive(Component)]
 pub struct Slides {
-    from: f32,
-    by: f32,
+    from: Vec3,
+    by: Vec2,
 }
 
-/// A ring on the space elevator. It lights up with the Corp's agenda points.
+/// A ring above the Corp's city. It lights up with the Corp's agenda points.
 #[derive(Component)]
 pub struct Ring(u32);
-
-/// The pictures of a place, from the farthest layer.
-pub fn files(scene: &str) -> [String; 4] {
-    std::array::from_fn(|number| {
-        let kind = if number == 0 { "jpg" } else { "png" };
-        format!("scene/{scene}-{number}.{kind}")
-    })
-}
 
 pub fn build(
     commands: Commands,
@@ -170,40 +163,40 @@ pub fn build(
     assets: Res<AssetServer>,
     table: Res<Table>,
 ) {
-    let Theme { runner, corp } = *theme;
+    let Theme { runner, corp, .. } = *theme;
     let mut b = Builder {
         commands,
         meshes: &mut meshes,
         materials: &mut materials,
     };
-    for (side, scene, (y, size), kind, light) in [
+    for (side, painted, (y, size), light) in [
         (
             Side::Corp,
-            corp.scene,
+            theme.corp_place,
             CORP,
-            0.0,
             LinearRgba::rgb(1.0, 0.78, 0.4),
         ),
-        (Side::Runner, runner.scene, RUNNER, 1.0, runner.hot),
+        (Side::Runner, theme.runner_place, RUNNER, runner.hot),
     ] {
         let sheet = b
             .meshes
             .add(Shape::default().sheet(size, 0.0001, 0.0).build());
-        for (number, file) in files(scene).into_iter().enumerate() {
+        for (number, file) in painted.files().into_iter().enumerate() {
             let layer = layers.add(Layer {
                 picture: assets.load(file),
                 tone: Vec4::new(0.5, 0.7, 0.0, 0.0),
                 opaque: number == 0,
             });
             // The Runner's rooftops stand in front of the Corp's sky.
-            let depth = DEEPEST - APART * number as f32 - kind * 0.02;
+            let nearer = if side == Side::Runner { 0.02 } else { 0.0 };
+            let depth = DEEPEST - APART * number as f32 - nearer;
             let place = behind(0.0, y, depth);
             b.commands.spawn((
                 Furniture,
-                Of(side),
+                Of(side, painted.flicker[number]),
                 Slides {
-                    from: 0.0,
-                    by: SLIDES[number],
+                    from: place.translation,
+                    by: painted.slides[number],
                 },
                 Mesh3d(sheet.clone()),
                 MeshMaterial3d(layer),
@@ -212,13 +205,17 @@ pub fn build(
         }
         let air = airs.add(Air {
             colour: light.to_vec3().extend(0.8),
-            kind: Vec4::splat(kind),
+            kind: Vec4::splat(f32::from(painted.weather as u8)),
         });
+        let depth = match painted.weather {
+            Weather::Traffic => SKY,
+            _ => AIR,
+        };
         b.commands.spawn((
             Furniture,
             Mesh3d(sheet),
             MeshMaterial3d(air),
-            behind(0.0, y, AIR),
+            behind(0.0, y, depth),
         ));
     }
     let net = nets.add(Net {
@@ -242,8 +239,8 @@ pub fn build(
             Furniture,
             Ring(number),
             Slides {
-                from: place.translation.x,
-                by: SLIDES[2],
+                from: place.translation,
+                by: theme.corp_place.slides[2],
             },
             Mesh3d(ring.clone()),
             MeshMaterial3d(material),
@@ -252,22 +249,27 @@ pub fn build(
     }
 }
 
-/// Slides the layers past each other as the pointer moves.
+/// Slides the layers past each other as the pointer moves. Pointing at the left
+/// of the screen moves them right.
 pub fn slide(
     time: Res<Time>,
     window: Single<&Window>,
-    mut now: Local<f32>,
+    mut now: Local<Vec2>,
     mut layers: Query<(&Slides, &mut Transform)>,
+    new: Query<(), Added<Slides>>,
 ) {
     let pointer = window.cursor_position();
-    let to = pointer.map_or(0.0, |spot| 1.0 - 2.0 * spot.x / window.width().max(1.0));
+    let to = pointer.map_or(Vec2::ZERO, |spot| {
+        1.0 - 2.0 * spot / window.size().max(Vec2::ONE)
+    });
     let next = *now + (to - *now) * ease(&time, 3.0);
-    if (next - *now).abs() < 0.0002 {
+    if next.distance(*now) < 0.0002 && new.is_empty() {
         return;
     }
     *now = next;
     for (slides, mut place) in &mut layers {
-        place.translation.x = slides.from + slides.by * next;
+        let by = slides.by * next;
+        place.translation = slides.from + Vec3::new(by.x, 0.0, by.y);
     }
 }
 
@@ -285,16 +287,16 @@ pub fn wake(
         let awake = turn.of(side.0);
         if let Some(mut layer) = layers.get_mut(&layer.0) {
             layer.tone = Vec4::new(
-                (0.60 + 0.40 * awake) * (1.0 - 0.50 * turn.dark),
-                0.82 + 0.18 * awake,
-                0.45 + 0.25 * awake,
+                (0.84 + 0.16 * awake) * (1.0 - 0.50 * turn.dark),
+                0.92 + 0.08 * awake,
+                side.1 * (0.45 + 0.25 * awake),
                 0.0,
             );
         }
     }
 }
 
-/// Lights a ring of the elevator for every agenda point.
+/// Lights a ring for every agenda point.
 pub fn light_rings(
     time: Res<Time>,
     table: Res<Table>,
@@ -322,7 +324,7 @@ pub fn stir(
     mut nets: ResMut<Assets<Net>>,
     mut wave: Local<Option<(Vec3, f32, f32)>>,
 ) {
-    let Theme { runner, corp } = *theme;
+    let Theme { runner, corp, .. } = *theme;
     if let Some((_, after, _)) = wave.as_mut() {
         *after += time.delta_secs();
     }

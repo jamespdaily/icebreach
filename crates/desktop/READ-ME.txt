@@ -21,10 +21,9 @@ PLAYING
 KEYS
   F2   New game with the other decks: the plain starter decks, or back again
   F11  Full screen
-  R    Ray tracing on or off (needs a card that can do it)
   U    Take back the last choice, if nothing was revealed since
-
-The window's title shows how many frames a second it is drawing.
+  Esc  Settings, where you can change the backgrounds. So does the button in the
+       top left corner.
 
 This is an unofficial, non-commercial fan project. It is not made or endorsed
 by Null Signal Games. CREDITS.md lists the artists whose work it uses.

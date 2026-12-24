@@ -1,8 +1,9 @@
 // Paints what lies behind the cards, in layers that the game slides past each
-// other. Each faction is a place. It needs Playwright, installed in the folder
-// it is run from:
+// other. There are two sets: the cities below, and a place for each faction in
+// the folder places. It needs Playwright, installed in the folder it is run
+// from:
 //
-//   node scene.mjs [weyland anarch ...]
+//   node scene.mjs [city/weyland factions/nbn ...]
 //
 // Everything is measured in pixels of a screen of 1920 by 1080, with room to
 // spare on both sides for wider screens. The net runs across it at NET.
@@ -110,14 +111,14 @@ glow(g,960,745,900,[[0,'rgba(${colour},.55)'],[.6,'rgba(${colour},.38)'],[1,'rgb
 
 const SCALE = 1.5;
 const wanted = process.argv.slice(2);
-fs.mkdirSync(OUT, { recursive: true });
+for (const set of ['city', 'factions']) fs.mkdirSync(path.join(OUT, set), { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage();
 for (const [corp, places] of [[true, CORPS], [false, RUNNERS]]) {
   // The Corp's pictures reach a little below the net, behind the Runner's.
   const [top, bottom] = corp ? [-40, 568] : [548, 1120];
   for (const [name, place] of Object.entries(places)) {
-    if (wanted.length && !wanted.includes(name)) continue;
+    if (wanted.length && !wanted.includes(`city/${name}`)) continue;
     for (const [number, paint] of place.layers.entries()) {
       const kind = number === 0 ? 'jpeg' : 'png';
       const shade = number === 3 ? calm(corp, place.shade) : number === 2 ? calmFar(corp, place.shade) : '';
@@ -126,9 +127,36 @@ for (const [corp, places] of [[true, CORPS], [false, RUNNERS]]) {
         const g=c.getContext('2d');g.scale(${SCALE},${SCALE});g.translate(-LEFT,${-top});
         const MARK=new Image();${place.mark ? `MARK.src=${JSON.stringify(mark(place.mark))};await MARK.decode();const WHITE=document.createElement('canvas');WHITE.width=WHITE.height=400;{const m=WHITE.getContext('2d');m.drawImage(MARK,0,0,400,400);const d=m.getImageData(0,0,400,400);for(let i=0;i<d.data.length;i+=4){d.data[i+3]=d.data[i];d.data[i]=d.data[i+1]=d.data[i+2]=255}m.putImageData(d,0,0)}` : ''}
         ${place.setup};{${paint}}{${shade}}return c.toDataURL('image/${kind}',.92)})()`);
-      const file = path.join(OUT, `${name}-${number}.${number === 0 ? 'jpg' : 'png'}`);
+      const file = path.join(OUT, `city/${name}-${number}.${number === 0 ? 'jpg' : 'png'}`);
       fs.writeFileSync(file, Buffer.from(url.split(',')[1], 'base64'));
     }
   }
 }
+
+// Each faction's place is one painting, cut into layers where it says so.
+const read = file => fs.readFileSync(path.join(HERE, file));
+const paintPlace = async ([name, corp]) => {
+  const [top, bottom] = corp ? [-40, 568] : [548, 1120];
+  const file = ['svg', 'png'].map(kind => `glyphs/${name}.${kind}`).find(file => fs.existsSync(path.join(HERE, file)));
+  const kind = file.endsWith('svg') ? 'svg+xml' : 'png';
+  const glyph = `data:image/${kind};base64,${read(file).toString('base64')}`;
+  const page = await browser.newPage();
+  const urls = await page.evaluate(`(async()=>{${TOOLS};${read('places/tools.js')};seed=17;
+    const LOGO=new Image();LOGO.src=${JSON.stringify(glyph)};await LOGO.decode();
+    const sheets=[0,1,2,3].map(()=>{const c=document.createElement('canvas');c.width=(RIGHT-LEFT)*${SCALE};c.height=${(bottom - top) * SCALE};
+      const g=c.getContext('2d');g.scale(${SCALE},${SCALE});g.translate(-LEFT,${-top});return g});
+    let g=sheets[0];const layer=n=>{g=sheets[n]},grain0=a=>grain(sheets[0],a);
+    {${read(`places/${name}.js`)}}
+    return sheets.map(({canvas},n)=>canvas.toDataURL(n?'image/png':'image/jpeg',.92))})()`);
+  for (const [number, url] of urls.entries()) {
+    const file = path.join(OUT, `factions/${name}-${number}.${number === 0 ? 'jpg' : 'png'}`);
+    fs.writeFileSync(file, Buffer.from(url.split(',')[1], 'base64'));
+  }
+};
+const PLACES = {
+  weyland: true, hb: true, jinteki: true, nbn: true,
+  anarch: false, criminal: false, shaper: false,
+};
+const places = Object.entries(PLACES).filter(([name]) => !wanted.length || wanted.includes(`factions/${name}`));
+await Promise.all(places.map(paintPlace));
 await browser.close();

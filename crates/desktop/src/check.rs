@@ -4,7 +4,8 @@
 //! window, and `--played 40` starts that
 //! many choices into the game, made without much thought. `--punishing` gives
 //! the Corp ice that tags and does core damage, and `--decks nbn` deals the
-//! first two decks with that in their names. `--script` takes steps separated
+//! first two decks with that in their names. `--backgrounds city` shows those
+//! pictures behind the cards. `--script` takes steps separated
 //! by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
@@ -32,6 +33,7 @@ use bevy::window::{CursorMoved, WindowEvent};
 use icebreach_play::Matchup;
 
 use crate::game::{Pick, Playback, Table};
+use crate::settings::Backgrounds;
 use crate::table::at;
 
 #[derive(Resource)]
@@ -41,6 +43,7 @@ pub struct Check {
     pub played: usize,
     pub punishing: bool,
     pub matchup: Matchup,
+    pub backgrounds: Option<Backgrounds>,
     script: Option<VecDeque<String>>,
     wait: f32,
 }
@@ -53,6 +56,7 @@ impl Check {
             played: 0,
             punishing: false,
             matchup: Matchup::ANARCH_AGAINST_WEYLAND,
+            backgrounds: None,
             script: None,
             wait: 0.0,
         };
@@ -68,6 +72,7 @@ impl Check {
                     let found = all.find(|matchup| matchup.to_string().contains(&value));
                     check.matchup = found.unwrap_or(check.matchup);
                 }
+                "--backgrounds" => check.backgrounds = Backgrounds::named(&value),
                 "--seed" => check.seed = value.parse().ok(),
                 "--played" => check.played = value.parse().unwrap_or(0),
                 "--script" => check.script = Some(value.split(';').map(str::to_owned).collect()),
@@ -80,6 +85,11 @@ impl Check {
             }
         }
         check
+    }
+
+    /// Whether nobody is playing.
+    pub fn scripted(&self) -> bool {
+        self.script.is_some()
     }
 
     /// How time passes. A script gets the same steps on any computer, however

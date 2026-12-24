@@ -22,6 +22,7 @@ pub fn announce(
     mut commands: Commands,
     mut happened: MessageReader<Happened>,
     table: Res<Table>,
+    theme: Res<Theme>,
     letters: Res<Letters>,
     old: Query<Entity, With<Banner>>,
 ) {
@@ -36,7 +37,6 @@ pub fn announce(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let theme = Theme::new(&table);
     let (whose, who, colour, from) = if yours {
         let runner = title(table.scene.identity);
         ("YOUR TURN", runner, theme.runner.accent, -1.0)
