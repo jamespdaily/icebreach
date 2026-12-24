@@ -9,20 +9,19 @@ use bevy::prelude::*;
 use icebreach_play::Landing;
 
 use crate::cards::Card;
-use crate::depths::fade;
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, Grip, HEAP, ICE, PILE, Place, Zone};
+use crate::layout::{CARD, Grip, HEAP, HELD, ICE, PILE, Place, Zone};
 use crate::mesh::Shape;
-use crate::table::{ACID, HALF_WAY_UP, TEAL, Unreflected, at, glow};
+use crate::table::{ACID, HALF_WAY_UP, TEAL, at, ease, fade, shine};
 
 /// How many pixels the pointer has to go before it is no longer a click.
 const SLACK: f32 = 8.0;
 /// How far beside a card one can be dropped and still count as on it.
 const NEAR: f32 = 0.4;
 /// Cards dropped nearer to the player than this go back to the grip.
-const EDGE: f32 = -2.25;
+const EDGE: f32 = -2.5;
 /// The part of the table where the Runner's cards go.
-const PLAY_AREA: (Vec2, Vec2) = (Vec2::new(-0.93, -1.27), Vec2::new(9.3, 2.0));
+const PLAY_AREA: (Vec2, Vec2) = (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08));
 
 /// The card being dragged, if one is.
 #[derive(Resource, Default)]
@@ -100,7 +99,7 @@ pub fn raise(
     let on_the_fan = in_hand().any(|(_, hovered)| hovered.0);
     let mouse = pointers.iter().find(|(id, _)| id.is_mouse());
     let pointer = mouse.and_then(|(_, place)| Some(place.location()?.position));
-    let spot = pointer.and_then(|pointer| under(*camera, pointer, 1.0));
+    let spot = pointer.and_then(|pointer| under(*camera, pointer, HELD));
     let spot =
         spot.filter(|_| on_the_fan && dragging.0.is_none() && Grip::of(&table.scene) == Grip::Fan);
     let Some(spot) = spot else {
@@ -274,16 +273,10 @@ pub fn light_area(
             (Area::Rig, PLAY_AREA.0, PLAY_AREA.1),
             (Area::Heap, HEAP, heap),
         ] {
-            let light = StandardMaterial {
-                alpha_mode: AlphaMode::Add,
-                reflectance: 0.0,
-                ..glow(TEAL, 0.0)
-            };
             commands.spawn((
                 area,
-                Unreflected,
                 Mesh3d(meshes.add(Shape::default().band(size, 0.08, 0.03).build())),
-                MeshMaterial3d(materials.add(light)),
+                MeshMaterial3d(materials.add(shine(TEAL, 0.0))),
                 Transform::from_translation(at(middle.x, middle.y, 0.02)),
             ));
         }
@@ -296,14 +289,14 @@ pub fn light_area(
         .is_some_and(|to| to.on.is_none());
     let discarding = matches!(table.asking(), "Discard" | "TrashFromHand");
     let wanted = if discarding { Area::Heap } else { Area::Rig };
-    let ease = 1.0 - (-time.delta_secs() * 14.0).exp();
+    let part = ease(&time, 14.0);
     for (area, material) in &areas {
         let to = match () {
             () if *area != wanted || !can => TEAL * 0.0,
-            () if will => ACID * 2.2,
-            () => TEAL * 1.4,
+            () if will => ACID * 1.2,
+            () => TEAL * 0.9,
         };
-        fade(&mut materials, material, to, ease);
+        fade(&mut materials, material, to, part);
     }
 }
 

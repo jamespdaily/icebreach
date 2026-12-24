@@ -1,7 +1,6 @@
-//! Builds the table's meshes in the one form ray tracing accepts: triangle
-//! lists with a normal, a texture coordinate and a tangent for every point.
+//! Builds the flat meshes everything is made of.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_6};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -61,31 +60,6 @@ impl Shape {
         self
     }
 
-    /// An upright sheet facing the player that hangs down from height 0.
-    pub fn wall(mut self, width: f32, depth: f32) -> Self {
-        let mut row = |down: f32| {
-            [0.0, 1.0].map(|u| {
-                let place = Vec3::new((u - 0.5) * width, -depth * down, 0.0);
-                self.point(place, Vec3::Z, Vec2::new(u, down))
-            })
-        };
-        let (above, below) = (row(0.0), row(1.0));
-        self.join(&below, &above);
-        self
-    }
-
-    /// Adds another shape, moved by this much.
-    pub fn with(mut self, other: Self, by: Vec3) -> Self {
-        let first = self.positions.len() as u32;
-        self.positions
-            .extend(other.positions.iter().map(|&point| point + by));
-        self.normals.extend(other.normals);
-        self.uvs.extend(other.uvs);
-        self.indices
-            .extend(other.indices.iter().map(|index| index + first));
-        self
-    }
-
     /// The same sheet seen from below, for the back of a card. The picture is
     /// the right way round when the card is turned over sideways.
     pub fn underside(mut self, size: Vec2, corner: f32, y: f32) -> Self {
@@ -117,60 +91,63 @@ impl Shape {
         self
     }
 
-    /// Part of a flat ring facing up, between two distances from the centre.
-    /// It runs clockwise from one angle to another, in radians from the far
-    /// side of the table.
-    pub fn arc(mut self, inner: f32, outer: f32, from: f32, to: f32) -> Self {
-        const STEPS: usize = 24;
-        let mut row = |radius: f32| -> Vec<u32> {
-            (0..=STEPS)
-                .map(|step| {
-                    let turn = from + (to - from) * step as f32 / STEPS as f32;
-                    let spot = Vec3::new(turn.sin() * radius, 0.0, -turn.cos() * radius);
-                    self.point(spot, Vec3::Y, Vec2::splat(0.5))
-                })
-                .collect()
-        };
-        let (near, far) = (row(inner), row(outer));
-        self.join(&near, &far);
+    /// A hexagon standing on a corner, 1 from its middle to each. It shows the
+    /// part of a picture around `middle`, `reach` to each corner.
+    pub fn hexagon(mut self, middle: Vec2, reach: Vec2) -> Self {
+        let centre = self.point(Vec3::ZERO, Vec3::Y, middle);
+        let ring: Vec<u32> = six_corners()
+            .map(|at| self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, middle + at * reach))
+            .collect();
+        for pair in ring.windows(2) {
+            self.indices.extend([centre, pair[0], pair[1]]);
+        }
         self
     }
 
-    /// A shape turned on a lathe, from pairs of radius and height going up the
-    /// outside.
-    pub fn turned(mut self, profile: &[Vec2]) -> Self {
-        const SIDES: usize = 48;
-        let mut before: Option<Vec<u32>> = None;
-        for (i, &at) in profile.iter().enumerate() {
-            let along = profile[(i + 1).min(profile.len() - 1)] - profile[i.saturating_sub(1)];
-            let ring: Vec<u32> = (0..=SIDES)
-                .map(|s| {
-                    let (sin, cos) = (s as f32 / SIDES as f32 * TAU).sin_cos();
-                    let round = |r: f32, y: f32| Vec3::new(r * cos, y, -r * sin);
-                    self.point(
-                        round(at.x, at.y),
-                        round(along.y, -along.x),
-                        Vec2::splat(0.5),
-                    )
+    /// A flat band around that hexagon.
+    pub fn hexagon_band(mut self, width: f32) -> Self {
+        let mut row = |far: f32| -> Vec<u32> {
+            six_corners()
+                .map(|at| {
+                    let uv = Vec2::splat(0.5) + at / 2.0;
+                    self.point(Vec3::new(at.x * far, 0.0, at.y * far), Vec3::Y, uv)
                 })
-                .collect();
-            if let Some(before) = &before {
-                self.join(before, &ring);
-            }
-            before = Some(ring);
+                .collect()
+        };
+        let (inner, outer) = (row(1.0), row(1.0 + width));
+        self.join(&outer, &inner);
+        self
+    }
+
+    /// A key that comes to a point at both ends.
+    pub fn key(mut self, size: Vec2) -> Self {
+        let corners = key_corners(size);
+        let centre = self.point(Vec3::ZERO, Vec3::Y, Vec2::splat(0.5));
+        let ring: Vec<u32> = corners
+            .iter()
+            .map(|&at| self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, at / size + 0.5))
+            .collect();
+        for pair in ring.windows(2) {
+            self.indices.extend([centre, pair[0], pair[1]]);
         }
+        self
+    }
+
+    /// A flat band around that key.
+    pub fn key_band(mut self, size: Vec2, width: f32) -> Self {
+        let mut row = |size: Vec2| -> Vec<u32> {
+            key_corners(size)
+                .iter()
+                .map(|&at| self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, Vec2::splat(0.5)))
+                .collect()
+        };
+        let (inner, outer) = (row(size), row(size + 2.0 * width));
+        self.join(&outer, &inner);
         self
     }
 
     /// Finishes the mesh.
     pub fn build(self) -> Mesh {
-        // Nothing here uses a normal map, so any tangent that lies in the
-        // surface will do.
-        let tangents: Vec<[f32; 4]> = self
-            .normals
-            .iter()
-            .map(|normal| normal.any_orthonormal_vector().extend(1.0).to_array())
-            .collect();
         Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::default(),
@@ -178,9 +155,32 @@ impl Shape {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
         .with_inserted_indices(Indices::U32(self.indices))
     }
+}
+
+/// The corners of a hexagon standing on one, anticlockwise from above, with the
+/// first repeated at the end.
+fn six_corners() -> impl Iterator<Item = Vec2> {
+    (0..=6).map(|i| {
+        let (sin, cos) = (FRAC_PI_6 + FRAC_PI_3 * i as f32).sin_cos();
+        Vec2::new(cos, -sin)
+    })
+}
+
+/// The corners of a key, the same way round.
+fn key_corners(size: Vec2) -> [Vec2; 7] {
+    let half = size / 2.0;
+    let flat = half.x - half.y * 0.62;
+    [
+        Vec2::new(half.x, 0.0),
+        Vec2::new(flat, -half.y),
+        Vec2::new(-flat, -half.y),
+        Vec2::new(-half.x, 0.0),
+        Vec2::new(-flat, half.y),
+        Vec2::new(flat, half.y),
+        Vec2::new(half.x, 0.0),
+    ]
 }
 
 /// The points around a rounded rectangle, anticlockwise from above, each with
@@ -230,13 +230,9 @@ mod tests {
         assert_faces_out(Shape::default().sheet(size, 0.05, 0.02));
         assert_faces_out(Shape::default().underside(size, 0.05, -0.02));
         assert_faces_out(Shape::default().band(size, 0.05, 0.03));
-        assert_faces_out(Shape::default().arc(0.5, 1.0, -1.0, 2.0));
-        assert_faces_out(Shape::default().wall(2.0, 1.0));
-        assert_faces_out(Shape::default().turned(&[
-            Vec2::new(1., 0.),
-            Vec2::new(1., 1.),
-            Vec2::new(0.8, 1.),
-            Vec2::new(0.8, 0.2),
-        ]));
+        assert_faces_out(Shape::default().hexagon(Vec2::splat(0.5), Vec2::splat(0.5)));
+        assert_faces_out(Shape::default().hexagon_band(0.1));
+        assert_faces_out(Shape::default().key(Vec2::new(1.6, 0.5)));
+        assert_faces_out(Shape::default().key_band(Vec2::new(1.6, 0.5), 0.03));
     }
 }

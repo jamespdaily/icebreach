@@ -1,7 +1,7 @@
 //! Playing by itself and taking pictures, to check the game without a player.
 //!
 //! `--seed 3` deals the same game every time. `--size 1920x1080` sets the
-//! window, and `--trace` starts with ray tracing on. `--played 40` starts that
+//! window, and `--played 40` starts that
 //! many choices into the game, made without much thought. `--punishing` gives
 //! the Corp ice that tags and does core damage, and `--decks nbn` deals the
 //! first two decks with that in their names. `--script` takes steps separated
@@ -38,7 +38,6 @@ use crate::table::at;
 pub struct Check {
     pub seed: Option<u64>,
     pub size: (u32, u32),
-    pub trace: bool,
     pub played: usize,
     pub punishing: bool,
     pub matchup: Matchup,
@@ -51,7 +50,6 @@ impl Check {
         let mut check = Self {
             seed: None,
             size: (1600, 900),
-            trace: false,
             played: 0,
             punishing: false,
             matchup: Matchup::ANARCH_AGAINST_WEYLAND,
@@ -59,10 +57,6 @@ impl Check {
             wait: 0.0,
         };
         while let Some(name) = args.next() {
-            if name == "--trace" {
-                check.trace = true;
-                continue;
-            }
             if name == "--punishing" {
                 check.punishing = true;
                 continue;

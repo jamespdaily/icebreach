@@ -8,7 +8,7 @@ against a Corp that thinks ahead. In early development.
   ahead and the planner that works out ways past a piece of ice. To see how often the Corp
   beats a practice Runner over many games, run
   `cargo run --release -p icebreach-play --example scoreboard -- 1000`.
-- `crates/desktop`: the game on the desktop, in 3D, built on Bevy. Run it with
+- `crates/desktop`: the game on the desktop, built on Bevy. Run it with
   `cargo run -p icebreach-desktop`. `crates/desktop/pack.sh` builds the Windows
   version into a zip. `src/check.rs` says how to make it play by itself and
   take pictures.

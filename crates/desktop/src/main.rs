@@ -1,4 +1,5 @@
-//! Icebreach on the desktop: the table in 3D, played with the mouse.
+//! Icebreach on the desktop: one living scene with the cards on it, played with
+//! the mouse.
 
 // A game should not open a console window beside itself.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -11,28 +12,26 @@
 mod banner;
 mod cards;
 mod check;
-mod circuit;
 mod counters;
-mod depths;
 mod drag;
 mod game;
 mod hud;
 mod layout;
 mod mesh;
 mod run;
+mod scene;
+mod shafts;
 mod table;
 mod theme;
-mod tracing;
 mod turn;
 mod words;
 
+use bevy::camera::Hdr;
 use bevy::camera::visibility::VisibilitySystems;
-use bevy::camera::{CameraMainTextureUsages, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::picking::mesh_picking::{MeshPickingCamera, MeshPickingSettings};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureUsages;
 use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
@@ -65,18 +64,13 @@ fn main() -> AppExit {
                 ..default()
             }),
     )
-    .add_plugins((
-        MeshPickingPlugin,
-        MaterialPlugin::<circuit::Circuit>::default(),
-        MaterialPlugin::<turn::Etched>::default(),
-        MaterialPlugin::<turn::City>::default(),
-        tracing::plugin,
-    ))
+    .add_plugins((MeshPickingPlugin, scene::plugin, shafts::plugin))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
         ..default()
     })
     .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
+    .insert_resource(GlobalAmbientLight::NONE)
     .insert_resource(theme::Theme::new(&table))
     .insert_resource(table)
     .insert_resource(check.clock())
@@ -86,6 +80,7 @@ fn main() -> AppExit {
     .init_resource::<turn::Turn>()
     .init_resource::<drag::Dragging>()
     .init_resource::<drag::Raised>()
+    .init_resource::<table::Soft>()
     .init_resource::<cards::CardArt>()
     .init_resource::<run::RunArt>()
     .init_resource::<hud::Letters>()
@@ -107,22 +102,22 @@ fn main() -> AppExit {
                 .chain(),
             (theme::choose, cards::fetch, cards::find_glows),
             (
-                table::build,
-                circuit::lay,
+                table::clear,
+                scene::build,
                 counters::build,
                 run::set_up,
-                table::reflect,
+                cards::frame,
             )
                 .chain()
                 .run_if(resource_changed::<theme::Theme>),
             (
-                (turn::pass, turn::wake).chain(),
-                table::draw_lanes,
-                table::light_lanes,
+                fit_view,
+                (turn::pass, scene::wake).chain(),
+                scene::slide,
+                scene::light_rings,
+                scene::stir,
                 table::draw_piles,
-                table::dim,
                 drag::light_area,
-                circuit::react,
             ),
             (
                 counters::show_clicks,
@@ -134,12 +129,18 @@ fn main() -> AppExit {
                 counters::fly_coins,
             )
                 .chain(),
-            (cards::deal, cards::glide, cards::outline).chain(),
+            (
+                cards::deal,
+                cards::glide,
+                cards::cast,
+                cards::dim,
+                cards::outline,
+            )
+                .chain(),
             (
                 run::power,
-                depths::light_walls,
-                depths::hang,
-                depths::fall,
+                (shafts::raise, shafts::light).chain(),
+                shafts::glow_around,
                 run::strike,
                 run::project,
                 run::unfold,
@@ -185,23 +186,19 @@ fn asset_folder() -> String {
     beside.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/assets").to_owned())
 }
 
-/// The camera stays still, straight above and tipped very slightly.
+/// The camera hangs straight above the middle and never moves.
 fn look(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
-        // Ray tracing writes to the picture directly.
-        CameraMainTextureUsages::default().with(TextureUsages::STORAGE_BINDING),
         Hdr,
-        Projection::from(PerspectiveProjection {
-            fov: 0.571,
-            ..default()
-        }),
-        Transform::from_translation(table::at(0.0, -4.2, 13.2))
-            .looking_at(table::at(0.0, 0.33, 0.0), Vec3::Y),
-        Tonemapping::KhronosPbrNeutral,
+        Projection::from(PerspectiveProjection::default()),
+        Transform::from_translation(table::at(0.0, 0.0, table::CAMERA))
+            .looking_at(Vec3::ZERO, Vec3::NEG_Z),
+        // Colours come out as they were painted.
+        Tonemapping::None,
         // Only what is brighter than white glows, or everything would be hazy.
         Bloom {
-            intensity: 0.1,
+            intensity: 0.12,
             prefilter: BloomPrefilter {
                 threshold: 1.0,
                 threshold_softness: 0.2,
@@ -212,6 +209,22 @@ fn look(mut commands: Commands) {
         Msaa::Sample4,
         MeshPickingCamera,
     ));
+}
+
+/// Keeps everything on the screen, whatever shape the window is.
+fn fit_view(window: Single<&Window>, mut camera: Single<&mut Projection>) {
+    let shape = window.width() / window.height().max(1.0);
+    let tall = table::VIEW.y.max(table::VIEW.x / shape);
+    let wanted = 2.0 * (tall / 2.0 / table::CAMERA).atan();
+    let now = match **camera {
+        Projection::Perspective(ref now) => now.fov,
+        _ => return,
+    };
+    if (now - wanted).abs() > 1e-4
+        && let Projection::Perspective(view) = &mut **camera
+    {
+        view.fov = wanted;
+    }
 }
 
 fn keys(

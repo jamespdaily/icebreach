@@ -2,7 +2,8 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_play::show::{CardShown, Name, Scene, ServerShown, Shown, title};
+use icebreach_engine::Side;
+use icebreach_play::show::{Board, CardShown, Name, Prompt, Scene, ServerShown, Shown, title};
 use icebreach_play::text::count;
 
 use crate::cards::{Card, Hovered};
@@ -10,10 +11,12 @@ use crate::counters::{Control, click_spots, hidden_tags};
 use crate::drag::Dragging;
 use crate::game::{Happened, Pick, Playback, Preview, Table};
 use crate::layout::{
-    CARD, CORP_SCREEN, DIAL, Grip, HEAP, ICE, MEMORY, Place, STACK, Zone, ice_y, lanes, places,
+    CARD, CORP_CREDITS, CREDITS, Grip, HEAP, ICE, KEY, MEMORY, PILE, Place, SCORED, STACK, STOLEN,
+    Zone, ice_y, lanes, places,
 };
-use crate::run::{Bar, Hologram, WIDTH};
-use crate::table::{ServerPad, at};
+use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram};
+use crate::shafts::ServerPad;
+use crate::table::{VIEW, at, seen};
 use crate::theme::Theme;
 use crate::words::{Look, Piece, text_of};
 
@@ -103,6 +106,11 @@ impl Letters {
                 ..default()
             },
             TextColor(colour),
+            // Whatever is behind it changes all the time.
+            TextShadow {
+                offset: Vec2::splat(1.5),
+                color: Color::srgba(0.0, 0.0, 0.05, 0.8),
+            },
             Pickable::IGNORE,
         )
     }
@@ -198,7 +206,10 @@ pub fn set_up(mut commands: Commands) {
 
 /// Sizes everything to the window.
 pub fn fit(window: Single<&Window>, mut scale: ResMut<UiScale>) {
-    let to = (window.height() / HEIGHT).max(0.3);
+    let wide = HEIGHT * VIEW.x / VIEW.y;
+    let to = (window.height() / HEIGHT)
+        .min(window.width() / wide)
+        .max(0.3);
     if (scale.0 - to).abs() > 0.001 {
         scale.0 = to;
     }
@@ -246,18 +257,12 @@ pub fn draw(
     letters: Res<Letters>,
     old: Query<Entity, With<Redrawn>>,
     pads: Query<(&ServerPad, &Hovered)>,
-    cards: Query<(&Card, &Hovered)>,
-    mut before: Local<(bool, Option<String>, bool)>,
+    mut before: Local<(bool, Option<String>)>,
 ) {
     let busy = playback.busy();
     let pointed = pads.iter().find(|(_, hovered)| hovered.0);
     let pointed = pointed.map(|(pad, _)| pad.0.clone());
-    // Only what the raised card would cover has to know.
-    let covered = table.scene.core_damage > 0;
-    let mut cards = cards.iter();
-    let reading =
-        covered && cards.any(|(card, hovered)| hovered.0 && card.place.zone == Zone::Hand);
-    let now = (busy, pointed, reading);
+    let now = (busy, pointed);
     if !table.is_changed() && *before == now {
         return;
     }
@@ -269,7 +274,7 @@ pub fn draw(
     let scene = &table.scene;
     let l = &*letters;
     corp(&mut commands, &table, l, pointed.as_deref());
-    runner(&mut commands, &table, l, busy, reading);
+    runner(&mut commands, &table, l, busy);
     on_cards(&mut commands, &table, l);
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
         commands.spawn((
@@ -277,13 +282,13 @@ pub fn draw(
             Caption,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(16),
+                top: px(8),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
                 ..default()
             },
             Pickable::IGNORE,
-            children![l.text(&table.caption, 26.0, INK)],
+            children![l.text(&table.caption, 24.0, INK)],
         ));
         if busy && !scene.yours {
             commands.spawn((
@@ -291,7 +296,7 @@ pub fn draw(
                 Caption,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: px(20),
+                    top: percent(57),
                     right: px(24),
                     ..default()
                 },
@@ -335,39 +340,44 @@ pub fn draw(
 
 fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
     let theirs = light(Theme::new(table).corp.accent);
-    let click = light(Theme::new(table).runner.clicks);
     let board = &table.scene.board;
     let strips = lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(&strips) {
+        let here = pointed == Some(server.name.as_str());
+        let covered =
+            Grip::of(&table.scene) == Grip::Laid || table.show.is_some() && lane.x.abs() < 1.7;
+        // Whether to run on it is written there instead.
+        let asked = here && table.about_server(&server.name).is_some();
+        if covered || asked {
+            continue;
+        }
         let central = match server.name.as_str() {
-            "HQ" => Some((&l.hq, board.hand)),
-            "R&D" => Some((&l.rd, board.deck)),
-            "Archives" => Some((&l.archives, board.archives.0.len() + board.archives.1)),
+            "HQ" => Some(&l.hq),
+            "R&D" => Some(&l.rd),
+            "Archives" => Some(&l.archives),
             _ => None,
         };
-        let here = pointed == Some(server.name.as_str());
-        let colour = if here { INK } else { SOFT };
+        let colour = if here { LIME } else { INK };
         commands
-            .spawn(pinned(at(lane.x, 4.50, 0.0)))
+            .spawn(pinned(at(lane.x, 0.28, 0.0)))
             .with_children(|row| {
-                if let Some((symbol, _)) = central {
+                if let Some(symbol) = central {
                     row.spawn(l.symbol(symbol, 23.0, colour));
                 }
                 row.spawn(l.text(&server.name, 20.0, colour));
                 if board.mark.as_ref() == Some(&server.name) {
                     row.spawn(l.text("your mark", 18.0, LIME));
                 }
-                if let Some((_, count)) = central
-                    && here
-                {
+                if let Some(count) = cards_in(board, &server.name).filter(|_| here) {
                     row.spawn(l.text(&count.to_string(), 26.0, INK));
                 }
             });
     }
-    let screen = at(CORP_SCREEN.x, CORP_SCREEN.y, 0.01);
-    let scored = at(5.30, 1.72, 0.0);
+    for (left, spot) in click_spots(Side::Corp, board.clicks) {
+        gem(commands, l, left, spot);
+    }
     commands
-        .spawn(pinned(screen))
+        .spawn(pinned(at(CORP_CREDITS.x, CORP_CREDITS.y, 0.0)))
         .insert(Node {
             position_type: PositionType::Absolute,
             flex_direction: FlexDirection::Column,
@@ -379,16 +389,8 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
             screen
                 .spawn((side_by_side(8.0), Pickable::IGNORE))
                 .with_children(|row| {
-                    row.spawn(l.symbol(&l.credit, 25.0, theirs));
-                    row.spawn(l.text(&board.credits.to_string(), 33.0, INK));
-                });
-            screen
-                .spawn((side_by_side(9.0), Pickable::IGNORE))
-                .with_children(|row| {
-                    for i in 0..board.clicks.max(3) {
-                        let colour = if i < board.clicks { click } else { SPENT };
-                        row.spawn(l.symbol(&l.click, 20.0, colour));
-                    }
+                    row.spawn(l.symbol(&l.credit, 30.0, INK));
+                    row.spawn(l.text(&board.credits.to_string(), 40.0, INK));
                 });
             // The game has no symbol for this.
             if board.bad_publicity > 0 {
@@ -397,7 +399,26 @@ fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&st
             }
         });
     let points = (board.points, board.points_to_win);
-    score(commands, scored, l, "Scored", points, theirs);
+    let scored = at(SCORED.x, SCORED.y, 0.0);
+    score(commands, scored, l, "", points, theirs);
+}
+
+/// How many cards are in a central server, not counting its root.
+fn cards_in(board: &Board, server: &str) -> Option<usize> {
+    match server {
+        "HQ" => Some(board.hand),
+        "R&D" => Some(board.deck),
+        "Archives" => Some(board.archives.0.len() + board.archives.1),
+        _ => None,
+    }
+}
+
+/// The symbol on a click that is left, or was spent.
+fn gem(commands: &mut Commands, l: &Letters, left: bool, spot: Vec3) {
+    let colour = if left { Color::WHITE } else { SPENT };
+    commands
+        .spawn(pinned(spot))
+        .with_child(l.symbol(&l.click, 21.0, colour));
 }
 
 /// How close someone is to winning.
@@ -410,7 +431,9 @@ fn score(
     colour: Color,
 ) {
     commands.spawn(pinned(spot)).with_children(|row| {
-        row.spawn(l.text(word, 18.0, SOFT));
+        if !word.is_empty() {
+            row.spawn(l.text(word, 18.0, SOFT));
+        }
         row.spawn(l.symbol(&l.agenda, 27.0, colour));
         row.spawn(l.text(&points.to_string(), 28.0, INK));
         let of = format!("/ {to_win}");
@@ -535,34 +558,35 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     }
 }
 
-fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, reading: bool) {
+fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool) {
     let scene = &table.scene;
     commands
-        .spawn(pinned(at(DIAL.x, DIAL.y + 0.04, 0.12)))
+        .spawn(pinned(at(CREDITS.x, CREDITS.y, 0.0)))
         .with_children(|row| {
             let size = if scene.credits < 10 { 58.0 } else { 50.0 };
-            row.spawn(l.symbol(&l.credit, size * 0.62, INK));
+            row.spawn(l.symbol(&l.credit, size * 0.7, INK));
             row.spawn(l.text(&scene.credits.to_string(), size, INK));
             if scene.run_credits > 0 {
                 row.spawn(l.text(&format!("+{}", scene.run_credits), 28.0, LIME));
             }
         });
-    for (left, spot) in click_spots(scene.clicks) {
-        let colour = if left { Color::WHITE } else { SPENT };
-        commands
-            .spawn(pinned(spot))
-            .with_child(l.symbol(&l.click, 25.0, colour));
+    for (left, spot) in click_spots(Side::Runner, scene.clicks) {
+        gem(commands, l, left, spot);
     }
     let can_end = !busy && Control::EndTurn.option(table).is_some();
-    if scene.yours || can_end {
-        let (size, colour) = if can_end {
-            (21.0, Color::WHITE)
-        } else {
-            (17.0, SOFT.with_alpha(0.6))
-        };
+    let words = match (scene.yours, can_end) {
+        // What can be done in the run is there instead.
+        _ if scene.run.is_some() => None,
+        (_, true) => Some(("End turn", Color::WHITE)),
+        (true, false) => Some(("End turn", SOFT.with_alpha(0.55))),
+        // The first turn has not begun.
+        (false, false) if Grip::of(&table.scene) == Grip::Laid => None,
+        (false, false) => Some(("Corp\u{2019}s turn", SOFT.with_alpha(0.75))),
+    };
+    if let Some((words, colour)) = words {
         commands
-            .spawn(pinned(at(DIAL.x, DIAL.y - 0.64, 0.19)))
-            .with_child(l.text("End turn", size, colour));
+            .spawn(pinned(at(KEY.x, KEY.y, 0.02)))
+            .with_child(l.text(words, 24.0, colour));
     }
     if let Some((spot, more)) = hidden_tags(scene.tags) {
         let dark = Color::srgb(0.16, 0.10, 0.0);
@@ -572,14 +596,14 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, readi
     }
 
     commands
-        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.74, 0.03)))
-        .with_child(l.symbol(&l.memory, 27.0, Color::srgb(0.2, 0.94, 0.86)));
-    let (used, limit) = scene.memory;
-    commands
-        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.49, 0.03)))
-        .with_child(l.text(&format!("{used}/{limit}"), 20.0, INK));
+        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.12, 0.0)))
+        .with_children(|row| {
+            let (used, limit) = scene.memory;
+            row.spawn(l.symbol(&l.memory, 24.0, INK));
+            row.spawn(l.text(&format!("{used} / {limit}"), 23.0, INK));
+        });
 
-    let stolen = at(5.36, -1.62, 0.0);
+    let stolen = at(STOLEN.x, STOLEN.y, 0.0);
     let points = (scene.points, scene.points_to_win);
     score(commands, stolen, l, "Stolen", points, INK);
     for (spot, name, count) in [
@@ -587,27 +611,26 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, readi
         (HEAP, "Heap", scene.heap.len()),
     ] {
         commands
-            .spawn(pinned(at(spot.x, -2.35, 0.0)))
+            .spawn(pinned(at(spot.x, spot.y + PILE * CARD / 2.0 + 0.18, 0.0)))
             .with_children(|row| {
                 row.spawn(l.text(name, 17.0, SOFT));
                 row.spawn(l.text(&count.to_string(), 20.0, INK));
             });
     }
-    // Out of the way of a card held up to be read.
-    if scene.core_damage > 0 && !reading {
+    if scene.core_damage > 0 {
         commands
-            .spawn((pinned(at(-0.5, -2.24, 0.0)), CoreDamage))
+            .spawn((pinned(at(-5.0, -3.84, 0.0)), CoreDamage))
             .with_children(|row| {
                 // Past a handful, a number is easier to read.
-                let symbols = scene.core_damage.min(6);
+                let symbols = scene.core_damage.min(4);
                 row.spawn((side_by_side(0.0), Pickable::IGNORE))
                     .with_children(|row| {
                         for _ in 0..symbols {
-                            row.spawn(l.symbol(&l.core, 36.0, RED));
+                            row.spawn(l.symbol(&l.core, 24.0, RED));
                         }
                     });
                 let words = format!("{} core damage", scene.core_damage);
-                row.spawn(l.text(&words, 19.0, RED));
+                row.spawn(l.text(&words, 16.0, RED));
                 let keep = format!("Max hand size {}", scene.maximum_hand_size);
                 row.spawn((
                     Node {
@@ -616,7 +639,7 @@ fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, readi
                     },
                     Pickable::IGNORE,
                 ))
-                .with_child(l.text(&keep, 19.0, INK));
+                .with_child(l.text(&keep, 16.0, INK));
             });
     }
 }
@@ -665,7 +688,7 @@ fn ice(commands: &mut Commands, run: &icebreach_play::show::RunShown, l: &Letter
         return;
     };
     let about = format!("{}, strength {}", ice.kind, ice.strength);
-    let name = (None, ice.title, about.as_str(), 34.0);
+    let name = (None, ice.title, about.as_str(), 36.0);
     let subroutines = ice.subroutines.iter().enumerate();
     let subroutines =
         subroutines.map(|(i, (main, more))| (Some(i), main.as_str(), more.as_str(), 22.0));
@@ -677,8 +700,10 @@ fn ice(commands: &mut Commands, run: &icebreach_play::show::RunShown, l: &Letter
                 Node {
                     position_type: PositionType::Absolute,
                     flex_direction: FlexDirection::Column,
+                    padding: UiRect::new(px(8), px(60), px(5), px(5)),
                     ..default()
                 },
+                away_to_the_right(),
                 UiTransform::from_translation(Val2::percent(0.0, -50.0)),
                 Pickable::IGNORE,
                 Visibility::Hidden,
@@ -692,6 +717,13 @@ fn ice(commands: &mut Commands, run: &icebreach_play::show::RunShown, l: &Letter
     }
 }
 
+/// Dark behind the start of a line, so that it can be read over anything.
+fn away_to_the_right() -> BackgroundGradient {
+    let stops = [(0.86, 0.0), (0.78, 60.0), (0.0, 100.0)];
+    let stops = stops.map(|(dark, along)| ColorStop::percent(PANEL.with_alpha(dark), along));
+    BackgroundGradient::from(LinearGradient::to_right(stops.into()))
+}
+
 /// Keeps each subroutine's words beside its bar, for as long as it stands.
 pub fn follow_bars(
     camera: Single<(&Camera, &GlobalTransform)>,
@@ -701,24 +733,19 @@ pub fn follow_bars(
     mut words: Query<(&Words, &mut Node, &mut Visibility)>,
 ) {
     let (camera, view) = *camera;
-    let beside = WIDTH / 2.0 + 0.1;
-    for (words, mut node, mut seen) in &mut words {
+    let beside = BESIDE;
+    for (words, mut node, mut visible) in &mut words {
         let spot = match words.0 {
             Some(number) => bars
                 .iter()
                 .find(|(bar, _)| bar.number == number)
-                .map(|(_, place)| place.transform_point(Vec3::X * beside)),
-            None => holograms
-                .iter()
-                .next()
-                .map(|place| place.transform_point(Vec3::new(beside, 0.0, -0.8))),
+                .map(|(_, place)| place.transform_point(Vec3::X * 0.11)),
+            None => holograms.iter().next().map(|place| {
+                place.transform_point(Vec3::new(beside - 0.09, 0.0, 0.3 - ICE_HEIGHT / 2.0))
+            }),
         };
         let spot = spot.and_then(|spot| camera.world_to_viewport(view, spot).ok());
-        seen.set_if_neq(if spot.is_some() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        visible.set_if_neq(seen(spot.is_some()));
         if let Some(spot) = spot {
             node.left = px(spot.x / scale.0);
             node.top = px(spot.y / scale.0);
@@ -766,6 +793,10 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
         undo(commands, table, l);
         return;
     }
+    if !table.picked_in_place() && table.scene.run.is_some() {
+        beside_the_key(commands, l, prompt, &numbered.collect::<Vec<_>>());
+        return;
+    }
     if !table.picked_in_place() {
         panel(
             commands,
@@ -774,7 +805,7 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
             &prompt.detail,
             &numbered.collect::<Vec<_>>(),
             false,
-            table.scene.run.is_none() && Grip::of(&table.scene) == Grip::Fan,
+            Grip::of(&table.scene) == Grip::Fan,
         );
         return;
     }
@@ -784,14 +815,25 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
                 Redrawn,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: percent(50),
+                    top: percent(48),
                     width: percent(100),
                     justify_content: JustifyContent::Center,
                     ..default()
                 },
                 Pickable::IGNORE,
             ))
-            .with_child(l.text(&prompt.title, 28.0, LIME));
+            .with_children(|line| {
+                line.spawn((
+                    Node {
+                        padding: UiRect::axes(px(20), px(6)),
+                        border_radius: BorderRadius::all(px(20)),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL),
+                    Pickable::IGNORE,
+                ))
+                .with_child(l.text(&prompt.title, 26.0, LIME));
+            });
     }
     undo(commands, table, l);
 }
@@ -803,7 +845,7 @@ fn undo(commands: &mut Commands, table: &Table, l: &Letters) {
                 Redrawn,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: px(16),
+                    top: percent(56),
                     right: px(18),
                     ..default()
                 },
@@ -811,6 +853,52 @@ fn undo(commands: &mut Commands, table: &Table, l: &Letters) {
             ))
             .with_children(|row| button(row, l, "Undo", "", &[], Pick::Undo, None));
     }
+}
+
+/// What can be done in a run, one above the other where the key that ends the
+/// turn is, so that the run itself stays in sight.
+fn beside_the_key(
+    commands: &mut Commands,
+    l: &Letters,
+    prompt: &Prompt,
+    options: &[(usize, &Shown)],
+) {
+    commands
+        .spawn((
+            Redrawn,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: percent(33),
+                right: px(18),
+                width: px(330),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                row_gap: px(9),
+                padding: UiRect::all(px(14)),
+                border_radius: BorderRadius::all(px(12)),
+                ..default()
+            },
+            BackgroundColor(PANEL.with_alpha(0.8)),
+            GlobalZIndex(8),
+            Pickable::IGNORE,
+        ))
+        .with_children(|list| {
+            list.spawn(l.text(&prompt.title, 24.0, LIME));
+            if !prompt.detail.is_empty() {
+                list.spawn(l.text(&prompt.detail, 17.0, INK));
+            }
+            for (number, option) in options {
+                button(
+                    list,
+                    l,
+                    &option.label,
+                    &option.detail,
+                    &option.costs,
+                    Pick::Option(*number),
+                    Some(*number),
+                );
+            }
+        });
 }
 
 fn panel(
@@ -1165,14 +1253,17 @@ pub fn forecast(
     let (server, lane) = (&servers[number], lanes(servers.len())[number]);
     let l = &*letters;
     commands
-        .spawn((pinned(at(lane.x, 0.36, 0.2)), Forecast, chip()))
+        .spawn((pinned(at(lane.x, 0.28, 0.0)), Forecast, chip()))
         .with_children(|row| {
             row.spawn(l.text(&format!("Run {}", server.name), 22.0, INK));
             row.spawn(l.symbol(&l.click, 21.0, light(Theme::new(&table).runner.clicks)));
+            if let Some(held) = cards_in(&table.scene.board, &server.name) {
+                row.spawn(l.text(&count(held, "card"), 17.0, SOFT));
+            }
         });
     let tolls = table.forecast(&server.name);
     for (i, piece) in server.ice.iter().enumerate() {
-        let spot = at(lane.x, ice_y(lane, i, server.ice.len()), 0.2);
+        let spot = at(lane.x, ice_y(lane, i, server.ice.len()), 0.0);
         let toll = tolls.iter().find(|toll| toll.id == piece.id);
         let costs = toll.and_then(|toll| toll.costs.as_ref());
         commands
@@ -1314,10 +1405,14 @@ pub fn explain(
     let l = &*letters;
     let Explained { title, costs, note } = explained(control, &table);
     let (spot, edge) = match control {
-        Control::Credits | Control::EndTurn => (at(3.72, -1.86, 0.0), LIME),
-        Control::Tag => (at(3.55, -1.62, 0.0), Color::srgb(1.0, 0.77, 0.19)),
-        Control::Stack => (at(STACK.x, -1.96, 0.0), LIME),
-        Control::Memory => (at(MEMORY.x + 0.5, -2.62, 0.0), SOFT),
+        Control::Credits => (at(CREDITS.x + 0.3, CREDITS.y + 0.72, 0.0), LIME),
+        Control::EndTurn => (at(KEY.x - 0.75, KEY.y - 0.72, 0.0), LIME),
+        Control::Tag => (
+            at(CREDITS.x + 0.6, CREDITS.y + 1.25, 0.0),
+            Color::srgb(1.0, 0.77, 0.19),
+        ),
+        Control::Stack => (at(STACK.x, STACK.y + 1.15, 0.0), LIME),
+        Control::Memory => (at(MEMORY.x + 0.75, MEMORY.y + 0.62, 0.0), SOFT),
     };
     commands
         .spawn((pinned(spot), Explanation))
