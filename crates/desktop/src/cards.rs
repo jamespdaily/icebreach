@@ -250,26 +250,11 @@ pub fn shrink_copies(
         let size = image.texture_descriptor.size;
         let (mut width, mut height) = (size.width as usize, size.height as usize);
         let mut data = image.data.take().unwrap_or_default();
-        let mut from = 0;
+        let mut last = data.clone();
         let mut levels = 1;
         while width > 1 || height > 1 {
-            let (w, h) = ((width / 2).max(1), (height / 2).max(1));
-            let to = data.len();
-            for y in 0..h {
-                for x in 0..w {
-                    let (left, top) = ((x * 2).min(width - 1), (y * 2).min(height - 1));
-                    let (right, bottom) = ((left + 1).min(width - 1), (top + 1).min(height - 1));
-                    for channel in 0..4 {
-                        let of = |x: usize, y: usize| {
-                            u16::from(data[from + (y * width + x) * 4 + channel])
-                        };
-                        let sum =
-                            of(left, top) + of(right, top) + of(left, bottom) + of(right, bottom);
-                        data.push(((sum + 2) / 4) as u8);
-                    }
-                }
-            }
-            (width, height, from) = (w, h, to);
+            (last, width, height) = halved(&last, width, height);
+            data.extend_from_slice(&last);
             levels += 1;
         }
         image.data = Some(data);
@@ -287,6 +272,46 @@ pub fn shrink_copies(
     if shrunk {
         for _ in materials.iter_mut() {}
     }
+}
+
+/// A picture at half its size, with its edges kept crisp. A plain average of
+/// neighbours would leave small print soft.
+fn halved(from: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
+    let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+    let mut narrow = Vec::with_capacity(w * height * 4);
+    for row in from.chunks_exact(width * 4) {
+        for x in 0..w {
+            let near = nearest(x, w, width);
+            for channel in 0..4 {
+                narrow.push(crisp(near.map(|x| row[x * 4 + channel])));
+            }
+        }
+    }
+    let mut half = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let near = nearest(y, h, height);
+        for x in 0..w * 4 {
+            half.push(crisp(near.map(|y| narrow[y * w * 4 + x])));
+        }
+    }
+    (half, w, h)
+}
+
+/// The four of `many` that lie around the middle of number `one` of `few`.
+fn nearest(one: usize, few: usize, many: usize) -> [usize; 4] {
+    let after = (2 * one + 1) * many / (2 * few);
+    [
+        after.saturating_sub(2),
+        after.saturating_sub(1),
+        after.min(many - 1),
+        (after + 1).min(many - 1),
+    ]
+}
+
+/// The middle two, pushed a little away from the two outside them.
+fn crisp([a, b, c, d]: [u8; 4]) -> u8 {
+    let [a, b, c, d] = [a, b, c, d].map(i32::from);
+    ((5 * (b + c) - a - d + 4) / 8).clamp(0, 255) as u8
 }
 
 /// A card on the table.
@@ -783,6 +808,21 @@ mod tests {
                 assert!(assets.join(&file).is_file(), "{file} is missing");
             }
         }
+    }
+
+    #[test]
+    fn a_smaller_copy_stays_in_place_and_keeps_its_edges() {
+        // Dark on the left, light on the right, seven wide and two high.
+        let row = [0, 0, 0, 0, 200, 200, 200].map(|shade| [shade; 4]);
+        let (half, width, height) = halved(&[row, row].concat().concat(), 7, 2);
+        assert_eq!((width, height), (3, 1));
+        let shades: Vec<u8> = half.chunks(4).map(|texel| texel[0]).collect();
+        assert_eq!(shades[0], 0);
+        assert!(shades[2] >= 200, "{shades:?}");
+
+        let plain = vec![90; 5 * 3 * 4];
+        assert!(halved(&plain, 5, 3).0.iter().all(|&shade| shade == 90));
+        assert_eq!(halved(&[7; 4], 1, 1), (vec![7; 4], 1, 1));
     }
 
     #[test]

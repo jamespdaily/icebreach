@@ -33,6 +33,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::picking::mesh_picking::{MeshPickingCamera, MeshPickingSettings};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
+use bevy::render::camera::MipBias;
 use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
@@ -215,6 +216,8 @@ fn look(mut commands: Commands) {
             ..Bloom::NATURAL
         },
         Msaa::Sample4,
+        // Picks the larger of two copies of a picture, so that print stays crisp.
+        MipBias(-0.5),
         MeshPickingCamera,
     ));
 }
