@@ -7,35 +7,51 @@
 //! of thumb on both sides, and once with the network in place of each. Two more
 //! numbers say how hard they think, as in `Effort`: how many games in the first
 //! round, and how many rounds. A fifth is how many turns ahead the network
-//! looks, if not as many as the other.
+//! looks, if not as many as the other. With `none` for a network the rules of
+//! thumb take its place, which shows what looking less far does by itself. A
+//! `.json` file from `tools/pick_decks.py`, anywhere among these, has the decks
+//! to use instead of the game's own.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{env, fs, thread};
 
-use icebreach_engine::{Deck, Setup, Side};
+use icebreach_engine::{Setup, Side};
 use icebreach_play::net::Net;
 use icebreach_play::scoreboard::{Played, Series, play_and_tell};
-use icebreach_play::{Effort, HELD_OUT, Thinker, all_decks};
+use icebreach_play::{DeckPool, Effort, Thinker};
 
 /// No other games have these numbers.
 const FIRST_SEED: u64 = 1 << 50;
 
 fn main() {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let is_decks = |arg: &String| arg.ends_with(".json");
+    let (decks, args): (Vec<String>, Vec<String>) = env::args().skip(1).partition(is_decks);
+    let decks = match decks.first() {
+        Some(file) => {
+            let file = fs::read_to_string(file).expect("the decks can be read");
+            DeckPool::read(&file, true).expect("they are decks")
+        }
+        None => DeckPool::built_in(true),
+    };
     let number = |at: usize, usual: u32| {
         let given = args.get(at).map(|n| n.parse().expect("a number"));
         given.unwrap_or(usual)
     };
-    let file = fs::read(args.first().expect("a network")).expect("it can be read");
-    let net = Arc::new(Net::read(&file).expect("it is a network"));
+    let net = match args.first().expect("a network").as_str() {
+        "none" => None,
+        file => {
+            let file = fs::read(file).expect("it can be read");
+            Some(Arc::new(Net::read(&file).expect("it is a network")))
+        }
+    };
     let deals = u64::from(number(1, 400));
     let effort = Effort {
         games: number(2, 1).into(),
         rounds: number(3, 1),
         ..Effort::default()
     };
-    let trained = Effort {
+    let effort_of_net = Effort {
         turns: number(4, effort.turns),
         ..effort
     };
@@ -46,10 +62,14 @@ fn main() {
         let plays = |number| {
             let corp = Thinker::corp(effort);
             let runner = Thinker::runner(effort);
-            let net_corp = Thinker::corp(trained).trained(Arc::clone(&net));
-            let net_runner = Thinker::runner(trained).trained(Arc::clone(&net));
+            let trained = |thinker: Thinker| match &net {
+                Some(net) => thinker.trained(Arc::clone(net)),
+                None => thinker,
+            };
+            let net_corp = trained(Thinker::corp(effort_of_net));
+            let net_runner = trained(Thinker::runner(effort_of_net));
             let play = |mut corp: Thinker, mut runner: Thinker| {
-                play_and_tell(deal(number), &mut corp, &mut runner, |_, _| {})
+                play_and_tell(deal(&decks, number), &mut corp, &mut runner, |_, _| {})
             };
             let games = [
                 play(corp.clone(), runner.clone()),
@@ -80,20 +100,14 @@ fn main() {
     println!("As the Runner it wins {gain} more games");
 }
 
-/// Every pair of decks comes up before any does again.
-fn deal(number: u64) -> Setup {
-    let decks = |side| -> Vec<&Deck> {
-        all_decks(side)
-            .filter(|(file, _)| HELD_OUT.contains(file))
-            .map(|(_, list)| &list.deck)
-            .collect()
-    };
-    let (corps, runners) = (decks(Side::Corp), decks(Side::Runner));
-    let pair = number as usize % (corps.len() * runners.len());
+/// Every deck comes up as often as any other, against another each time.
+fn deal(decks: &DeckPool, number: u64) -> Setup {
+    let (corps, runners) = (decks.of(Side::Corp), decks.of(Side::Runner));
+    let number_of_runner = number as usize + number as usize / corps.len();
     Setup {
         seed: FIRST_SEED + number,
         points_to_win: 7,
-        corp: corps[pair % corps.len()].clone(),
-        runner: runners[pair / corps.len()].clone(),
+        corp: corps[number as usize % corps.len()].clone(),
+        runner: runners[number_of_runner % runners.len()].clone(),
     }
 }

@@ -19,7 +19,7 @@ pub mod watch;
 mod worth;
 
 pub use corp::Scripted;
-pub use decks::{Decklist, HELD_OUT, Matchup, all_decks};
+pub use decks::{DeckPool, HELD_OUT, Matchup, PoolError};
 pub use runner::Runner;
 pub use session::{Landing, Session, Spot};
 pub use thinker::{Effort, Thinker};

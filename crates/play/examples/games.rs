@@ -5,10 +5,12 @@
 //!
 //! The first word is who plays: `simple` for the scripted players, or
 //! `thinking` for ones that think ahead a little, which takes about 200 times
-//! as long. A fourth says otherwise which decks to use: with `unseen` they are
-//! the ones kept apart to test with, and nobody strays from what they would do.
-//! A fifth is a trained network for the thinking ones to go by, and with
-//! `REPLAY` set to a game's number only that one is played and told of.
+//! as long. After that, in any order: `unseen` to play with the decks kept apart
+//! to test with, and to have nobody stray from what they would do; a `.json` file
+//! from `tools/pick_decks.py` with decks to use instead of the game's own; and a
+//! `.bin` file with a trained network for the thinking ones to go by.
+//!
+//! With `REPLAY` set to a game's number only that one is played and told of.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -24,7 +26,7 @@ use icebreach_engine::{Setup, Side, cards};
 use icebreach_play::net::{self, Net, Placed, Position};
 use icebreach_play::scoreboard::{Player, play_and_tell};
 use icebreach_play::watch::Watch;
-use icebreach_play::{Effort, HELD_OUT, Runner, Scripted, Thinker, all_decks};
+use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
 
 /// Moments kept of each game. More would mostly say the same again.
 const MOMENTS: usize = 6;
@@ -79,6 +81,7 @@ impl Player for Straying {
 struct Plan {
     thinking: bool,
     unseen: bool,
+    decks: DeckPool,
     net: Option<Arc<Net>>,
 }
 
@@ -97,10 +100,19 @@ fn main() {
         panic!("say who plays, how many games, and where to write them");
     };
     let count: u64 = count.parse().expect("a number of games");
+    let ending = |ending: &str| rest.iter().find(|arg| arg.ends_with(ending));
+    let unseen = rest.iter().any(|arg| arg == "unseen");
     let plan = Plan {
         thinking: kind == "thinking",
-        unseen: rest.first().is_some_and(|decks| decks == "unseen"),
-        net: rest.get(1).map(|file| {
+        unseen,
+        decks: match ending(".json") {
+            Some(file) => {
+                let file = fs::read_to_string(file).expect("the decks can be read");
+                DeckPool::read(&file, unseen).expect("they are decks")
+            }
+            None => DeckPool::built_in(unseen),
+        },
+        net: ending(".bin").map(|file| {
             let file = fs::read(file).expect("the network can be read");
             Arc::new(Net::read(&file).expect("it is a network"))
         }),
@@ -166,8 +178,8 @@ fn played(plan: &Plan, number: u64) -> Kept {
     let setup = Setup {
         seed,
         points_to_win: 7,
-        corp: any_deck(Side::Corp, plan.unseen, &mut dice),
-        runner: any_deck(Side::Runner, plan.unseen, &mut dice),
+        corp: any_deck(plan, Side::Corp, &mut dice),
+        runner: any_deck(plan, Side::Runner, &mut dice),
     };
     let decks = net::decks(&setup);
     let percent = match plan.unseen {
@@ -231,14 +243,11 @@ fn played(plan: &Plan, number: u64) -> Kept {
 }
 
 /// One of the decks there are. Half the time some of its cards are swapped for
-/// others, since there are few decks and any card may turn up in a new one.
-fn any_deck(side: Side, unseen: bool, dice: &mut Dice) -> Deck {
-    let lists: Vec<&Deck> = all_decks(side)
-        .filter(|(file, _)| HELD_OUT.contains(file) == unseen)
-        .map(|(_, list)| &list.deck)
-        .collect();
-    let mut deck = lists[dice.below(lists.len())].clone();
-    if unseen || dice.chance(50) {
+/// others, since any card may turn up in a new one.
+fn any_deck(plan: &Plan, side: Side, dice: &mut Dice) -> Deck {
+    let decks = plan.decks.of(side);
+    let mut deck = decks[dice.below(decks.len())].clone();
+    if plan.unseen || dice.chance(50) {
         return deck;
     }
     let percent = dice.below(41);

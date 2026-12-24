@@ -39,10 +39,18 @@ python tools/train.py games/simple games/net.bin
 
 The first plays the games, on every core. The second learns from them, on the
 graphics card if there is one, and needs `pip install numpy torch` (for an
-Nvidia card on Windows, pytorch.org gives the right line). To see how well it
-does with decks it never saw, also play `simple 12000 games/unseen unseen` and
-add `--test games/unseen`; to have it play against the hand-written score, run
-the `versus` example with it. The top of each file says what else it can do.
+Nvidia card on Windows, pytorch.org gives the right line). The top of each file
+says what else it can do, such as testing with decks it never saw. The `versus`
+example has the result play against the hand-written score.
+
+To learn from decks people published on NetrunnerDB, which agreed to this, fetch
+them once, sort them, and name the file after any command that plays:
+
+```
+python tools/fetch_decks.py games/published
+python tools/pick_decks.py games/published games/simple/cards.json games/decks.json
+cargo run --release -p icebreach-play --example games -- simple 170000 games/real games/decks.json
+```
 
 This is an unofficial, non-commercial fan project. `CREDITS.md` lists the
 artists whose work it uses and the terms that apply.

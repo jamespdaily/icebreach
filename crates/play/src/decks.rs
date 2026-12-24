@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use icebreach_engine::{CardDef, CardType, Deck, Setup, Side, cards};
+use serde::Deserialize;
 use thiserror::Error;
 
 /// A deck and what it is called.
@@ -246,11 +247,78 @@ pub const HELD_OUT: [&str; 16] = [
 ];
 
 /// Every deck of one side, by the name of its file.
-pub fn all_decks(side: Side) -> impl Iterator<Item = (&'static str, &'static Decklist)> {
+fn all_decks(side: Side) -> impl Iterator<Item = (&'static str, &'static Decklist)> {
     let decks = DECKS.iter().map(|(file, list)| (*file, list));
     decks.filter(move |(_, list)| {
         cards::find(&list.deck.identity).is_some_and(|identity| identity.side == side)
     })
+}
+
+/// Decks to learn from, or to test what was learned with.
+#[derive(Clone, Debug)]
+pub struct DeckPool {
+    corp: Vec<Deck>,
+    runner: Vec<Deck>,
+}
+
+/// Why a pool of decks could not be read.
+#[derive(Debug, Error)]
+pub enum PoolError {
+    /// It is not written the way `tools/pick_decks.py` does.
+    #[error("it is not a list of decks: {0}")]
+    Unreadable(#[from] serde_json::Error),
+    /// One side has nothing to play.
+    #[error("it has no deck for one of the sides")]
+    OneSided,
+}
+
+impl DeckPool {
+    /// The decks that come with the game: those of [`HELD_OUT`], or the others.
+    #[must_use]
+    pub fn built_in(unseen: bool) -> Self {
+        let decks = |side| {
+            let decks = all_decks(side).filter(|(file, _)| HELD_OUT.contains(file) == unseen);
+            decks.map(|(_, list)| list.deck.clone()).collect()
+        };
+        Self {
+            corp: decks(Side::Corp),
+            runner: decks(Side::Runner),
+        }
+    }
+
+    /// The decks in a file from `tools/pick_decks.py`: those to test with, or
+    /// those to practise with. Leaves out any that break a rule here.
+    pub fn read(file: &str, unseen: bool) -> Result<Self, PoolError> {
+        #[derive(Deserialize)]
+        struct Picked {
+            practice: Vec<Deck>,
+            unseen: Vec<Deck>,
+        }
+        let picked: Picked = serde_json::from_str(file)?;
+        let decks = if unseen {
+            picked.unseen
+        } else {
+            picked.practice
+        };
+        let valid = decks.into_iter().filter(|deck| deck.problems().is_empty());
+        let is_corp = |deck: &Deck| {
+            cards::find(&deck.identity).is_some_and(|identity| identity.side == Side::Corp)
+        };
+        let (corp, runner): (Vec<_>, Vec<_>) = valid.partition(is_corp);
+        if corp.is_empty() || runner.is_empty() {
+            return Err(PoolError::OneSided);
+        }
+        Ok(Self { corp, runner })
+    }
+
+    /// Every deck of one side. There is always one.
+    #[must_use]
+    pub fn of(&self, side: Side) -> &[Deck] {
+        match side {
+            Side::Corp => &self.corp,
+            Side::Runner => &self.runner,
+        }
+    }
 }
 
 /// Who plays whom, by the names of their decks' files.
@@ -698,5 +766,45 @@ mod tests {
             unknown,
             Err(DecklistError::UnknownCard("Black Lotus".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_pool_has_only_decks_that_can_be_played() {
+        let of = |name: &str| {
+            let (_, list) = DECKS
+                .iter()
+                .find(|(file, _)| *file == name)
+                .expect("it is there");
+            &list.deck
+        };
+        let mut broken = of("nebula").clone();
+        broken.cards.truncate(1);
+        let file = |practice: &[&Deck]| {
+            serde_json::json!({ "practice": practice, "unseen": [of("nebula"), of("padma")] })
+                .to_string()
+        };
+        let pool = DeckPool::read(&file(&[of("a-teia"), &broken, of("tao-spree")]), false);
+        let pool = pool.expect("two are fine");
+        assert_eq!(pool.of(Side::Corp), [of("a-teia").clone()]);
+        assert_eq!(pool.of(Side::Runner), [of("tao-spree").clone()]);
+        let pool = DeckPool::read(&file(&[]), true).expect("others are to test with");
+        assert_eq!(pool.of(Side::Corp), [of("nebula").clone()]);
+        let one_sided = DeckPool::read(&file(&[of("a-teia")]), false);
+        assert!(matches!(one_sided, Err(PoolError::OneSided)));
+    }
+
+    /// Nothing kept apart is ever practised with.
+    #[test]
+    fn the_built_in_pools_share_no_deck() {
+        let (practice, unseen) = (DeckPool::built_in(false), DeckPool::built_in(true));
+        for side in [Side::Corp, Side::Runner] {
+            assert_eq!(unseen.of(side).len(), HELD_OUT.len() / 2);
+            assert!(
+                unseen
+                    .of(side)
+                    .iter()
+                    .all(|deck| !practice.of(side).contains(deck))
+            );
+        }
     }
 }
