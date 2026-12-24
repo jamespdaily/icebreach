@@ -666,8 +666,6 @@ pub fn look_closer(
     let Some((name, place)) = reading else {
         return;
     };
-    // Right beside the card, on the side with more room, and growing towards
-    // the middle of the screen.
     let tall = if place.zone == Zone::Ice { ICE } else { CARD };
     let half = Vec2::new(place.width, place.width * tall) / 2.0;
     let corner = |way: Vec2| {
@@ -678,14 +676,37 @@ pub fn look_closer(
         spot.unwrap_or_default() / scale.0
     };
     let screen = window.size() / scale.0;
-    let (from, to) = (corner(Vec2::new(-1.0, 1.0)), corner(Vec2::new(1.0, -1.0)));
+    let card = (corner(Vec2::new(-1.0, 1.0)), corner(Vec2::new(1.0, -1.0)));
+    say_card(
+        &mut commands,
+        Closer,
+        name,
+        card,
+        screen,
+        screen.x,
+        &letters,
+    );
+}
+
+/// Writes what a card says beside it, on the side with more room. `from` and `to`
+/// are the corners of the card on a screen of this size, of which this much of the
+/// width is free.
+pub fn say_card(
+    commands: &mut Commands,
+    marker: impl Component,
+    name: Name,
+    (from, to): (Vec2, Vec2),
+    screen: Vec2,
+    room: f32,
+    l: &Letters,
+) {
     let middle = (from + to) / 2.0;
-    let on_left = middle.x > screen.x / 2.0;
+    // It grows towards the middle.
+    let on_left = middle.x > room / 2.0;
     let below = middle.y < screen.y / 2.0;
-    let l = &*letters;
     commands
         .spawn((
-            Closer,
+            marker,
             Node {
                 position_type: PositionType::Absolute,
                 top: if below { px(from.y.max(12.0)) } else { auto() },

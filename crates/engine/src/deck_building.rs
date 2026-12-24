@@ -71,6 +71,31 @@ impl CardDef {
             self.influence.unwrap_or(0)
         }
     }
+
+    /// How many copies of this card a deck with this identity may have, which is
+    /// none if it can't be in one.
+    #[must_use]
+    pub fn copies_with(&self, identity: &Self) -> usize {
+        let has = |wanted: fn(&Constant) -> bool| identity.constants().any(wanted);
+        let foreign = self.faction != identity.faction
+            && !matches!(self.faction, Faction::NeutralCorp | Faction::NeutralRunner);
+        let agenda = matches!(self.card_type, CardType::Agenda { .. });
+        let from_each = has(|constant| matches!(constant, Constant::AgendasFromEachFaction(_)));
+        match self.card_type {
+            CardType::Identity { .. } => 0,
+            _ if self.side != identity.side => 0,
+            _ if agenda && foreign && !from_each => 0,
+            _ if has(|constant| *constant == Constant::Singletons) => 1,
+            _ => self.deck_limit,
+        }
+    }
+}
+
+/// The fewer of the two totals of agenda points that a Corp's deck of this size
+/// may have [1.4.6a]: 2 for every 5 cards, and 2 more.
+#[must_use]
+pub fn agenda_points_for(size: usize) -> u32 {
+    u32::try_from(size / 5 * 2 + 2).unwrap_or(u32::MAX)
 }
 
 impl Deck {
@@ -95,9 +120,6 @@ impl Deck {
         let is_neutral = |faction| matches!(faction, Faction::NeutralCorp | Faction::NeutralRunner);
         let mut spent = 0;
         let mut points = 0;
-        let singles = identity
-            .constants()
-            .any(|constant| *constant == Constant::Singletons);
         let agendas_from_each = identity.constants().find_map(|constant| match constant {
             Constant::AgendasFromEachFaction(agendas) => Some(*agendas),
             _ => None,
@@ -105,7 +127,6 @@ impl Deck {
         let mut agendas: Vec<Faction> = Vec::new();
         for (card, copies) in &deck {
             let copies = *copies;
-            let most = if singles { 1 } else { card.deck_limit };
             if card.side != identity.side {
                 problems.push(DeckProblem::WrongSide(card.title));
             }
@@ -113,7 +134,9 @@ impl Deck {
                 problems.push(DeckProblem::Identity(card.title));
                 continue;
             }
-            if copies > most {
+            // Those that can't be in it at all are told apart above and below.
+            let most = card.copies_with(identity);
+            if most > 0 && copies > most {
                 problems.push(DeckProblem::TooManyCopies {
                     card: card.title,
                     copies,
@@ -146,8 +169,7 @@ impl Deck {
         if let Some(limit) = identity.influence_limit.filter(|limit| spent > *limit) {
             problems.push(DeckProblem::TooMuchInfluence { spent, limit });
         }
-        // 2 points for every 5 cards, and 2 or 3 more.
-        let least = u32::try_from(size / 5 * 2 + 2).unwrap_or(u32::MAX);
+        let least = agenda_points_for(size);
         if identity.side == crate::Side::Corp && !(least..=least + 1).contains(&points) {
             problems.push(DeckProblem::AgendaPoints { points, least });
         }

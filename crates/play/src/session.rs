@@ -2,7 +2,7 @@ use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
     DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ReplayError, RunCost,
-    SeenCard, ServerId, ServerView, Side, View, WinReason,
+    SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
 };
 
 use serde::{Deserialize, Serialize};
@@ -107,8 +107,8 @@ impl Session {
     /// goes by what a network has learned. It can take a second over a choice, so [`Session::choose_and_tell`] belongs on a thread
     /// of its own.
     #[must_use]
-    pub fn thinking(matchup: Matchup, seed: u64, effort: Effort) -> Self {
-        let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+    pub fn thinking(setup: Setup, effort: Effort) -> Self {
+        let (game, _) = Game::new(setup).expect("the decks can be played");
         Self::from_game(game, Some(Thinker::corp(effort).trained(Net::ours())))
     }
 
@@ -2237,7 +2237,7 @@ mod tests {
             threads: 1,
         };
         for (number, matchup) in Matchup::ALL.into_iter().enumerate().step_by(5) {
-            let mut session = Session::thinking(matchup, number as u64, effort);
+            let mut session = Session::thinking(matchup.setup(number as u64), effort);
             let mut random = number as u64 + 1;
             let mut choose = |sessions: &mut [&mut Session]| {
                 random = random

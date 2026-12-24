@@ -354,24 +354,54 @@ impl Pen<'_> {
         wide: f32,
         pick: Pick,
     ) -> Entity {
-        let colour = if chosen {
-            Color::WHITE
+        let (bar, words) = if chosen {
+            (Color::WHITE, INK)
         } else {
-            light(self.theme.runner.clicks).with_alpha(0.45)
+            let colour = light(self.theme.runner.clicks);
+            (colour.with_alpha(0.45), SOFT)
         };
+        self.label(parent, name, (bar, chosen), words, wide, pick)
+    }
+
+    /// Something that is there or left out, with a bar of its own colour.
+    pub fn toggle(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        name: &str,
+        there: bool,
+        colour: LinearRgba,
+        wide: f32,
+        pick: Pick,
+    ) -> Entity {
+        let (bar, words) = if there {
+            (Color::from(colour), INK)
+        } else {
+            (Color::from(colour).with_alpha(0.3), SOFT.with_alpha(0.45))
+        };
+        self.label(parent, name, (bar, there), words, wide, pick)
+    }
+
+    fn label(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        name: &str,
+        (colour, thick): (Color, bool),
+        words: Color,
+        wide: f32,
+        pick: Pick,
+    ) -> Entity {
         let mut line = parent.spawn((
             Line { colour, lit: false },
             Hovered(false),
             Node {
                 width: px(wide),
                 padding: UiRect::axes(px(12), px(8)),
-                border: UiRect::left(px(if chosen { 6 } else { 4 })),
+                border: UiRect::left(px(if thick { 6 } else { 4 })),
                 ..default()
             },
             BorderColor::all(colour),
             fading(PANEL, 0.92),
         ));
-        let words = if chosen { INK } else { SOFT };
         line.with_child(self.letters.text(name, Size::Words, words))
             .observe(pointed_at)
             .observe(left_alone);

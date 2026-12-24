@@ -51,6 +51,24 @@ pub fn text_of(card: Name) -> Vec<Vec<Word>> {
     TEXTS.get(card).map(|text| lines(text)).unwrap_or_default()
 }
 
+/// Everything a card says, as plain words to look for something in.
+pub fn plain_text_of(card: Name) -> String {
+    let mut plain = String::new();
+    for word in text_of(card).into_iter().flatten() {
+        for piece in word {
+            match piece {
+                Piece::Letters { text, .. } => plain.push_str(&text),
+                Piece::Symbol(symbol) => {
+                    plain.push(' ');
+                    plain.push_str(&symbol);
+                }
+            }
+        }
+        plain.push(' ');
+    }
+    plain
+}
+
 fn lines(text: &str) -> Vec<Vec<Word>> {
     // Printed as a word, though the database has a mark for it.
     let text = text.replace("[interrupt]", "<strong>Interrupt</strong>");

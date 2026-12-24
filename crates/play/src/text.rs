@@ -243,7 +243,8 @@ fn parts(filter: &Filter) -> (Vec<String>, Option<String>, Vec<String>) {
 }
 
 /// A subtype as printed, but without its capitals: "gray ops".
-fn subtype(subtype: Subtype) -> String {
+#[must_use]
+pub fn subtype(subtype: Subtype) -> String {
     let mut words = String::new();
     for letter in format!("{subtype:?}").chars() {
         if letter.is_uppercase() && !words.is_empty() {

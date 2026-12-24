@@ -74,7 +74,7 @@ pub struct Dropped(pub Landing);
 pub struct Raised(pub Option<String>);
 
 /// Where the pointer is on a level this high above the table.
-fn under(camera: (&Camera, &GlobalTransform), pointer: Vec2, height: f32) -> Option<Vec3> {
+pub fn under(camera: (&Camera, &GlobalTransform), pointer: Vec2, height: f32) -> Option<Vec3> {
     let ray = camera.0.viewport_to_world(camera.1, pointer).ok()?;
     let along = (height - ray.origin.y) / ray.direction.y;
     (along > 0.0).then(|| ray.origin + ray.direction * along)
@@ -302,12 +302,13 @@ pub fn light_area(
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     #[test]
     fn a_held_card_goes_back_once_the_table_changes() {
         let mut app = App::new();
-        let table = Table::new(icebreach_play::Matchup::STARTER, 1);
+        let table = Table::new(icebreach_play::Matchup::STARTER.players(), 1);
         app.insert_resource(table)
             .init_resource::<Playback>()
             .init_resource::<Dragging>()

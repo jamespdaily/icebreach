@@ -159,6 +159,20 @@ fn faction(card: Name) -> Option<Faction> {
     cards::find(card).map(|def| def.faction)
 }
 
+/// The colour of a faction, or of cards that belong to none.
+pub fn colour_of(faction: Faction) -> LinearRgba {
+    match faction {
+        Faction::Anarch => ANARCH.accent,
+        Faction::Criminal => CRIMINAL.accent,
+        Faction::Shaper => SHAPER.accent,
+        Faction::HaasBioroid => HAAS_BIOROID.accent,
+        Faction::Jinteki => JINTEKI.accent,
+        Faction::Nbn => NBN.accent,
+        Faction::WeylandConsortium => WEYLAND.accent,
+        Faction::NeutralRunner | Faction::NeutralCorp => rgb(0.58, 0.66, 0.79),
+    }
+}
+
 /// Changes the look when other people sit down to play, or when the player asks
 /// for other backgrounds. The last places stay until the next have loaded, so
 /// that nothing goes dark in between.
@@ -200,11 +214,11 @@ mod tests {
     #[test]
     fn the_look_follows_who_is_playing_and_its_pictures_exist() {
         let theme = |table: &Table| Theme::new(table, Backgrounds::Factions);
-        let anarch = theme(&Table::new(Matchup::ANARCH_AGAINST_WEYLAND, 1));
+        let anarch = theme(&Table::new(Matchup::ANARCH_AGAINST_WEYLAND.players(), 1));
         assert!(anarch.runner == &ANARCH && anarch.corp == &WEYLAND);
-        let starter = theme(&Table::new(Matchup::STARTER, 1));
+        let starter = theme(&Table::new(Matchup::STARTER.players(), 1));
         assert!(starter.runner == &LONER && starter.corp == &MEGACORP);
-        let tables = Matchup::ALL.map(|matchup| Table::new(matchup, 1));
+        let tables = Matchup::ALL.map(|matchup| Table::new(matchup.players(), 1));
         let all = tables.each_ref().map(|table| {
             let faction = faction(table.scene.board.identity);
             (faction, theme(table))
@@ -229,7 +243,7 @@ mod tests {
     #[test]
     fn the_city_is_the_same_whoever_is_playing() {
         for matchup in Matchup::ALL {
-            let theme = Theme::new(&Table::new(matchup, 1), Backgrounds::City);
+            let theme = Theme::new(&Table::new(matchup.players(), 1), Backgrounds::City);
             assert!(theme.runner_place == &places::RUNNER_CITY);
             assert!(theme.corp_place == &places::CORP_CITY);
         }
