@@ -14,7 +14,7 @@ use icebreach_play::{Decklist, all_decks};
 use crate::saves::write_whole;
 
 /// Which deck it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeckId {
     /// One that comes with the game, by the name of its file.
     BuiltIn(&'static str),
@@ -62,6 +62,8 @@ pub struct Library {
     own: BTreeMap<u32, Arc<Decklist>>,
     /// The number of the next one.
     next: u32,
+    /// Whether the last change could not be written down.
+    pub failed: bool,
 }
 
 /// Whose deck it is.
@@ -79,6 +81,7 @@ impl Library {
             built_in: built_in.collect(),
             own: BTreeMap::new(),
             next: 1,
+            failed: false,
         };
         if let Err(error) = library.take_in() {
             warn!("Your decks could not be read: {error}");
@@ -158,11 +161,10 @@ impl Library {
     /// One of the player's own is like this from now on.
     pub fn change(&mut self, id: DeckId, list: Decklist) {
         let DeckId::Own(number) = id else { return };
-        if let Some(file) = self.file(number)
-            && let Err(error) = write_whole(&file, &list.written())
-        {
-            warn!("The deck could not be saved: {error}");
-        }
+        let done = self
+            .file(number)
+            .map_or(Ok(()), |file| write_whole(&file, &list.written()));
+        self.note(done);
         self.own.insert(number, Arc::new(list));
     }
 
@@ -170,10 +172,15 @@ impl Library {
     pub fn remove(&mut self, id: DeckId) {
         let DeckId::Own(number) = id else { return };
         self.own.remove(&number);
-        if let Some(file) = self.file(number)
-            && let Err(error) = std::fs::remove_file(file)
-        {
-            warn!("The deck could not be deleted: {error}");
+        let done = self.file(number).map_or(Ok(()), std::fs::remove_file);
+        self.note(done);
+    }
+
+    /// Remembers whether a change was written down, so that the player is told.
+    fn note(&mut self, done: Result<()>) {
+        self.failed = done.is_err();
+        if let Err(error) = done {
+            warn!("Your decks could not be changed: {error}");
         }
     }
 
@@ -254,5 +261,19 @@ mod tests {
         for name in ["", "own-", "own-x", "nobody"] {
             assert_eq!(DeckId::named(name), None);
         }
+    }
+
+    #[test]
+    fn it_is_known_when_a_deck_could_not_be_written() {
+        let folder = Folder::new("full");
+        std::fs::create_dir_all(&folder.0).expect("a folder");
+        let mut library = Library::new(Some(folder.0.clone()));
+        // Nothing can be put in a file as if it were a folder.
+        std::fs::write(folder.0.join("decks"), "").expect("a file");
+        let id = library.add(Matchup::STARTER.runner().clone());
+        assert!(library.failed && library.find(id).is_some());
+        std::fs::remove_file(folder.0.join("decks")).expect("it is there");
+        library.change(id, Matchup::STARTER.runner().clone());
+        assert!(!library.failed);
     }
 }

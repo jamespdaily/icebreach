@@ -15,7 +15,7 @@ use crate::server::Installed;
 use crate::state::{Looking, State};
 use crate::{
     Card, CardDef, CardType, Cards, Choice, Cost, DamageKind, DecisionKind, Destination, Effect,
-    Event, Faction, IceKind, Instruction, ObjectId, Pile, ServerId, Side, Subtype, Waiting, cards,
+    Event, IceKind, Instruction, ObjectId, Pile, ServerId, Side, Subtype, Waiting, cards,
 };
 
 /// The most either player can bid in a Psi Game [10.14.6b].
@@ -1538,11 +1538,10 @@ impl Position {
     /// is only in decks of its own faction, unless either is neutral.
     fn nameable(&self, whose: Side, like: &Filter) -> Vec<Choice> {
         let identity = self.state.players[whose].identity;
-        let neutral = |faction| matches!(faction, Faction::NeutralCorp | Faction::NeutralRunner);
         let possible = |def: &&'static CardDef| {
             let is_agenda = matches!(def.card_type, CardType::Agenda { .. });
-            let own = def.faction == identity.def.faction || neutral(def.faction);
-            let own = own || neutral(identity.def.faction);
+            let own = def.faction == identity.def.faction || def.faction.is_neutral();
+            let own = own || identity.def.faction.is_neutral();
             let card = Card { def, ..identity };
             def.side == whose
                 && !matches!(def.card_type, CardType::Identity { .. })

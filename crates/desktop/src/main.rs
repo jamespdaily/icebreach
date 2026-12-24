@@ -73,7 +73,7 @@ fn main() -> AppExit {
     let mut table = match check.begins() {
         Screen::Game if check.punishing => {
             let session = Session::punishing(check.matchup, seed);
-            Table::playing(players, session)
+            Table::playing(check.matchup.players(), session)
         }
         Screen::Game => Table::new(players, seed),
         Screen::Result => Table::played_out(players, seed),
@@ -203,8 +203,8 @@ fn main() -> AppExit {
                 (
                     menu::draw,
                     menu::point_out,
-                    decks::draw,
                     decks::fill,
+                    decks::draw,
                     (grid::scroll, grid::lay_out, grid::carry, grid::read).chain(),
                     decklist::draw,
                     decklist::show_front,

@@ -208,7 +208,7 @@ pub fn go(
                 *table = picked.table(Screen::Matchup, &library);
             }
             Go::Play(deck) => {
-                bench.keep_name(&mut library);
+                bench.leave(&mut library);
                 let side = library.find(deck).map(|list| side_of(list));
                 if let Some(side) = side {
                     let surprise = picked.surprise && side == Side::Runner;

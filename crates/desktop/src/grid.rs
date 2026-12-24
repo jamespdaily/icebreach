@@ -14,7 +14,7 @@ use icebreach_play::show::{Name, title};
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::decks::{Act, PANEL_LEFT};
 use crate::drag::under;
-use crate::game::Pick;
+use crate::game::{Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light, say_card};
 use crate::layout::CARD;
 use crate::library::DeckId;
@@ -22,7 +22,7 @@ use crate::menu::{Hexagon, Portraits, spot};
 use crate::table::{TEAL, VIEW, at, ease};
 
 /// What a cell of the grid stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
     Card(Name),
     Deck(DeckId),
@@ -99,6 +99,20 @@ const LEFT: f32 = 44.0;
 /// Room above the first row, so that its outline is not cut off.
 const ABOVE: f32 = 26.0;
 const BETWEEN: f32 = 14.0;
+/// How decks and identities stand on the shelf.
+pub const SHELF: Shape = Shape {
+    top: 104.0,
+    columns: 5,
+    wide: 208.0,
+    under: 64.0,
+};
+/// How the cards that a deck could have are laid out.
+pub const POOL: Shape = Shape {
+    top: 150.0,
+    columns: 6,
+    wide: 190.0,
+    under: 36.0,
+};
 /// How far one notch of the wheel goes.
 const NOTCH: f32 = 150.0;
 /// Rows beyond the edge that are there already.
@@ -246,13 +260,13 @@ pub fn lay_out(
         .map(|mark| hexagons.add(mark))
     });
     let seen = shape.seen(grid.scrolled, grid.cells.len());
-    let mut wanted: HashMap<String, usize> = seen
-        .map(|number| (format!("{:?}", grid.cells[number].item), number))
+    let mut wanted: HashMap<Item, usize> = seen
+        .map(|number| (grid.cells[number].item, number))
         .collect();
     let spot = |number| shape.place(number) - Vec2::new(0.0, grid.scrolled);
     let lifted = carried.0.as_ref().filter(|load| !load.out);
     for (entity, mut cell, hovered, mut node, mut outline, children) in &mut old {
-        let Some(number) = wanted.remove(&format!("{:?}", cell.item)) else {
+        let Some(number) = wanted.remove(&cell.item) else {
             commands.entity(entity).despawn();
             continue;
         };
@@ -505,7 +519,7 @@ fn caption(
                     Pickable::IGNORE,
                 ));
                 for _ in 0..*influence {
-                    row.spawn(dot(10.0, light(*colour)));
+                    row.spawn(dot(10.0, Color::from(*colour)));
                 }
             });
         }
@@ -586,12 +600,16 @@ pub fn carry(
     mut commands: Commands,
     assets: Res<AssetServer>,
     camera: Single<(&Camera, &GlobalTransform)>,
+    table: Res<Table>,
     pointers: Query<(&PointerId, &PointerLocation, &PointerPressState)>,
     mut carried: ResMut<Carried>,
     mut picks: MessageWriter<Pick>,
     mut ghosts: Query<(Entity, &Ghost, &mut Pin)>,
 ) {
     const WIDE: f32 = 190.0;
+    if table.on != Screen::Editor {
+        carried.0 = None;
+    }
     // The name it was dragged by may be gone, as the list is drawn again, so the
     // pointer says where it is and when it is let go of.
     if let Some(load) = carried.0.as_mut() {
@@ -703,13 +721,6 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const POOL: Shape = Shape {
-        top: 150.0,
-        columns: 6,
-        wide: 190.0,
-        under: 36.0,
-    };
 
     #[test]
     fn cards_stand_side_by_side_beside_the_deck() {

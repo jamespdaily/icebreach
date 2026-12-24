@@ -20,7 +20,7 @@ use crate::cards::Hovered;
 use crate::choices::{Face, Look, Pen, picked_by};
 use crate::decklist::columns;
 use crate::game::{Go, Pick, Screen, Table};
-use crate::grid::{Carried, Cell, Grid, Item, Shape, Under, cut, dot};
+use crate::grid::{Carried, Cell, Grid, Item, POOL, SHELF, Shape, Under, cut, dot};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light};
 use crate::library::{DeckId, Library, side_of};
 use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, spot};
@@ -162,13 +162,13 @@ impl Bench {
         naming || searching
     }
 
-    /// Takes a name that was being typed, as the deck is being left.
-    pub fn keep_name(&mut self, library: &mut Library) {
-        if let Some(editing) = &mut self.editing
+    /// Stops changing the deck, and takes a name that was still being typed.
+    pub fn leave(&mut self, library: &mut Library) {
+        if let Some(mut editing) = self.editing.take()
             && editing.naming.is_some()
             && editing.name(editing.list.name.clone())
         {
-            library.change(editing.id, editing.list.clone());
+            library.change(editing.id, editing.list);
         }
     }
 
@@ -223,7 +223,11 @@ impl Editing {
             let said = || {
                 let text = SEARCHED.get(def.id);
                 let text = text.expect("every card is there");
-                search.split_whitespace().all(|word| text.contains(word))
+                // Part of a word is only enough in a name, or "ice" would
+                // find everything that says "twice".
+                let title = simplified(def.title);
+                let found = |word: &str| begins_word(text, word) || title.contains(word);
+                search.split_whitespace().all(found)
             };
             def.copies_with(identity) > 0 && kind && shown && said()
         };
@@ -231,7 +235,7 @@ impl Editing {
         pool.sort_by_cached_key(|def| {
             let faction = if def.faction == identity.faction {
                 0
-            } else if is_neutral(def.faction) {
+            } else if def.faction.is_neutral() {
                 1
             } else {
                 2 + def.faction as usize
@@ -242,7 +246,8 @@ impl Editing {
             let found = match title.find(search.trim()) {
                 Some(0) if title.len() == search.trim().len() => 0,
                 Some(0) => 1,
-                Some(_) => 2,
+                Some(_) if begins_word(&title, search.trim()) => 2,
+                Some(_) => 4,
                 None => 3,
             };
             (found, faction, kind, title)
@@ -251,8 +256,12 @@ impl Editing {
     }
 }
 
-const fn is_neutral(faction: Faction) -> bool {
-    matches!(faction, Faction::NeutralCorp | Faction::NeutralRunner)
+/// Whether a word in the text begins like this.
+fn begins_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        !before.is_some_and(char::is_alphanumeric)
+    })
 }
 
 /// Everything a card can be found by.
@@ -316,7 +325,7 @@ pub fn act(
                 }
             }
             Act::Back => {
-                bench.keep_name(&mut library);
+                bench.leave(&mut library);
                 if !std::mem::take(&mut bench.making) {
                     let to = match (table.on, bench.from) {
                         (Screen::Editor, _) => Go::Decks,
@@ -402,7 +411,8 @@ pub fn type_in(
         KeyCode::SuperLeft,
         KeyCode::SuperRight,
     ];
-    let command = keys.any_pressed(held);
+    // AltGr, which many letters need, counts as both Ctrl and Alt on Windows.
+    let command = keys.any_pressed(held) && !keys.pressed(KeyCode::AltRight);
     let pressed: Vec<_> = typed
         .read()
         .filter(|key| key.state == ButtonState::Pressed)
@@ -451,34 +461,18 @@ pub fn fill(
     }
     let (cells, shape, now) = match (table.on, &bench.editing) {
         (Screen::Decks, _) => {
-            let shape = Shape {
-                top: 104.0,
-                columns: 5,
-                wide: 208.0,
-                under: 64.0,
-            };
             let cells = if bench.making {
                 someone(bench.side)
             } else {
                 decks(&bench, &library)
             };
             let now = format!("{:?} {:?} {}", bench.side, bench.tab, bench.making);
-            (cells, shape, now)
+            (cells, SHELF, now)
         }
         (Screen::Editor, Some(editing)) => {
-            let shape = Shape {
-                top: 150.0,
-                columns: 6,
-                wide: 190.0,
-                under: 36.0,
-            };
             let shown = (&editing.kind, &editing.hidden, &editing.search);
             let cells = editing.pool().into_iter().map(|def| in_pool(editing, def));
-            (
-                cells.collect(),
-                shape,
-                format!("{:?} {shown:?}", editing.id),
-            )
+            (cells.collect(), POOL, format!("{:?} {shown:?}", editing.id))
         }
         _ => (Vec::new(), Shape::default(), String::new()),
     };
@@ -534,7 +528,7 @@ fn someone(side: Side) -> Vec<Cell> {
         matches!(def.card_type, CardType::Identity { .. }) && !def.back && def.side == side
     });
     let mut all: Vec<_> = all.collect();
-    all.sort_by_key(|def| (is_neutral(def.faction), def.faction as usize, def.title));
+    all.sort_by_key(|def| (def.faction.is_neutral(), def.faction as usize, def.title));
     let cells = all.into_iter().map(|def| Cell {
         item: Item::Someone(def.id),
         front: Some(def.id),
@@ -606,6 +600,7 @@ pub fn draw(
     bench: Res<Bench>,
     library: Res<Library>,
     carried: Res<Carried>,
+    grid: Res<Grid>,
     portraits: Res<Portraits>,
     letters: Res<Letters>,
     theme: Res<Theme>,
@@ -672,7 +667,7 @@ pub fn draw(
         ))
         .with_children(|page| {
             match editing {
-                Some(editing) => over_pool(page, editing, &pen),
+                Some(editing) => over_pool(page, editing, grid.cells.len(), &pen),
                 None => over_shelf(page, &bench, &pen),
             }
             let top = Node {
@@ -704,10 +699,9 @@ pub fn draw(
                 let adding = adding.map(|(card, ..)| card);
                 match list.filter(|_| !bench.making || editing.is_some()) {
                     Some((id, list)) => {
-                        who(panel, list, editing, &portraits, &mut hexagons, &letters);
-                        about(panel, list, adding, &letters);
-                        // Under the last of the measures.
-                        let top = measured(list);
+                        let failed = library.failed;
+                        who(panel, list, editing, failed, &portraits, &mut hexagons, &letters);
+                        let top = about(panel, list, adding, &letters);
                         panel
                             .spawn((spot(22.0, top), Pickable::IGNORE))
                             .with_children(|under| {
@@ -785,7 +779,7 @@ fn row(gap: f32, node: Node) -> impl Bundle {
 }
 
 fn over_shelf(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
-    over(page, 104.0);
+    over(page, SHELF.top);
     let l = pen.letters;
     let words = if bench.making {
         "Who is it for?"
@@ -827,8 +821,8 @@ const fn short(faction: Faction) -> &'static str {
     }
 }
 
-fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, pen: &Pen) {
-    over(page, 150.0);
+fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, pen: &Pen) {
+    over(page, POOL.top);
     let l = pen.letters;
     let naming = editing.naming.is_some();
     page.spawn((
@@ -853,30 +847,15 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, pen: &Pen) {
         };
         field.spawn((l.text(&words, Size::Words, colour), TextLayout::no_wrap()));
     });
-    let (factions, wide): (&[Faction], f32) = match editing.identity().side {
-        Side::Runner => (
-            &[
-                Faction::Anarch,
-                Faction::Criminal,
-                Faction::Shaper,
-                Faction::NeutralRunner,
-            ],
-            160.0,
-        ),
-        Side::Corp => (
-            &[
-                Faction::HaasBioroid,
-                Faction::Jinteki,
-                Faction::Nbn,
-                Faction::WeylandConsortium,
-                Faction::NeutralCorp,
-            ],
-            126.0,
-        ),
-    };
+    let side = editing.identity().side;
+    let ours = cards::all().iter().filter(|def| def.side == side);
+    let mut factions: Vec<_> = ours.map(|def| def.faction).collect();
+    factions.sort_by_key(|faction| (faction.is_neutral(), *faction as usize));
+    factions.dedup();
+    let wide = 680.0 / factions.len() as f32 - 10.0;
     page.spawn(row(10.0, spot(642.0, 26.0)))
         .with_children(|toggles| {
-            for &faction in factions {
+            for faction in factions {
                 let there = !editing.hidden.contains(&faction);
                 let pick = Pick::Deck(Act::Hide(faction));
                 pen.toggle(
@@ -893,7 +872,7 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, pen: &Pen) {
         .with_children(|kinds| {
             let ours = |kind: &&str| {
                 let mut all = cards::all().iter();
-                all.any(|def| def.side == editing.identity().side && kind_of(def) == *kind)
+                all.any(|def| def.side == side && kind_of(def) == *kind)
             };
             let all = std::iter::once(None).chain(KINDS.into_iter().filter(ours).map(Some));
             for kind in all {
@@ -902,7 +881,7 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, pen: &Pen) {
                 pen.choice(kinds, name, kind == editing.kind, 150.0, pick);
             }
         });
-    let found = count(editing.pool().len(), "card");
+    let found = count(found, "card");
     page.spawn(row(0.0, spot(1200.0, 100.0)))
         .with_child(l.text(&found, Size::Words, SOFT));
 }
@@ -912,6 +891,7 @@ fn who(
     panel: &mut ChildSpawnerCommands,
     list: &Decklist,
     editing: Option<&Editing>,
+    failed: bool,
     portraits: &Portraits,
     hexagons: &mut Assets<Hexagon>,
     l: &Letters,
@@ -970,6 +950,8 @@ fn who(
             words.spawn(l.text(&cut(title(name), 52), Size::Small, SOFT));
             if naming.is_some() {
                 words.spawn(l.text("Enter keeps the name", Size::Small, SOFT));
+            } else if failed {
+                words.spawn(l.text("This could not be saved", Size::Small, WARNING));
             } else if editing.is_some() {
                 words.spawn(l.text("Kept as you go", Size::Small, SOFT));
             }
@@ -980,23 +962,19 @@ fn who(
 const MEASURES: f32 = 156.0;
 const MEASURE: f32 = 52.0;
 
-/// Where the cards are listed, under everything that is measured.
-fn measured(list: &Decklist) -> f32 {
-    let lines = if side_of(list) == Side::Corp {
-        3.0
-    } else {
-        2.0
-    };
-    MEASURES + lines * MEASURE + 44.0
-}
-
 /// How much of everything there is and has to be, and what it would be with one
 /// more card.
-fn about(panel: &mut ChildSpawnerCommands, list: &Decklist, adding: Option<Name>, l: &Letters) {
+/// Returns where they end.
+fn about(
+    panel: &mut ChildSpawnerCommands,
+    list: &Decklist,
+    adding: Option<Name>,
+    l: &Letters,
+) -> f32 {
     let identity = cards::find(&list.deck.identity).expect("every deck has one");
     let adding = adding.and_then(cards::find);
     let CardType::Identity { minimum_deck_size } = identity.card_type else {
-        return;
+        return MEASURES;
     };
     let size = list.size();
     let mut top = MEASURES;
@@ -1123,6 +1101,7 @@ fn about(panel: &mut ChildSpawnerCommands, list: &Decklist, adding: Option<Name>
             row.spawn(l.text(&words, Size::Words, colour));
         }
     });
+    top + 44.0
 }
 
 const fn points_of(def: &CardDef) -> u32 {
@@ -1371,6 +1350,16 @@ mod tests {
     }
 
     #[test]
+    fn nothing_changes_a_deck_that_was_left() {
+        let (bench, library) = editing(Matchup::STARTER.runner());
+        let mut app = app(bench, library);
+        doing(&mut app, &[Act::Back, Act::Add("sure_gamble"), Act::Undo]);
+        let library = app.world().resource::<Library>();
+        let (_, kept) = library.own(Side::Runner).next().expect("it is there");
+        assert_eq!(*kept, *Matchup::STARTER.players().runner);
+    }
+
+    #[test]
     fn deleting_has_to_be_asked_for_twice() {
         let (bench, library) = editing(Matchup::STARTER.runner());
         let id = bench.chosen.expect("it was just made");
@@ -1458,6 +1447,20 @@ mod tests {
                 assert!(editing.pool().is_empty());
             }
         }
+    }
+
+    #[test]
+    fn beginnings_of_words_are_found_before_their_ends() {
+        let (mut bench, _) = editing(Matchup::ANARCH_AGAINST_WEYLAND.corp());
+        let editing = bench.editing.as_mut().expect("it is being changed");
+        editing.search = "ice".to_owned();
+        let pool = editing.pool();
+        let place = |id: &str| pool.iter().position(|def| def.id == id);
+        assert!(
+            place("palisade").expect("it is ice") < place("offworld_office").expect("it ends so")
+        );
+        editing.search = "space".to_owned();
+        assert!(editing.pool().iter().any(|def| def.id == "whitespace"));
     }
 
     #[test]

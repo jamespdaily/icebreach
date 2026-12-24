@@ -64,7 +64,7 @@ impl CardDef {
     /// cards are out of faction in every deck, so theirs counts too [1.4.5].
     #[must_use]
     pub fn influence_in(&self, faction: Faction) -> u32 {
-        let neutral = matches!(self.faction, Faction::NeutralCorp | Faction::NeutralRunner);
+        let neutral = self.faction.is_neutral();
         if self.faction == faction && !neutral {
             0
         } else {
@@ -77,8 +77,7 @@ impl CardDef {
     #[must_use]
     pub fn copies_with(&self, identity: &Self) -> usize {
         let has = |wanted: fn(&Constant) -> bool| identity.constants().any(wanted);
-        let foreign = self.faction != identity.faction
-            && !matches!(self.faction, Faction::NeutralCorp | Faction::NeutralRunner);
+        let foreign = self.faction != identity.faction && !self.faction.is_neutral();
         let agenda = matches!(self.card_type, CardType::Agenda { .. });
         let from_each = has(|constant| matches!(constant, Constant::AgendasFromEachFaction(_)));
         match self.card_type {
@@ -117,7 +116,6 @@ impl Deck {
                 None => deck.push((card, *copies)),
             }
         }
-        let is_neutral = |faction| matches!(faction, Faction::NeutralCorp | Faction::NeutralRunner);
         let mut spent = 0;
         let mut points = 0;
         let agendas_from_each = identity.constants().find_map(|constant| match constant {
@@ -144,7 +142,7 @@ impl Deck {
                 });
             }
             let count = u32::try_from(copies).unwrap_or(u32::MAX);
-            let foreign = card.faction != identity.faction && !is_neutral(card.faction);
+            let foreign = card.faction != identity.faction && !card.faction.is_neutral();
             spent += card.influence_in(identity.faction) * count;
             if let CardType::Agenda { points: each, .. } = card.card_type {
                 points += each * count;
