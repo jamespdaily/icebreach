@@ -284,11 +284,13 @@ pub fn wake(
         return;
     }
     for (side, layer) in &places {
-        let awake = turn.of(side.0);
+        let awake = turn.of(side.0).max(0.0);
+        // Whoever lost goes dark and grey.
+        let left = 1.0 - (-turn.of(side.0)).max(0.0);
         if let Some(mut layer) = layers.get_mut(&layer.0) {
             layer.tone = Vec4::new(
-                (0.84 + 0.16 * awake) * (1.0 - 0.50 * turn.dark),
-                0.92 + 0.08 * awake,
+                (0.84 + 0.16 * awake) * (1.0 - 0.50 * turn.dark) * (0.45 + 0.55 * left),
+                (0.92 + 0.08 * awake) * (0.2 + 0.8 * left),
                 side.1 * (0.45 + 0.25 * awake),
                 0.0,
             );
@@ -355,7 +357,7 @@ pub fn stir(
     let numbers = Numbers {
         runner: runner.accent.to_vec4(),
         corp: corp.accent.to_vec4(),
-        power: Vec4::new(turn.runner, turn.corp, turn.dark, 0.0),
+        power: Vec4::new(turn.runner.max(0.0), turn.corp.max(0.0), turn.dark, 0.0),
         wave: colour.extend(after.min(9.0)),
         origin: Vec4::splat(from * (CAMERA + NET) / CAMERA),
     };

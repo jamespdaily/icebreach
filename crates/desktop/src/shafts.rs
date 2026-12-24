@@ -170,7 +170,7 @@ pub fn light(
         let Some(now) = shafts.get(&handle.0).map(|shaft| shaft.numbers) else {
             continue;
         };
-        let rest = (0.55 + 0.45 * turn.corp) * (1.0 - 0.6 * turn.dark);
+        let rest = (0.55 + 0.45 * turn.corp.max(0.0)) * (1.0 - 0.6 * turn.dark);
         let edge = colour.to_vec3().extend(power);
         let next = Numbers {
             rest: theme.corp.accent.to_vec3().extend(rest),

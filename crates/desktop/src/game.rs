@@ -9,8 +9,9 @@ use std::thread;
 use bevy::prelude::*;
 use icebreach_engine::cards;
 use icebreach_play::Decklist;
+use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
-use icebreach_play::{Effort, Landing, Matchup, Session};
+use icebreach_play::{Effort, Landing, Matchup, Runner, Scripted, Session, Story};
 
 use crate::drag::Dropped;
 
@@ -22,6 +23,8 @@ pub enum Screen {
     /// Picking both decks.
     Matchup,
     Game,
+    /// How the last game went.
+    Result,
 }
 
 /// What is on the table right now. While a choice plays out, this is behind
@@ -33,6 +36,8 @@ pub struct Table {
     /// The game, once there is one.
     session: Option<Session>,
     pub scene: Scene,
+    /// What there is to say about the game, once it is over.
+    pub story: Option<Story>,
     /// A card held up for everyone to see.
     pub show: Option<Name>,
     /// The line saying what just happened.
@@ -89,6 +94,10 @@ pub enum Go {
     Runner(&'static str),
     /// A new game with the decks that were picked.
     Start,
+    /// The table as it was when the game ended.
+    Table,
+    /// How that game went.
+    Result,
     /// On with the game that was left.
     Continue,
     Settings,
@@ -159,11 +168,26 @@ impl Table {
             matchup,
             scene: session.scene(),
             session: Some(session),
+            story: None,
             show: None,
             caption: String::new(),
             menu: None,
             breaking: None,
         }
+    }
+
+    /// How a game went that nobody watched, between the practice Runner and a
+    /// Corp that does not think ahead.
+    pub fn played_out(matchup: Matchup, seed: u64) -> Self {
+        let mut last = None;
+        let (mut corp, mut runner) = (Scripted, Runner::default());
+        play_and_tell(matchup.setup(seed), &mut corp, &mut runner, |game, _| {
+            last = Some(game.replay());
+        });
+        let session = last.and_then(Session::resume);
+        let mut table = Self::playing(matchup, session.expect("it was just played"));
+        table.sum_up();
+        table
     }
 
     /// A table without a game on it, only whoever would play. The Corp can be a
@@ -179,11 +203,17 @@ impl Table {
             matchup,
             session: None,
             scene: Scene::empty(identity(matchup.runner()), corp),
+            story: None,
             show: None,
             caption: String::new(),
             menu: None,
             breaking: None,
         }
+    }
+
+    /// Whether the game is over and the Runner won.
+    pub fn won(&self) -> bool {
+        self.scene.ending.as_ref().is_some_and(|ending| ending.won)
     }
 
     /// Whether there is a game that is not over yet.
@@ -212,6 +242,31 @@ impl Table {
             }
             self.catch_up();
         }
+        self.sum_up();
+    }
+
+    /// Clears the table and shows how the game went, if it is over.
+    pub fn sum_up(&mut self) {
+        let Some(session) = &self.session else { return };
+        if self.scene.ending.is_none() {
+            return;
+        }
+        if self.story.is_none() {
+            self.story = session.story();
+        }
+        let scene = &self.scene;
+        self.scene = Scene {
+            ending: scene.ending.clone(),
+            ..Scene::empty(scene.identity, Some(scene.board.identity))
+        };
+        self.show = None;
+        self.on = Screen::Result;
+    }
+
+    /// Shows the table as it was when the game ended.
+    pub fn look_back(&mut self) {
+        self.on = Screen::Game;
+        self.catch_up();
     }
 
     pub fn options(&self) -> &[Shown] {
@@ -739,6 +794,7 @@ pub fn pick(
             Pick::CloseMenu => table.menu = None,
             Pick::Undo => {
                 if table.session.as_mut().is_some_and(Session::undo) {
+                    table.story = None;
                     table.menu = None;
                     table.show = None;
                     table.caption = "Taken back".to_owned();
@@ -781,6 +837,7 @@ pub fn play(
             }
             playback.behind = false;
             table.catch_up();
+            table.sum_up();
             return;
         };
         playback.wait = table.play(&beat);
@@ -791,6 +848,56 @@ pub fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_choice_of_a_game_leads_to_its_result() {
+        let matchup = Matchup::STARTER;
+        let mut session = Session::between(matchup, 3);
+        let last = loop {
+            let before = session.clone();
+            session.choose(0);
+            if session.scene().ending.is_some() {
+                break before;
+            }
+        };
+        let table = Table::playing(matchup, last.clone());
+        let mut playback = Playback::default();
+        playback.start(last, 0, None);
+        let mut app = App::new();
+        app.insert_resource(table)
+            .insert_resource(playback)
+            .init_resource::<Time>()
+            .add_message::<Happened>()
+            .add_systems(Update, play);
+        while app.world().resource::<Playback>().busy() {
+            let on = app.world().resource::<Table>().on;
+            assert_eq!(on, Screen::Game, "nothing is given away before it is seen");
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(std::time::Duration::from_secs(1));
+            app.update();
+        }
+        let table = app.world().resource::<Table>();
+        assert!(table.on == Screen::Result && table.story.is_some());
+    }
+
+    #[test]
+    fn a_game_that_is_over_is_summed_up_and_can_be_looked_back_at() {
+        let mut won = [false; 2];
+        for seed in 0..12 {
+            let mut table = Table::played_out(Matchup::ALL[seed], seed as u64);
+            won[usize::from(table.won())] = true;
+            let story = table.story.clone().expect("it is over");
+            assert_eq!(story.won, table.won());
+            assert!(table.on == Screen::Result && table.scene.board.servers.is_empty());
+            assert!(!table.unfinished());
+            table.look_back();
+            assert!(table.on == Screen::Game && !table.scene.board.servers.is_empty());
+            assert_eq!(table.scene.points, story.points.0);
+            table.sum_up();
+            assert!(table.on == Screen::Result && table.won() == story.won);
+        }
+        assert_eq!(won, [true, true]);
+    }
 
     fn names(scene: &Scene) -> Vec<Name> {
         let mut names: Vec<Name> = scene.hand.iter().map(|card| card.name).collect();

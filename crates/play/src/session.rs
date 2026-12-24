@@ -12,6 +12,7 @@ use crate::plan::{self, Plan};
 use crate::reading;
 use crate::scoreboard::Player;
 use crate::show::{self, Beat, CardShown, Ending, Prompt, RunShown, Scene, Shown, TollShown};
+use crate::story::Story;
 use crate::text::{self, count};
 use crate::thinker::{Effort, Thinker};
 
@@ -112,6 +113,13 @@ impl Session {
     #[must_use]
     pub fn replay(&self) -> Replay {
         self.game.replay()
+    }
+
+    /// What there is to say about the game, once it is over.
+    #[must_use]
+    pub fn story(&self) -> Option<Story> {
+        self.game.outcome()?;
+        Story::of(self.game.replay(), &Net::ours())
     }
 
     fn from_game(game: Game, corp: Option<Thinker>) -> Self {

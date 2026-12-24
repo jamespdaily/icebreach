@@ -5,7 +5,8 @@
 //! many choices into the game, made without much thought. `--punishing` gives
 //! the Corp ice that tags and does core damage, and `--decks nbn` deals the
 //! first two decks with that in their names. `--backgrounds city` shows those
-//! pictures behind the cards. `--screen home` and `--screen matchup` begin there,
+//! pictures behind the cards. `--screen result` shows how a game went that the
+//! practice Runner played. `--screen home` and `--screen matchup` begin there,
 //! as the game does when none of these ask for anything else. `--script` takes steps separated
 //! by `;` and quits after the last:
 //!
@@ -84,6 +85,7 @@ impl Check {
                     check.screen = match value.as_str() {
                         "home" => Some(Screen::Home),
                         "matchup" => Some(Screen::Matchup),
+                        "result" => Some(Screen::Result),
                         _ => Some(Screen::Game),
                     }
                 }

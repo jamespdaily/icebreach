@@ -56,8 +56,8 @@ first four are any good.
 
 ## From launch to a game
 
-Home and Matchup are in the game, with the built-in decks. Still to come are
-Result, a game that is still there after closing Icebreach, difficulty, and
+Home, Matchup and Result are in the game, with the built-in decks. Still to come
+are a game that is still there after closing Icebreach, difficulty, and
 everything about decks of your own.
 
     Launch -> Home -+- Continue -> the saved game
@@ -74,7 +74,9 @@ everything about decks of your own.
 - **Editor**: the card pool on one side and the deck on the other, by dragging.
   What breaks a deck-building rule is said next to it, and an unfinished deck
   can be saved.
-- **Result** says who won and how, with a rematch one click away.
+- **Result** says who won and how, with a rematch one click away. A line shows
+  how likely the Runner was to win after every turn, by the network the Corp goes
+  by, and which turn decided it. Game review can begin from there.
 - No pop-ups, going back loses nothing, and a new player can ignore decks.
 
 To decide:

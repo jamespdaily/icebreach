@@ -505,7 +505,7 @@ pub fn deal(
         places(&table.scene, table.show)
     } else {
         let corp = Some(table.scene.board.identity).filter(|name| !name.is_empty());
-        seats(table.on, table.scene.identity, corp)
+        seats(table.on, table.scene.identity, corp, table.won())
     };
     let mut left: Vec<(Entity, Place)> = Vec::new();
     let mut moves: Vec<(Entity, Place)> = Vec::new();
@@ -559,6 +559,7 @@ pub fn deal(
             (true, false) => (&meshes.corp, &meshes.portrait_outline),
             _ => (&meshes.face, &meshes.outline),
         };
+        let face_mesh = face;
         let face = commands
             .spawn((
                 Mesh3d(face.clone()),
@@ -592,7 +593,11 @@ pub fn deal(
             .id();
         let shade = commands
             .spawn((
-                Mesh3d(meshes.shade.clone()),
+                Mesh3d(if identity {
+                    face_mesh.clone()
+                } else {
+                    meshes.shade.clone()
+                }),
                 MeshMaterial3d(art.shade.clone()),
                 Transform::from_xyz(0.0, 0.003, 0.0),
                 Visibility::Hidden,
@@ -656,14 +661,25 @@ pub fn frame(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let softened = |colour: LinearRgba| colour.mix(&LinearRgba::WHITE, 0.12);
-    let runner = if table.scene.tags > 0 {
+    let lost = |runner: bool| table.on == Screen::Result && table.won() != runner;
+    const LOST: LinearRgba = LinearRgba::rgb(0.11, 0.13, 0.22);
+    let runner = if lost(true) {
+        LOST
+    } else if table.scene.tags > 0 {
         WARNED
     } else {
         softened(theme.runner.accent)
     };
     for (frame, colour) in [
         (&art.runner_frame, runner),
-        (&art.corp_frame, softened(theme.corp.accent)),
+        (
+            &art.corp_frame,
+            if lost(false) {
+                LOST
+            } else {
+                softened(theme.corp.accent)
+            },
+        ),
     ] {
         if let Some(mut frame) = materials.get_mut(frame) {
             frame.emissive = colour;
@@ -821,10 +837,12 @@ pub fn dim(
     mut shades: Query<(&mut Visibility, &mut Transform)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    if turn.is_changed()
+    let over = table.on == Screen::Result;
+    let dark = if over { 1.2 } else { turn.dark };
+    if (turn.is_changed() || table.is_changed())
         && let Some(mut shade) = materials.get_mut(&art.shade)
     {
-        shade.base_color.set_alpha(0.52 * turn.dark);
+        shade.base_color.set_alpha(0.52 * dark);
     }
     let strips = crate::layout::lanes(table.scene.board.servers.len());
     let running = table.scene.run.as_ref().and_then(|run| {
@@ -835,7 +853,9 @@ pub fn dim(
     for (card, parts) in &cards {
         let place = &card.place;
         let aside = match place.zone {
-            Zone::Hand | Zone::Show | Zone::Identity => false,
+            // Whoever lost.
+            Zone::Identity => over && table.won() != (place.at.y < 0.0),
+            Zone::Hand | Zone::Show => false,
             Zone::Rig | Zone::Hosted if place.at.y < 0.0 => {
                 !table.usable(&place.key) && table.breaker() != Some(place.key.as_str())
             }
@@ -844,7 +864,7 @@ pub fn dim(
         let Ok((mut visible, mut on)) = shades.get_mut(parts.shade) else {
             continue;
         };
-        visible.set_if_neq(seen(aside && turn.dark > 0.0));
+        visible.set_if_neq(seen(aside && dark > 0.0));
         // Over whichever side of it is up.
         let up = if place.name.is_some() { 0.003 } else { -0.007 };
         if on.translation.y != up {

@@ -20,6 +20,8 @@ PLAYING
   ? to be surprised, then one of their decks. Your deck is listed at the right:
   point at a card's name to see it. Then choose Jack in. Leaving for Home keeps your game
   waiting there until you close Icebreach.
+  After a game, a line shows how likely you were to win after every turn, and
+  which turn decided it. See the table shows how everything stood at the end.
   The Corp thinks ahead: it knows which cards are in your deck, but never looks
   at your grip.
 

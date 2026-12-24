@@ -6,15 +6,16 @@ use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::count;
 
 use crate::cards::{Card, CardArt, Hovered};
-use crate::choices::{self, Face, Look as KeyLook, Pen};
+use crate::choices::{self, Face, Pen};
 use crate::console;
 use crate::counters::Control;
 use crate::drag::Dragging;
-use crate::game::{Go, Happened, Pick, Playback, Screen, Table};
+use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{
     CARD, CONSOLE, CORP_CONSOLE, Grip, HEAP, ICE, KEY, PILE, Place, STACK, Zone, ice_y, lanes,
     places,
 };
+use crate::result;
 use crate::shafts::ServerPad;
 use crate::table::{TEAL, VIEW, at};
 use crate::theme::Theme;
@@ -24,7 +25,7 @@ use crate::words::{Look, Piece, text_of};
 const HEIGHT: f32 = 1080.0;
 pub const INK: Color = Color::srgb(0.93, 0.96, 1.0);
 pub const SOFT: Color = Color::srgb(0.72, 0.86, 0.95);
-const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
+pub const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
 pub const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
 pub const RED: Color = Color::srgb(1.0, 0.27, 0.22);
 /// The colour of a printed virus counter.
@@ -406,48 +407,8 @@ pub fn draw(
     if scene.ending.is_none() || busy {
         choices::draw(&mut commands, &table, busy, &mut pen);
     }
-    if let Some(ending) = &scene.ending
-        && !busy
-    {
-        commands
-            .spawn((
-                Redrawn,
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    row_gap: px(18),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.02, 0.78)),
-                GlobalZIndex(20),
-            ))
-            .with_children(|screen| {
-                screen.spawn(l.text(
-                    ending.title,
-                    Size::Headline,
-                    if ending.won { LIME } else { PINK },
-                ));
-                screen.spawn(l.text(&ending.detail, Size::Strong, INK));
-                screen
-                    .spawn(Node {
-                        align_items: AlignItems::Center,
-                        column_gap: px(18),
-                        ..default()
-                    })
-                    .with_children(|keys| {
-                        for (words, look, pick) in [
-                            ("Rematch", KeyLook::Main, Pick::Rematch),
-                            ("Change decks", KeyLook::Other, Pick::Go(Go::Matchup)),
-                            ("Home", KeyLook::Dark, Pick::Go(Go::Home)),
-                        ] {
-                            pen.key(keys, words, &[], look, Some(pick));
-                        }
-                    });
-            });
+    if scene.ending.is_some() && !busy {
+        result::way_back(&mut commands, &mut pen);
     }
 }
 

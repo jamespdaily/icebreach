@@ -146,9 +146,10 @@ pub const SEAT: f32 = 2.34;
 pub const LAST: Vec2 = Vec2::new(3.26, -0.15);
 
 /// Where the two identities go when there is no game: only their portraits at
-/// home, and the whole cards where decks are picked. A Corp that is a surprise
-/// lies face down.
-pub fn seats(on: Screen, runner: Name, corp: Option<Name>) -> Vec<Place> {
+/// home and once it is over, when whoever `won` is larger, and the whole cards
+/// where decks are picked. A Corp that is a surprise lies face down. The Runner
+/// comes first.
+pub fn seats(on: Screen, runner: Name, corp: Option<Name>, won: bool) -> Vec<Place> {
     let place = |key: &str, name, zone, at, width| Place {
         key: key.to_owned(),
         name,
@@ -170,6 +171,14 @@ pub fn seats(on: Screen, runner: Name, corp: Option<Name>) -> Vec<Place> {
             place("runner's seat", runner, Zone::Rig, RUNNER_SEAT, SEAT),
             place("corp's seat", corp, Zone::Root, CORP_SEAT, SEAT),
         ],
+        Screen::Result => {
+            let (large, small) = if won { (3.2, 1.95) } else { (2.37, 2.65) };
+            let (low, high) = (Vec2::new(4.35, -1.3), Vec2::new(5.3, 2.25));
+            vec![
+                place("runner at the end", runner, Zone::Identity, low, large),
+                place("corp at the end", corp, Zone::Identity, high, small),
+            ]
+        }
         Screen::Game => Vec::new(),
     }
 }

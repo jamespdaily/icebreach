@@ -23,6 +23,7 @@ mod layout;
 mod menu;
 mod mesh;
 mod places;
+mod result;
 mod run;
 mod scene;
 mod settings;
@@ -69,6 +70,7 @@ fn main() -> AppExit {
             Table::playing(matchup, Session::punishing(matchup, seed))
         }
         Screen::Game => Table::new(matchup, seed),
+        Screen::Result => Table::played_out(matchup, seed),
         lobby => Table::empty(lobby, matchup, picked.surprise),
     };
     table.skip(check.played);
@@ -94,6 +96,7 @@ fn main() -> AppExit {
         shafts::plugin,
         choices::plugin,
         menu::plugin,
+        result::plugin,
     ))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
@@ -178,6 +181,8 @@ fn main() -> AppExit {
                     menu::point_out,
                     decklist::draw,
                     decklist::show_front,
+                    result::draw,
+                    result::go_on,
                 )
                     .chain(),
                 choices::aim,

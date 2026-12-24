@@ -99,6 +99,8 @@ pub fn go(
                     *table = left.home(*picked);
                 }
             }
+            Go::Table => table.look_back(),
+            Go::Result => table.sum_up(),
             Go::Corp(deck) => {
                 picked.surprise = deck.is_none();
                 if let Some(deck) = deck {
@@ -178,6 +180,19 @@ pub struct Hexagon {
 impl UiMaterial for Hexagon {
     fn fragment_shader() -> ShaderRef {
         "shaders/portrait.wesl".into()
+    }
+}
+
+impl Hexagon {
+    /// One that is all one colour. It needs a picture, which is not seen.
+    pub fn filled(colour: LinearRgba, reach: f32, picture: Handle<Image>) -> Self {
+        Self {
+            frame: Frame {
+                colour: colour.to_vec4(),
+                shape: Vec4::new(reach, 1.0, 0.4, 1.0),
+            },
+            picture,
+        }
     }
 }
 
@@ -310,7 +325,7 @@ pub fn draw(
     mut hexagons: ResMut<Assets<Hexagon>>,
 ) {
     let changed = table.is_changed() || theme.is_changed();
-    if !changed || table.on == Screen::Game {
+    if !changed || !matches!(table.on, Screen::Home | Screen::Matchup) {
         return;
     }
     let mut pen = Pen {
@@ -347,7 +362,7 @@ pub fn draw(
 }
 
 /// Something whose middle is on a point of the table.
-fn centred(spot: Vec3) -> impl Bundle {
+pub fn centred(spot: Vec3) -> impl Bundle {
     (
         Redrawn,
         Pin(spot),
@@ -362,7 +377,7 @@ fn centred(spot: Vec3) -> impl Bundle {
 }
 
 /// Somewhere on the screen, counted in from a corner of what it is in.
-fn spot(left: f32, top: f32) -> Node {
+pub fn spot(left: f32, top: f32) -> Node {
     Node {
         position_type: PositionType::Absolute,
         left: px(left),
