@@ -20,6 +20,8 @@ pub enum DeckId {
     BuiltIn(&'static str),
     /// One of the player's own.
     Own(u32),
+    /// One that somebody published on NetrunnerDB, by its number there.
+    Published(u128),
 }
 
 /// How the player's own are written.
@@ -46,6 +48,7 @@ impl fmt::Display for DeckId {
         match self {
             Self::BuiltIn(file) => f.write_str(file),
             Self::Own(number) => write!(f, "{OWN}{number}"),
+            Self::Published(number) => write!(f, "netrunnerdb-{number:032x}"),
         }
     }
 }
@@ -120,8 +123,10 @@ impl Library {
         Ok(())
     }
 
+    /// The deck, unless it is one of those on NetrunnerDB.
     pub fn find(&self, id: DeckId) -> Option<&Arc<Decklist>> {
         match id {
+            DeckId::Published(_) => None,
             DeckId::Own(number) => self.own.get(&number),
             DeckId::BuiltIn(_) => {
                 let mut decks = self.built_in.iter();
@@ -156,6 +161,14 @@ impl Library {
         self.next += 1;
         self.change(id, list);
         id
+    }
+
+    /// The player's own copy of a deck, as long as it is still the same.
+    pub fn copy_of(&self, list: &Decklist) -> Option<DeckId> {
+        let written = list.written();
+        let mut own = self.own.iter().filter(|(_, own)| own.name == list.name);
+        let copy = own.find(|(_, own)| own.written() == written);
+        copy.map(|(number, _)| DeckId::Own(*number))
     }
 
     /// One of the player's own is like this from now on.

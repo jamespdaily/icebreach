@@ -25,6 +25,7 @@ mod layout;
 mod library;
 mod menu;
 mod mesh;
+mod netrunnerdb;
 mod places;
 mod result;
 mod run;
@@ -121,6 +122,7 @@ fn main() -> AppExit {
     .insert_resource(picked)
     .insert_resource(library)
     .insert_resource(bench)
+    .insert_resource(netrunnerdb::Site::new(check.folder()))
     .init_resource::<grid::Grid>()
     .init_resource::<grid::Carried>()
     .init_resource::<settings::Open>()
@@ -204,6 +206,7 @@ fn main() -> AppExit {
                     menu::draw,
                     menu::point_out,
                     decks::fill,
+                    decks::browse,
                     decks::draw,
                     (grid::scroll, grid::lay_out, grid::carry, grid::read).chain(),
                     decklist::draw,
@@ -304,8 +307,8 @@ fn keys(
     dragging: Res<drag::Dragging>,
     mut bench: ResMut<decks::Bench>,
 ) {
-    // Letters are for typing where decks are changed.
-    let typing = table.on == Screen::Editor;
+    // Letters are for typing where decks are looked for and changed.
+    let typing = matches!(table.on, Screen::Decks | Screen::Editor);
     if keys.just_pressed(KeyCode::F11) {
         window.mode = match window.mode {
             WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),

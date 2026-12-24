@@ -89,7 +89,7 @@ Where it comes in:
 | Where | What | When |
 |---|---|---|
 | Training | Real decks for the network to learn from | Before self-play |
-| Deck shelf | Browse, search and save published decks | With the deck screen |
+| Deck shelf | Browse, search and keep published decks | Done |
 | Editor | Import a list, and export one of ours | With the deck screen |
 | Account | Sign in, open your own decks and save to them | After those work |
 
@@ -112,7 +112,8 @@ What we know, from looking in December 2026:
 - The site's `robots.txt` says no to training AI on it. The site's own people
   have said yes to us, so keep that email.
 - Decks can also be searched by identity, and by cards they must or must not
-  have, which suits finding decks like the one being built.
+  have, which suits finding decks like the one being built. Part of a name
+  works too, and so does a whole author. There is no sorting by popularity.
 
 How to go about it:
 
