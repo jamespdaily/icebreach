@@ -12,12 +12,14 @@ pub const CARD: f32 = 1.397;
 pub const ICE: f32 = 1.0 / CARD;
 
 /// Where the Runner's cards may go.
-const RIG: (f32, f32) = (-5.45, 5.3);
+const RIG: (f32, f32) = (-5.45, 5.45);
 const RIG_Y: f32 = -1.32;
 /// Where the servers go. The Corp's identity and points are to the right.
 pub const SERVERS: (f32, f32) = (-6.33, 5.2);
 /// How wide a server is while there is room.
-pub const WIDEST: f32 = 1.41;
+pub const WIDEST: f32 = 1.6;
+/// With fewer servers than this, there is still room left for as many.
+const FEWEST: usize = 4;
 /// Where the cards in servers are, and how wide.
 pub const ROOT_Y: f32 = 3.10;
 pub const ROOT: f32 = 0.77;
@@ -92,13 +94,15 @@ pub struct Lane {
     pub width: f32,
 }
 
-/// Shares the Corp's side out between its servers, so there is always room for
-/// one more.
+/// Shares the middle of the Corp's side out between its servers. The first few
+/// are installed without moving the others.
 pub fn lanes(servers: usize) -> Vec<Lane> {
-    let width = ((SERVERS.1 - SERVERS.0) / servers.max(1) as f32).min(WIDEST);
+    let shown = servers.max(FEWEST) as f32;
+    let width = ((SERVERS.1 - SERVERS.0) / shown).min(WIDEST);
+    let left = (SERVERS.0 + SERVERS.1 - width * shown) / 2.0;
     (0..servers)
         .map(|i| Lane {
-            x: SERVERS.0 + width * (i as f32 + 0.5),
+            x: left + width * (i as f32 + 0.5),
             width,
         })
         .collect()
@@ -262,24 +266,30 @@ fn on_rig(cards: &[CardShown], rig: &[Place]) -> Vec<Place> {
         .collect()
 }
 
-/// Cards by what they are, each kind starting where the last one ended. With
+/// Cards by what they are, in the middle, each kind starting where the last ended. With
 /// few cards they are large; they shrink to make room.
 fn rig(cards: &[CardShown]) -> Vec<Place> {
     const GAP: f32 = 0.10;
     const BETWEEN_KINDS: f32 = 0.34;
+    const ONE_ROW: usize = 6;
     let (resources, tools): (Vec<_>, Vec<_>) = cards
         .iter()
         .filter(|card| card.host.is_none())
         .partition(|card| card.kind == "Resource");
     let (hardware, programs): (Vec<_>, Vec<_>) =
         tools.into_iter().partition(|card| card.kind == "Hardware");
-    let rows = [vec![programs, hardware], vec![resources]];
+    // Resources have a row to themselves once there are too many for one row.
+    let rows = if programs.len() + hardware.len() + resources.len() <= ONE_ROW {
+        vec![vec![programs, hardware, resources]]
+    } else {
+        vec![vec![programs, hardware], vec![resources]]
+    };
     let rows: Vec<Vec<Vec<&CardShown>>> = rows
         .into_iter()
         .map(|row| row.into_iter().filter(|kind| !kind.is_empty()).collect())
         .filter(|row: &Vec<_>| !row.is_empty())
         .collect();
-    let widest: f32 = if rows.len() > 1 { 0.70 } else { 0.96 };
+    let widest: f32 = if rows.len() > 1 { 0.70 } else { 1.08 };
     rows.iter()
         .enumerate()
         .flat_map(|(r, row)| {
@@ -291,7 +301,8 @@ fn rig(cards: &[CardShown]) -> Vec<Place> {
                 1 => RIG_Y,
                 _ => RIG_Y + if r == 0 { 0.42 } else { -0.62 },
             };
-            let mut x = RIG.0;
+            let across = (width + GAP) * count - GAP + breaks;
+            let mut x = (RIG.0 + RIG.1 - across) / 2.0;
             let mut places = Vec::new();
             for kind in row {
                 for card in kind {
@@ -653,7 +664,8 @@ mod tests {
         for count in 3..12 {
             for (number, lane) in lanes(count).into_iter().enumerate() {
                 assert!(
-                    lane.x + lane.width / 2.0 <= SERVERS.1 + 0.001,
+                    lane.x + lane.width / 2.0 <= SERVERS.1 + 0.001
+                        && lane.x - lane.width / 2.0 >= SERVERS.0 - 0.001,
                     "{number} of {count}"
                 );
                 assert!((1..=6).all(|of| ice_front(lane, of - 1, of) > PORT_Y));

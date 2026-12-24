@@ -3,7 +3,7 @@ function sign(x,y,w,h,c,bars){g.save();g.shadowColor=c;g.shadowBlur=22;g.strokeS
 {seed=11;
 // Sunset through smoke, printed like a gig poster.
 across(g,NET,1130,lg(g,0,NET,0,1080,[[0,'#ffd06a'],[.08,'#ff8a4a'],[.24,'#ff3f7a'],[.5,'#c026b8'],[1,'#4a1690']]));
-glow(g,1370,640,620,[[0,'rgba(255,190,90,.7)'],[.4,'rgba(255,110,60,.25)'],[1,'rgba(255,80,60,0)']],.6);
+glow(g,1490,640,620,[[0,'rgba(255,190,90,.7)'],[.4,'rgba(255,110,60,.25)'],[1,'rgba(255,80,60,0)']],.6);
 for(let i=0;i<20;i++)cloud(g,rr(LEFT,RIGHT),rr(570,760),rr(400,900),rr(20,60),pick(['rgba(150,20,150,.20)','rgba(110,20,160,.16)','rgba(255,190,110,.18)']),24);
 dots(g,560,860,11,'rgba(150,10,130,.34)',(x,y)=>Math.max(0,.15+.75*(y-560)/300+.25*Math.sin(x/170+y/60)));
 grain0(.1);}
@@ -21,7 +21,7 @@ for(let x=LEFT-30;x<RIGHT;){const w=rr(90,180),t=Math.abs(x/1920-.5)*2,h=rr(80,1
  for(let i=0;i<2;i++){const q=rr(-w/2,w/2-40),sw=rr(30,56),sh=rr(16,34);poly(g,[[q,-h+16],[q,-h-sh],[q+sw,-h-sh+rr(-8,8)],[q+sw,-h+16]],pick(['#3a1070','#7a1c8a','#b82a6c']));line(g,[[q-4,-h-sh],[q+sw+5,-h-sh+3]],'#ff8a4a',2)}g.restore();x+=w*rr(.9,1.35)}}
 {seed=32;
 // The hijacked billboard.
-const X=1150,Y=628,W=430,H=206,I='#1a0428';
+const X=1270,Y=628,W=430,H=206,I='#1a0428';
 g.save();g.translate(X+W/2,Y+H);g.rotate(-.028);g.translate(-W/2,-H);
 for(const k of [26,150,280,404]){line(g,[[k,H-8],[k,H+170]],I,8);line(g,[[k,H+10],[k+62,H+170]],I,4)}
 g.fillStyle=I;g.fillRect(-10,-10,W+20,H+20);
@@ -32,9 +32,9 @@ tag(g,'DEREZ',204,30,62,'#36f0ff',9,-.03);tag(g,'EVERYTHING',196,122,30,'#ffffff
 g.strokeStyle='#ff9250';g.lineWidth=2.5;g.strokeRect(-10,-10,W+20,H+20);
 for(const k of [40,215,390]){line(g,[[k,-10],[k,-30],[k+14,-36]],I,4);glow(g,k+12,-26,k==215?6:46,[[0,'rgba(255,230,170,.75)'],[1,'rgba(255,190,90,0)']])}
 g.restore();
-fire(g,1580,632,.6);fire(g,1556,634,.42);fire(g,1534,635,.3);
+fire(g,1700,632,.6);fire(g,1676,634,.42);fire(g,1654,635,.3);
 // A water tower.
-{const x=1690,y=700;for(const k of [-34,0,34])line(g,[[x+k,y+70],[x+k*1.25,1010]],I,6);line(g,[[x-36,y+140],[x+40,y+86]],I,3);line(g,[[x+36,y+140],[x-40,y+86]],I,3);g.fillStyle=lg(g,x-50,0,x+50,0,[[0,'#8c1f50'],[.4,'#4a0d48'],[1,'#26063a']]);g.fillRect(x-48,y,96,74);poly(g,[[x-56,y],[x,y-34],[x+56,y]],'#2a0838');line(g,[[x-56,y],[x,y-34]],'#ff9250',2.5);g.fillStyle='#ff9250';g.fillRect(x-48,y+18,96,2);g.fillRect(x-48,y+58,96,2);tag(g,'RUN',x-34,y+22,30,'#42f5ff',5,-.08)}
+{const x=1810,y=700;for(const k of [-34,0,34])line(g,[[x+k,y+70],[x+k*1.25,1010]],I,6);line(g,[[x-36,y+140],[x+40,y+86]],I,3);line(g,[[x+36,y+140],[x-40,y+86]],I,3);g.fillStyle=lg(g,x-50,0,x+50,0,[[0,'#8c1f50'],[.4,'#4a0d48'],[1,'#26063a']]);g.fillRect(x-48,y,96,74);poly(g,[[x-56,y],[x,y-34],[x+56,y]],'#2a0838');line(g,[[x-56,y],[x,y-34]],'#ff9250',2.5);g.fillStyle='#ff9250';g.fillRect(x-48,y+18,96,2);g.fillRect(x-48,y+58,96,2);tag(g,'RUN',x-34,y+22,30,'#42f5ff',5,-.08)}
 const neon=(x,y,w,h,c,p)=>{g.save();g.fillStyle='rgba(20,4,40,.8)';g.beginPath();g.roundRect(x,y,w,h,7);g.fill();g.shadowColor=c;g.shadowBlur=20;g.strokeStyle=c;g.lineWidth=2.5;g.stroke();for(const s of p)line(g,s.map(([a,b])=>[x+a*w,y+b*h]),c,4);g.shadowBlur=0;g.globalAlpha=.7;for(const s of p)line(g,s.map(([a,b])=>[x+a*w,y+b*h]),'#fff',1.3);g.restore()};
 neon(20,742,46,96,'#42f5ff',[[[.62,.12],[.25,.54],[.5,.54],[.36,.88],[.76,.42],[.5,.42],[.62,.12]]]);
 layer(3);
