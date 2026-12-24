@@ -146,6 +146,7 @@ impl Position {
             let is_open = matches!(
                 frame,
                 Frame::Break { .. }
+                    | Frame::Interact
                     | Frame::Window {
                         kind: WindowKind::Encounter,
                         ..
@@ -240,7 +241,7 @@ impl Position {
                     Some(ice) => {
                         self.state.begin_encounter(ice, events);
                         self.frames.push(Frame::Run(RunStep::Subroutines));
-                        self.frames.push(window(WindowKind::Encounter));
+                        self.frames.push(Frame::Interact);
                         let mut pending = self.hear(Happening::Encountered(ice));
                         let run = self.state.run_mut();
                         let next = run.on_ice.and_then(|(source, each)| {
@@ -515,11 +516,7 @@ impl Position {
         self.state.begin_encounter(ice, events);
         self.frames
             .push(Frame::ForcedEncounter { outer, over: false });
-        self.frames.push(Frame::Window {
-            priority: Side::Runner,
-            kind: WindowKind::Encounter,
-            passes: 0,
-        });
+        self.frames.push(Frame::Interact);
         self.announce(Happening::Encountered(ice));
     }
 
