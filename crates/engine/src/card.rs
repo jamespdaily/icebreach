@@ -122,6 +122,14 @@ pub enum Faction {
     NeutralCorp,
 }
 
+impl Faction {
+    /// Whether it stands for belonging to none.
+    #[must_use]
+    pub const fn is_neutral(self) -> bool {
+        matches!(self, Self::NeutralCorp | Self::NeutralRunner)
+    }
+}
+
 /// Every subtype printed on a card [2.16].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]

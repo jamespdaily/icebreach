@@ -21,7 +21,10 @@ pub mod watch;
 mod worth;
 
 pub use corp::Scripted;
-pub use decks::{DeckPool, Decklist, HELD_OUT, Matchup, PoolError, all_decks};
+pub use decks::{
+    DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Players, PoolError, all_decks, kind_of,
+    simplified,
+};
 pub use runner::Runner;
 pub use session::{Landing, RestoreError, Saved, Session};
 pub use story::{Story, Turn};

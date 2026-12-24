@@ -1,8 +1,8 @@
 //! The decks to play with. Each is a text file in `decks`, written the way
 //! NetrunnerDB exports them, so any list from there can be dropped in.
 
-use std::fmt;
-use std::sync::LazyLock;
+use std::fmt::{self, Write};
+use std::sync::{Arc, LazyLock};
 
 use icebreach_engine::{CardDef, CardType, Deck, Setup, Side, cards};
 use serde::Deserialize;
@@ -69,6 +69,47 @@ impl Decklist {
 }
 
 impl Decklist {
+    /// Writes it down the way [`Decklist::read`] reads it.
+    #[must_use]
+    pub fn written(&self) -> String {
+        let title = |id: &str| cards::find(id).map_or("", |def| def.title);
+        let mut text = format!("{}\n\n{}\n", self.name, title(&self.deck.identity));
+        for (kind, cards) in self.groups() {
+            let count: usize = cards.iter().map(|(copies, _)| copies).sum();
+            let done = write!(text, "\n{kind} ({count})\n");
+            done.expect("text can always be added to");
+            for (copies, card) in cards {
+                let done = writeln!(text, "{copies}x {}", card.title);
+                done.expect("text can always be added to");
+            }
+        }
+        text
+    }
+
+    /// How many cards there are in it.
+    #[must_use]
+    pub fn size(&self) -> usize {
+        self.deck.cards.iter().map(|(_, copies)| copies).sum()
+    }
+
+    /// How many copies of a card there are in it.
+    #[must_use]
+    pub fn copies_of(&self, card: &str) -> usize {
+        let cards = self.deck.cards.iter().filter(|(id, _)| id == card);
+        cards.map(|(_, copies)| copies).sum()
+    }
+
+    /// Has this many copies of a card from now on.
+    pub fn set_copies(&mut self, card: &str, copies: usize) {
+        let cards = &mut self.deck.cards;
+        let at = cards.iter().position(|(id, _)| id == card);
+        cards.retain(|(id, _)| id != card);
+        if copies > 0 {
+            let at = at.unwrap_or(cards.len()).min(cards.len());
+            cards.insert(at, (card.to_owned(), copies));
+        }
+    }
+
     /// Its cards and how many there are of each, by kind and then by name, the
     /// way NetrunnerDB lists them.
     #[must_use]
@@ -111,7 +152,7 @@ impl Decklist {
 }
 
 /// The headings of a list, in their order.
-const KINDS: [&str; 10] = [
+pub const KINDS: [&str; 10] = [
     "Event",
     "Hardware",
     "Resource",
@@ -124,7 +165,9 @@ const KINDS: [&str; 10] = [
     "ICE",
 ];
 
-const fn kind_of(card: &CardDef) -> &'static str {
+/// The heading a card is listed under.
+#[must_use]
+pub const fn kind_of(card: &CardDef) -> &'static str {
     match card.card_type {
         CardType::Identity { .. } => "Identity",
         CardType::Event => "Event",
@@ -159,7 +202,15 @@ fn titled(title: &str) -> Option<&'static CardDef> {
 
 /// Only the letters and digits, without case or accents.
 fn plain(title: &str) -> String {
-    let letters = title.chars().flat_map(char::to_lowercase);
+    let mut plain = simplified(title);
+    plain.retain(|letter| letter.is_ascii_alphanumeric());
+    plain
+}
+
+/// Without case or accents, so that it can be found however it is typed.
+#[must_use]
+pub fn simplified(text: &str) -> String {
+    let letters = text.chars().flat_map(char::to_lowercase);
     let letters = letters.map(|letter| match letter {
         'à'..='å' | 'ā' => 'a',
         'è'..='ë' | 'ē' => 'e',
@@ -168,9 +219,11 @@ fn plain(title: &str) -> String {
         'ò'..='ö' | 'ø' | 'ō' => 'o',
         'ù'..='ü' | 'ū' => 'u',
         'ç' => 'c',
+        '’' => '\'',
+        '“' | '”' => '"',
         other => other,
     });
-    letters.filter(char::is_ascii_alphanumeric).collect()
+    letters.collect()
 }
 
 /// Every deck that comes with the game, by the name of its file.
@@ -389,6 +442,54 @@ impl DeckPool {
         match side {
             Side::Corp => &self.corp,
             Side::Runner => &self.runner,
+        }
+    }
+}
+
+/// The two decks of a game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Players {
+    /// The Corp's deck.
+    pub corp: Arc<Decklist>,
+    /// The Runner's deck.
+    pub runner: Arc<Decklist>,
+}
+
+impl Players {
+    /// Every card that can turn up, once each.
+    #[must_use]
+    pub fn cards(&self) -> Vec<&'static CardDef> {
+        let decks = [&self.corp.deck, &self.runner.deck];
+        let names = decks.into_iter().flat_map(|deck| {
+            let cards = deck.cards.iter().map(|(card, _)| card);
+            cards.chain([&deck.identity])
+        });
+        let found = names.filter_map(|name| cards::find(name));
+        let with_backs = found.flat_map(|def| {
+            let back = def.other_side.and_then(cards::find);
+            [Some(def), back].into_iter().flatten()
+        });
+        with_backs.collect()
+    }
+
+    /// The decks, and the points that win a game between them: 6 for the
+    /// starter decks, which are smaller, and otherwise 7 [1.17.2].
+    #[must_use]
+    pub fn setup(&self, seed: u64) -> Setup {
+        let is_starter = |deck: &Deck| {
+            let identity = cards::find(&deck.identity);
+            identity.is_some_and(|identity| identity.influence_limit.is_none())
+        };
+        let (corp, runner) = (&self.corp.deck, &self.runner.deck);
+        Setup {
+            seed,
+            points_to_win: if is_starter(corp) && is_starter(runner) {
+                6
+            } else {
+                7
+            },
+            corp: corp.clone(),
+            runner: runner.clone(),
         }
     }
 }
@@ -725,60 +826,34 @@ impl Matchup {
         })
     }
 
-    /// The same, but with this deck from [`all_decks`] in place of the one on its
-    /// side.
+    /// The name of one side's file.
     #[must_use]
-    pub fn with(self, side: Side, file: &'static str) -> Self {
+    pub const fn file(self, side: Side) -> &'static str {
         match side {
-            Side::Corp => Self { corp: file, ..self },
-            Side::Runner => Self {
-                runner: file,
-                ..self
-            },
+            Side::Corp => self.corp,
+            Side::Runner => self.runner,
         }
     }
 
-    /// Whether one side has the deck of this name.
+    /// The decks themselves.
     #[must_use]
-    pub fn has(self, file: &str) -> bool {
-        self.corp == file || self.runner == file
+    pub fn players(self) -> Players {
+        Players {
+            corp: Arc::new(self.corp().clone()),
+            runner: Arc::new(self.runner().clone()),
+        }
     }
 
     /// Every card that can turn up, once each.
     #[must_use]
     pub fn cards(self) -> Vec<&'static CardDef> {
-        let decks = [&self.corp().deck, &self.runner().deck];
-        let names = decks.into_iter().flat_map(|deck| {
-            let cards = deck.cards.iter().map(|(card, _)| card);
-            cards.chain([&deck.identity])
-        });
-        let found = names.filter_map(|name| cards::find(name));
-        let with_backs = found.flat_map(|def| {
-            let back = def.other_side.and_then(cards::find);
-            [Some(def), back].into_iter().flatten()
-        });
-        with_backs.collect()
+        self.players().cards()
     }
 
-    /// The decks, and the points that win a game between them: 6 for the
-    /// starter decks, which are smaller, and otherwise 7 [1.17.2].
+    /// As [`Players::setup`].
     #[must_use]
     pub fn setup(self, seed: u64) -> Setup {
-        let is_starter = |deck: &Deck| {
-            let identity = cards::find(&deck.identity);
-            identity.is_some_and(|identity| identity.influence_limit.is_none())
-        };
-        let (corp, runner) = (&self.corp().deck, &self.runner().deck);
-        Setup {
-            seed,
-            points_to_win: if is_starter(corp) && is_starter(runner) {
-                6
-            } else {
-                7
-            },
-            corp: corp.clone(),
-            runner: runner.clone(),
-        }
+        self.players().setup(seed)
     }
 }
 
@@ -826,10 +901,9 @@ mod tests {
     fn any_two_decks_can_meet_and_be_remembered() {
         for (corp, _) in all_decks(Side::Corp) {
             for (runner, _) in all_decks(Side::Runner) {
-                let matchup = Matchup::STARTER
-                    .with(Side::Corp, corp)
-                    .with(Side::Runner, runner);
-                assert!(matchup.has(corp) && matchup.has(runner));
+                let matchup = Matchup { corp, runner };
+                assert_eq!(matchup.file(Side::Corp), corp);
+                assert_eq!(matchup.file(Side::Runner), runner);
                 assert_eq!(Matchup::named(&matchup.to_string()), Some(matchup));
             }
         }
@@ -872,6 +946,38 @@ mod tests {
             .with("sure_gamble", 3)
             .with("bran_1_0", 1);
         assert_eq!((list.name.as_str(), list.deck), ("Trash day", expected));
+    }
+
+    #[test]
+    fn a_list_is_read_back_as_it_was_written() {
+        for (file, list) in [Side::Corp, Side::Runner].into_iter().flat_map(all_decks) {
+            let back = Decklist::read(&list.written()).expect(file);
+            let held = |list: &Decklist| {
+                let mut cards = list.deck.cards.clone();
+                cards.sort();
+                (list.name.clone(), list.deck.identity.clone(), cards)
+            };
+            assert_eq!(held(&back), held(list));
+        }
+        // No card is mistaken for another.
+        for def in cards::all().iter().filter(|def| !def.back) {
+            assert_eq!(titled(def.title).map(|def| def.id), Some(def.id));
+        }
+    }
+
+    #[test]
+    fn copies_come_and_go() {
+        let mut list = Matchup::STARTER.runner().clone();
+        let before = list.clone();
+        let (first, copies) = list.deck.cards[0].clone();
+        list.set_copies(&first, 1);
+        assert_eq!(list.copies_of(&first), 1);
+        assert_eq!(list.size(), before.size() + 1 - copies);
+        list.set_copies(&first, copies);
+        assert_eq!(list, before);
+        list.set_copies(&first, 0);
+        assert_eq!(list.copies_of(&first), 0);
+        assert_eq!(list.deck.cards.len(), before.deck.cards.len() - 1);
     }
 
     #[test]

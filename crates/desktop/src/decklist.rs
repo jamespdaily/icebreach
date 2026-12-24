@@ -1,16 +1,21 @@
 //! What is in the Runner's deck, beside where decks are picked: by kind of card,
 //! with a dot for each point of influence.
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
-use icebreach_engine::{CardDef, Side, cards};
+use icebreach_engine::{CardDef, cards};
+use icebreach_play::Decklist;
 use icebreach_play::show::Name;
-use icebreach_play::{Decklist, all_decks};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
-use crate::game::{Screen, Table};
+use crate::decks::{Act, PANEL_LEFT};
+use crate::game::{Pick, Screen, Table};
+use crate::grid::{Carried, dot, loose};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size};
 use crate::layout::{CARD, RUNNER_SEAT, SEAT};
-use crate::menu::Listed;
+use crate::library::Library;
+use crate::menu::{Listed, Picked};
 use crate::table::at;
 use crate::theme::accent;
 
@@ -30,6 +35,10 @@ pub struct List;
 #[derive(Component)]
 pub struct Printed(Name);
 
+/// The name itself, on its line.
+#[derive(Component)]
+pub struct Title(Name);
+
 /// The card whose name is being pointed at.
 #[derive(Component)]
 pub struct Front;
@@ -39,26 +48,23 @@ pub fn draw(
     mut commands: Commands,
     table: Res<Table>,
     letters: Res<Letters>,
+    library: Res<Library>,
+    picked: Res<Picked>,
     decks: Query<(&Listed, &Hovered)>,
     old: Query<Entity, With<List>>,
-    mut listed: Local<Option<&'static str>>,
+    mut listed: Local<Option<Arc<Decklist>>>,
 ) {
     let pointed = decks.iter().find(|(_, hovered)| hovered.0);
-    let mut all = all_decks(Side::Runner);
-    let deck = match pointed {
-        Some((Listed(file), _)) => all.find(|(other, _)| other == file),
-        None => all.find(|(file, _)| table.matchup.has(file)),
-    };
-    let deck = deck.filter(|_| table.on == Screen::Matchup);
-    let file = deck.map(|(file, _)| file);
-    if *listed == file {
+    let id = pointed.map_or(picked.runner, |(Listed(id), _)| *id);
+    let deck = library.find(id).filter(|_| table.on == Screen::Matchup);
+    if listed.as_ref() == deck {
         return;
     }
-    *listed = file;
+    *listed = deck.cloned();
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    if let Some((_, deck)) = deck {
+    if let Some(deck) = deck {
         list(&mut commands, deck, &letters);
     }
 }
@@ -70,19 +76,14 @@ fn halves(lengths: &[usize]) -> (usize, usize) {
         let (one, other) = lengths.split_at(first);
         one.iter().sum::<usize>().max(other.iter().sum())
     };
-    let first = (0..=lengths.len()).min_by_key(|first| longer(*first));
+    // The left one is filled first.
+    let first = (0..=lengths.len()).rev().min_by_key(|first| longer(*first));
     let first = first.unwrap_or(0);
     (first, longer(first))
 }
 
-fn list(commands: &mut Commands, deck: &'static Decklist, l: &Letters) {
-    let groups = deck.groups();
-    // Each has a line more for what it is called.
-    let lengths: Vec<_> = groups.iter().map(|(_, cards)| cards.len() + 1).collect();
-    let (first, lines) = halves(&lengths);
-    let high = (TALL / lines as f32).min(LINE);
+fn list(commands: &mut Commands, deck: &Decklist, l: &Letters) {
     let top = RUNNER_SEAT.y + SEAT * CARD / 2.0;
-    let (one, other) = groups.split_at(first);
     commands
         .spawn((
             List,
@@ -102,39 +103,65 @@ fn list(commands: &mut Commands, deck: &'static Decklist, l: &Letters) {
             Pickable::IGNORE,
         ))
         .with_children(|panel| {
-            let size: usize = deck.deck.cards.iter().map(|(_, copies)| copies).sum();
+            let size = deck.size();
             let (spent, limit) = deck.influence();
             let influence = match limit {
                 Some(limit) => format!("{spent} of {limit} influence"),
                 None => format!("{spent} influence"),
             };
             panel.spawn(l.text(&format!("{size} cards, {influence}"), Size::Words, SOFT));
-            panel
-                .spawn((
-                    Node {
-                        column_gap: px(20),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|columns| {
-                    for groups in [one, other] {
-                        columns
-                            .spawn((
-                                Node {
-                                    width: px((WIDE - 56.0) / 2.0),
-                                    flex_direction: FlexDirection::Column,
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ))
-                            .with_children(|column| {
-                                for (kind, cards) in groups {
-                                    group(column, deck, kind, cards, high, l);
-                                }
-                            });
-                    }
-                });
+            columns(panel, deck, WIDE - 36.0, TALL, None, false, l);
+        });
+}
+
+/// The cards of a deck in two columns, in a space of this size. One more copy of
+/// a card can be shown where it would go, and with `loose` a card can be taken
+/// out by clicking or dragging its name.
+pub fn columns(
+    parent: &mut ChildSpawnerCommands,
+    deck: &Decklist,
+    wide: f32,
+    tall: f32,
+    adding: Option<Name>,
+    loose: bool,
+    l: &Letters,
+) {
+    const APART: f32 = 20.0;
+    let mut deck = deck.clone();
+    if let Some(card) = adding {
+        deck.set_copies(card, deck.copies_of(card) + 1);
+    }
+    let groups = deck.groups();
+    // Each has a line more for what it is called.
+    let lengths: Vec<_> = groups.iter().map(|(_, cards)| cards.len() + 1).collect();
+    let (first, lines) = halves(&lengths);
+    let high = (tall / lines.max(1) as f32).min(LINE);
+    let (one, other) = groups.split_at(first);
+    parent
+        .spawn((
+            Node {
+                column_gap: px(APART),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|columns| {
+            for groups in [one, other] {
+                columns
+                    .spawn((
+                        Node {
+                            width: px((wide - APART) / 2.0),
+                            flex_direction: FlexDirection::Column,
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|column| {
+                        for (kind, cards) in groups {
+                            group(column, &deck, kind, cards, high, (adding, loose), l);
+                        }
+                    });
+            }
         });
 }
 
@@ -155,6 +182,7 @@ fn group(
     kind: &str,
     cards: &[(usize, &'static CardDef)],
     high: f32,
+    (adding, out): (Option<Name>, bool),
     l: &Letters,
 ) {
     let count: usize = cards.iter().map(|(copies, _)| copies).sum();
@@ -165,36 +193,58 @@ fn group(
             line.spawn(l.text(&count.to_string(), Size::Small, SOFT));
         });
     for (copies, card) in cards {
-        column
-            .spawn((line(high), Printed(card.id), Hovered(false)))
-            .with_children(|line| {
-                line.spawn(l.text(&copies.to_string(), Size::Small, SOFT));
-                line.spawn((l.text(card.title, Size::Small, INK), TextLayout::no_wrap()));
-                let dots = deck.influence_of(card) as usize * copies;
-                line.spawn((
-                    Node {
-                        column_gap: px(2),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|row| {
-                    for _ in 0..dots {
-                        row.spawn((
-                            Node {
-                                width: px(6),
-                                height: px(6),
-                                border_radius: BorderRadius::MAX,
-                                ..default()
-                            },
-                            BackgroundColor(accent(card.id).into()),
-                            Pickable::IGNORE,
-                        ));
+        let more = adding == Some(card.id);
+        let name = card.id;
+        let mut row = column.spawn((
+            line(high),
+            Printed(name),
+            Hovered(false),
+            BackgroundColor(LIME.with_alpha(if more { 0.16 } else { 0.0 })),
+        ));
+        row.with_children(|line| {
+            let colour = if more { LIME } else { SOFT };
+            let number = if more {
+                "+1".to_owned()
+            } else {
+                copies.to_string()
+            };
+            line.spawn(l.text(&number, Size::Small, colour));
+            // Only as much of a long name as there is room for.
+            line.spawn((
+                Node {
+                    flex_shrink: 1.0,
+                    flex_grow: 1.0,
+                    min_width: px(0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_child((
+                Title(name),
+                l.text(card.title, Size::Small, if more { LIME } else { INK }),
+                TextLayout::no_wrap(),
+            ));
+            let dots = deck.influence_of(card) as usize * copies;
+            for _ in 0..dots {
+                line.spawn(dot(6.0, accent(name).into()));
+            }
+        })
+        .observe(pointed_at)
+        .observe(left_alone);
+        if out {
+            row.observe(
+                move |_: On<PointerClick>,
+                      carried: Res<Carried>,
+                      mut picks: MessageWriter<Pick>| {
+                    if carried.0.is_none() {
+                        picks.write(Pick::Deck(Act::Remove(name)));
                     }
-                });
-            })
-            .observe(pointed_at)
-            .observe(left_alone);
+                },
+            );
+            let row = row.id();
+            loose(column.commands_mut(), row, name, true);
+        }
     }
 }
 
@@ -202,25 +252,23 @@ fn group(
 pub fn show_front(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    names: Query<(&Printed, &Hovered, &Children)>,
-    mut colours: Query<&mut TextColor>,
+    table: Res<Table>,
+    carried: Res<Carried>,
+    names: Query<(&Printed, &Hovered)>,
+    mut titles: Query<(&Title, &mut TextColor)>,
     old: Query<Entity, With<Front>>,
     mut shown: Local<Option<Name>>,
 ) {
-    let pointed = names.iter().find(|(_, hovered, _)| hovered.0);
-    let pointed = pointed.map(|(Printed(name), ..)| *name);
+    let pointed = names.iter().find(|(_, hovered)| hovered.0);
+    let pointed = pointed.filter(|_| carried.0.is_none());
+    let pointed = pointed.map(|(Printed(name), _)| *name);
     if *shown == pointed {
         return;
     }
     *shown = pointed;
-    for (Printed(name), _, children) in &names {
-        // The second is the name, after how many there are.
-        if let Some(name_on_it) = children.get(1)
-            && let Ok(mut colour) = colours.get_mut(*name_on_it)
-        {
-            let lit = Some(*name) == pointed;
-            colour.set_if_neq(TextColor(if lit { LIME } else { INK }));
-        }
+    for (Title(name), mut colour) in &mut titles {
+        let lit = Some(*name) == pointed;
+        colour.set_if_neq(TextColor(if lit { LIME } else { INK }));
     }
     for entity in &old {
         commands.entity(entity).despawn();
@@ -228,9 +276,14 @@ pub fn show_front(
     let Some(card) = pointed.and_then(cards::find) else {
         return;
     };
+    let beside = if table.on == Screen::Matchup {
+        6.98 - (WIDE + 14.0) / 135.0
+    } else {
+        (PANEL_LEFT - 960.0 - 14.0) / 135.0
+    };
     commands.spawn((
         Front,
-        Pin(at(6.98 - (WIDE + 14.0) / 135.0, -3.76, 0.0)),
+        Pin(at(beside, -3.76, 0.0)),
         Node {
             position_type: PositionType::Absolute,
             width: px(SHOWN),
@@ -258,7 +311,7 @@ mod tests {
 
     #[test]
     fn every_deck_fits_beside_the_others() {
-        for (file, deck) in all_decks(Side::Runner) {
+        for (file, deck) in icebreach_play::all_decks(icebreach_engine::Side::Runner) {
             let lengths: Vec<_> = deck.groups().iter().map(|(_, c)| c.len() + 1).collect();
             let (first, lines) = halves(&lengths);
             assert!(first <= lengths.len());
@@ -274,6 +327,7 @@ mod tests {
     fn columns_are_as_even_as_they_can_be() {
         assert_eq!(halves(&[10, 2, 3, 4]), (1, 10));
         assert_eq!(halves(&[2, 3, 9]), (2, 9));
+        assert_eq!(halves(&[3]), (1, 3));
         assert_eq!(halves(&[]), (0, 0));
     }
 }

@@ -4,8 +4,6 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 
-use icebreach_play::Matchup;
-
 use crate::check::Check;
 use crate::choices::picked_by;
 use crate::game::{Go, Pick, Screen, Table};
@@ -66,12 +64,12 @@ impl Remembered {
         };
         let usual = Self::default();
         let backgrounds = value("backgrounds").and_then(Backgrounds::named);
-        let matchup = value("decks").and_then(Matchup::named);
+        let decks = value("decks").and_then(Picked::named);
         Self {
             backgrounds: backgrounds.unwrap_or(usual.backgrounds),
             picked: Picked {
-                matchup: matchup.unwrap_or(usual.picked.matchup),
                 surprise: value("surprise") == Some("yes"),
+                ..decks.unwrap_or(usual.picked)
             },
         }
     }
@@ -80,7 +78,7 @@ impl Remembered {
         format!(
             "backgrounds = {}\ndecks = {}\nsurprise = {}\n",
             self.backgrounds.word(),
-            self.picked.matchup,
+            self.picked,
             if self.picked.surprise { "yes" } else { "no" },
         )
     }
@@ -140,7 +138,7 @@ pub fn draw(
     }
     let l = &*letters;
     // Under its button, or beside the line that opened it at home.
-    let (left, top) = if playing { (18, 74) } else { (640, 490) };
+    let (left, top) = if playing { (18, 74) } else { (640, 560) };
     commands
         .spawn((
             Drawn,
@@ -264,13 +262,20 @@ pub fn keep(backgrounds: Res<Backgrounds>, picked: Res<Picked>, check: Res<Check
 
 #[cfg(test)]
 mod tests {
+    use icebreach_play::Matchup;
+
     use super::*;
+    use crate::library::DeckId;
 
     #[test]
     fn choices_are_read_back_as_they_were_written() {
         for backgrounds in Backgrounds::ALL {
-            for (matchup, surprise) in [(Matchup::STARTER, true), (Matchup::ALL[5], false)] {
-                let picked = Picked { matchup, surprise };
+            let own = Picked {
+                corp: DeckId::Own(12),
+                runner: DeckId::Own(3),
+                surprise: true,
+            };
+            for picked in [Matchup::STARTER.into(), Matchup::ALL[5].into(), own] {
                 let chosen = Remembered {
                     backgrounds,
                     picked,

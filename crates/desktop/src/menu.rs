@@ -2,21 +2,24 @@
 //! same table with nobody playing at it yet.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
-use icebreach_engine::{Faction, Side, cards};
+use icebreach_engine::{CardType, Faction, Side, cards};
 use icebreach_play::show::{Name, title};
 use icebreach_play::text::count;
-use icebreach_play::{Decklist, Matchup, all_decks};
+use icebreach_play::{Decklist, Matchup, Players};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::choices::{Cut, Face, Look, Pen, picked_by};
+use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
 use crate::layout::{CARD, CORP_SEAT, LAST, RUNNER_SEAT, SEAT};
+use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::settings::Open;
 use crate::table::{VIEW, at};
 use crate::theme::{Theme, accent};
@@ -29,29 +32,100 @@ pub fn plugin(app: &mut App) {
 /// The decks for the next game.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Picked {
-    pub matchup: Matchup,
+    pub corp: DeckId,
+    pub runner: DeckId,
     /// The Corp is only decided when the game begins.
     pub surprise: bool,
 }
 
 impl Default for Picked {
     fn default() -> Self {
+        Matchup::ANARCH_AGAINST_WEYLAND.into()
+    }
+}
+
+impl From<Matchup> for Picked {
+    fn from(matchup: Matchup) -> Self {
         Self {
-            matchup: Matchup::ANARCH_AGAINST_WEYLAND,
+            corp: DeckId::BuiltIn(matchup.file(Side::Corp)),
+            runner: DeckId::BuiltIn(matchup.file(Side::Runner)),
             surprise: false,
         }
     }
 }
 
+impl fmt::Display for Picked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}-against-{}", self.runner, self.corp)
+    }
+}
+
 impl Picked {
-    /// The two decks of a new game.
-    fn decided(self, seed: u64) -> Matchup {
-        if !self.surprise {
-            return self.matchup;
+    /// The decks that are written like this.
+    pub fn named(name: &str) -> Option<Self> {
+        let (runner, corp) = name.split_once("-against-")?;
+        Some(Self {
+            corp: DeckId::named(corp)?,
+            runner: DeckId::named(runner)?,
+            surprise: false,
+        })
+    }
+
+    /// Whether one side has this deck.
+    pub fn has(self, id: DeckId) -> bool {
+        self.corp == id || self.runner == id
+    }
+
+    /// This deck on its side.
+    fn with(self, side: Side, id: DeckId) -> Self {
+        match side {
+            Side::Corp => Self { corp: id, ..self },
+            Side::Runner => Self { runner: id, ..self },
         }
-        let corps: Vec<_> = all_decks(Side::Corp).map(|(file, _)| file).collect();
-        let number = usize::try_from(seed % corps.len() as u64).expect("there are few decks");
-        self.matchup.with(Side::Corp, corps[number])
+    }
+
+    /// The same, but with a usual deck in place of one that is gone or no longer
+    /// keeps to the rules.
+    pub fn settled(self, library: &Library) -> Self {
+        let mut settled = self;
+        for (side, id) in [(Side::Corp, self.corp), (Side::Runner, self.runner)] {
+            if library.playable(side).all(|(other, _)| other != id) {
+                let usual = Self::default();
+                let usual = if side == Side::Corp {
+                    usual.corp
+                } else {
+                    usual.runner
+                };
+                settled = settled.with(side, usual);
+            }
+        }
+        settled
+    }
+
+    /// The decks themselves.
+    pub fn players(self, library: &Library) -> Players {
+        let settled = self.settled(library);
+        let find = |id| library.find(id).expect("only decks there are").clone();
+        Players {
+            corp: find(settled.corp),
+            runner: find(settled.runner),
+        }
+    }
+
+    /// The two decks of a new game.
+    fn decided(self, seed: u64, library: &Library) -> Players {
+        let mut players = self.players(library);
+        if self.surprise {
+            let corps: Vec<_> = library.playable(Side::Corp).collect();
+            let number = usize::try_from(seed % corps.len() as u64).expect("there are few decks");
+            players.corp = corps[number].1.clone();
+        }
+        players
+    }
+
+    /// Where these are picked, or home.
+    fn table(self, on: Screen, library: &Library) -> Table {
+        Table::empty(on, self.players(library), self.surprise)
     }
 }
 
@@ -78,10 +152,10 @@ impl Left {
     }
 
     /// Home, with whoever is in the middle of a game or was picked last.
-    pub fn home(&self, picked: Picked) -> Table {
+    pub fn home(&self, picked: Picked, library: &Library) -> Table {
         match &self.game {
-            Some((game, _)) => Table::empty(Screen::Home, game.matchup, false),
-            None => Table::empty(Screen::Home, picked.matchup, picked.surprise),
+            Some((game, _)) => Table::empty(Screen::Home, game.players.clone(), false),
+            None => picked.table(Screen::Home, library),
         }
     }
 }
@@ -92,6 +166,8 @@ pub fn go(
     mut table: ResMut<Table>,
     mut playback: ResMut<Playback>,
     mut picked: ResMut<Picked>,
+    mut library: ResMut<Library>,
+    mut bench: ResMut<Bench>,
     mut left: ResMut<Left>,
     mut settings: ResMut<Open>,
     mut exit: MessageWriter<AppExit>,
@@ -105,14 +181,16 @@ pub fn go(
         settings.0 = false;
         match to {
             Go::Home | Go::Matchup => {
-                let empty = Table::empty(Screen::Matchup, picked.matchup, picked.surprise);
+                let settled = picked.settled(&library);
+                picked.set_if_neq(settled);
+                let empty = picked.table(Screen::Matchup, &library);
                 let before = std::mem::replace(&mut *table, empty);
                 let shown = std::mem::take(&mut *playback);
                 if before.unfinished() {
                     left.game = Some((before, shown));
                 }
                 if to == Go::Home {
-                    *table = left.home(*picked);
+                    *table = left.home(*picked, &library);
                 }
             }
             Go::Table => table.look_back(),
@@ -121,19 +199,42 @@ pub fn go(
             Go::Corp(deck) => {
                 picked.surprise = deck.is_none();
                 if let Some(deck) = deck {
-                    picked.matchup = picked.matchup.with(Side::Corp, deck);
+                    picked.corp = deck;
                 }
-                *table = Table::empty(Screen::Matchup, picked.matchup, picked.surprise);
+                *table = picked.table(Screen::Matchup, &library);
             }
             Go::Runner(deck) => {
-                picked.matchup = picked.matchup.with(Side::Runner, deck);
-                *table = Table::empty(Screen::Matchup, picked.matchup, picked.surprise);
+                picked.runner = deck;
+                *table = picked.table(Screen::Matchup, &library);
+            }
+            Go::Play(deck) => {
+                bench.leave(&mut library);
+                let side = library.find(deck).map(|list| side_of(list));
+                if let Some(side) = side {
+                    let surprise = picked.surprise && side == Side::Runner;
+                    *picked = Picked {
+                        surprise,
+                        ..picked.with(side, deck)
+                    }
+                    .settled(&library);
+                }
+                *table = picked.table(Screen::Matchup, &library);
+            }
+            Go::Decks => {
+                if table.on != Screen::Editor {
+                    bench.look_through(table.on, *picked);
+                }
+                table.on = Screen::Decks;
+            }
+            Go::Edit(deck) => {
+                bench.edit(deck, &mut library);
+                table.on = Screen::Editor;
             }
             Go::Start => {
                 let seed = seed_from_clock();
                 *left = Left::default();
                 *playback = Playback::default();
-                *table = Table::new(picked.decided(seed), seed);
+                *table = Table::new(picked.decided(seed, &library), seed);
             }
             Go::Continue => {
                 if let Some((game, shown)) = left.game.take() {
@@ -148,22 +249,21 @@ pub fn go(
     }
 }
 
-/// The portrait of every identity that has a deck, small.
+/// The portrait of every identity, small.
 #[derive(Resource)]
 pub struct Portraits {
     identities: HashMap<Name, Handle<Image>>,
-    unknown: Handle<Image>,
+    pub unknown: Handle<Image>,
 }
 
 impl FromWorld for Portraits {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>();
         let load = |name: &str| assets.load(format!("portraits/{name}.jpg"));
-        let identities = [Side::Corp, Side::Runner].into_iter().flat_map(all_decks);
-        let identities = identities.map(|(_, list)| {
-            let name = identity(list);
-            (name, load(name))
-        });
+        let identities = cards::all().iter();
+        let identities = identities
+            .filter(|def| matches!(def.card_type, CardType::Identity { .. }) && !def.back);
+        let identities = identities.map(|def| (def.id, load(def.id)));
         Self {
             identities: identities.collect(),
             unknown: load("corp_back"),
@@ -171,7 +271,13 @@ impl FromWorld for Portraits {
     }
 }
 
-fn identity(list: &Decklist) -> Name {
+impl Portraits {
+    pub fn of(&self, who: Name) -> &Handle<Image> {
+        self.identities.get(who).unwrap_or(&self.unknown)
+    }
+}
+
+pub fn identity(list: &Decklist) -> Name {
     let identity = cards::find(&list.deck.identity);
     identity.expect("every deck has one").id
 }
@@ -201,6 +307,28 @@ impl UiMaterial for Hexagon {
 }
 
 impl Hexagon {
+    /// Only its outline.
+    pub fn hollow(colour: LinearRgba, picture: Handle<Image>) -> Self {
+        Self {
+            frame: Frame {
+                colour: colour.to_vec4(),
+                shape: Vec4::new(10.0, 0.2, 0.0, 0.0),
+            },
+            picture,
+        }
+    }
+
+    /// Someone's portrait, with a frame of this colour.
+    pub fn portrait(colour: LinearRgba, reach: f32, picture: Handle<Image>) -> Self {
+        Self {
+            frame: Frame {
+                colour: colour.to_vec4(),
+                shape: Vec4::new(reach, 0.09, 0.0, 1.0),
+            },
+            picture,
+        }
+    }
+
     /// One that is all one colour. It needs a picture, which is not seen.
     pub fn filled(colour: LinearRgba, reach: f32, picture: Handle<Image>) -> Self {
         Self {
@@ -223,9 +351,9 @@ pub struct Choice {
     picked: bool,
 }
 
-/// A line that picks the deck in this file.
+/// A line that picks this deck.
 #[derive(Component)]
-pub struct Listed(pub &'static str);
+pub struct Listed(pub DeckId);
 
 impl Choice {
     fn frame(&self, lit: bool) -> Frame {
@@ -265,7 +393,7 @@ fn said_of(list: &Decklist) -> String {
     }
 }
 
-const fn faction_name(faction: Faction) -> Option<&'static str> {
+pub const fn faction_name(faction: Faction) -> Option<&'static str> {
     match faction {
         Faction::Anarch => Some("Anarch"),
         Faction::Criminal => Some("Criminal"),
@@ -286,21 +414,21 @@ pub struct Said {
     name: bool,
 }
 
+/// How many decks of one identity there is room for.
+const MOST_NAMES: usize = 7;
 /// How far a small portrait reaches from its middle, and how far apart they are.
 const REACH: f32 = 38.0;
 const APART: Vec2 = Vec2::new(70.0, 61.0);
 
-/// A deck and the name of its file.
-type Deck = (&'static str, &'static Decklist);
 /// Everyone of one faction who has decks, and those.
-type Row = Vec<(Name, Vec<Deck>)>;
+type Row = Vec<(Name, Vec<Shelved>)>;
 
 /// Everyone who can be played on one side, in a row for each faction. Those of no
 /// faction come last.
-fn shelves(side: Side) -> Vec<Row> {
+fn shelves(side: Side, library: &Library) -> Vec<Row> {
     let mut rows: Vec<(Option<&str>, Row)> = Vec::new();
-    for deck in all_decks(side) {
-        let who = identity(deck.1);
+    for deck in library.playable(side) {
+        let who = identity(&deck.1);
         let faction = cards::find(who).and_then(|def| faction_name(def.faction));
         let number = rows.iter().position(|(other, _)| *other == faction);
         let number = number.unwrap_or_else(|| {
@@ -318,8 +446,11 @@ fn shelves(side: Side) -> Vec<Row> {
 }
 
 /// What sets a deck apart from others with the same identity, which its name
-/// begins with.
-fn short_name(list: &Decklist) -> String {
+/// begins with. The player's own are called what they called them.
+fn short_name((id, list): &Shelved) -> String {
+    if id.is_own() {
+        return list.name.clone();
+    }
     let name = list
         .name
         .split_once(": ")
@@ -335,6 +466,7 @@ pub fn draw(
     table: Res<Table>,
     left: Res<Left>,
     picked: Res<Picked>,
+    library: Res<Library>,
     portraits: Res<Portraits>,
     letters: Res<Letters>,
     theme: Res<Theme>,
@@ -359,6 +491,7 @@ pub fn draw(
             &mut commands,
             side,
             *picked,
+            &library,
             &portraits,
             &mut hexagons,
             &pen,
@@ -375,6 +508,11 @@ pub fn draw(
         .spawn(centred(at(-6.2, 3.55, 0.0)))
         .with_children(|spot| {
             pen.key(spot, "Back", &[], Look::Dark, Some(Pick::Go(Go::Home)));
+        });
+    commands
+        .spawn(centred(at(-4.95, 3.55, 0.0)))
+        .with_children(|spot| {
+            pen.key(spot, "Decks", &[], Look::Dark, Some(Pick::Go(Go::Decks)));
         });
 }
 
@@ -471,6 +609,8 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                 if left.game.is_some() {
                     pen.row(rows, "Play", "Pick a Runner and a Corp", Go::Matchup);
                 }
+                let about = "Build your own, or look through the others";
+                pen.row(rows, "Decks", about, Go::Decks);
                 pen.row(rows, "Settings", "", Go::Settings);
                 pen.row(rows, "Quit", "", Go::Quit);
             });
@@ -482,7 +622,7 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                 ));
         });
     // Whose deck is on the table.
-    let deck = table.matchup.runner();
+    let deck = &*table.players.runner;
     commands
         .spawn(centred(at(LAST.x, LAST.y - 2.42, 0.0)))
         .with_children(|spot| {
@@ -521,6 +661,7 @@ fn decks(
     commands: &mut Commands,
     side: Side,
     picked: Picked,
+    library: &Library,
     portraits: &Portraits,
     hexagons: &mut Assets<Hexagon>,
     pen: &Pen,
@@ -538,23 +679,20 @@ fn decks(
     let tall = SEAT * CARD * 135.0;
     let edge = seat + Vec2::new(inwards * SEAT / 2.0, SEAT * CARD / 2.0);
     let across = if corp { -100.0 } else { 0.0 };
-    let rows = shelves(side);
-    let is_picked = |(file, _): &Deck| !(corp && picked.surprise) && picked.matchup.has(file);
+    let rows = shelves(side, library);
+    let is_picked = |(id, _): &Shelved| !(corp && picked.surprise) && picked.has(*id);
     let mut everyone = rows.iter().flatten();
     let now = everyone.find(|(_, decks)| decks.iter().any(is_picked));
-    let choice = |of: Option<&(Name, Vec<Deck>)>| Choice {
+    let choice = |of: Option<&(Name, Vec<Shelved>)>| Choice {
         side,
         who: of.map(|(who, _)| *who),
         decks: of.map_or(0, |(_, decks)| decks.len()),
         colour: of.map_or(LinearRgba::rgb(0.3, 0.36, 0.6), |(who, _)| accent(who)),
         picked: of.map(|(who, _)| who) == now.map(|(who, _)| who),
     };
-    let go = |file| {
-        if corp {
-            Go::Corp(file)
-        } else {
-            Go::Runner(file.unwrap_or_default())
-        }
+    let go = |id| match id {
+        Some(id) if !corp => Go::Runner(id),
+        id => Go::Corp(id),
     };
     // Counted from the card, which is at the right of the Corp's.
     let from_card = |distance: f32, wide: f32| {
@@ -615,8 +753,10 @@ fn decks(
                     let distance = MARGIN - 3.0 + (column as f32 + aside) * APART.x;
                     let place = spot(from_card(distance, APART.x), 98.0 + number as f32 * APART.y);
                     let choice = choice(someone);
-                    let picture = choice.who.and_then(|who| portraits.identities.get(who));
-                    let picture = picture.unwrap_or(&portraits.unknown).clone();
+                    let picture = choice
+                        .who
+                        .map_or(&portraits.unknown, |who| portraits.of(who));
+                    let picture = picture.clone();
                     // Picking someone again keeps the deck they have.
                     let decks = someone.map(|(_, decks)| decks.iter());
                     let deck = decks.and_then(|mut decks| {
@@ -651,7 +791,7 @@ fn decks(
                         cell.with_child(l.text("?", Size::Purse, Color::WHITE));
                     }
                     cell.observe(pointed_at).observe(left_alone);
-                    picked_by(&mut cell, Pick::Go(go(deck.map(|(file, _)| *file))));
+                    picked_by(&mut cell, Pick::Go(go(deck.map(|(id, _)| *id))));
                 }
             }
             let Some((_, decks)) = now else { return };
@@ -665,13 +805,24 @@ fn decks(
                 Pickable::IGNORE,
             ))
             .with_children(|names| {
-                for deck in decks {
-                    let (file, list) = *deck;
-                    let pick = Pick::Go(go(Some(file)));
-                    let line = pen.choice(names, &short_name(list), is_picked(deck), wide, pick);
+                let most = if decks.len() > MOST_NAMES {
+                    MOST_NAMES - 1
+                } else {
+                    MOST_NAMES
+                };
+                // The one that is picked is always among them.
+                let further = decks.iter().skip(most).find(|deck| is_picked(deck));
+                let first = decks.iter().take(most - usize::from(further.is_some()));
+                for deck in first.chain(further) {
+                    let pick = Pick::Go(go(Some(deck.0)));
+                    let line = pen.choice(names, &short_name(deck), is_picked(deck), wide, pick);
                     if !corp {
-                        names.commands_mut().entity(line).insert(Listed(file));
+                        names.commands_mut().entity(line).insert(Listed(deck.0));
                     }
+                }
+                if decks.len() > most {
+                    let more = format!("{} more", decks.len() - most);
+                    pen.choice(names, &more, false, wide, Pick::Go(Go::Decks));
                 }
             });
         });
@@ -742,16 +893,17 @@ mod tests {
         let portraits = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/portraits");
         assert!(portraits.join("corp_back.jpg").exists());
         for side in [Side::Corp, Side::Runner] {
-            let rows = shelves(side);
+            let library = Library::new(None);
+            let rows = shelves(side, &library);
             assert!(rows.len() <= 5 && rows.iter().all(|row| row.len() <= 7));
             let everyone = || rows.iter().flatten();
             let decks: usize = everyone().map(|(_, decks)| decks.len()).sum();
-            assert_eq!(decks, all_decks(side).count());
+            assert_eq!(decks, library.built_in(side).count());
             for (who, decks) in everyone() {
                 assert!(portraits.join(format!("{who}.jpg")).exists(), "{who}");
                 // More would not fit beside the portraits.
-                assert!(decks.len() <= 7, "{who}");
-                let names: HashSet<_> = decks.iter().map(|(_, list)| short_name(list)).collect();
+                assert!(decks.len() <= MOST_NAMES, "{who}");
+                let names: HashSet<_> = decks.iter().map(short_name).collect();
                 assert_eq!(names.len(), decks.len(), "{who} has two decks of one name");
             }
         }
@@ -760,26 +912,31 @@ mod tests {
     #[test]
     fn a_surprise_is_any_corp_and_leaves_the_runner_alone() {
         let mut picked = Picked::default();
-        assert_eq!(picked.decided(7), picked.matchup);
+        let library = Library::new(None);
+        assert_eq!(picked.decided(7, &library), picked.players(&library));
         picked.surprise = true;
-        let corps = all_decks(Side::Corp).count();
-        let decided: Vec<_> = (0..corps as u64).map(|seed| picked.decided(seed)).collect();
-        for (_, list) in all_decks(Side::Corp) {
-            assert!(decided.iter().any(|matchup| matchup.corp() == list));
+        let corps = library.built_in(Side::Corp).count();
+        let decided = (0..corps as u64).map(|seed| picked.decided(seed, &library));
+        let decided: Vec<_> = decided.collect();
+        for (_, list) in library.built_in(Side::Corp) {
+            assert!(decided.iter().any(|players| players.corp == list));
         }
-        let runner = picked.matchup.runner();
-        assert!(decided.iter().all(|matchup| matchup.runner() == runner));
+        let runner = picked.players(&library).runner;
+        assert!(decided.iter().all(|players| players.runner == runner));
     }
 
     #[test]
     fn a_game_that_is_left_goes_on_where_it_was() {
         let mut app = App::new();
         let picked = Picked::default();
-        let mut table = Table::new(picked.matchup, 5);
+        let library = Library::new(None);
+        let mut table = Table::new(picked.players(&library), 5);
         table.skip(6);
         let credits = table.scene.credits;
         app.insert_resource(table)
             .insert_resource(picked)
+            .insert_resource(library)
+            .init_resource::<Bench>()
             .init_resource::<Playback>()
             .init_resource::<Left>()
             .init_resource::<Open>()

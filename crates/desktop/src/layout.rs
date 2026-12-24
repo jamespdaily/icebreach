@@ -179,7 +179,7 @@ pub fn seats(on: Screen, runner: Name, corp: Option<Name>, won: bool) -> Vec<Pla
                 place("corp at the end", corp, Zone::Identity, high, small),
             ]
         }
-        Screen::Game => Vec::new(),
+        Screen::Game | Screen::Decks | Screen::Editor => Vec::new(),
     }
 }
 

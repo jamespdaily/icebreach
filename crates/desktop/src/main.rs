@@ -16,10 +16,13 @@ mod choices;
 mod console;
 mod counters;
 mod decklist;
+mod decks;
 mod drag;
 mod game;
+mod grid;
 mod hud;
 mod layout;
+mod library;
 mod menu;
 mod mesh;
 mod places;
@@ -59,27 +62,29 @@ fn main() -> AppExit {
         settings::Remembered::last()
     };
     let backgrounds = check.backgrounds.unwrap_or(backgrounds);
-    if let Some(matchup) = check.asked() {
-        picked = menu::Picked {
-            matchup,
-            surprise: false,
-        };
+    if let Some(asked) = check.asked() {
+        picked = asked;
     }
-    let matchup = picked.matchup;
+    let library = library::Library::new(check.folder());
+    picked = picked.settled(&library);
+    let mut bench = decks::Bench::default();
+    bench.look_through(Screen::Home, picked);
+    let players = picked.players(&library);
     let mut table = match check.begins() {
         Screen::Game if check.punishing => {
-            Table::playing(matchup, Session::punishing(matchup, seed))
+            let session = Session::punishing(check.matchup, seed);
+            Table::playing(check.matchup.players(), session)
         }
-        Screen::Game => Table::new(matchup, seed),
-        Screen::Result => Table::played_out(matchup, seed),
-        lobby => Table::empty(lobby, matchup, picked.surprise),
+        Screen::Game => Table::new(players, seed),
+        Screen::Result => Table::played_out(players, seed),
+        lobby => Table::empty(lobby, players, picked.surprise),
     };
     table.skip(check.played);
     let shelf = saves::Shelf::new(check.folder());
     let mut left = menu::Left::default();
     if table.on == Screen::Home {
         left = menu::Left::since(shelf.take_up());
-        table = left.home(picked);
+        table = left.home(picked, &library);
     }
     let mut app = App::new();
     app.add_plugins(
@@ -114,6 +119,10 @@ fn main() -> AppExit {
     .insert_resource(theme::Theme::new(&table, backgrounds))
     .insert_resource(backgrounds)
     .insert_resource(picked)
+    .insert_resource(library)
+    .insert_resource(bench)
+    .init_resource::<grid::Grid>()
+    .init_resource::<grid::Carried>()
     .init_resource::<settings::Open>()
     .insert_resource(left)
     .insert_resource(shelf)
@@ -137,11 +146,17 @@ fn main() -> AppExit {
     .add_systems(
         Update,
         (
-            (cards::shrink_copies, keys, check::drive, hud::fit),
+            (
+                cards::shrink_copies,
+                keys,
+                decks::type_in,
+                check::drive,
+                hud::fit,
+            ),
             (
                 game::land,
                 game::pick,
-                menu::go,
+                (menu::go, decks::act).chain(),
                 game::play,
                 drag::forget,
                 drag::raise,
@@ -188,6 +203,9 @@ fn main() -> AppExit {
                 (
                     menu::draw,
                     menu::point_out,
+                    decks::fill,
+                    decks::draw,
+                    (grid::scroll, grid::lay_out, grid::carry, grid::read).chain(),
                     decklist::draw,
                     decklist::show_front,
                     result::draw,
@@ -284,7 +302,10 @@ fn keys(
     mut picks: MessageWriter<Pick>,
     mut settings: ResMut<settings::Open>,
     dragging: Res<drag::Dragging>,
+    mut bench: ResMut<decks::Bench>,
 ) {
+    // Letters are for typing where decks are changed.
+    let typing = table.on == Screen::Editor;
     if keys.just_pressed(KeyCode::F11) {
         window.mode = match window.mode {
             WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
@@ -294,13 +315,18 @@ fn keys(
     if keys.just_pressed(KeyCode::Space) {
         playback.hurry();
     }
-    if keys.just_pressed(KeyCode::KeyU) {
+    if keys.just_pressed(KeyCode::KeyU) && !typing {
         picks.write(Pick::Undo);
     }
     if keys.just_pressed(KeyCode::Escape) {
         // It closes what is open, or opens the settings if nothing is.
         let nothing = table.menu.is_none() && dragging.0.is_none();
-        if settings.0 || nothing && table.on != Screen::Matchup {
+        let decks = matches!(table.on, Screen::Decks | Screen::Editor);
+        if decks && !settings.0 {
+            if !bench.stop() {
+                picks.write(Pick::Deck(decks::Act::Back));
+            }
+        } else if settings.0 || nothing && table.on != Screen::Matchup {
             settings.0 = !settings.0;
         } else if table.on == Screen::Matchup {
             picks.write(Pick::Go(Go::Home));

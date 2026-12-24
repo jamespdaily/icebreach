@@ -7,7 +7,8 @@
 //! first two decks with that in their names. `--backgrounds city` shows those
 //! pictures behind the cards. `--screen result` shows how a game went that the
 //! practice Runner played. `--screen home` and `--screen matchup` begin there,
-//! as the game does when none of these ask for anything else. `--folder somewhere`
+//! as the game does when none of these ask for anything else, and `--screen decks`
+//! shows all the decks. `--folder somewhere`
 //! keeps the game that is being played there: a script leaves the player's own
 //! alone. `--script` takes steps separated by `;` and quits after the last:
 //!
@@ -20,6 +21,7 @@
 //! - `grip 9` shows that many cards in the grip
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
+//! - `type gamble` types that, and `scroll -3` turns the wheel
 //! - `hold` presses the button there and `release` lets go, to drag a card
 
 use std::collections::VecDeque;
@@ -27,7 +29,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bevy::input::ButtonState;
-use bevy::input::mouse::MouseButtonInput;
+use bevy::input::keyboard::{Key, KeyboardInput, NativeKeyCode};
+use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
+use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
@@ -36,6 +40,7 @@ use bevy::window::{CursorMoved, WindowEvent};
 use icebreach_play::Matchup;
 
 use crate::game::{Pick, Playback, Screen, Table};
+use crate::menu::Picked;
 use crate::settings::{self, Backgrounds};
 use crate::table::at;
 
@@ -88,6 +93,7 @@ impl Check {
                     check.screen = match value.as_str() {
                         "home" => Some(Screen::Home),
                         "matchup" => Some(Screen::Matchup),
+                        "decks" => Some(Screen::Decks),
                         "result" => Some(Screen::Result),
                         _ => Some(Screen::Game),
                     }
@@ -120,8 +126,8 @@ impl Check {
     }
 
     /// The decks that were asked for.
-    pub fn asked(&self) -> Option<Matchup> {
-        (self.decks || self.scripted()).then_some(self.matchup)
+    pub fn asked(&self) -> Option<Picked> {
+        (self.decks || self.scripted()).then(|| self.matchup.into())
     }
 
     /// Whether nobody is playing.
@@ -210,17 +216,41 @@ pub fn drive(
         }
     } else if let Some(side) = step.strip_prefix("turn ") {
         table.scene.yours = side == "runner";
+    } else if let Some(words) = step.strip_prefix("type ") {
+        for letter in words.chars() {
+            commands.write_message(KeyboardInput {
+                key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                logical_key: Key::Character(letter.to_string().into()),
+                state: ButtonState::Pressed,
+                text: Some(letter.to_string().into()),
+                repeat: false,
+                window: *window,
+            });
+        }
+        check.wait = 0.2;
+    } else if let Some(turns) = step.strip_prefix("scroll ") {
+        commands.write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: turns.parse().unwrap_or(0.0),
+            window: *window,
+            phase: TouchPhase::Moved,
+        });
+        check.wait = 0.2;
     } else if step == "!" || step == "hold" || step == "release" {
         let state = if step != "release" {
             ButtonState::Pressed
         } else {
             ButtonState::Released
         };
-        mouse.write(WindowEvent::MouseButtonInput(MouseButtonInput {
+        let button = MouseButtonInput {
             button: MouseButton::Left,
             state,
             window: *window,
-        }));
+        };
+        // One is for pointing, the other for whether it is held.
+        mouse.write(WindowEvent::MouseButtonInput(button));
+        commands.write_message(button);
         check.wait = 0.2;
         if let Some(script) = &mut check.script
             && step == "!"

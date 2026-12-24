@@ -2,12 +2,13 @@
 //! after Icebreach was closed.
 
 use std::io::{Error, ErrorKind, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bevy::prelude::*;
 use serde_json::{Value, json};
 
-use icebreach_play::{Effort, Matchup, Saved, Session};
+use icebreach_play::{Decklist, Effort, Matchup, Players, Saved, Session};
 
 use crate::game::Table;
 
@@ -33,16 +34,10 @@ impl Shelf {
         read(&text).map(Some)
     }
 
-    fn put(&self, matchup: Matchup, saved: &Saved) -> Result<()> {
+    fn put(&self, players: &Players, saved: &Saved) -> Result<()> {
         let Some(file) = &self.0 else { return Ok(()) };
-        if let Some(folder) = file.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        // The old one stays whole until the new one is.
-        let new = file.with_extension("new");
-        let game = json!({ "decks": matchup.to_string(), "game": saved });
-        std::fs::write(&new, game.to_string())?;
-        std::fs::rename(new, file)
+        let decks = [&players.runner, &players.corp].map(|list| list.written());
+        write_whole(file, &json!({ "decks": decks, "game": saved }).to_string())
     }
 
     fn clear(&self) -> Result<()> {
@@ -54,13 +49,35 @@ impl Shelf {
     }
 }
 
+/// Writes a file so that the old one stays whole until the new one is.
+pub fn write_whole(file: &Path, text: &str) -> Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension("new");
+    std::fs::write(&new, text)?;
+    std::fs::rename(new, file)
+}
+
+/// The decks of a game that was kept.
+fn decks(kept: &Value) -> Option<Players> {
+    // Only their names were kept once, when all of them came with the game.
+    if let Some(name) = kept.as_str() {
+        return Matchup::named(name).map(Matchup::players);
+    }
+    let list = |number: usize| Some(Arc::new(Decklist::read(kept[number].as_str()?).ok()?));
+    Some(Players {
+        runner: list(0)?,
+        corp: list(1)?,
+    })
+}
+
 fn read(text: &str) -> Result<Table> {
     let mut kept: Value = serde_json::from_str(text)?;
     let saved: Saved = serde_json::from_value(kept["game"].take())?;
-    let matchup = kept["decks"].as_str().and_then(Matchup::named);
-    let matchup = matchup.ok_or_else(|| Error::other("its decks are gone"))?;
+    let players = decks(&kept["decks"]).ok_or_else(|| Error::other("its decks are gone"))?;
     let session = Session::restore(saved, Effort::at_the_table()).map_err(Error::other)?;
-    Ok(Table::playing(matchup, session))
+    Ok(Table::playing(players, session))
 }
 
 /// Writes the game down whenever it has moved on, until its end has been seen.
@@ -81,7 +98,7 @@ pub fn keep(table: Res<Table>, shelf: Res<Shelf>, mut last: Local<Option<Saved>>
         if last.as_ref() == Some(&saved) {
             return;
         }
-        shelf.put(table.matchup, last.insert(saved))
+        shelf.put(&table.players, last.insert(saved))
     };
     if let Err(error) = done {
         warn!("The game could not be saved: {error}");
@@ -89,15 +106,15 @@ pub fn keep(table: Res<Table>, shelf: Res<Shelf>, mut last: Local<Option<Saved>>
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::game::Screen;
 
     /// A folder of its own that goes away with it.
-    struct Folder(PathBuf);
+    pub struct Folder(pub PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let name = format!("icebreach-{name}-{}", std::process::id());
             Self(std::env::temp_dir().join(name))
         }
@@ -132,16 +149,25 @@ mod tests {
                 .expect("nothing is wrong")
                 .is_none()
         );
-        let mut table = Table::playing(Matchup::ALL[3], Session::between(Matchup::ALL[3], 5));
+        let players = Matchup::ALL[3].players();
+        let session = Session::between(Matchup::ALL[3], 5);
+        let mut table = Table::playing(players.clone(), session);
         table.skip(9);
         let credits = table.scene.credits;
         let mut app = playing(folder.shelf(), table);
         let kept = folder.shelf().take_up().expect("nothing is wrong");
         let kept = kept.expect("it was put there");
-        assert_eq!((kept.on, kept.matchup), (Screen::Game, Matchup::ALL[3]));
+        assert_eq!(kept.on, Screen::Game);
+        // Writing a deck down puts its cards in order.
+        assert_eq!(kept.players.corp.written(), players.corp.written());
+        assert_eq!(kept.players.runner.written(), players.runner.written());
         assert_eq!(kept.scene.credits, credits);
         // Being somewhere else does not lose it.
-        app.insert_resource(Table::empty(Screen::Home, Matchup::STARTER, false));
+        app.insert_resource(Table::empty(
+            Screen::Home,
+            Matchup::STARTER.players(),
+            false,
+        ));
         app.update();
         assert!(
             folder
@@ -150,7 +176,7 @@ mod tests {
                 .expect("nothing is wrong")
                 .is_some()
         );
-        app.insert_resource(Table::played_out(Matchup::STARTER, 1));
+        app.insert_resource(Table::played_out(Matchup::STARTER.players(), 1));
         app.update();
         assert!(
             folder
@@ -173,10 +199,18 @@ mod tests {
     }
 
     #[test]
+    fn a_game_from_before_decks_could_be_made_goes_on() {
+        let saved = Session::between(Matchup::STARTER, 1).save();
+        let kept = json!({ "decks": Matchup::STARTER.to_string(), "game": saved });
+        let table = read(&kept.to_string()).expect("it is sound");
+        assert_eq!(table.players, Matchup::STARTER.players());
+    }
+
+    #[test]
     fn nothing_is_kept_without_a_folder() {
         let shelf = Shelf::new(None);
         let saved = Session::between(Matchup::STARTER, 1).save();
-        assert!(shelf.put(Matchup::STARTER, &saved).is_ok());
+        assert!(shelf.put(&Matchup::STARTER.players(), &saved).is_ok());
         assert!(shelf.take_up().expect("nothing is wrong").is_none());
     }
 }

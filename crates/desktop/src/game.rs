@@ -8,12 +8,13 @@ use std::thread;
 
 use bevy::prelude::*;
 use icebreach_engine::cards;
-use icebreach_play::Decklist;
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
-use icebreach_play::{Effort, Landing, Matchup, Runner, Scripted, Session, Story};
+use icebreach_play::{Decklist, Effort, Landing, Players, Runner, Scripted, Session, Story};
 
+use crate::decks::Act;
 use crate::drag::Dropped;
+use crate::library::DeckId;
 
 /// What the player is doing at the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,10 @@ pub enum Screen {
     Home,
     /// Picking both decks.
     Matchup,
+    /// Looking through all the decks there are.
+    Decks,
+    /// Changing one of them.
+    Editor,
     Game,
     /// How the last game went.
     Result,
@@ -40,7 +45,7 @@ pub enum Chart {
 #[derive(Resource)]
 pub struct Table {
     pub on: Screen,
-    pub matchup: Matchup,
+    pub players: Players,
     /// The game, once there is one.
     session: Option<Session>,
     pub scene: Scene,
@@ -90,6 +95,8 @@ pub enum Pick {
     /// The same two decks again.
     Rematch,
     Go(Go),
+    /// Something about the decks themselves.
+    Deck(Act),
 }
 
 /// Something picked away from the game itself.
@@ -98,9 +105,15 @@ pub enum Go {
     Home,
     /// To where decks are picked.
     Matchup,
-    /// This Corp's deck, by the name of its file, or a surprise.
-    Corp(Option<&'static str>),
-    Runner(&'static str),
+    /// To all the decks there are.
+    Decks,
+    /// To where this deck is changed.
+    Edit(DeckId),
+    /// To where decks are picked, with this one.
+    Play(DeckId),
+    /// This Corp's deck, or a surprise.
+    Corp(Option<DeckId>),
+    Runner(DeckId),
     /// A new game with the decks that were picked.
     Start,
     /// The table as it was when the game ended.
@@ -168,15 +181,16 @@ impl Playback {
 }
 
 impl Table {
-    pub fn new(matchup: Matchup, seed: u64) -> Self {
+    pub fn new(players: Players, seed: u64) -> Self {
         let effort = Effort::at_the_table();
-        Self::playing(matchup, Session::thinking(matchup, seed, effort))
+        let session = Session::thinking(players.setup(seed), effort);
+        Self::playing(players, session)
     }
 
-    pub fn playing(matchup: Matchup, session: Session) -> Self {
+    pub fn playing(players: Players, session: Session) -> Self {
         Self {
             on: Screen::Game,
-            matchup,
+            players,
             scene: session.scene(),
             session: Some(session),
             story: None,
@@ -190,31 +204,31 @@ impl Table {
 
     /// How a game went that nobody watched, between the practice Runner and a
     /// Corp that does not think ahead.
-    pub fn played_out(matchup: Matchup, seed: u64) -> Self {
+    pub fn played_out(players: Players, seed: u64) -> Self {
         let mut last = None;
         let (mut corp, mut runner) = (Scripted, Runner::default());
-        play_and_tell(matchup.setup(seed), &mut corp, &mut runner, |game, _| {
+        play_and_tell(players.setup(seed), &mut corp, &mut runner, |game, _| {
             last = Some(game.replay());
         });
         let session = last.and_then(Session::resume);
-        let mut table = Self::playing(matchup, session.expect("it was just played"));
+        let mut table = Self::playing(players, session.expect("it was just played"));
         table.sum_up();
         table
     }
 
     /// A table without a game on it, only whoever would play. The Corp can be a
     /// surprise.
-    pub fn empty(on: Screen, matchup: Matchup, surprise: bool) -> Self {
+    pub fn empty(on: Screen, players: Players, surprise: bool) -> Self {
         let identity = |list: &Decklist| {
             let identity = cards::find(&list.deck.identity);
             identity.expect("every deck has one").id
         };
-        let corp = (!surprise).then(|| identity(matchup.corp()));
+        let corp = (!surprise).then(|| identity(&players.corp));
         Self {
             on,
-            matchup,
+            scene: Scene::empty(identity(&players.runner), corp),
+            players,
             session: None,
-            scene: Scene::empty(identity(matchup.runner()), corp),
             story: None,
             chart: Chart::default(),
             show: None,
@@ -819,9 +833,9 @@ pub fn pick(
                     table.catch_up();
                 }
             }
-            Pick::Rematch => *table = Table::new(table.matchup, seed_from_clock()),
+            Pick::Rematch => *table = Table::new(table.players.clone(), seed_from_clock()),
             // The lobby sees to it.
-            Pick::Go(_) => {}
+            Pick::Go(_) | Pick::Deck(_) => {}
         }
     }
 }
@@ -865,6 +879,8 @@ pub fn play(
 
 #[cfg(test)]
 mod tests {
+    use icebreach_play::Matchup;
+
     use super::*;
 
     #[test]
@@ -878,7 +894,7 @@ mod tests {
                 break before;
             }
         };
-        let table = Table::playing(matchup, last.clone());
+        let table = Table::playing(matchup.players(), last.clone());
         let mut playback = Playback::default();
         playback.start(last, 0, None);
         let mut app = App::new();
@@ -902,7 +918,7 @@ mod tests {
     fn a_game_that_is_over_is_summed_up_and_can_be_looked_back_at() {
         let mut won = [false; 2];
         for seed in 0..12 {
-            let mut table = Table::played_out(Matchup::ALL[seed], seed as u64);
+            let mut table = Table::played_out(Matchup::ALL[seed].players(), seed as u64);
             won[usize::from(table.won())] = true;
             let story = table.story.clone().expect("it is over");
             assert_eq!(story.won, table.won());
@@ -948,7 +964,8 @@ mod tests {
         let kinds = |beats: &[Beat]| -> Vec<_> { beats.iter().map(|beat| beat.kind).collect() };
         let mut clicks = 0;
         for (seed, matchup) in Matchup::ALL.into_iter().enumerate() {
-            let mut table = Table::playing(matchup, Session::between(matchup, seed as u64));
+            let mut table =
+                Table::playing(matchup.players(), Session::between(matchup, seed as u64));
             for turn in 0..60 {
                 let count = table.options().len();
                 if count == 0 {
@@ -1005,9 +1022,9 @@ mod tests {
             let place = usize::try_from(seed / 2).expect("small") % Matchup::ALL.len();
             let matchup = Matchup::ALL[place];
             let mut table = if seed % 2 == 0 {
-                Table::playing(matchup, Session::between(matchup, seed))
+                Table::playing(matchup.players(), Session::between(matchup, seed))
             } else {
-                Table::playing(matchup, Session::punishing(matchup, seed))
+                Table::playing(matchup.players(), Session::punishing(matchup, seed))
             };
             for turn in 0..160 {
                 let count = table.options().len();

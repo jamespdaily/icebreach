@@ -10,7 +10,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use icebreach_engine::CardType;
-use icebreach_play::Matchup;
+use icebreach_play::Players;
 use icebreach_play::show::Name;
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
@@ -125,20 +125,31 @@ pub fn fetch(
     assets: Res<AssetServer>,
     mut art: ResMut<CardArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut picked: Local<Option<(Matchup, f32)>>,
-    mut loaded: Local<Option<Matchup>>,
+    mut picked: Local<Option<(Players, f32)>>,
+    mut loaded: Local<Option<Players>>,
 ) {
-    let new = picked.is_none_or(|(matchup, _)| matchup != table.matchup);
-    let since = picked.filter(|_| !new).map_or(0.0, |(_, since)| since);
-    *picked = Some((table.matchup, since + time.delta_secs()));
+    if matches!(table.on, Screen::Decks | Screen::Editor) {
+        return;
+    }
+    let same = picked
+        .as_mut()
+        .filter(|(players, _)| *players == table.players);
+    let new = same.is_none();
+    let since = same.map_or(0.0, |(_, since)| {
+        *since += time.delta_secs();
+        *since
+    });
+    if new {
+        *picked = Some((table.players.clone(), 0.0));
+    }
     let all = table.on == Screen::Game || since > SETTLED;
-    if !new && (!all || *loaded == Some(table.matchup)) {
+    if !new && (!all || loaded.as_ref() == Some(&table.players)) {
         return;
     }
     if all {
-        *loaded = Some(table.matchup);
+        *loaded = Some(table.players.clone());
     }
-    let mut cards = table.matchup.cards();
+    let mut cards = table.players.cards();
     cards.retain(|def| all || matches!(def.card_type, CardType::Identity { .. }));
     for def in cards {
         let name = def.id;
@@ -919,6 +930,8 @@ pub fn outline(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    use icebreach_play::Matchup;
 
     use super::*;
 

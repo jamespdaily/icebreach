@@ -28,7 +28,8 @@ need no graphics card or connection for it.
 2. **Save and resume.** Built: a game goes on after Icebreach was closed.
 3. **Design pass: from launch to a game.** Pictures first, then building. See
    below.
-4. **Deck screen and editor**, with decks from NetrunnerDB.
+4. **Deck screen and editor.** Built, for decks of your own and those that come
+   with the game. Decks from NetrunnerDB are next.
 5. **Sound, and bigger moments for steals and scores.** *Idea.*
 6. **Boards for the other factions, playing as the Corp, a web version.** *Ideas.*
 
@@ -56,9 +57,7 @@ first four are any good.
 
 ## From launch to a game
 
-Home, Matchup and Result are in the game, with the built-in decks. Still to come
-are a game that is still there after closing Icebreach, difficulty, and
-everything about decks of your own.
+All of it is in the game but difficulty and the decks from NetrunnerDB.
 
     Launch -> Home -+- Continue -> the saved game
                     +- Play     -> Matchup -> game -> Result -+- Rematch
@@ -68,8 +67,7 @@ everything about decks of your own.
 - **Home** is the table itself, with the last deck on it.
 - **Matchup** always comes before a game, with the last decks picked. It shows both identities, the difficulty and one button to start.
   The Corp's deck can be a surprise.
-  Your deck is listed there by kind of card, and gets a way into the editor
-  once there is one.
+  Your deck is listed there by kind of card, with a way to all the others.
 - **Decks** are identity cards on a shelf: yours, built in, NetrunnerDB.
 - **Editor**: the card pool on one side and the deck on the other, by dragging.
   What breaks a deck-building rule is said next to it, and an unfinished deck

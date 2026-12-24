@@ -1,6 +1,6 @@
 //! The rules for building a deck.
 
-use icebreach_engine::{Deck, DeckProblem};
+use icebreach_engine::{CardType, Deck, DeckProblem, Faction, cards};
 
 /// 40 cards with 18 agenda points and no influence spent.
 fn legal() -> Deck {
@@ -19,6 +19,29 @@ fn legal() -> Deck {
         .with("clearinghouse", 3)
         .with("regolith_mining_license", 3)
         .with("malapert_data_vault", 1)
+}
+
+#[test]
+fn a_card_says_how_many_of_it_a_deck_may_have() {
+    let find = |id| cards::find(id).expect(id);
+    let loup = find("rene_loup_arcemont_party_animal");
+    let nova = find("nova_initiumia_catalyst_impetus");
+    let weyland = find("weyland_consortium_built_to_last");
+    let gamble = find("sure_gamble");
+    assert_eq!(gamble.copies_with(loup), 3);
+    assert_eq!(gamble.copies_with(nova), 1);
+    assert_eq!(gamble.copies_with(weyland), 0);
+    assert_eq!(nova.copies_with(loup), 0);
+    let agendas = cards::all()
+        .iter()
+        .filter(|def| matches!(def.card_type, CardType::Agenda { .. }));
+    for agenda in agendas {
+        let ours = matches!(
+            agenda.faction,
+            Faction::WeylandConsortium | Faction::NeutralCorp
+        );
+        assert_eq!(agenda.copies_with(weyland) > 0, ours, "{}", agenda.title);
+    }
 }
 
 #[test]
