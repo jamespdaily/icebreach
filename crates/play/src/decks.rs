@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use icebreach_engine::{CardDef, CardType, Deck, Setup, cards};
+use icebreach_engine::{CardDef, CardType, Deck, Setup, Side, cards};
 use thiserror::Error;
 
 /// A deck and what it is called.
@@ -223,6 +223,35 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
     };
     files.into_iter().map(read).collect()
 });
+
+/// Decks that players who learn never get to practise with or against, which
+/// shows how they do with new ones. There are some of every faction.
+pub const HELD_OUT: [&str; 16] = [
+    "haas-fabricator",
+    "leo-luxury",
+    "jinteki-mitosis",
+    "pt-untaian",
+    "reality-plus-tags",
+    "nebula",
+    "weyland-cerrado",
+    "thule",
+    "loup-wheels",
+    "ryo-dive",
+    "zahya-mark",
+    "nyusha",
+    "tao-spree",
+    "magdalene-doll",
+    "sebastiao",
+    "padma",
+];
+
+/// Every deck of one side, by the name of its file.
+pub fn all_decks(side: Side) -> impl Iterator<Item = (&'static str, &'static Decklist)> {
+    let decks = DECKS.iter().map(|(file, list)| (*file, list));
+    decks.filter(move |(_, list)| {
+        cards::find(&list.deck.identity).is_some_and(|identity| identity.side == side)
+    })
+}
 
 /// Who plays whom, by the names of their decks' files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

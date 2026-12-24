@@ -393,6 +393,12 @@ impl Game {
         self.choices.len()
     }
 
+    /// What the game began with.
+    #[must_use]
+    pub fn setup(&self) -> &Setup {
+        &self.setup
+    }
+
     /// How many agenda points win.
     #[must_use]
     pub fn points_to_win(&self) -> u32 {

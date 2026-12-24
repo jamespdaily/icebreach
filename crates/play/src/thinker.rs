@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::num::NonZero;
+use std::sync::Arc;
 use std::thread;
 
 use icebreach_engine::{
@@ -14,6 +15,7 @@ use icebreach_engine::{
 };
 
 use crate::corp;
+use crate::net::{self, Net, Placed, Position};
 use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
@@ -67,6 +69,8 @@ pub struct Thinker {
     effort: Effort,
     /// What the Runner knows from accesses, as far as this side can tell.
     runner: Runner,
+    /// What tells how good a game looks, if not the rules of thumb.
+    net: Option<Arc<Net>>,
 }
 
 /// A choice being tried out, and how its games ended up.
@@ -141,6 +145,16 @@ impl Thinker {
             side: Side::Corp,
             effort,
             runner: Runner::default(),
+            net: None,
+        }
+    }
+
+    /// The same, going by what a network has learned and not by rules of thumb.
+    #[must_use]
+    pub fn trained(self, net: Arc<Net>) -> Self {
+        Self {
+            net: Some(net),
+            ..self
         }
     }
 
@@ -205,10 +219,12 @@ impl Thinker {
         choices: &[Choice],
         last_turn: u32,
     ) -> Vec<Vec<f32>> {
+        let judge = Judge::new(self.net.as_deref(), game);
         let play = |seed: &u64| -> Vec<f32> {
             let imagined = game.imagine(*seed);
             let play = |choice: &Choice| {
                 let looks = play_on(imagined.fork(), *choice, self.runner_for(*seed), last_turn);
+                let looks = judge.outlook(&looks);
                 match self.side {
                     Side::Corp => looks,
                     Side::Runner => -looks,
@@ -235,8 +251,33 @@ impl Thinker {
     }
 }
 
-/// How good things look for the Corp a few turns after this choice.
-fn play_on(mut game: Game, choice: Choice, mut runner: Runner, last_turn: u32) -> f32 {
+/// Tells how good a game looks for the Corp.
+struct Judge<'a> {
+    net: Option<(&'a Net, Vec<Placed>)>,
+}
+
+impl<'a> Judge<'a> {
+    fn new(net: Option<&'a Net>, game: &Game) -> Self {
+        Self {
+            net: net.map(|net| (net, net::decks(game.setup()))),
+        }
+    }
+
+    /// Only comparisons mean anything, and only with the same judge.
+    fn outlook(&self, game: &Game) -> f32 {
+        match &self.net {
+            Some((net, decks)) if game.outcome().is_none() => {
+                net.chance(&Position::new(game), decks)
+            }
+            Some(_) if outlook(game) > 0.0 => 1.0,
+            Some(_) => 0.0,
+            None => outlook(game),
+        }
+    }
+}
+
+/// The game a few turns after this choice.
+fn play_on(mut game: Game, choice: Choice, mut runner: Runner, last_turn: u32) -> Game {
     let mut next = Some(choice);
     while let Some(choice) = next {
         let events = game.choose(choice).expect("only what is on offer is tried");
@@ -248,7 +289,7 @@ fn play_on(mut game: Game, choice: Choice, mut runner: Runner, last_turn: u32) -
         }
         next = corp::answer(&game).or_else(|| runner.answer(&game));
     }
-    outlook(&game)
+    game
 }
 
 /// The first of the Corp's turns that is no earlier than this one. The Corp
@@ -282,7 +323,7 @@ fn different(game: &Game, decision: &Decision) -> Vec<Choice> {
 
 /// How well the Corp is doing, in credits. Either side winning is worth more
 /// than anything else could be.
-fn outlook(game: &Game) -> f32 {
+pub(crate) fn outlook(game: &Game) -> f32 {
     const WIN: f32 = 100.0;
     if let Some(outcome) = game.outcome() {
         return if outcome.winner == Side::Corp {

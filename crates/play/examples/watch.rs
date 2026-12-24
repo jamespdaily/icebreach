@@ -105,8 +105,7 @@ fn watched(number: usize) -> Seen {
     let mut runner = runners[number / Matchup::ALL.len() % runners.len()].clone();
     let mut watch = Watch::default();
     let played = play_and_tell(
-        matchup(number),
-        1 + number as u64,
+        matchup(number).setup(1 + number as u64),
         &mut Scripted,
         &mut runner,
         |game, events| watch.saw(game, events),

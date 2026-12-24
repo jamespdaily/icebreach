@@ -258,7 +258,12 @@ mod tests {
         for (seed, matchup) in (1..).zip(Matchup::ALL) {
             let mut watch = Watch::default();
             let see = |game: &Game, events: &[Event]| watch.saw(game, events);
-            play_and_tell(matchup, seed, &mut Scripted, &mut Runner::default(), see);
+            play_and_tell(
+                matchup.setup(seed),
+                &mut Scripted,
+                &mut Runner::default(),
+                see,
+            );
             let odd: Vec<String> = watch.oddities().iter().map(Oddity::to_string).collect();
             assert!(odd.is_empty(), "{matchup}, game {seed}: {odd:#?}");
             assert!(watch.used().next().is_some());

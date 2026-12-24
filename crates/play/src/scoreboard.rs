@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::thread;
 
-use icebreach_engine::{Choice, Event, Game, Outcome, Side, WinReason};
+use icebreach_engine::{Choice, Event, Game, Outcome, Setup, Side, WinReason};
 
 use crate::decks::Matchup;
 
@@ -41,7 +41,7 @@ pub struct Played {
 /// If a player leaves its own decision unanswered or the game never ends, which
 /// are both mistakes in the player.
 pub fn play(matchup: Matchup, seed: u64, corp: &mut dyn Player, runner: &mut dyn Player) -> Played {
-    play_and_tell(matchup, seed, corp, runner, |_, _| {})
+    play_and_tell(matchup.setup(seed), corp, runner, |_, _| {})
 }
 
 /// As [`play`], telling someone else about the game after every choice: how it
@@ -51,13 +51,13 @@ pub fn play(matchup: Matchup, seed: u64, corp: &mut dyn Player, runner: &mut dyn
 ///
 /// As [`play`] does.
 pub fn play_and_tell(
-    matchup: Matchup,
-    seed: u64,
+    setup: Setup,
     corp: &mut dyn Player,
     runner: &mut dyn Player,
     mut tell: impl FnMut(&Game, &[Event]),
 ) -> Played {
-    let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
+    let seed = setup.seed;
+    let (mut game, _) = Game::new(setup).expect("the decks can be played");
     tell(&game, &[]);
     for _ in 0..MOST_CHOICES {
         let Some(decision) = game.decision() else {

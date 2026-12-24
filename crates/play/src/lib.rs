@@ -3,6 +3,7 @@
 
 mod corp;
 mod decks;
+pub mod net;
 mod plan;
 mod reading;
 mod runner;
@@ -18,7 +19,7 @@ pub mod watch;
 mod worth;
 
 pub use corp::Scripted;
-pub use decks::Matchup;
+pub use decks::{Decklist, HELD_OUT, Matchup, all_decks};
 pub use runner::Runner;
 pub use session::{Landing, Session, Spot};
 pub use thinker::{Effort, Thinker};
