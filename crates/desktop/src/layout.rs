@@ -15,7 +15,9 @@ pub const ICE: f32 = 1.0 / CARD;
 const RIG: (f32, f32) = (-5.45, 5.45);
 const RIG_Y: f32 = -1.32;
 /// Where the servers go. The Corp's identity and points are to the right.
-pub const SERVERS: (f32, f32) = (-6.33, 5.2);
+pub const SERVERS: (f32, f32) = (-6.6, 4.75);
+/// The middle of them, while there is room.
+const SERVERS_X: f32 = -0.4;
 /// How wide a server is while there is room.
 pub const WIDEST: f32 = 1.6;
 /// With fewer servers than this, there is still room left for as many.
@@ -35,17 +37,21 @@ const GRIP: (f32, f32) = (-3.25, 4.0);
 pub const GRIP_Y: f32 = -3.2;
 /// How high the grip is held above the table.
 pub const HELD: f32 = 0.4;
-/// The Runner, with their clicks around them, and how large they are.
+/// The Runner, and how large they are.
 pub const RUNNER: Vec2 = Vec2::new(-6.16, -3.0);
 pub const RUNNER_SIZE: f32 = 1.14;
-/// The top left corner of their console, and where the credits are in it.
-pub const CONSOLE: Vec2 = Vec2::new(-5.54, -2.46);
-pub const CREDITS: Vec2 = Vec2::new(-5.2, -2.76);
-/// The Corp, and below it its clicks and console.
+/// Where their credits come out from behind them, and the middle of the number.
+pub const CONSOLE: Vec2 = Vec2::new(-5.64, -2.70);
+pub const CREDITS: Vec2 = Vec2::new(-5.35, -2.92);
+/// The Corp, and where its credits come out.
 pub const CORP: Vec2 = Vec2::new(6.41, 3.2);
 pub const CORP_SIZE: f32 = 1.0;
-pub const CORP_CONSOLE: Vec2 = Vec2::new(5.9, 2.42);
-pub const CORP_CREDITS: Vec2 = Vec2::new(6.2, 2.2);
+pub const CORP_CONSOLE: Vec2 = Vec2::new(5.97, 3.51);
+pub const CORP_CREDITS: Vec2 = Vec2::new(5.2, 3.3);
+/// Across the Runner, while they are tagged.
+pub const TAGGED: Vec2 = Vec2::new(-6.2, -3.24);
+/// The clicks left, over what ends the turn.
+pub const CLICKS: Vec2 = Vec2::new(7.0, 0.42);
 /// What ends the turn.
 pub const KEY: Vec2 = Vec2::new(6.24, PORT_Y);
 /// Where a card is held up for everyone to see.
@@ -99,7 +105,10 @@ pub struct Lane {
 pub fn lanes(servers: usize) -> Vec<Lane> {
     let shown = servers.max(FEWEST) as f32;
     let width = ((SERVERS.1 - SERVERS.0) / shown).min(WIDEST);
-    let left = (SERVERS.0 + SERVERS.1 - width * shown) / 2.0;
+    let across = width * shown;
+    let left = (SERVERS_X - across / 2.0)
+        .min(SERVERS.1 - across)
+        .max(SERVERS.0);
     (0..servers)
         .map(|i| Lane {
             x: left + width * (i as f32 + 0.5),
@@ -405,18 +414,16 @@ fn corp(board: &Board) -> Vec<Place> {
         key: format!("lasting {name}"),
         name: Some(name),
         zone: Zone::Scored,
-        at: Vec2::new(4.9, 3.3 - 0.2 * i as f32),
+        at: Vec2::new(5.2, 2.0 - 0.2 * i as f32),
         height: 0.03 * i as f32,
         width: 0.5,
         turn: 0.0,
     }));
-    // Under the console, which is taller with bad publicity in it.
-    let scored = if board.bad_publicity > 0 { 0.84 } else { 1.0 };
     places.extend(board.scored.iter().enumerate().map(|(i, &name)| Place {
         key: format!("scored {i}"),
         name: Some(name),
         zone: Zone::Scored,
-        at: Vec2::new(6.18 + beside(board.scored.len()) * i as f32, scored),
+        at: Vec2::new(6.18 + beside(board.scored.len()) * i as f32, 1.3),
         height: 0.03 * i as f32,
         width: 0.56,
         turn: 0.0,

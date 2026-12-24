@@ -1,4 +1,4 @@
-// A key that comes to a point at both ends, lit from above.
+// A key that comes to a point at both ends, or is cut another way, lit from above.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 struct Face {
@@ -6,7 +6,9 @@ struct Face {
     bottom: vec4<f32>,
     edge: vec4<f32>,
     // How strongly it glows, how much of its node's height is the key, and how
-    // much its upper half shines.
+    // much its upper half shines. Then how it is cut: 0 to a point at both ends,
+    // 1 straight at its left and slanting at its right, -1 the other way round,
+    // and 2 straight at both.
     shape: vec4<f32>,
 }
 
@@ -23,7 +25,15 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let tall = half.y * face.shape.y;
     let spare = half.y - tall;
     let wide = half.x - spare;
-    let ends = (q.x + q.y * SLOPE - wide) / length(vec2(1.0, SLOPE));
+    var ends = (q.x + q.y * SLOPE - wide) / length(vec2(1.0, SLOPE));
+    let cut = face.shape.w;
+    if cut > 1.5 {
+        ends = q.x - wide;
+    } else if cut != 0.0 {
+        let along = p.x * cut;
+        let slant = (along + (p.y + tall) * SLOPE - wide) / length(vec2(1.0, SLOPE));
+        ends = max(slant, -along - wide);
+    }
     let outside = max(ends, q.y - tall);
     let thick = max(tall * 0.065, 1.0);
 

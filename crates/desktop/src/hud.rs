@@ -2,18 +2,18 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_engine::Side;
 use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::count;
 
 use crate::cards::{Card, CardArt, Hovered};
 use crate::choices::{self, Face, Look as KeyLook, Pen};
 use crate::console;
-use crate::counters::{Control, click_spots};
+use crate::counters::Control;
 use crate::drag::Dragging;
 use crate::game::{Happened, Pick, Playback, Table};
 use crate::layout::{
-    CARD, CONSOLE, Grip, HEAP, ICE, KEY, PILE, Place, STACK, Zone, ice_y, lanes, places,
+    CARD, CONSOLE, CORP_CONSOLE, Grip, HEAP, ICE, KEY, PILE, Place, STACK, Zone, ice_y, lanes,
+    places,
 };
 use crate::shafts::ServerPad;
 use crate::table::{TEAL, VIEW, at};
@@ -30,7 +30,6 @@ pub const RED: Color = Color::srgb(1.0, 0.27, 0.22);
 /// The colour of a printed virus counter.
 const VIRUS: Color = Color::srgb(1.0, 0.55, 0.22);
 const POWER: Color = Color::srgb(0.45, 0.85, 1.0);
-pub const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
 /// Something that is bad for whoever has it.
 pub const WARNING: Color = Color::srgb(1.0, 0.72, 0.2);
 pub const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
@@ -349,7 +348,6 @@ pub fn draw(
     let scene = &table.scene;
     let l = &*letters;
     servers(&mut commands, &table, l, pointed.as_deref());
-    clicks(&mut commands, &table, l);
     piles(&mut commands, &table, l);
     on_cards(&mut commands, &table, l);
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
@@ -471,14 +469,6 @@ fn cards_in(board: &Board, server: &str) -> Option<usize> {
         "Archives" => Some(board.archives.0.len() + board.archives.1),
         _ => None,
     }
-}
-
-/// The symbol on a click that is left, or was spent.
-fn gem(commands: &mut Commands, l: &Letters, left: bool, spot: Vec3) {
-    let colour = if left { Color::WHITE } else { SPENT };
-    commands
-        .spawn(pinned(spot))
-        .with_child(l.symbol(&l.click, 21.0, colour));
 }
 
 /// Dark behind words that lie on the scene, which can be bright.
@@ -613,19 +603,6 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
                     row.spawn(l.text(&note, Size::Small, SOFT));
                 }
             });
-    }
-}
-
-/// The click symbols around both portraits.
-fn clicks(commands: &mut Commands, table: &Table, l: &Letters) {
-    let scene = &table.scene;
-    for (side, clicks) in [
-        (Side::Runner, scene.clicks),
-        (Side::Corp, scene.board.clicks),
-    ] {
-        for (left, spot) in click_spots(side, clicks) {
-            gem(commands, l, left, spot);
-        }
     }
 }
 
@@ -981,6 +958,14 @@ fn explained(control: Control, table: &Table) -> Explained {
             if can { "Draw a card" } else { "Your stack" }.to_owned(),
             format!("{} left", count(scene.deck, "card")),
         ),
+        Control::Points => plain(
+            format!("{} agenda points", scene.points),
+            format!("Steal {} to win", scene.points_to_win),
+        ),
+        Control::CorpPoints => plain(
+            format!("{} agenda points", scene.board.points),
+            format!("The Corp wins at {}", scene.board.points_to_win),
+        ),
         Control::Memory => plain(
             "Memory".to_owned(),
             format!("Your programs use {} of {}", scene.memory.0, scene.memory.1),
@@ -1054,7 +1039,8 @@ pub fn explain(
         Control::Stack => (at(STACK.x, STACK.y + 1.15, 0.0), LIME),
         Control::Credits => (over_console(), LIME),
         Control::Tag => (over_console(), WARNING),
-        Control::Memory => (over_console(), SOFT),
+        Control::Memory | Control::Points => (over_console(), SOFT),
+        Control::CorpPoints => (at(CORP_CONSOLE.x - 0.75, CORP_CONSOLE.y - 1.0, 0.0), SOFT),
         Control::CoreDamage => (over_console(), RED),
     };
     commands

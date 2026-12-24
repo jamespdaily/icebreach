@@ -548,18 +548,29 @@ pub fn deal(
     }
 }
 
-/// Colours the frames around the identities.
+/// Around a Runner who is tagged.
+const WARNED: LinearRgba = LinearRgba::rgb(1.0, 0.30, 0.0);
+
+/// Colours the frames around the identities. A Runner who is tagged has a warning
+/// around them.
 pub fn frame(
     theme: Res<Theme>,
+    table: Res<Table>,
     art: Res<CardArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let softened = |colour: LinearRgba| colour.mix(&LinearRgba::WHITE, 0.12);
+    let runner = if table.scene.tags > 0 {
+        WARNED
+    } else {
+        softened(theme.runner.accent)
+    };
     for (frame, colour) in [
-        (&art.runner_frame, theme.runner.accent),
-        (&art.corp_frame, theme.corp.accent),
+        (&art.runner_frame, runner),
+        (&art.corp_frame, softened(theme.corp.accent)),
     ] {
         if let Some(mut frame) = materials.get_mut(frame) {
-            frame.emissive = colour.mix(&LinearRgba::WHITE, 0.12);
+            frame.emissive = colour;
         }
     }
 }

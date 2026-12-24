@@ -14,6 +14,7 @@
 //! - `@out.png` takes a picture
 //! - `swap` starts a new game between the next two decks
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
+//! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
@@ -154,6 +155,8 @@ pub fn drive(
         table.scene.core_damage = amount.parse().unwrap_or(0);
     } else if let Some(amount) = step.strip_prefix("tags ") {
         table.scene.tags = amount.parse().unwrap_or(0);
+    } else if let Some(amount) = step.strip_prefix("publicity ") {
+        table.scene.board.bad_publicity = amount.parse().unwrap_or(0);
     } else if let Some(count) = step.strip_prefix("grip ") {
         let hand = &mut table.scene.hand;
         let held = hand.clone();

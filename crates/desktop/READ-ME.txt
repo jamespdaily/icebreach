@@ -11,7 +11,7 @@ PLAYING
   what it does.
   Click a card in your grip to play or install it, or one in your rig to use it.
   Click your credits to gain 1 credit. Click your stack to draw a card.
-  Click your tags, under your credits, to remove one.
+  Click the strip across your portrait to remove a tag.
   Point at a server to see what it would cost to get in. Click it to run.
   Click End turn, at the right, when you have no clicks left.
   Point at any face-up card to read it.

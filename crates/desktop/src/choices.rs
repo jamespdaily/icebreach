@@ -32,8 +32,8 @@ struct Colours {
     top: Vec4,
     bottom: Vec4,
     edge: Vec4,
-    /// How strongly it glows, how much of its node's height is the key, and how
-    /// much its upper half shines.
+    /// How strongly it glows, how much of its node's height is the key, how much
+    /// its upper half shines, and how it is cut.
     shape: Vec4,
 }
 
@@ -50,6 +50,28 @@ impl UiMaterial for Face {
     }
 }
 
+/// How the ends of a key are cut.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Cut {
+    /// To a point at both ends.
+    Pointed,
+    /// Straight where it comes out from a portrait, and slanting at its other end.
+    ToTheRight,
+    ToTheLeft,
+    Straight,
+}
+
+impl Cut {
+    fn number(self) -> f32 {
+        match self {
+            Self::Pointed => 0.0,
+            Self::ToTheRight => 1.0,
+            Self::ToTheLeft => -1.0,
+            Self::Straight => 2.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look {
     /// What the player will usually want.
@@ -58,38 +80,49 @@ pub enum Look {
     Other,
     /// Being rid of something bad.
     Warning,
+    /// A warning that nothing can be done about now.
+    Warned,
+    /// Something of this colour that is not for pressing.
+    Plain(LinearRgba),
     /// It can't be pressed now.
     Dark,
 }
 
 impl Look {
-    fn colours(self, theme: &Theme, lit: bool) -> Colours {
+    fn colours(self, theme: &Theme, lit: bool, cut: Cut) -> Colours {
         let (colour, glow) = match self {
             Self::Main => (theme.runner.accent, 0.5),
             Self::Other => (LinearRgba::rgb(0.075, 0.06, 0.62), 0.22),
-            Self::Warning => (LinearRgba::rgb(0.80, 0.24, 0.01), 0.3),
+            Self::Warning => (LinearRgba::rgb(1.0, 0.42, 0.02), 0.3),
+            Self::Warned => (LinearRgba::rgb(0.78, 0.30, 0.01), 0.0),
+            Self::Plain(colour) => (colour, 0.0),
             Self::Dark => (LinearRgba::rgb(0.012, 0.008, 0.03), 0.0),
         };
         let (up, glow) = match (self, lit) {
-            (Self::Dark, _) => (0.0, glow),
+            (Self::Dark | Self::Warned | Self::Plain(_), _) => (0.0, glow),
             (_, true) => (0.16, glow + 0.35),
             (_, false) => (0.035, glow),
         };
         let top = colour.mix(&LinearRgba::WHITE, up);
-        let bottom = colour * if lit { 0.62 } else { 0.36 };
+        let bottom = colour
+            * if lit || matches!(self, Self::Warning | Self::Warned) {
+                0.62
+            } else {
+                0.36
+            };
         let edge = match self {
             Self::Dark => LinearRgba::new(0.5, 0.6, 0.8, 0.35),
             _ => LinearRgba::rgb(1.0, 0.86, 0.82),
         };
         Colours {
-            top: top.with_alpha(0.97).to_vec4(),
-            bottom: bottom.with_alpha(0.97).to_vec4(),
+            top: top.with_alpha(1.0).to_vec4(),
+            bottom: bottom.with_alpha(1.0).to_vec4(),
             edge: edge.to_vec4(),
             shape: Vec4::new(
                 glow,
                 FILLED,
                 if self == Self::Dark { 0.03 } else { 0.09 },
-                0.0,
+                cut.number(),
             ),
         }
     }
@@ -99,6 +132,7 @@ impl Look {
 #[derive(Component)]
 pub struct Key {
     look: Look,
+    cut: Cut,
     lit: bool,
 }
 
@@ -130,7 +164,7 @@ impl Pen<'_> {
         pick: Option<Pick>,
     ) -> Entity {
         let face = Face {
-            colours: look.colours(&self.theme, false),
+            colours: look.colours(&self.theme, false, Cut::Pointed),
         };
         let small = look == Look::Dark && pick.is_some();
         let (tall, wide, size) = if small {
@@ -139,7 +173,11 @@ impl Pen<'_> {
             (96.0, 246.0, Size::Strong)
         };
         let mut key = parent.spawn((
-            Key { look, lit: false },
+            Key {
+                look,
+                cut: Cut::Pointed,
+                lit: false,
+            },
             Hovered(false),
             MaterialNode(self.faces.add(face)),
             Node {
@@ -170,35 +208,46 @@ impl Pen<'_> {
         key.id()
     }
 
-    /// A key that shows a number, and what pressing it does to that number.
-    pub fn counter(
+    /// The shape of a key around whatever is put in it, which can be a control.
+    /// Its glow takes no room of its own.
+    pub fn shape(
         &mut self,
         parent: &mut ChildSpawnerCommands,
-        control: Control,
+        control: Option<Control>,
         look: Look,
-        tall: f32,
+        cut: Cut,
+        size: Vec2,
         inside: impl FnOnce(&mut ChildSpawnerCommands, &Letters),
     ) {
         let face = Face {
-            colours: look.colours(&self.theme, false),
+            colours: look.colours(&self.theme, false, cut),
         };
-        let glow = tall * (1.0 / FILLED - 1.0) / 2.0;
+        let glow = size.y * (1.0 / FILLED - 1.0) / 2.0;
         let mut key = parent.spawn((
-            Key { look, lit: false },
+            Key {
+                look,
+                cut,
+                lit: false,
+            },
             MaterialNode(self.faces.add(face)),
             Node {
-                height: px(tall / FILLED),
-                // Its glow takes no room of its own.
-                margin: UiRect::axes(px(-glow), px(-glow)),
-                padding: UiRect::horizontal(px(glow + tall * 0.42)),
+                width: px(size.x + 2.0 * glow),
+                height: px(size.y / FILLED),
+                margin: UiRect::all(px(-glow)),
+                padding: UiRect::all(px(glow)),
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::SpaceBetween,
+                justify_content: JustifyContent::Center,
+                flex_shrink: 0.0,
                 ..default()
             },
         ));
         key.with_children(|key| inside(key, self.letters));
         let key = key.id();
-        control_with(parent.commands_mut(), key, control);
+        if let Some(control) = control {
+            control_with(parent.commands_mut(), key, control);
+        } else {
+            parent.commands_mut().entity(key).insert(Pickable::IGNORE);
+        }
     }
 
     fn line(&self, parent: &mut ChildSpawnerCommands, option: &Shown, number: usize) {
@@ -446,7 +495,7 @@ fn keys(
     if let Some(prompt) = about {
         commands
             .spawn(hung(
-                end + Vec3::new(-0.16, 0.0, -0.4),
+                end + Vec3::new(-0.16, 0.0, -0.78),
                 Vec2::splat(-1.0),
                 AlignItems::End,
             ))
@@ -666,7 +715,7 @@ pub fn light_up(
             && let Some(mut face) = faces.get_mut(&face.0)
         {
             key.lit = lit;
-            face.colours = key.look.colours(&theme, lit);
+            face.colours = key.look.colours(&theme, lit, key.cut);
         }
     }
 }

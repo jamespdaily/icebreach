@@ -121,13 +121,7 @@ fn main() -> AppExit {
                 .chain(),
             (settings::keep, settings::draw),
             (theme::choose, cards::fetch, cards::find_glows),
-            (
-                table::clear,
-                scene::build,
-                counters::build,
-                run::set_up,
-                cards::frame,
-            )
+            (table::clear, scene::build, counters::build, run::set_up)
                 .chain()
                 .run_if(resource_changed::<theme::Theme>),
             (
@@ -139,13 +133,9 @@ fn main() -> AppExit {
                 table::draw_piles,
                 drag::light_area,
             ),
-            (
-                counters::show_clicks,
-                counters::light,
-                counters::throw_coins,
-                counters::fly_coins,
-            )
-                .chain(),
+            cards::frame
+                .run_if(resource_changed::<theme::Theme>.or_else(resource_changed::<game::Table>)),
+            (counters::light, counters::throw_coins, counters::fly_coins).chain(),
             (
                 cards::deal,
                 cards::glide,

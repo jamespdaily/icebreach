@@ -1,21 +1,15 @@
-//! What is counted around each side's portrait: credits, clicks, tags and
-//! memory. What can be done with a number is done by clicking it.
+//! The numbers that can be pointed at. What can be done with one is done by
+//! clicking it.
 
 use bevy::prelude::*;
-use icebreach_engine::Side;
 
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::game::{Happened, Pick, Playback, Table};
-use crate::layout::{
-    CARD, CORP, CORP_CREDITS, CORP_SIZE, CREDITS, HEAP, PILE, RUNNER, RUNNER_SIZE, STACK,
-};
+use crate::layout::{CARD, CORP_CREDITS, CREDITS, HEAP, PILE, STACK};
 use crate::mesh::Shape;
-use crate::table::{ACID, Builder, at, flat, glow, pile_height, seen};
+use crate::table::{ACID, Builder, at, flat, pile_height, seen};
 use crate::theme::Theme;
 
-/// Fewer clicks than this still leave dark ones, to show what a turn has.
-const USUAL_CLICKS: u32 = 4;
-const CORP_CLICKS: u32 = 3;
 /// However much money moves, no more coins than this fly.
 const MOST_COINS: u32 = 10;
 /// Something counted that can be pointed at, and often clicked.
@@ -25,6 +19,8 @@ pub enum Control {
     EndTurn,
     Tag,
     Stack,
+    Points,
+    CorpPoints,
     Memory,
     CoreDamage,
 }
@@ -37,7 +33,7 @@ impl Control {
             Self::EndTurn => table.only("turn", "End turn"),
             Self::Tag => table.only("tag", "Remove 1 tag"),
             Self::Stack => table.only("basic", "Draw a card"),
-            Self::Memory | Self::CoreDamage => None,
+            Self::Points | Self::CorpPoints | Self::Memory | Self::CoreDamage => None,
         }
     }
 }
@@ -45,9 +41,6 @@ impl Control {
 /// Lit while its control can be used.
 #[derive(Component)]
 pub struct Outline(Control);
-
-#[derive(Component)]
-pub struct Click;
 
 #[derive(Component)]
 pub struct Coin {
@@ -59,33 +52,9 @@ pub struct Coin {
 
 #[derive(Resource)]
 pub struct CounterArt {
-    click: Handle<StandardMaterial>,
-    corp_click: Handle<StandardMaterial>,
-    spent: Handle<StandardMaterial>,
-    gem: Handle<Mesh>,
     coin: Handle<Mesh>,
     runner_coin: Handle<StandardMaterial>,
     corp_coin: Handle<StandardMaterial>,
-}
-
-/// Where each click goes around its side's portrait, and whether it is left.
-pub fn click_spots(side: Side, clicks: u32) -> impl Iterator<Item = (bool, Vec3)> {
-    let (middle, far, usual, way) = match side {
-        Side::Runner => (RUNNER, RUNNER_SIZE * 0.5 + 0.13, USUAL_CLICKS, 1.0),
-        Side::Corp => (CORP, CORP_SIZE * 0.5 + 0.13, CORP_CLICKS, -1.0),
-    };
-    let of = clicks.max(usual);
-    let each = (150.0 / of as f32).min(33.0_f32);
-    (0..of).map(move |i| {
-        let angle = (each * (i as f32 - (of as f32 - 1.0) / 2.0)).to_radians();
-        let (sin, cos) = angle.sin_cos();
-        let spot = at(
-            middle.x + sin * far,
-            middle.y + cos * far * way,
-            0.14 + 0.002 * i as f32,
-        );
-        (i < clicks, spot)
-    })
 }
 
 pub fn build(
@@ -96,16 +65,13 @@ pub fn build(
     cards: Res<CardArt>,
     theme: Res<Theme>,
 ) {
-    let Theme { runner, corp, .. } = *theme;
+    let corp = theme.corp;
     let mut b = Builder {
         commands,
         meshes: &mut meshes,
         materials: &mut materials,
     };
     let there = |spot: Vec2, height| Transform::from_translation(at(spot.x, spot.y, height));
-    let night = b
-        .materials
-        .add(flat(Color::srgba(0.05, 0.025, 0.12, 0.94), None));
 
     // The stack's outline, and one for a heap with nothing in it yet.
     let pile = Vec2::new(PILE, PILE * CARD);
@@ -125,14 +91,6 @@ pub fn build(
         )
     };
     let art = CounterArt {
-        click: b.materials.add(glow(runner.clicks, 1.05)),
-        corp_click: b.materials.add(glow(corp.accent, 0.8)),
-        spent: night,
-        gem: b.meshes.add(
-            Shape::default()
-                .sheet(Vec2::splat(0.215), 0.025, 0.0)
-                .build(),
-        ),
         coin: b.meshes.add(
             Shape::default()
                 .sheet(Vec2::splat(0.3), 0.0001, 0.0)
@@ -163,38 +121,6 @@ fn use_control(
     let control = controls.get(click.entity).ok();
     if let Some(number) = control.and_then(|control| control.option(&table)) {
         picks.write(Pick::Option(number));
-    }
-}
-
-/// Sets a gem around each portrait for every click.
-pub fn show_clicks(
-    mut commands: Commands,
-    table: Res<Table>,
-    art: Res<CounterArt>,
-    old: Query<Entity, With<Click>>,
-    mut shown: Local<Option<(u32, u32)>>,
-) {
-    let clicks = (table.scene.clicks, table.scene.board.clicks);
-    if *shown == Some(clicks) && !art.is_changed() {
-        return;
-    }
-    *shown = Some(clicks);
-    for entity in &old {
-        commands.entity(entity).despawn();
-    }
-    for (side, clicks, lit) in [
-        (Side::Runner, clicks.0, &art.click),
-        (Side::Corp, clicks.1, &art.corp_click),
-    ] {
-        for (left, spot) in click_spots(side, clicks) {
-            let on_a_corner = Quat::from_rotation_y(std::f32::consts::FRAC_PI_4);
-            commands.spawn((
-                Click,
-                Mesh3d(art.gem.clone()),
-                MeshMaterial3d(if left { lit } else { &art.spent }.clone()),
-                Transform::from_translation(spot).with_rotation(on_a_corner),
-            ));
-        }
     }
 }
 
