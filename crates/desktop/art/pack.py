@@ -41,4 +41,3 @@ side = max(right - left, bottom - top)
 left, top = (left + right - side) // 2, (top + bottom - side) // 2
 virus = virus.crop((left, top, left + side, top + side))
 virus.save(os.path.join(ASSETS, "symbols/virus.png"))
-save(Image.open("symbols/tag.png").convert("RGB"), "table/tag.jpg", 92)

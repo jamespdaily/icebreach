@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use icebreach_play::show::title;
 
 use crate::game::{Happened, Table};
-use crate::hud::{Letters, PANEL, SOFT};
+use crate::hud::{Letters, PANEL, SOFT, Size};
 use crate::theme::Theme;
 
 /// How many seconds a banner stays.
@@ -93,8 +93,8 @@ pub fn announce(
                 Pickable::IGNORE,
             ))
             .with_children(|words| {
-                words.spawn(letters.text(whose, 84.0, colour));
-                words.spawn(letters.text(who, 24.0, SOFT));
+                words.spawn(letters.text(whose, Size::Headline, colour));
+                words.spawn(letters.text(who, Size::Strong, SOFT));
             });
             band.spawn(line());
         });

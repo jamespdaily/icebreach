@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 
 use crate::check::Check;
-use crate::hud::{INK, LIME, Letters, PANEL, SOFT, light};
+use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, light};
 use crate::table::TEAL;
 
 /// Which pictures lie behind the cards.
@@ -153,7 +153,7 @@ pub fn draw(
             GlobalZIndex(12),
         ))
         .with_children(|panel| {
-            panel.spawn(l.text("Backgrounds", 26.0, INK));
+            panel.spawn(l.text("Backgrounds", Size::Figure, INK));
             for set in Backgrounds::ALL {
                 let chosen = set == *backgrounds;
                 let (name, detail) = set.says();
@@ -170,8 +170,8 @@ pub fn draw(
                         BackgroundColor(Color::WHITE.with_alpha(if chosen { 0.08 } else { 0.0 })),
                     ))
                     .with_children(|line| {
-                        line.spawn(l.text(name, 21.0, if chosen { LIME } else { INK }));
-                        line.spawn(l.text(detail, 16.0, SOFT));
+                        line.spawn(l.text(name, Size::Words, if chosen { LIME } else { INK }));
+                        line.spawn(l.text(detail, Size::Small, SOFT));
                     })
                     .observe(move |_: On<PointerClick>, mut now: ResMut<Backgrounds>| {
                         now.set_if_neq(set);

@@ -7,18 +7,15 @@ use icebreach_engine::Side;
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::game::{Happened, Pick, Playback, Table};
 use crate::layout::{
-    CARD, CORP, CORP_CREDITS, CORP_SIZE, CREDITS, HEAP, MEMORY, PILE, RUNNER, RUNNER_SIZE, STACK,
+    CARD, CORP, CORP_CREDITS, CORP_SIZE, CREDITS, HEAP, PILE, RUNNER, RUNNER_SIZE, STACK,
 };
 use crate::mesh::Shape;
-use crate::table::{ACID, Builder, TEAL, at, ease, flat, glow, pile_height, seen, shine};
+use crate::table::{ACID, Builder, at, flat, glow, pile_height, seen};
 use crate::theme::Theme;
 
 /// Fewer clicks than this still leave dark ones, to show what a turn has.
 const USUAL_CLICKS: u32 = 4;
 const CORP_CLICKS: u32 = 3;
-/// No more tags than this stick out. The last one says how many more there are.
-const MOST_TAGS: u32 = 4;
-const TAG: Vec2 = Vec2::new(0.27, 0.46);
 /// However much money moves, no more coins than this fly.
 const MOST_COINS: u32 = 10;
 /// Something counted that can be pointed at, and often clicked.
@@ -29,6 +26,7 @@ pub enum Control {
     Tag,
     Stack,
     Memory,
+    CoreDamage,
 }
 
 impl Control {
@@ -39,7 +37,7 @@ impl Control {
             Self::EndTurn => table.only("turn", "End turn"),
             Self::Tag => table.only("tag", "Remove 1 tag"),
             Self::Stack => table.only("basic", "Draw a card"),
-            Self::Memory => None,
+            Self::Memory | Self::CoreDamage => None,
         }
     }
 }
@@ -50,16 +48,6 @@ pub struct Outline(Control);
 
 #[derive(Component)]
 pub struct Click;
-
-#[derive(Component)]
-pub struct Chip;
-
-/// A tag, and how far it has come out from behind the portrait.
-#[derive(Component)]
-pub struct Tag {
-    number: u32,
-    out: f32,
-}
 
 #[derive(Component)]
 pub struct Coin {
@@ -75,13 +63,6 @@ pub struct CounterArt {
     corp_click: Handle<StandardMaterial>,
     spent: Handle<StandardMaterial>,
     gem: Handle<Mesh>,
-    chip: Handle<StandardMaterial>,
-    empty: Handle<StandardMaterial>,
-    tag: Handle<StandardMaterial>,
-    tag_dim: Handle<StandardMaterial>,
-    tag_plain: Handle<StandardMaterial>,
-    tag_mesh: Handle<Mesh>,
-    chip_mesh: Handle<Mesh>,
     coin: Handle<Mesh>,
     runner_coin: Handle<StandardMaterial>,
     corp_coin: Handle<StandardMaterial>,
@@ -107,19 +88,6 @@ pub fn click_spots(side: Side, clicks: u32) -> impl Iterator<Item = (bool, Vec3)
     })
 }
 
-/// Where a tag is once it has come out this far, from 0 to 1.
-fn tag_spot(number: u32, out: f32) -> Vec3 {
-    let there = CREDITS + Vec2::new(-0.05 + 0.31 * number as f32, 0.62);
-    let spot = RUNNER.lerp(there, out);
-    at(spot.x, spot.y, 0.04 + 0.01 * number as f32)
-}
-
-/// Where to write how many tags are not shown, and that number.
-pub fn hidden_tags(tags: u32) -> Option<(Vec3, u32)> {
-    let last = MOST_TAGS - 1;
-    (tags > MOST_TAGS).then(|| (tag_spot(last, 1.0), tags - last))
-}
-
 pub fn build(
     commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -139,17 +107,6 @@ pub fn build(
         .materials
         .add(flat(Color::srgba(0.05, 0.025, 0.12, 0.94), None));
 
-    // Where the pointer finds the Runner's credits and memory. Nothing of it
-    // is seen.
-    let unseen = b.materials.add(shine(LinearRgba::BLACK, 0.0));
-    let credits = Shape::default().sheet(Vec2::new(1.3, 0.6), 0.05, 0.0);
-    let credits = b.put(credits, &unseen, there(CREDITS, 0.01));
-    let line = Shape::default().band(Vec2::new(1.24, 0.6), 0.28, 0.025);
-    let line = b.put(line, &cards.ready, there(CREDITS, 0.012));
-    b.commands.entity(line).insert(Outline(Control::Credits));
-    let memory = Shape::default().sheet(Vec2::new(1.1, 0.6), 0.05, 0.0);
-    let memory = b.put(memory, &unseen, there(MEMORY, 0.01));
-
     // The stack's outline, and one for a heap with nothing in it yet.
     let pile = Vec2::new(PILE, PILE * CARD);
     let edge = |width| Shape::default().band(pile, 0.04, width);
@@ -159,17 +116,6 @@ pub fn build(
         .materials
         .add(flat(Color::srgba(1.0, 1.0, 1.0, 0.25), None));
     b.put(edge(0.012), &faint, there(HEAP, 0.0));
-    for (entity, control) in [(credits, Control::Credits), (memory, Control::Memory)] {
-        control_with(&mut b.commands, entity, control);
-    }
-
-    let yellow = Color::srgb(0.95, 0.74, 0.12);
-    let printed = |light: f32| {
-        flat(
-            Color::srgb(light, light, light),
-            Some(assets.load("table/tag.jpg")),
-        )
-    };
     let coin = |colour: LinearRgba| StandardMaterial {
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
@@ -181,21 +127,10 @@ pub fn build(
     let art = CounterArt {
         click: b.materials.add(glow(runner.clicks, 1.05)),
         corp_click: b.materials.add(glow(corp.accent, 0.8)),
-        spent: night.clone(),
+        spent: night,
         gem: b.meshes.add(
             Shape::default()
                 .sheet(Vec2::splat(0.215), 0.025, 0.0)
-                .build(),
-        ),
-        chip: b.materials.add(glow(TEAL, 1.1)),
-        empty: night,
-        tag: b.materials.add(printed(1.0)),
-        tag_dim: b.materials.add(printed(0.45)),
-        tag_plain: b.materials.add(flat(yellow, None)),
-        tag_mesh: b.meshes.add(Shape::default().sheet(TAG, 0.03, 0.0).build()),
-        chip_mesh: b.meshes.add(
-            Shape::default()
-                .sheet(Vec2::new(1.0, 0.09), 0.02, 0.0)
                 .build(),
         ),
         coin: b.meshes.add(
@@ -263,36 +198,6 @@ pub fn show_clicks(
     }
 }
 
-/// Draws a chip for each unit of memory, filled from the left.
-pub fn show_memory(
-    mut commands: Commands,
-    table: Res<Table>,
-    art: Res<CounterArt>,
-    old: Query<Entity, With<Chip>>,
-    mut shown: Local<Option<(u32, u32)>>,
-) {
-    let memory = table.scene.memory;
-    if *shown == Some(memory) && !art.is_changed() {
-        return;
-    }
-    *shown = Some(memory);
-    for entity in &old {
-        commands.entity(entity).despawn();
-    }
-    let (used, limit) = memory;
-    let each = (1.0 / limit.max(1) as f32).min(0.2);
-    for i in 0..limit {
-        let off = i as f32 - (limit as f32 - 1.0) / 2.0;
-        commands.spawn((
-            Chip,
-            Mesh3d(art.chip_mesh.clone()),
-            MeshMaterial3d(if i < used { &art.chip } else { &art.empty }.clone()),
-            Transform::from_translation(at(MEMORY.x + each * off, MEMORY.y - 0.14, 0.015))
-                .with_scale(Vec3::new(each - 0.03, 1.0, 1.0)),
-        ));
-    }
-}
-
 /// Lights whatever can be used now.
 pub fn light(
     table: Res<Table>,
@@ -324,71 +229,6 @@ pub fn light(
         if material.0 != *colour {
             material.0 = colour.clone();
         }
-    }
-}
-
-/// Adds a tag for each the Runner has, up to a few.
-pub fn deal_tags(
-    mut commands: Commands,
-    table: Res<Table>,
-    playback: Res<Playback>,
-    art: Res<CounterArt>,
-    mut tags: Query<(&Tag, &mut MeshMaterial3d<StandardMaterial>)>,
-) {
-    let scene = &table.scene;
-    let wanted = scene.tags.min(MOST_TAGS);
-    let there = |number: u32| tags.iter().any(|(tag, _)| tag.number == number);
-    for number in (0..wanted).filter(|number| !there(*number)) {
-        let tag = commands
-            .spawn((
-                Tag { number, out: 0.0 },
-                Mesh3d(art.tag_mesh.clone()),
-                MeshMaterial3d(art.tag.clone()),
-                Transform::default(),
-            ))
-            .id();
-        control_with(&mut commands, tag, Control::Tag);
-    }
-    // Dim when the Runner could act but can't afford to be rid of it.
-    let acting = !playback.busy() && table.asking() == "Action";
-    let stuck = acting && Control::Tag.option(&table).is_none();
-    for (tag, mut material) in &mut tags {
-        let colour = match () {
-            () if hidden_tags(scene.tags).is_some() && tag.number == MOST_TAGS - 1 => {
-                &art.tag_plain
-            }
-            () if stuck => &art.tag_dim,
-            () => &art.tag,
-        };
-        if material.0 != *colour {
-            material.0 = colour.clone();
-        }
-    }
-}
-
-/// Slides tags out from behind the portrait, and back when they are gone.
-pub fn slide_tags(
-    mut commands: Commands,
-    time: Res<Time>,
-    table: Res<Table>,
-    mut tags: Query<(Entity, &mut Tag, &mut Transform, &Hovered)>,
-) {
-    let part = ease(&time, 9.0);
-    for (entity, mut tag, mut place, hovered) in &mut tags {
-        let wanted = tag.number < table.scene.tags;
-        let to = match (wanted, hovered.0) {
-            (false, _) => 0.0,
-            (true, false) => 1.0,
-            (true, true) => 1.04,
-        };
-        if (tag.out - to).abs() < 0.001 {
-            if !wanted {
-                commands.entity(entity).despawn();
-            }
-            continue;
-        }
-        tag.out += (to - tag.out) * part;
-        *place = Transform::from_translation(tag_spot(tag.number, tag.out));
     }
 }
 

@@ -13,6 +13,7 @@ mod banner;
 mod cards;
 mod check;
 mod choices;
+mod console;
 mod counters;
 mod drag;
 mod game;
@@ -140,10 +141,7 @@ fn main() -> AppExit {
             ),
             (
                 counters::show_clicks,
-                counters::show_memory,
                 counters::light,
-                counters::deal_tags,
-                counters::slide_tags,
                 counters::throw_coins,
                 counters::fly_coins,
             )

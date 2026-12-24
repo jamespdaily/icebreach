@@ -28,7 +28,7 @@ pub const HEAP: Vec2 = Vec2::new(6.15, -3.41);
 /// How wide cards in the stack and heap are.
 pub const PILE: f32 = 0.74;
 /// How far the grip reaches, between the Runner's credits and the stack.
-const GRIP: (f32, f32) = (-3.6, 4.0);
+const GRIP: (f32, f32) = (-3.25, 4.0);
 /// How far up the middle of the grip is.
 pub const GRIP_Y: f32 = -3.2;
 /// How high the grip is held above the table.
@@ -36,17 +36,14 @@ pub const HELD: f32 = 0.4;
 /// The Runner, with their clicks around them, and how large they are.
 pub const RUNNER: Vec2 = Vec2::new(-6.16, -3.0);
 pub const RUNNER_SIZE: f32 = 1.14;
-/// Beside them their credits, and how close they are to winning.
-pub const CREDITS: Vec2 = Vec2::new(-5.0, -2.98);
-pub const STOLEN: Vec2 = Vec2::new(-4.86, -3.56);
-/// The Runner's memory, at the end of the rig where the programs are.
-pub const MEMORY: Vec2 = Vec2::new(-6.12, -0.9);
-/// The Corp, and below it its clicks and credits.
+/// The top left corner of their console, and where the credits are in it.
+pub const CONSOLE: Vec2 = Vec2::new(-5.54, -2.46);
+pub const CREDITS: Vec2 = Vec2::new(-5.2, -2.76);
+/// The Corp, and below it its clicks and console.
 pub const CORP: Vec2 = Vec2::new(6.41, 3.2);
 pub const CORP_SIZE: f32 = 1.0;
-pub const CORP_CREDITS: Vec2 = Vec2::new(6.41, 2.2);
-/// How close the Corp is to winning, under the rings that show it.
-pub const SCORED: Vec2 = Vec2::new(5.57, 1.16);
+pub const CORP_CONSOLE: Vec2 = Vec2::new(5.9, 2.42);
+pub const CORP_CREDITS: Vec2 = Vec2::new(6.2, 2.2);
 /// What ends the turn.
 pub const KEY: Vec2 = Vec2::new(6.24, PORT_Y);
 /// Where a card is held up for everyone to see.
@@ -148,7 +145,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
         key: format!("stolen {i}"),
         name: Some(name),
         zone: Zone::Stolen,
-        at: Vec2::new(5.78 + 0.22 * i as f32, -1.5 - 0.03 * i as f32),
+        at: Vec2::new(-6.6 + beside(scene.stolen.len()) * i as f32, -1.2),
         height: 0.03 * i as f32,
         width: 0.56,
         turn: 0.0,
@@ -180,6 +177,11 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
         turn: 0.0,
     }));
     places
+}
+
+/// How far apart agendas lie, so that any number of them fit by a portrait.
+fn beside(count: usize) -> f32 {
+    (0.6 / (count as f32 - 1.0).max(1.0)).min(0.24)
 }
 
 /// How the player holds their cards.
@@ -397,11 +399,13 @@ fn corp(board: &Board) -> Vec<Place> {
         width: 0.5,
         turn: 0.0,
     }));
+    // Under the console, which is taller with bad publicity in it.
+    let scored = if board.bad_publicity > 0 { 0.84 } else { 1.0 };
     places.extend(board.scored.iter().enumerate().map(|(i, &name)| Place {
         key: format!("scored {i}"),
         name: Some(name),
         zone: Zone::Scored,
-        at: Vec2::new(6.38 + 0.2 * i as f32, 1.3 - 0.03 * i as f32),
+        at: Vec2::new(6.18 + beside(board.scored.len()) * i as f32, scored),
         height: 0.03 * i as f32,
         width: 0.56,
         turn: 0.0,
@@ -569,6 +573,15 @@ mod tests {
             for (i, a) in places.iter().enumerate() {
                 assert!(places[i + 1..].iter().all(|b| !overlap(a, b, CARD)));
             }
+        }
+    }
+
+    #[test]
+    fn agendas_by_a_portrait_always_fit() {
+        for count in 1..=7 {
+            let reach = beside(count) * (count as f32 - 1.0) + 0.28;
+            assert!(6.18 + reach < 7.11, "scored: {count}");
+            assert!(-6.6 + reach < RIG.0, "stolen: {count}");
         }
     }
 

@@ -10,9 +10,9 @@ use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_play::show::{Prompt, RunShown, Shown};
 
 use crate::cards::{Card, Hovered, left_alone, pointed_at};
-use crate::counters::Control;
+use crate::counters::{Control, control_with};
 use crate::game::{Pick, Playback, Preview, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, light};
+use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed, light, plate};
 use crate::layout::{Grip, KEY};
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram, bar_z};
 use crate::table::{at, seen};
@@ -56,6 +56,8 @@ pub enum Look {
     Main,
     /// Something else they could do.
     Other,
+    /// Being rid of something bad.
+    Warning,
     /// It can't be pressed now.
     Dark,
 }
@@ -65,6 +67,7 @@ impl Look {
         let (colour, glow) = match self {
             Self::Main => (theme.runner.accent, 0.5),
             Self::Other => (LinearRgba::rgb(0.075, 0.06, 0.62), 0.22),
+            Self::Warning => (LinearRgba::rgb(0.80, 0.24, 0.01), 0.3),
             Self::Dark => (LinearRgba::rgb(0.012, 0.008, 0.03), 0.0),
         };
         let (up, glow) = match (self, lit) {
@@ -131,9 +134,9 @@ impl Pen<'_> {
         };
         let small = look == Look::Dark && pick.is_some();
         let (tall, wide, size) = if small {
-            (62.0, 150.0, 18.0)
+            (62.0, 150.0, Size::Small)
         } else {
-            (96.0, 246.0, 23.0)
+            (96.0, 246.0, Size::Strong)
         };
         let mut key = parent.spawn((
             Key { look, lit: false },
@@ -167,6 +170,37 @@ impl Pen<'_> {
         key.id()
     }
 
+    /// A key that shows a number, and what pressing it does to that number.
+    pub fn counter(
+        &mut self,
+        parent: &mut ChildSpawnerCommands,
+        control: Control,
+        look: Look,
+        tall: f32,
+        inside: impl FnOnce(&mut ChildSpawnerCommands, &Letters),
+    ) {
+        let face = Face {
+            colours: look.colours(&self.theme, false),
+        };
+        let glow = tall * (1.0 / FILLED - 1.0) / 2.0;
+        let mut key = parent.spawn((
+            Key { look, lit: false },
+            MaterialNode(self.faces.add(face)),
+            Node {
+                height: px(tall / FILLED),
+                // Its glow takes no room of its own.
+                margin: UiRect::axes(px(-glow), px(-glow)),
+                padding: UiRect::horizontal(px(glow + tall * 0.42)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            },
+        ));
+        key.with_children(|key| inside(key, self.letters));
+        let key = key.id();
+        control_with(parent.commands_mut(), key, control);
+    }
+
     fn line(&self, parent: &mut ChildSpawnerCommands, option: &Shown, number: usize) {
         let colour = light(self.theme.runner.clicks);
         let mut line = parent.spawn((
@@ -187,11 +221,11 @@ impl Pen<'_> {
                     Pickable::IGNORE,
                 ))
                 .with_children(|row| {
-                    row.spawn(self.letters.text(&option.label, 21.0, INK));
-                    self.letters.costs(row, &option.costs, 22.0, LIME);
+                    row.spawn(self.letters.text(&option.label, Size::Words, INK));
+                    self.letters.costs(row, &option.costs, Size::Words, LIME);
                 });
             if !option.detail.is_empty() {
-                inside.spawn(self.letters.text(&option.detail, 16.0, SOFT));
+                inside.spawn(self.letters.text(&option.detail, Size::Small, SOFT));
             }
         })
         .observe(pointed_at)
@@ -207,7 +241,11 @@ impl Pen<'_> {
         detail: &str,
         lines: &[(usize, &Shown)],
     ) {
-        self.heading(parent, title, detail);
+        if !(title.is_empty() && detail.is_empty()) {
+            parent
+                .spawn(backed())
+                .with_children(|over| self.heading(over, title, detail));
+        }
         parent
             .spawn((
                 Node {
@@ -230,7 +268,7 @@ impl Pen<'_> {
     }
 
     fn heading(&self, parent: &mut ChildSpawnerCommands, title: &str, detail: &str) {
-        for (words, size, colour) in [(title, 32.0, INK), (detail, 17.0, SOFT)] {
+        for (words, size, colour) in [(title, Size::Title, INK), (detail, Size::Small, SOFT)] {
             if !words.is_empty() {
                 parent.spawn(self.letters.text(words, size, colour));
             }
@@ -412,7 +450,10 @@ fn keys(
                 Vec2::splat(-1.0),
                 AlignItems::End,
             ))
-            .with_children(|over| pen.heading(over, &prompt.title, &prompt.detail));
+            .with_children(|over| {
+                over.spawn(backed())
+                    .with_children(|over| pen.heading(over, &prompt.title, &prompt.detail));
+            });
     }
     let scene = &table.scene;
     let mut ending = None;
@@ -432,13 +473,16 @@ fn keys(
                         .spawn((
                             Node {
                                 max_width: px(270),
-                                margin: UiRect::new(px(0), px(20), px(-12), px(4)),
+                                margin: UiRect::new(px(0), px(14), px(-10), px(4)),
+                                padding: UiRect::axes(px(10), px(4)),
+                                border_radius: BorderRadius::all(px(7)),
                                 ..default()
                             },
+                            plate(),
                             Pickable::IGNORE,
                         ))
                         .with_child((
-                            pen.letters.text(&option.detail, 16.0, INK),
+                            pen.letters.text(&option.detail, Size::Small, INK),
                             TextLayout::justify(Justify::Right),
                         ));
                 }
@@ -501,13 +545,15 @@ pub fn ice(commands: &mut Commands, run: &RunShown, colour: LinearRgba, l: &Lett
             words(Beside::Name),
             Node {
                 position_type: PositionType::Absolute,
+                padding: UiRect::new(px(19), px(90), px(5), px(7)),
                 ..column(AlignItems::Start, 0.0)
             },
+            fading(PANEL, 0.92),
         ))
         .with_children(|name| {
-            name.spawn(l.text(ice.title, 38.0, INK));
+            name.spawn(l.text(ice.title, Size::Title, INK));
             let about = format!("{}, strength {}", ice.kind, ice.strength);
-            name.spawn(l.text(&about, 18.0, colour));
+            name.spawn(l.text(&about, Size::Small, colour));
         });
     for (number, (main, more)) in ice.subroutines.iter().enumerate() {
         let mut node = band_node(if more.is_empty() { 9.0 } else { 4.0 });
@@ -531,10 +577,10 @@ pub fn ice(commands: &mut Commands, run: &RunShown, colour: LinearRgba, l: &Lett
                 ))
                 .with_children(|row| {
                     row.spawn(l.subroutine());
-                    row.spawn(l.text(main, 21.0, INK));
+                    row.spawn(l.text(main, Size::Words, INK));
                 });
                 if !more.is_empty() {
-                    line.spawn(l.text(more, 15.0, SOFT));
+                    line.spawn(l.text(more, Size::Small, SOFT));
                 }
             });
     }
