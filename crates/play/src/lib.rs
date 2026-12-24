@@ -3,6 +3,8 @@
 
 mod corp;
 mod decks;
+pub mod money;
+pub mod net;
 mod plan;
 mod reading;
 mod runner;
@@ -11,13 +13,16 @@ mod scenario;
 pub mod scoreboard;
 mod session;
 pub mod show;
+mod story;
 mod tactics;
 pub mod text;
 mod thinker;
+pub mod watch;
 mod worth;
 
 pub use corp::Scripted;
-pub use decks::Matchup;
+pub use decks::{DeckPool, Decklist, HELD_OUT, Matchup, PoolError, all_decks};
 pub use runner::Runner;
-pub use session::{Landing, Session};
+pub use session::{Landing, RestoreError, Saved, Session};
+pub use story::{Story, Turn};
 pub use thinker::{Effort, Thinker};

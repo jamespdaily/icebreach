@@ -146,6 +146,7 @@ impl Position {
             let is_open = matches!(
                 frame,
                 Frame::Break { .. }
+                    | Frame::Interact
                     | Frame::Window {
                         kind: WindowKind::Encounter,
                         ..
@@ -240,7 +241,7 @@ impl Position {
                     Some(ice) => {
                         self.state.begin_encounter(ice, events);
                         self.frames.push(Frame::Run(RunStep::Subroutines));
-                        self.frames.push(window(WindowKind::Encounter));
+                        self.frames.push(Frame::Interact);
                         let mut pending = self.hear(Happening::Encountered(ice));
                         let run = self.state.run_mut();
                         let next = run.on_ice.and_then(|(source, each)| {
@@ -515,11 +516,7 @@ impl Position {
         self.state.begin_encounter(ice, events);
         self.frames
             .push(Frame::ForcedEncounter { outer, over: false });
-        self.frames.push(Frame::Window {
-            priority: Side::Runner,
-            kind: WindowKind::Encounter,
-            passes: 0,
-        });
+        self.frames.push(Frame::Interact);
         self.announce(Happening::Encountered(ice));
     }
 
@@ -878,7 +875,8 @@ impl Position {
         let mut purses = self.state.purses(side, spending);
         purses.retain(|(card, _)| !settled.contains(card));
         let Some(&(card, credits)) = purses.first() else {
-            self.state.spend_credits(side, amount, events);
+            let on = spending.told(side);
+            self.state.spend_credits(side, amount, on, events);
             return;
         };
         let elsewhere: u32 = purses.iter().skip(1).map(|(_, credits)| credits).sum();
@@ -903,6 +901,7 @@ impl Position {
         credits: u32,
         events: &mut Vec<Event>,
     ) {
+        let on = owed.spending.told(owed.side);
         owed.amount -= credits;
         owed.settled.push(card);
         // Whatever this sets off waits until all of it is paid.
@@ -919,7 +918,7 @@ impl Position {
         }
         self.frames.push(Frame::Pay(owed));
         if credits > 0
-            && let Some(emptied) = self.state.spend_hosted(card, credits, events)
+            && let Some(emptied) = self.state.spend_hosted(card, credits, on, events)
         {
             self.announce(Happening::Emptied(emptied));
         }

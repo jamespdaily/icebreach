@@ -4,7 +4,8 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use icebreach_engine::{CardDef, CardType, Deck, Setup, cards};
+use icebreach_engine::{CardDef, CardType, Deck, Setup, Side, cards};
+use serde::Deserialize;
 use thiserror::Error;
 
 /// A deck and what it is called.
@@ -64,6 +65,78 @@ impl Decklist {
                 cards: deck,
             },
         })
+    }
+}
+
+impl Decklist {
+    /// Its cards and how many there are of each, by kind and then by name, the
+    /// way NetrunnerDB lists them.
+    #[must_use]
+    pub fn groups(&self) -> Vec<(&'static str, Vec<(usize, &'static CardDef)>)> {
+        let mut all: Vec<(usize, &'static CardDef)> = Vec::new();
+        for (id, copies) in &self.deck.cards {
+            let Some(card) = cards::find(id) else {
+                continue;
+            };
+            match all.iter_mut().find(|(_, other)| other.id == card.id) {
+                Some((count, _)) => *count += copies,
+                None => all.push((*copies, card)),
+            }
+        }
+        all.sort_by_key(|(_, card)| plain(card.title));
+        let groups = KINDS.map(|kind| {
+            let ours = all.iter().filter(|(_, card)| kind_of(card) == kind);
+            (kind, ours.copied().collect::<Vec<_>>())
+        });
+        let used = groups.into_iter().filter(|(_, cards)| !cards.is_empty());
+        used.collect()
+    }
+
+    /// What one copy of a card costs this deck in influence.
+    #[must_use]
+    pub fn influence_of(&self, card: &CardDef) -> u32 {
+        cards::find(&self.deck.identity).map_or(0, |identity| card.influence_in(identity.faction))
+    }
+
+    /// The influence it spends, and how much it may spend if there is a limit.
+    #[must_use]
+    pub fn influence(&self) -> (u32, Option<u32>) {
+        let spent = self.deck.cards.iter().map(|(id, copies)| {
+            let each = cards::find(id).map_or(0, |card| self.influence_of(card));
+            each * u32::try_from(*copies).unwrap_or(u32::MAX)
+        });
+        let identity = cards::find(&self.deck.identity);
+        (spent.sum(), identity.and_then(|def| def.influence_limit))
+    }
+}
+
+/// The headings of a list, in their order.
+const KINDS: [&str; 10] = [
+    "Event",
+    "Hardware",
+    "Resource",
+    "Icebreaker",
+    "Program",
+    "Agenda",
+    "Asset",
+    "Upgrade",
+    "Operation",
+    "ICE",
+];
+
+const fn kind_of(card: &CardDef) -> &'static str {
+    match card.card_type {
+        CardType::Identity { .. } => "Identity",
+        CardType::Event => "Event",
+        CardType::Hardware { .. } => "Hardware",
+        CardType::Resource => "Resource",
+        CardType::Program { .. } if card.is_icebreaker() => "Icebreaker",
+        CardType::Program { .. } => "Program",
+        CardType::Agenda { .. } => "Agenda",
+        CardType::Asset { .. } => "Asset",
+        CardType::Upgrade { .. } => "Upgrade",
+        CardType::Operation { .. } => "Operation",
+        CardType::Ice { .. } => "ICE",
     }
 }
 
@@ -223,6 +296,102 @@ static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
     };
     files.into_iter().map(read).collect()
 });
+
+/// Decks that players who learn never get to practise with or against, which
+/// shows how they do with new ones. There are some of every faction.
+pub const HELD_OUT: [&str; 16] = [
+    "haas-fabricator",
+    "leo-luxury",
+    "jinteki-mitosis",
+    "pt-untaian",
+    "reality-plus-tags",
+    "nebula",
+    "weyland-cerrado",
+    "thule",
+    "loup-wheels",
+    "ryo-dive",
+    "zahya-mark",
+    "nyusha",
+    "tao-spree",
+    "magdalene-doll",
+    "sebastiao",
+    "padma",
+];
+
+/// Every deck of one side that comes with the game, by the name of its file.
+pub fn all_decks(side: Side) -> impl Iterator<Item = (&'static str, &'static Decklist)> {
+    let decks = DECKS.iter().map(|(file, list)| (*file, list));
+    decks.filter(move |(_, list)| {
+        cards::find(&list.deck.identity).is_some_and(|identity| identity.side == side)
+    })
+}
+
+/// Decks to learn from, or to test what was learned with.
+#[derive(Clone, Debug)]
+pub struct DeckPool {
+    corp: Vec<Deck>,
+    runner: Vec<Deck>,
+}
+
+/// Why a pool of decks could not be read.
+#[derive(Debug, Error)]
+pub enum PoolError {
+    /// It is not written the way `tools/pick_decks.py` does.
+    #[error("it is not a list of decks: {0}")]
+    Unreadable(#[from] serde_json::Error),
+    /// One side has nothing to play.
+    #[error("it has no deck for one of the sides")]
+    OneSided,
+}
+
+impl DeckPool {
+    /// The decks that come with the game: those of [`HELD_OUT`], or the others.
+    #[must_use]
+    pub fn built_in(unseen: bool) -> Self {
+        let decks = |side| {
+            let decks = all_decks(side).filter(|(file, _)| HELD_OUT.contains(file) == unseen);
+            decks.map(|(_, list)| list.deck.clone()).collect()
+        };
+        Self {
+            corp: decks(Side::Corp),
+            runner: decks(Side::Runner),
+        }
+    }
+
+    /// The decks in a file from `tools/pick_decks.py`: those to test with, or
+    /// those to practise with. Leaves out any that break a rule here.
+    pub fn read(file: &str, unseen: bool) -> Result<Self, PoolError> {
+        #[derive(Deserialize)]
+        struct Picked {
+            practice: Vec<Deck>,
+            unseen: Vec<Deck>,
+        }
+        let picked: Picked = serde_json::from_str(file)?;
+        let decks = if unseen {
+            picked.unseen
+        } else {
+            picked.practice
+        };
+        let valid = decks.into_iter().filter(|deck| deck.problems().is_empty());
+        let is_corp = |deck: &Deck| {
+            cards::find(&deck.identity).is_some_and(|identity| identity.side == Side::Corp)
+        };
+        let (corp, runner): (Vec<_>, Vec<_>) = valid.partition(is_corp);
+        if corp.is_empty() || runner.is_empty() {
+            return Err(PoolError::OneSided);
+        }
+        Ok(Self { corp, runner })
+    }
+
+    /// Every deck of one side. There is always one.
+    #[must_use]
+    pub fn of(&self, side: Side) -> &[Deck] {
+        match side {
+            Side::Corp => &self.corp,
+            Side::Runner => &self.runner,
+        }
+    }
+}
 
 /// Who plays whom, by the names of their decks' files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -542,21 +711,37 @@ impl Matchup {
         deck(self.runner)
     }
 
-    /// What to call it, such as "Loup against Weyland".
+    /// The one that is written like this, such as `loup-against-weyland`.
     #[must_use]
-    pub fn title(self) -> String {
-        let short = |list: &'static Decklist| {
-            let name = list.name.split_once(':');
-            name.map_or(&*list.name, |(short, _)| short)
+    pub fn named(name: &str) -> Option<Self> {
+        let (runner, corp) = name.split_once("-against-")?;
+        let file = |side, wanted| {
+            let mut files = all_decks(side).map(|(file, _)| file);
+            files.find(|file| *file == wanted)
         };
-        format!("{} against {}", short(self.runner()), short(self.corp()))
+        Some(Self {
+            corp: file(Side::Corp, corp)?,
+            runner: file(Side::Runner, runner)?,
+        })
     }
 
-    /// The one after this, and the first after the last.
+    /// The same, but with this deck from [`all_decks`] in place of the one on its
+    /// side.
     #[must_use]
-    pub fn next(self) -> Self {
-        let place = Self::ALL.iter().position(|matchup| *matchup == self);
-        Self::ALL[place.map_or(0, |place| (place + 1) % Self::ALL.len())]
+    pub fn with(self, side: Side, file: &'static str) -> Self {
+        match side {
+            Side::Corp => Self { corp: file, ..self },
+            Side::Runner => Self {
+                runner: file,
+                ..self
+            },
+        }
+    }
+
+    /// Whether one side has the deck of this name.
+    #[must_use]
+    pub fn has(self, file: &str) -> bool {
+        self.corp == file || self.runner == file
     }
 
     /// Every card that can turn up, once each.
@@ -638,6 +823,34 @@ mod tests {
     }
 
     #[test]
+    fn any_two_decks_can_meet_and_be_remembered() {
+        for (corp, _) in all_decks(Side::Corp) {
+            for (runner, _) in all_decks(Side::Runner) {
+                let matchup = Matchup::STARTER
+                    .with(Side::Corp, corp)
+                    .with(Side::Runner, runner);
+                assert!(matchup.has(corp) && matchup.has(runner));
+                assert_eq!(Matchup::named(&matchup.to_string()), Some(matchup));
+            }
+        }
+        for name in ["", "loup", "weyland-against-loup", "loup-against-nobody"] {
+            assert_eq!(Matchup::named(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_has_every_card_and_spends_no_more_influence_than_it_may() {
+        for (file, list) in [Side::Corp, Side::Runner].into_iter().flat_map(all_decks) {
+            let listed = list.groups().into_iter().flat_map(|(_, cards)| cards);
+            let listed: usize = listed.map(|(copies, _)| copies).sum();
+            let held: usize = list.deck.cards.iter().map(|(_, copies)| copies).sum();
+            assert_eq!(listed, held, "{file}");
+            let (spent, limit) = list.influence();
+            assert!(limit.is_none_or(|limit| spent <= limit), "{file}");
+        }
+    }
+
+    #[test]
     fn every_file_is_used() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("decks");
         for file in fs::read_dir(folder).expect("there are decks") {
@@ -669,5 +882,45 @@ mod tests {
             unknown,
             Err(DecklistError::UnknownCard("Black Lotus".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_pool_has_only_decks_that_can_be_played() {
+        let of = |name: &str| {
+            let (_, list) = DECKS
+                .iter()
+                .find(|(file, _)| *file == name)
+                .expect("it is there");
+            &list.deck
+        };
+        let mut broken = of("nebula").clone();
+        broken.cards.truncate(1);
+        let file = |practice: &[&Deck]| {
+            serde_json::json!({ "practice": practice, "unseen": [of("nebula"), of("padma")] })
+                .to_string()
+        };
+        let pool = DeckPool::read(&file(&[of("a-teia"), &broken, of("tao-spree")]), false);
+        let pool = pool.expect("two are fine");
+        assert_eq!(pool.of(Side::Corp), [of("a-teia").clone()]);
+        assert_eq!(pool.of(Side::Runner), [of("tao-spree").clone()]);
+        let pool = DeckPool::read(&file(&[]), true).expect("others are to test with");
+        assert_eq!(pool.of(Side::Corp), [of("nebula").clone()]);
+        let one_sided = DeckPool::read(&file(&[of("a-teia")]), false);
+        assert!(matches!(one_sided, Err(PoolError::OneSided)));
+    }
+
+    /// Nothing kept apart is ever practised with.
+    #[test]
+    fn the_built_in_pools_share_no_deck() {
+        let (practice, unseen) = (DeckPool::built_in(false), DeckPool::built_in(true));
+        for side in [Side::Corp, Side::Runner] {
+            assert_eq!(unseen.of(side).len(), HELD_OUT.len() / 2);
+            assert!(
+                unseen
+                    .of(side)
+                    .iter()
+                    .all(|deck| !practice.of(side).contains(deck))
+            );
+        }
     }
 }

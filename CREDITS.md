@@ -649,7 +649,9 @@ from their Visual Assets pack, under
 [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/). The page shows
 some of them in one flat colour. `hb.png` and `jinteki.png` are the pack's
 drawings saved as small pictures. So are those in
-`crates/desktop/assets/symbols`, in white.
+`crates/desktop/assets/symbols`, in white. The faction glyphs in
+`crates/desktop/art/glyphs` are painted on the desktop version's backgrounds, in
+their own colours or in one flat colour.
 
 ## Fonts
 

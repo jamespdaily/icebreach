@@ -9,7 +9,7 @@ use common::{
 };
 use icebreach_engine::{
     Candidate, Card, Choice, Counter, DamageKind, DecisionKind, Deck, DeckProblem, Destination,
-    Event, Game, ObjectId, ServerId, Side, WinReason,
+    EncounterView, Event, Game, ObjectId, ServerId, Side, WinReason,
 };
 
 const RD: Destination = Destination::Server(ServerId::Rd);
@@ -468,6 +468,32 @@ fn zato_trashes_ice_for_a_subroutine() {
     events.extend(through(&mut game, &[]));
     assert!(installed(&game, ice).is_none());
     assert!(!succeeded(&events));
+}
+
+/// With the ice gone there is nothing left to interact with [8.5.10].
+#[test]
+fn ice_trashed_as_it_is_encountered_cannot_be_broken() {
+    let mut game = table(&["zato_city_grid", "karuna"], &["flip_switch"]);
+    let ice = install(&mut game, "karuna", NEW);
+    let grid = install(&mut game, "zato_city_grid", Destination::Server(FIRST));
+    save_up(&mut game, 12);
+    rez(&mut game, grid);
+    quietly(&mut game, Side::Runner);
+    install(&mut game, "flip_switch", RIG);
+    run(&mut game, FIRST);
+    while !offers(&game, resolve(ice, 1)) {
+        let wanted = [Choice::Trigger(grid), Choice::Rez(ice), Choice::Pass];
+        let choice = wanted.into_iter().find(|choice| offers(&game, *choice));
+        choose(&mut game, choice.expect("one of them"));
+    }
+    choose(&mut game, resolve(ice, 1));
+    let decision = game.decision().expect("the run goes on");
+    assert_eq!(decision.kind, DecisionKind::JackOut);
+    assert!(encounter(&game).is_none());
+}
+
+fn encounter(game: &Game) -> Option<EncounterView> {
+    game.view(Side::Runner).run.and_then(|run| run.encounter)
 }
 
 fn resolve(card: ObjectId, subroutine: usize) -> Choice {

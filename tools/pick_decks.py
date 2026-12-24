@@ -1,0 +1,88 @@
+"""Sorts fetched decks into ones to practise with and ones to test with.
+
+    python tools/pick_decks.py games/published games/simple/cards.json games/decks.json
+
+The second is written by any run of the `games` example and says which cards
+there are. Many decks are published more than once with a few cards changed, so
+whatever is much like a deck to test with is not practised with either. That
+goes for the decks that come with the game and are kept apart as well.
+"""
+
+import json
+import pathlib
+import random
+import re
+import sys
+
+# How many decks of each side to test with.
+TESTED = 150
+# The share of its cards two decks have in common before they count as alike.
+ALIKE = 0.6
+
+
+def cards(deck):
+    return {card: copies for card, copies in deck["cards"].items() if card != deck["identity"]}
+
+
+def shared(a, b):
+    both = sum(min(copies, b.get(card, 0)) for card, copies in a.items())
+    return both / max(sum(a.values()), sum(b.values()), 1)
+
+
+def held_out(ours):
+    """The decks named in `HELD_OUT`, with their cards by id."""
+    play = pathlib.Path(__file__).parent.parent / "crates/play"
+    names = re.search(r"HELD_OUT.*?=\s*\[(.*?)\];", (play / "src/decks.rs").read_text(), re.S)
+    plain = lambda title: re.sub(r"[^a-z0-9]", "", title.lower())
+    ids = {plain(card): card for card in ours}
+    for name in re.findall(r'"([^"]+)"', names[1]):
+        text = (play / f"decks/{name}.txt").read_text()
+        found = {}
+        for copies, title in re.findall(r"^(\d+)x? (.+?)(?: \(.*)?$", text, re.M):
+            card = ids.get(plain(title))
+            if card:
+                found[card] = found.get(card, 0) + int(copies)
+        yield found
+
+
+def main():
+    published, known, to = map(pathlib.Path, sys.argv[1:])
+    ours = {card for card, _ in json.loads(known.read_text())["cards"]}
+    decks = {}
+    for file in sorted(published.glob("*.json")):
+        for deck in json.loads(file.read_text()):
+            deck = {
+                "identity": deck["identity_card_id"],
+                "side": deck["side_id"],
+                "cards": deck["cards"],
+                "legal": deck["follows_basic_deckbuilding_rules"],
+            }
+            deck["cards"] = cards(deck)
+            if deck["legal"] and deck["identity"] in ours and ours.issuperset(deck["cards"]):
+                decks[deck["identity"], tuple(sorted(deck["cards"].items()))] = deck
+    decks = list(decks.values())
+    random.Random(1).shuffle(decks)
+    picked = {"practice": [], "unseen": []}
+    ours_apart = list(held_out(ours))
+    left = 0
+    for side in ["corp", "runner"]:
+        of_side = [deck for deck in decks if deck["side"] == side]
+        unseen = of_side[:TESTED]
+        apart = [deck["cards"] for deck in unseen] + ours_apart
+        for deck in of_side[TESTED:]:
+            if any(shared(deck["cards"], other) > ALIKE for other in apart):
+                left += 1
+            else:
+                picked["practice"].append(deck)
+        picked["unseen"] += unseen
+    for name, some in picked.items():
+        picked[name] = [
+            {"identity": deck["identity"], "cards": sorted(deck["cards"].items())} for deck in some
+        ]
+    to.write_text(json.dumps(picked))
+    print(f"{len(picked['practice'])} to practise with, {len(picked['unseen'])} to test with")
+    print(f"{left} left out for being much like one to test with")
+
+
+if __name__ == "__main__":
+    main()

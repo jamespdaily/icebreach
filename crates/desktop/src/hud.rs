@@ -2,47 +2,89 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_play::show::{CardShown, Name, Scene, ServerShown, Shown, title};
+use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::count;
 
-use crate::cards::{Card, Hovered};
-use crate::counters::{Control, click_spots, hidden_tags};
+use crate::cards::{Card, CardArt, Hovered};
+use crate::choices::{self, Face, Pen};
+use crate::console;
+use crate::counters::Control;
 use crate::drag::Dragging;
-use crate::game::{Happened, Pick, Playback, Preview, Table};
+use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{
-    CARD, CORP_SCREEN, DIAL, Grip, HEAP, ICE, MEMORY, Place, STACK, Zone, ice_y, lanes, places,
+    CARD, CONSOLE, CORP_CONSOLE, Grip, HEAP, ICE, KEY, PILE, Place, STACK, Zone, ice_y, lanes,
+    places,
 };
-use crate::run::{Bar, Hologram, WIDTH};
-use crate::table::{ServerPad, at};
+use crate::result;
+use crate::shafts::ServerPad;
+use crate::table::{TEAL, VIEW, at};
 use crate::theme::Theme;
 use crate::words::{Look, Piece, text_of};
 
 /// The screen height everything is sized for.
 const HEIGHT: f32 = 1080.0;
-const INK: Color = Color::srgb(0.93, 0.96, 1.0);
-pub const SOFT: Color = Color::srgb(0.62, 0.80, 0.90);
-const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
-const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
-const RED: Color = Color::srgb(1.0, 0.27, 0.22);
+pub const INK: Color = Color::srgb(0.93, 0.96, 1.0);
+pub const SOFT: Color = Color::srgb(0.72, 0.86, 0.95);
+pub const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
+pub const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
+pub const RED: Color = Color::srgb(1.0, 0.27, 0.22);
 /// The colour of a printed virus counter.
 const VIRUS: Color = Color::srgb(1.0, 0.55, 0.22);
 const POWER: Color = Color::srgb(0.45, 0.85, 1.0);
-/// Something the Corp would rather nobody knew.
-const SCANDAL: Color = Color::srgb(1.0, 0.72, 0.2);
-const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
+/// Something that is bad for whoever has it.
+pub const WARNING: Color = Color::srgb(1.0, 0.72, 0.2);
 pub const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
+
+/// Every size that words are written in, so that the same kind of thing always
+/// looks the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    /// What the game is called.
+    Name,
+    /// Across the whole screen.
+    Headline,
+    /// The credits someone has.
+    Purse,
+    Title,
+    /// Any other number of something.
+    Figure,
+    /// On keys, and what is happening.
+    Strong,
+    Words,
+    /// Labels and details.
+    Small,
+}
+
+impl Size {
+    pub fn px(self) -> f32 {
+        match self {
+            Self::Name => 112.0,
+            Self::Headline => 72.0,
+            Self::Purse => 42.0,
+            Self::Title => 32.0,
+            Self::Figure => 26.0,
+            Self::Strong => 22.0,
+            Self::Words => 20.0,
+            Self::Small => 16.0,
+        }
+    }
+
+    fn bold(self) -> bool {
+        !matches!(self, Self::Words | Self::Small)
+    }
+}
 
 #[derive(Resource)]
 pub struct Letters {
     normal: Handle<Font>,
     bold: Handle<Font>,
-    credit: Handle<Image>,
-    click: Handle<Image>,
-    memory: Handle<Image>,
-    agenda: Handle<Image>,
+    pub credit: Handle<Image>,
+    pub click: Handle<Image>,
+    pub memory: Handle<Image>,
+    pub agenda: Handle<Image>,
     advancement: Handle<Image>,
     virus: Handle<Image>,
-    core: Handle<Image>,
+    pub core: Handle<Image>,
     hq: Handle<Image>,
     rd: Handle<Image>,
     archives: Handle<Image>,
@@ -78,11 +120,14 @@ impl FromWorld for Letters {
 }
 
 impl Letters {
-    pub fn text(&self, words: &str, size: f32, colour: Color) -> impl Bundle + use<> {
-        let bold = size >= 22.0;
+    pub fn text(&self, words: &str, size: Size, colour: Color) -> impl Bundle + use<> {
         self.print(
             words,
-            if bold { &self.bold } else { &self.normal },
+            if size.bold() {
+                &self.bold
+            } else {
+                &self.normal
+            },
             size,
             colour,
         )
@@ -92,22 +137,27 @@ impl Letters {
         &self,
         words: &str,
         font: &Handle<Font>,
-        size: f32,
+        size: Size,
         colour: Color,
     ) -> impl Bundle + use<> {
         (
             Text::new(words),
             TextFont {
                 font: font.clone().into(),
-                font_size: FontSize::Px(size),
+                font_size: FontSize::Px(size.px()),
                 ..default()
             },
             TextColor(colour),
+            // Whatever is behind it changes all the time.
+            TextShadow {
+                offset: Vec2::splat(1.5),
+                color: Color::srgba(0.0, 0.0, 0.05, 0.8),
+            },
             Pickable::IGNORE,
         )
     }
 
-    fn symbol(&self, image: &Handle<Image>, size: f32, colour: Color) -> impl Bundle + use<> {
+    pub fn symbol(&self, image: &Handle<Image>, size: f32, colour: Color) -> impl Bundle + use<> {
         (
             ImageNode {
                 color: colour,
@@ -124,7 +174,7 @@ impl Letters {
 
     /// Part of what a card says.
     fn piece(&self, word: &mut ChildSpawnerCommands, piece: &Piece) {
-        const SIZE: f32 = 20.0;
+        const SIZE: Size = Size::Words;
         match piece {
             Piece::Letters { text, look } => {
                 let (font, colour) = match look {
@@ -143,8 +193,44 @@ impl Letters {
                     "link" => &self.link,
                     unit => self.unit(unit),
                 };
-                word.spawn(self.symbol(image, SIZE, INK));
+                word.spawn(self.symbol(image, SIZE.px(), INK));
             }
+        }
+    }
+
+    /// The arrow that begins every subroutine.
+    pub fn subroutine(&self) -> impl Bundle + use<> {
+        self.symbol(&self.subroutine, 23.0, INK)
+    }
+
+    /// What something costs, after its name.
+    pub fn costs(
+        &self,
+        row: &mut ChildSpawnerCommands,
+        costs: &[(u32, &str)],
+        size: Size,
+        colour: Color,
+    ) {
+        for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
+            row.spawn(self.text(&count.to_string(), size, colour));
+            row.spawn(self.symbol(self.unit(unit), size.px() * 0.9, colour));
+        }
+    }
+
+    /// The name of a pile of cards, and how many are in it.
+    fn pile(
+        &self,
+        row: &mut ChildSpawnerCommands,
+        symbol: Option<&Handle<Image>>,
+        name: &str,
+        count: Option<usize>,
+    ) {
+        if let Some(symbol) = symbol {
+            row.spawn(self.symbol(symbol, 20.0, SOFT));
+        }
+        row.spawn(self.text(name, Size::Words, SOFT));
+        if let Some(count) = count {
+            row.spawn(self.text(&count.to_string(), Size::Strong, INK));
         }
     }
 
@@ -163,7 +249,7 @@ pub struct Redrawn;
 
 /// Keeps a label over a point of the table.
 #[derive(Component)]
-pub struct Pin(Vec3);
+pub struct Pin(pub Vec3);
 
 /// The text of the card being pointed at.
 #[derive(Component)]
@@ -172,10 +258,6 @@ pub struct Closer;
 /// What a server would cost to run on, while it is pointed at.
 #[derive(Component)]
 pub struct Forecast;
-
-/// The words beside a subroutine's bar, or beside the picture of the ice.
-#[derive(Component)]
-pub struct Words(Option<usize>);
 
 /// Red at the edges of the screen when damage is done.
 #[derive(Component)]
@@ -198,7 +280,10 @@ pub fn set_up(mut commands: Commands) {
 
 /// Sizes everything to the window.
 pub fn fit(window: Single<&Window>, mut scale: ResMut<UiScale>) {
-    let to = (window.height() / HEIGHT).max(0.3);
+    let wide = HEIGHT * VIEW.x / VIEW.y;
+    let to = (window.height() / HEIGHT)
+        .min(window.width() / wide)
+        .max(0.3);
     if (scale.0 - to).abs() > 0.001 {
         scale.0 = to;
     }
@@ -231,7 +316,8 @@ fn pinned(spot: Vec3) -> impl Bundle {
             position_type: PositionType::Absolute,
             align_items: AlignItems::Center,
             column_gap: px(6),
-            padding: UiRect::horizontal(px(5)),
+            padding: UiRect::axes(px(9), px(3)),
+            border_radius: BorderRadius::all(px(7)),
             ..default()
         },
         UiTransform::from_translation(Val2::percent(-50.0, -50.0)),
@@ -244,21 +330,19 @@ pub fn draw(
     table: Res<Table>,
     playback: Res<Playback>,
     letters: Res<Letters>,
+    theme: Res<Theme>,
+    art: Res<CardArt>,
+    mut faces: ResMut<Assets<Face>>,
     old: Query<Entity, With<Redrawn>>,
     pads: Query<(&ServerPad, &Hovered)>,
-    cards: Query<(&Card, &Hovered)>,
-    mut before: Local<(bool, Option<String>, bool)>,
+    mut before: Local<(bool, Option<String>)>,
 ) {
     let busy = playback.busy();
     let pointed = pads.iter().find(|(_, hovered)| hovered.0);
     let pointed = pointed.map(|(pad, _)| pad.0.clone());
-    // Only what the raised card would cover has to know.
-    let covered = table.scene.core_damage > 0;
-    let mut cards = cards.iter();
-    let reading =
-        covered && cards.any(|(card, hovered)| hovered.0 && card.place.zone == Zone::Hand);
-    let now = (busy, pointed, reading);
-    if !table.is_changed() && *before == now {
+    let now = (busy, pointed);
+    let lobby = table.on != Screen::Game;
+    if !table.is_changed() && !theme.is_changed() && (lobby || *before == now) {
         return;
     }
     before.clone_from(&now);
@@ -266,10 +350,13 @@ pub fn draw(
     for entity in &old {
         commands.entity(entity).despawn();
     }
+    if lobby {
+        return;
+    }
     let scene = &table.scene;
     let l = &*letters;
-    corp(&mut commands, &table, l, pointed.as_deref());
-    runner(&mut commands, &table, l, busy, reading);
+    servers(&mut commands, &table, l, pointed.as_deref());
+    piles(&mut commands, &table, l);
     on_cards(&mut commands, &table, l);
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
         commands.spawn((
@@ -277,13 +364,16 @@ pub fn draw(
             Caption,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(16),
+                top: px(8),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
                 ..default()
             },
             Pickable::IGNORE,
-            children![l.text(&table.caption, 26.0, INK)],
+            children![(
+                backed(),
+                children![l.text(&table.caption, Size::Strong, INK)]
+            )],
         ));
         if busy && !scene.yours {
             commands.spawn((
@@ -291,136 +381,100 @@ pub fn draw(
                 Caption,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: px(20),
+                    top: percent(57),
                     right: px(24),
                     ..default()
                 },
                 Pickable::IGNORE,
-                children![l.text("Space to skip ahead", 16.0, SOFT)],
+                children![(
+                    backed(),
+                    children![l.text("Space to skip ahead", Size::Small, SOFT)]
+                )],
             ));
         }
     }
     if let Some(run) = &scene.run {
-        ice(&mut commands, run, l);
+        let named = run.ice.as_ref().map(|ice| art.glow_of(ice.name));
+        choices::ice(&mut commands, run, named.unwrap_or(LinearRgba::WHITE), l);
     }
-    if !busy {
-        choices(&mut commands, &table, l);
+    let theme = *theme;
+    let mut pen = Pen {
+        letters: l,
+        theme,
+        faces: &mut faces,
+    };
+    console::draw(&mut commands, &table, busy, &mut pen);
+    if scene.ending.is_none() || busy {
+        choices::draw(&mut commands, &table, busy, &mut pen);
     }
-    if let Some(ending) = &scene.ending
-        && !busy
-    {
-        commands
-            .spawn((
-                Redrawn,
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    row_gap: px(18),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.02, 0.78)),
-                GlobalZIndex(20),
-            ))
-            .with_children(|screen| {
-                screen.spawn(l.text(ending.title, 72.0, if ending.won { LIME } else { PINK }));
-                screen.spawn(l.text(&ending.detail, 24.0, INK));
-                button(screen, l, "New game", "", &[], Pick::NewGame, None);
-            });
+    if scene.ending.is_some() && !busy {
+        result::way_back(&mut commands, &mut pen);
     }
 }
 
-fn corp(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
-    let theirs = light(Theme::new(table).corp.accent);
-    let click = light(Theme::new(table).runner.clicks);
+/// The name of every server, and how many cards are in it if that is known.
+fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
     let board = &table.scene.board;
     let strips = lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(&strips) {
+        let here = pointed == Some(server.name.as_str());
+        let covered =
+            Grip::of(&table.scene) == Grip::Laid || table.show.is_some() && lane.x.abs() < 1.7;
+        // Whether to run on it is written there instead.
+        let asked = here && table.about_server(&server.name).is_some();
+        if covered || asked {
+            continue;
+        }
         let central = match server.name.as_str() {
-            "HQ" => Some((&l.hq, board.hand)),
-            "R&D" => Some((&l.rd, board.deck)),
-            "Archives" => Some((&l.archives, board.archives.0.len() + board.archives.1)),
+            "HQ" => Some(&l.hq),
+            "R&D" => Some(&l.rd),
+            "Archives" => Some(&l.archives),
             _ => None,
         };
-        let here = pointed == Some(server.name.as_str());
-        let colour = if here { INK } else { SOFT };
+        let cards = cards_in(board, &server.name);
         commands
-            .spawn(pinned(at(lane.x, 4.50, 0.0)))
+            .spawn((pinned(at(lane.x, 0.28, 0.0)), plate()))
             .with_children(|row| {
-                if let Some((symbol, _)) = central {
-                    row.spawn(l.symbol(symbol, 23.0, colour));
-                }
-                row.spawn(l.text(&server.name, 20.0, colour));
+                l.pile(row, central, &server.name, cards);
                 if board.mark.as_ref() == Some(&server.name) {
-                    row.spawn(l.text("your mark", 18.0, LIME));
-                }
-                if let Some((_, count)) = central
-                    && here
-                {
-                    row.spawn(l.text(&count.to_string(), 26.0, INK));
+                    row.spawn(l.text("your mark", Size::Small, LIME));
                 }
             });
     }
-    let screen = at(CORP_SCREEN.x, CORP_SCREEN.y, 0.01);
-    let scored = at(5.30, 1.72, 0.0);
-    commands
-        .spawn(pinned(screen))
-        .insert(Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(2),
-            ..default()
-        })
-        .with_children(|screen| {
-            screen
-                .spawn((side_by_side(8.0), Pickable::IGNORE))
-                .with_children(|row| {
-                    row.spawn(l.symbol(&l.credit, 25.0, theirs));
-                    row.spawn(l.text(&board.credits.to_string(), 33.0, INK));
-                });
-            screen
-                .spawn((side_by_side(9.0), Pickable::IGNORE))
-                .with_children(|row| {
-                    for i in 0..board.clicks.max(3) {
-                        let colour = if i < board.clicks { click } else { SPENT };
-                        row.spawn(l.symbol(&l.click, 20.0, colour));
-                    }
-                });
-            // The game has no symbol for this.
-            if board.bad_publicity > 0 {
-                let publicity = format!("{} bad publicity", board.bad_publicity);
-                screen.spawn(l.text(&publicity, 16.0, SCANDAL));
-            }
-        });
-    let points = (board.points, board.points_to_win);
-    score(commands, scored, l, "Scored", points, theirs);
 }
 
-/// How close someone is to winning.
-fn score(
-    commands: &mut Commands,
-    spot: Vec3,
-    l: &Letters,
-    word: &str,
-    (points, to_win): (u32, u32),
-    colour: Color,
-) {
-    commands.spawn(pinned(spot)).with_children(|row| {
-        row.spawn(l.text(word, 18.0, SOFT));
-        row.spawn(l.symbol(&l.agenda, 27.0, colour));
-        row.spawn(l.text(&points.to_string(), 28.0, INK));
-        let of = format!("/ {to_win}");
-        row.spawn(l.text(&of, 20.0, SOFT));
-    });
+/// How many cards are in a central server, not counting its root.
+fn cards_in(board: &Board, server: &str) -> Option<usize> {
+    match server {
+        "HQ" => Some(board.hand),
+        "R&D" => Some(board.deck),
+        "Archives" => Some(board.archives.0.len() + board.archives.1),
+        _ => None,
+    }
+}
+
+/// Dark behind words that lie on the scene, which can be bright.
+pub fn plate() -> impl Bundle {
+    BackgroundColor(PANEL.with_alpha(0.86))
+}
+
+/// A box of its own for words that are not on anything else.
+pub fn backed() -> impl Bundle {
+    (
+        Node {
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::axes(px(14), px(5)),
+            border_radius: BorderRadius::all(px(7)),
+            ..default()
+        },
+        plate(),
+        Pickable::IGNORE,
+    )
 }
 
 /// The look of a small count lying on a card.
 fn chip() -> impl Bundle {
-    BackgroundColor(Color::srgba(0.0, 0.0, 0.02, 0.82))
+    BackgroundColor(PANEL.with_alpha(0.86))
 }
 
 /// What is lying on installed cards, over their art so that no printed number
@@ -469,10 +523,9 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     });
     let counts = roots.chain(ice).chain(rig);
     let counts = counts.map(|(id, credits, advancement, virus, power, note)| {
-        let amber = Color::srgb(1.0, 0.72, 0.2);
         let on = [
             (credits, Some(&l.credit), INK),
-            (advancement, Some(&l.advancement), amber),
+            (advancement, Some(&l.advancement), WARNING),
             (virus, Some(&l.virus), VIRUS),
             // The game has no symbol for these.
             (power, None, POWER),
@@ -522,107 +575,34 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
                         if let Some(symbol) = symbol {
                             row.spawn(l.symbol(symbol, 20.0, colour));
                         }
-                        row.spawn(l.text(&count.to_string(), 22.0, colour));
+                        row.spawn(l.text(&count.to_string(), Size::Strong, colour));
                         if symbol.is_none() {
-                            row.spawn(l.text("power", 15.0, colour));
+                            row.spawn(l.text("power", Size::Small, colour));
                         }
                     }
                 }
                 if !note.is_empty() {
-                    row.spawn(l.text(&note, 16.0, SOFT));
+                    row.spawn(l.text(&note, Size::Small, SOFT));
                 }
             });
     }
 }
 
-fn runner(commands: &mut Commands, table: &Table, l: &Letters, busy: bool, reading: bool) {
+fn piles(commands: &mut Commands, table: &Table, l: &Letters) {
     let scene = &table.scene;
-    commands
-        .spawn(pinned(at(DIAL.x, DIAL.y + 0.04, 0.12)))
-        .with_children(|row| {
-            let size = if scene.credits < 10 { 58.0 } else { 50.0 };
-            row.spawn(l.symbol(&l.credit, size * 0.62, INK));
-            row.spawn(l.text(&scene.credits.to_string(), size, INK));
-            if scene.run_credits > 0 {
-                row.spawn(l.text(&format!("+{}", scene.run_credits), 28.0, LIME));
-            }
-        });
-    for (left, spot) in click_spots(scene.clicks) {
-        let colour = if left { Color::WHITE } else { SPENT };
-        commands
-            .spawn(pinned(spot))
-            .with_child(l.symbol(&l.click, 25.0, colour));
-    }
-    let can_end = !busy && Control::EndTurn.option(table).is_some();
-    if scene.yours || can_end {
-        let (size, colour) = if can_end {
-            (21.0, Color::WHITE)
-        } else {
-            (17.0, SOFT.with_alpha(0.6))
-        };
-        commands
-            .spawn(pinned(at(DIAL.x, DIAL.y - 0.64, 0.19)))
-            .with_child(l.text("End turn", size, colour));
-    }
-    if let Some((spot, more)) = hidden_tags(scene.tags) {
-        let dark = Color::srgb(0.16, 0.10, 0.0);
-        commands
-            .spawn(pinned(spot))
-            .with_child(l.text(&format!("+{more}"), 20.0, dark));
-    }
-
-    commands
-        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.74, 0.03)))
-        .with_child(l.symbol(&l.memory, 27.0, Color::srgb(0.2, 0.94, 0.86)));
-    let (used, limit) = scene.memory;
-    commands
-        .spawn(pinned(at(MEMORY.x, MEMORY.y + 0.49, 0.03)))
-        .with_child(l.text(&format!("{used}/{limit}"), 20.0, INK));
-
-    let stolen = at(5.36, -1.62, 0.0);
-    let points = (scene.points, scene.points_to_win);
-    score(commands, stolen, l, "Stolen", points, INK);
     for (spot, name, count) in [
         (STACK, "Stack", scene.deck),
         (HEAP, "Heap", scene.heap.len()),
     ] {
+        let above = at(spot.x, spot.y + PILE * CARD / 2.0 + 0.18, 0.0);
         commands
-            .spawn(pinned(at(spot.x, -2.35, 0.0)))
-            .with_children(|row| {
-                row.spawn(l.text(name, 17.0, SOFT));
-                row.spawn(l.text(&count.to_string(), 20.0, INK));
-            });
-    }
-    // Out of the way of a card held up to be read.
-    if scene.core_damage > 0 && !reading {
-        commands
-            .spawn((pinned(at(-0.5, -2.24, 0.0)), CoreDamage))
-            .with_children(|row| {
-                // Past a handful, a number is easier to read.
-                let symbols = scene.core_damage.min(6);
-                row.spawn((side_by_side(0.0), Pickable::IGNORE))
-                    .with_children(|row| {
-                        for _ in 0..symbols {
-                            row.spawn(l.symbol(&l.core, 36.0, RED));
-                        }
-                    });
-                let words = format!("{} core damage", scene.core_damage);
-                row.spawn(l.text(&words, 19.0, RED));
-                let keep = format!("Max hand size {}", scene.maximum_hand_size);
-                row.spawn((
-                    Node {
-                        margin: UiRect::left(px(12)),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_child(l.text(&keep, 19.0, INK));
-            });
+            .spawn((pinned(above), plate()))
+            .with_children(|row| l.pile(row, None, name, Some(count)));
     }
 }
 
 /// A colour of the table, made light enough to read.
-fn light(colour: LinearRgba) -> Color {
+pub fn light(colour: LinearRgba) -> Color {
     colour.mix(&LinearRgba::WHITE, 0.22).into()
 }
 
@@ -634,11 +614,11 @@ fn side_by_side(gap: f32) -> Node {
     }
 }
 
-/// The line that says what core damage has done.
+/// The part of the console that counts core damage.
 #[derive(Component)]
 pub struct CoreDamage;
 
-/// Makes that line jump when more is taken.
+/// Makes it jump when more is taken.
 pub fn pop(
     time: Res<Time>,
     mut happened: MessageReader<Happened>,
@@ -657,308 +637,6 @@ pub fn pop(
             line.scale = Vec2::splat(1.0 + 0.9 * *left * *left);
         }
     }
-}
-
-/// The name and strength of the ice being faced, and what it does.
-fn ice(commands: &mut Commands, run: &icebreach_play::show::RunShown, l: &Letters) {
-    let Some(ice) = run.ice.as_ref().filter(|_| run.at_ice) else {
-        return;
-    };
-    let about = format!("{}, strength {}", ice.kind, ice.strength);
-    let name = (None, ice.title, about.as_str(), 34.0);
-    let subroutines = ice.subroutines.iter().enumerate();
-    let subroutines =
-        subroutines.map(|(i, (main, more))| (Some(i), main.as_str(), more.as_str(), 22.0));
-    for (bar, main, more, size) in std::iter::once(name).chain(subroutines) {
-        commands
-            .spawn((
-                Redrawn,
-                Words(bar),
-                Node {
-                    position_type: PositionType::Absolute,
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                UiTransform::from_translation(Val2::percent(0.0, -50.0)),
-                Pickable::IGNORE,
-                Visibility::Hidden,
-            ))
-            .with_children(|words| {
-                words.spawn(l.text(main, size, INK));
-                if !more.is_empty() {
-                    words.spawn(l.text(more, 16.0, SOFT));
-                }
-            });
-    }
-}
-
-/// Keeps each subroutine's words beside its bar, for as long as it stands.
-pub fn follow_bars(
-    camera: Single<(&Camera, &GlobalTransform)>,
-    scale: Res<UiScale>,
-    bars: Query<(&Bar, &GlobalTransform)>,
-    holograms: Query<&GlobalTransform, With<Hologram>>,
-    mut words: Query<(&Words, &mut Node, &mut Visibility)>,
-) {
-    let (camera, view) = *camera;
-    let beside = WIDTH / 2.0 + 0.1;
-    for (words, mut node, mut seen) in &mut words {
-        let spot = match words.0 {
-            Some(number) => bars
-                .iter()
-                .find(|(bar, _)| bar.number == number)
-                .map(|(_, place)| place.transform_point(Vec3::X * beside)),
-            None => holograms
-                .iter()
-                .next()
-                .map(|place| place.transform_point(Vec3::new(beside, 0.0, -0.8))),
-        };
-        let spot = spot.and_then(|spot| camera.world_to_viewport(view, spot).ok());
-        seen.set_if_neq(if spot.is_some() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        if let Some(spot) = spot {
-            node.left = px(spot.x / scale.0);
-            node.top = px(spot.y / scale.0);
-        }
-    }
-}
-
-/// Everything that can be picked but is not on the table.
-fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
-    let Some(prompt) = &table.scene.prompt else {
-        return;
-    };
-    let numbered = prompt.options.iter().enumerate();
-    if let Some(card) = &table.menu {
-        let uses: Vec<_> = numbered
-            .filter(|(_, option)| option.card.as_ref() == Some(card))
-            .collect();
-        let onto_ice = uses.iter().all(|(_, option)| option.onto.is_some());
-        let (title, detail) = if onto_ice {
-            (
-                "Install it on which ice?",
-                "You can also click the ice itself.",
-            )
-        } else {
-            ("Choose one", "")
-        };
-        panel(commands, l, title, detail, &uses, true, true);
-        return;
-    }
-    if prompt.kind == "Server" || prompt.kind == "NameServer" {
-        // The servers themselves are picked on the table.
-        let others: Vec<_> = numbered
-            .filter(|(_, option)| option.server.is_none())
-            .collect();
-        let detail = format!("{} Pick one that is lit up.", prompt.detail);
-        panel(
-            commands,
-            l,
-            &prompt.title,
-            detail.trim(),
-            &others,
-            false,
-            true,
-        );
-        undo(commands, table, l);
-        return;
-    }
-    if !table.picked_in_place() {
-        panel(
-            commands,
-            l,
-            &prompt.title,
-            &prompt.detail,
-            &numbered.collect::<Vec<_>>(),
-            false,
-            table.scene.run.is_none() && Grip::of(&table.scene) == Grip::Fan,
-        );
-        return;
-    }
-    if prompt.kind != "Action" && prompt.kind != "EndTurn" {
-        commands
-            .spawn((
-                Redrawn,
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: percent(50),
-                    width: percent(100),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_child(l.text(&prompt.title, 28.0, LIME));
-    }
-    undo(commands, table, l);
-}
-
-fn undo(commands: &mut Commands, table: &Table, l: &Letters) {
-    if table.scene.can_undo {
-        commands
-            .spawn((
-                Redrawn,
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(16),
-                    right: px(18),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|row| button(row, l, "Undo", "", &[], Pick::Undo, None));
-    }
-}
-
-fn panel(
-    commands: &mut Commands,
-    l: &Letters,
-    title: &str,
-    detail: &str,
-    options: &[(usize, &Shown)],
-    menu: bool,
-    above_hand: bool,
-) {
-    commands
-        .spawn((
-            Redrawn,
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: px(if above_hand { 292 } else { 16 }),
-                left: px(0),
-                // Beside the grip's place there is the stack.
-                right: px(if above_hand { 0 } else { 120 }),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            GlobalZIndex(8),
-            Pickable::IGNORE,
-        ))
-        .with_children(|across| {
-            across
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(px(26), px(16)),
-                        row_gap: px(9),
-                        max_width: px(1180),
-                        border_radius: BorderRadius::all(px(12)),
-                        border: UiRect::all(px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL),
-                    BorderColor::all(Color::srgba(0.1, 0.8, 0.9, 0.45)),
-                ))
-                .with_children(|panel| {
-                    panel.spawn(l.text(title, 24.0, INK));
-                    if !detail.is_empty() {
-                        panel.spawn(l.text(detail, 17.0, SOFT));
-                    }
-                    panel
-                        .spawn((
-                            Node {
-                                flex_wrap: FlexWrap::Wrap,
-                                justify_content: JustifyContent::Center,
-                                column_gap: px(10),
-                                row_gap: px(10),
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ))
-                        .with_children(|list| {
-                            for (number, option) in options {
-                                button(
-                                    list,
-                                    l,
-                                    &option.label,
-                                    &option.detail,
-                                    &option.costs,
-                                    Pick::Option(*number),
-                                    Some(*number),
-                                );
-                            }
-                            if menu {
-                                button(list, l, "Cancel", "", &[], Pick::CloseMenu, None);
-                            }
-                        });
-                });
-        });
-}
-
-const IDLE: Color = Color::srgba(0.05, 0.14, 0.20, 0.94);
-/// The same lime as anything else that is pointed at, but dark enough to read on.
-const LIT: Color = Color::srgb(0.24, 0.36, 0.05);
-
-fn button(
-    parent: &mut ChildSpawnerCommands,
-    l: &Letters,
-    label: &str,
-    detail: &str,
-    costs: &[(u32, &str)],
-    pick: Pick,
-    number: Option<usize>,
-) {
-    parent
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                padding: UiRect::axes(px(16), px(6)),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(IDLE),
-            BorderColor::all(Color::srgba(0.1, 0.85, 0.9, 0.7)),
-        ))
-        .with_children(|inside| {
-            inside
-                .spawn((
-                    Node {
-                        align_items: AlignItems::Center,
-                        column_gap: px(7),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|row| {
-                    row.spawn(l.text(label, 18.0, INK));
-                    for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
-                        row.spawn(l.text(&count.to_string(), 22.0, LIME));
-                        row.spawn(l.symbol(l.unit(unit), 20.0, LIME));
-                    }
-                });
-            if !detail.is_empty() {
-                inside.spawn(l.text(detail, 15.0, SOFT));
-            }
-        })
-        .observe(move |_: On<PointerClick>, mut picks: MessageWriter<Pick>| {
-            picks.write(pick);
-        })
-        .observe(
-            move |over: On<PointerOver>,
-                  mut colours: Query<&mut BackgroundColor>,
-                  mut preview: ResMut<Preview>| {
-                if let Ok(mut colour) = colours.get_mut(over.entity) {
-                    colour.0 = LIT;
-                }
-                preview.set_if_neq(Preview(number));
-            },
-        )
-        .observe(
-            |out: On<PointerOut>,
-             mut colours: Query<&mut BackgroundColor>,
-             mut preview: ResMut<Preview>| {
-                if let Ok(mut colour) = colours.get_mut(out.entity) {
-                    colour.0 = IDLE;
-                }
-                preview.set_if_neq(Preview(None));
-            },
-        );
 }
 
 /// Shows what the card being pointed at says, large enough to read. Cards in the
@@ -1026,17 +704,16 @@ pub fn look_closer(
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(24), px(18)),
                 row_gap: px(12),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(12)),
+                border: UiRect::left(px(4)),
                 ..default()
             },
-            BackgroundColor(PANEL.with_alpha(1.0)),
-            BorderColor::all(SOFT.with_alpha(0.5)),
+            BackgroundColor(PANEL.with_alpha(0.97)),
+            BorderColor::all(light(TEAL)),
             GlobalZIndex(9),
             Pickable::IGNORE,
         ))
         .with_children(|panel| {
-            panel.spawn(l.text(title(name), 26.0, INK));
+            panel.spawn(l.text(title(name), Size::Figure, INK));
             for line in text_of(name) {
                 let row = Node {
                     flex_wrap: FlexWrap::Wrap,
@@ -1129,7 +806,11 @@ pub fn say_landing(
                 BackgroundColor(PANEL.with_alpha(0.96)),
                 Pickable::IGNORE,
             ))
-            .with_child(letters.text(&says, 24.0, if lands { LIME } else { INK }));
+            .with_child(letters.text(
+                &says,
+                Size::Strong,
+                if lands { LIME } else { INK },
+            ));
         });
 }
 
@@ -1138,6 +819,7 @@ pub fn forecast(
     mut commands: Commands,
     table: Res<Table>,
     playback: Res<Playback>,
+    theme: Res<Theme>,
     letters: Res<Letters>,
     pads: Query<(&ServerPad, &Hovered)>,
     old: Query<Entity, With<Forecast>>,
@@ -1165,24 +847,27 @@ pub fn forecast(
     let (server, lane) = (&servers[number], lanes(servers.len())[number]);
     let l = &*letters;
     commands
-        .spawn((pinned(at(lane.x, 0.36, 0.2)), Forecast, chip()))
+        .spawn((pinned(at(lane.x, 0.28, 0.0)), Forecast, chip()))
         .with_children(|row| {
-            row.spawn(l.text(&format!("Run {}", server.name), 22.0, INK));
-            row.spawn(l.symbol(&l.click, 21.0, light(Theme::new(&table).runner.clicks)));
+            row.spawn(l.text(&format!("Run {}", server.name), Size::Strong, INK));
+            row.spawn(l.symbol(&l.click, 21.0, light(theme.runner.clicks)));
+            if let Some(held) = cards_in(&table.scene.board, &server.name) {
+                row.spawn(l.text(&count(held, "card"), Size::Small, SOFT));
+            }
         });
     let tolls = table.forecast(&server.name);
     for (i, piece) in server.ice.iter().enumerate() {
-        let spot = at(lane.x, ice_y(lane, i, server.ice.len()), 0.2);
+        let spot = at(lane.x, ice_y(lane, i, server.ice.len()), 0.0);
         let toll = tolls.iter().find(|toll| toll.id == piece.id);
         let costs = toll.and_then(|toll| toll.costs.as_ref());
         commands
             .spawn((pinned(spot), Forecast, chip()))
             .with_children(|row| match (&piece.ice, costs) {
                 (None, _) => {
-                    row.spawn(l.text("Unrezzed", 18.0, SOFT));
+                    row.spawn(l.text("Unrezzed", Size::Small, SOFT));
                 }
                 (Some(_), None) => {
-                    row.spawn(l.text("Can't break", 20.0, PINK));
+                    row.spawn(l.text("Can't break", Size::Words, PINK));
                 }
                 (Some(_), Some(costs)) => {
                     let with: Vec<&str> = toll
@@ -1190,9 +875,9 @@ pub fn forecast(
                         .flat_map(|toll| &toll.with)
                         .map(|name| title(name))
                         .collect();
-                    row.spawn(l.text(&with.join(", "), 17.0, SOFT));
+                    row.spawn(l.text(&with.join(", "), Size::Small, SOFT));
                     for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
-                        row.spawn(l.text(&count.to_string(), 24.0, LIME));
+                        row.spawn(l.text(&count.to_string(), Size::Strong, LIME));
                         row.spawn(l.symbol(l.unit(unit), 22.0, LIME));
                     }
                 }
@@ -1255,9 +940,21 @@ fn explained(control: Control, table: &Table) -> Explained {
             if can { "Draw a card" } else { "Your stack" }.to_owned(),
             format!("{} left", count(scene.deck, "card")),
         ),
+        Control::Points => plain(
+            format!("{} agenda points", scene.points),
+            format!("Steal {} to win", scene.points_to_win),
+        ),
+        Control::CorpPoints => plain(
+            format!("{} agenda points", scene.board.points),
+            format!("The Corp wins at {}", scene.board.points_to_win),
+        ),
         Control::Memory => plain(
             "Memory".to_owned(),
             format!("Your programs use {} of {}", scene.memory.0, scene.memory.1),
+        ),
+        Control::CoreDamage => plain(
+            format!("{} core damage", scene.core_damage),
+            format!("Your max hand size is {}", scene.maximum_hand_size),
         ),
     }
 }
@@ -1288,11 +985,17 @@ fn ending_note(scene: &Scene, can: bool) -> String {
     }
 }
 
+/// Clear of every number in the Runner's console.
+fn over_console() -> Vec3 {
+    at(CONSOLE.x + 1.0, CONSOLE.y + 0.42, 0.0)
+}
+
 /// Explains the number being pointed at.
 pub fn explain(
     mut commands: Commands,
     table: Res<Table>,
     playback: Res<Playback>,
+    theme: Res<Theme>,
     letters: Res<Letters>,
     controls: Query<(&Control, &Hovered)>,
     old: Query<Entity, With<Explanation>>,
@@ -1314,10 +1017,13 @@ pub fn explain(
     let l = &*letters;
     let Explained { title, costs, note } = explained(control, &table);
     let (spot, edge) = match control {
-        Control::Credits | Control::EndTurn => (at(3.72, -1.86, 0.0), LIME),
-        Control::Tag => (at(3.55, -1.62, 0.0), Color::srgb(1.0, 0.77, 0.19)),
-        Control::Stack => (at(STACK.x, -1.96, 0.0), LIME),
-        Control::Memory => (at(MEMORY.x + 0.5, -2.62, 0.0), SOFT),
+        Control::EndTurn => (at(KEY.x - 0.75, KEY.y - 0.72, 0.0), LIME),
+        Control::Stack => (at(STACK.x, STACK.y + 1.15, 0.0), LIME),
+        Control::Credits => (over_console(), LIME),
+        Control::Tag => (over_console(), WARNING),
+        Control::Memory | Control::Points => (over_console(), SOFT),
+        Control::CorpPoints => (at(CORP_CONSOLE.x - 0.75, CORP_CONSOLE.y - 1.0, 0.0), SOFT),
+        Control::CoreDamage => (over_console(), RED),
     };
     commands
         .spawn((pinned(spot), Explanation))
@@ -1327,8 +1033,7 @@ pub fn explain(
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(16), px(10)),
                 row_gap: px(4),
-                border: UiRect::all(px(1.5)),
-                border_radius: BorderRadius::all(px(10)),
+                border: UiRect::left(px(4)),
                 ..default()
             },
             BackgroundColor(PANEL),
@@ -1338,11 +1043,11 @@ pub fn explain(
         .with_children(|tip| {
             tip.spawn((side_by_side(7.0), Pickable::IGNORE))
                 .with_children(|row| {
-                    row.spawn(l.text(&title, 22.0, INK));
+                    row.spawn(l.text(&title, Size::Strong, INK));
                     for (count, unit, short) in costs {
                         let colour = match (short, unit) {
                             (true, _) => RED,
-                            (false, "click") => light(Theme::new(&table).runner.clicks),
+                            (false, "click") => light(theme.runner.clicks),
                             _ => INK,
                         };
                         row.spawn((
@@ -1354,14 +1059,14 @@ pub fn explain(
                         ))
                         .with_child(l.text(
                             &count.to_string(),
-                            22.0,
+                            Size::Strong,
                             colour,
                         ));
                         row.spawn(l.symbol(l.unit(unit), 22.0, colour));
                     }
                 });
             if !note.is_empty() {
-                tip.spawn(l.text(&note, 17.0, SOFT));
+                tip.spawn(l.text(&note, Size::Small, SOFT));
             }
         });
 }

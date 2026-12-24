@@ -18,7 +18,7 @@ use crate::setup::ResolvedDeck;
 use crate::state::{Installing, STARTING_HAND, State, Tossed, Whence};
 use crate::{
     Ability, Card, CardDef, CardType, Choice, DamageKind, Decision, DecisionKind, Destination,
-    Effect, Event, Instruction, ObjectId, Pile, ServerId, Servers, Side, Subtype, Waiting,
+    Effect, Event, Instruction, ObjectId, Pile, ServerId, Servers, Side, SpentOn, Subtype, Waiting,
     WinReason,
 };
 
@@ -222,6 +222,9 @@ enum Frame {
         outer: Option<Box<Encounter>>,
         over: bool,
     },
+    /// The Runner may interact with the ice they encounter, if it is still there
+    /// after whatever meeting it set off [8.5.10].
+    Interact,
     /// The Runner begins to access cards in this server.
     Breach(ServerId),
     /// The Runner accesses whatever is left in the server they are breaching.
@@ -411,6 +414,7 @@ impl Position {
             if self.state.outcome.is_some() {
                 return;
             }
+            self.state.lose_moved_access();
             self.catch_up(events);
             if self.ask_to_fit_memory() {
                 return;
@@ -539,6 +543,15 @@ impl Position {
             Frame::BeginRun { server, plan } => self.begin_run(server, plan, events),
             Frame::ForcedEncounter { outer, over } => {
                 self.forced_encounter_step(outer, over, events);
+            }
+            Frame::Interact => {
+                if self.state.encountered().is_some() {
+                    self.frames.push(Frame::Window {
+                        priority: Side::Runner,
+                        kind: WindowKind::Encounter,
+                        passes: 0,
+                    });
+                }
             }
             Frame::Breach(server) => self.breach_step(server, events),
             Frame::Accesses => self.accesses_step(events),
@@ -1553,7 +1566,7 @@ impl Position {
             }
             Choice::GainCredit => {
                 self.state.spend_click(side, events);
-                self.state.gain_credits(side, 1, events);
+                self.state.gain_credits(side, 1, None, events);
             }
             Choice::Draw => {
                 self.state.spend_click(side, events);
@@ -1572,12 +1585,14 @@ impl Position {
             Choice::InstallFaceup { card, at } => self.install(side, card, at, true, events),
             Choice::RemoveTag => {
                 self.state.spend_click(side, events);
-                self.state.spend_credits(side, TAG_ACTION_COST, events);
+                self.state
+                    .spend_credits(side, TAG_ACTION_COST, SpentOn::RemovingTags, events);
                 self.remove_tags(side, 1, events);
             }
             Choice::TrashResource(id) => {
                 self.state.spend_click(side, events);
-                self.state.spend_credits(side, TAG_ACTION_COST, events);
+                self.state
+                    .spend_credits(side, TAG_ACTION_COST, SpentOn::Trashing, events);
                 let resource = self.installed_mut(id).card;
                 let tax = self.state.trashing_tax(resource);
                 self.frames.push(Frame::TrashResource(id));
@@ -1594,7 +1609,8 @@ impl Position {
             }
             Choice::Advance(id) => {
                 self.state.spend_click(side, events);
-                self.state.spend_credits(side, 1, events);
+                self.state
+                    .spend_credits(side, 1, SpentOn::Advancing, events);
                 let installed = self.installed_mut(id);
                 let counters = &mut installed.counters[Counter::Advancement];
                 let untouched = *counters == 0;
@@ -1909,7 +1925,8 @@ impl Position {
         }
         if self.state.purses(side, Spending::Playing(card)).is_empty() {
             // Paid at once, in case the card locks the player's pool.
-            self.state.spend_credits(side, price, events);
+            self.state
+                .spend_credits(side, price, SpentOn::Playing, events);
         } else {
             self.owe(side, price, Spending::Playing(card));
         }

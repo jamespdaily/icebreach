@@ -1,0 +1,295 @@
+//! What the player can change about the game, and remembering it.
+
+use std::path::PathBuf;
+
+use bevy::prelude::*;
+
+use icebreach_play::Matchup;
+
+use crate::check::Check;
+use crate::choices::picked_by;
+use crate::game::{Go, Pick, Screen, Table};
+use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, light};
+use crate::menu::Picked;
+use crate::table::TEAL;
+
+/// Which pictures lie behind the cards.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Backgrounds {
+    #[default]
+    Factions,
+    City,
+}
+
+impl Backgrounds {
+    const ALL: [Self; 2] = [Self::Factions, Self::City];
+
+    /// What it is called in the file and on the command line.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Factions => "factions",
+            Self::City => "city",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|set| set.word() == word)
+    }
+
+    const fn says(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Factions => ("Factions", "Every faction has a place of its own"),
+            Self::City => ("City", "The same skyline and rooftops for everyone"),
+        }
+    }
+}
+
+/// Everything about the player that is kept on this computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Remembered {
+    pub backgrounds: Backgrounds,
+    pub picked: Picked,
+}
+
+impl Remembered {
+    /// What the player chose last time.
+    pub fn last() -> Self {
+        let text = folder().and_then(|folder| std::fs::read_to_string(folder.join(FILE)).ok());
+        text.map_or_else(Self::default, |text| Self::read(&text))
+    }
+
+    fn read(text: &str) -> Self {
+        let value = |wanted: &str| {
+            let mut values = text.lines().filter_map(|line| line.split_once('='));
+            let value = values.find(|(name, _)| name.trim() == wanted);
+            value.map(|(_, value)| value.trim())
+        };
+        let usual = Self::default();
+        let backgrounds = value("backgrounds").and_then(Backgrounds::named);
+        let matchup = value("decks").and_then(Matchup::named);
+        Self {
+            backgrounds: backgrounds.unwrap_or(usual.backgrounds),
+            picked: Picked {
+                matchup: matchup.unwrap_or(usual.picked.matchup),
+                surprise: value("surprise") == Some("yes"),
+            },
+        }
+    }
+
+    fn written(self) -> String {
+        format!(
+            "backgrounds = {}\ndecks = {}\nsurprise = {}\n",
+            self.backgrounds.word(),
+            self.picked.matchup,
+            if self.picked.surprise { "yes" } else { "no" },
+        )
+    }
+
+    fn remember(self) -> std::io::Result<()> {
+        let Some(folder) = folder() else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join(FILE), self.written())
+    }
+}
+
+/// The file with the settings.
+const FILE: &str = "settings.txt";
+
+/// Where everything of the player's is kept on this computer.
+pub fn folder() -> Option<PathBuf> {
+    let folder = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let base = folder("APPDATA")
+        .or_else(|| folder("XDG_CONFIG_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(folder("HOME")?).join(".config")))?;
+    Some(base.join("icebreach"))
+}
+
+/// Whether the list of settings is open.
+#[derive(Resource, Default)]
+pub struct Open(pub bool);
+
+#[derive(Component)]
+pub struct Drawn;
+
+/// The button in the corner, and the list under it.
+pub fn draw(
+    mut commands: Commands,
+    open: Res<Open>,
+    backgrounds: Res<Backgrounds>,
+    table: Res<Table>,
+    letters: Res<Letters>,
+    old: Query<Entity, With<Drawn>>,
+    mut drawn_on: Local<Option<Screen>>,
+) {
+    let moved = drawn_on.replace(table.on) != Some(table.on);
+    if !open.is_changed() && !backgrounds.is_changed() && !moved {
+        return;
+    }
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let playing = table.on == Screen::Game;
+    if playing {
+        button(&mut commands, if open.0 { LIME } else { INK });
+    }
+    if !open.0 {
+        return;
+    }
+    let l = &*letters;
+    // Under its button, or beside the line that opened it at home.
+    let (left, top) = if playing { (18, 74) } else { (640, 490) };
+    commands
+        .spawn((
+            Drawn,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(left),
+                top: px(top),
+                width: px(440),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(px(22), px(18)),
+                row_gap: px(8),
+                border: UiRect::left(px(4)),
+                ..default()
+            },
+            BackgroundColor(PANEL.with_alpha(0.97)),
+            BorderColor::all(light(TEAL)),
+            GlobalZIndex(12),
+        ))
+        .with_children(|panel| {
+            panel.spawn(l.text("Backgrounds", Size::Figure, INK));
+            for set in Backgrounds::ALL {
+                let chosen = set == *backgrounds;
+                let (name, detail) = set.says();
+                let colour = if chosen { LIME } else { SOFT };
+                panel
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            padding: UiRect::axes(px(14), px(9)),
+                            border: UiRect::left(px(4)),
+                            ..default()
+                        },
+                        BorderColor::all(colour.with_alpha(if chosen { 1.0 } else { 0.25 })),
+                        BackgroundColor(Color::WHITE.with_alpha(if chosen { 0.08 } else { 0.0 })),
+                    ))
+                    .with_children(|line| {
+                        line.spawn(l.text(name, Size::Words, if chosen { LIME } else { INK }));
+                        line.spawn(l.text(detail, Size::Small, SOFT));
+                    })
+                    .observe(move |_: On<PointerClick>, mut now: ResMut<Backgrounds>| {
+                        now.set_if_neq(set);
+                    });
+            }
+            if playing {
+                panel.spawn((
+                    Node {
+                        height: px(8),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ));
+                let mut home = panel.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::axes(px(14), px(9)),
+                        border: UiRect::left(px(4)),
+                        ..default()
+                    },
+                    BorderColor::all(light(TEAL)),
+                ));
+                home.with_children(|line| {
+                    line.spawn(l.text("Home", Size::Words, INK));
+                    line.spawn(l.text("This game waits for you there", Size::Small, SOFT));
+                });
+                picked_by(&mut home, Pick::Go(Go::Home));
+            }
+        });
+}
+
+/// Opens and closes the settings during a game.
+fn button(commands: &mut Commands, colour: Color) {
+    commands
+        .spawn((
+            Drawn,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(18),
+                top: px(18),
+                width: px(46),
+                height: px(46),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                row_gap: px(5),
+                border_radius: BorderRadius::all(px(8)),
+                ..default()
+            },
+            BackgroundColor(PANEL.with_alpha(0.62)),
+            GlobalZIndex(12),
+        ))
+        .with_children(|button| {
+            for _ in 0..3 {
+                button.spawn((
+                    Node {
+                        width: px(22),
+                        height: px(3),
+                        ..default()
+                    },
+                    BackgroundColor(colour),
+                    Pickable::IGNORE,
+                ));
+            }
+        })
+        .observe(|_: On<PointerClick>, mut open: ResMut<Open>| open.0 = !open.0);
+}
+
+/// Writes down what the player chose. A script leaves their own choices alone.
+pub fn keep(backgrounds: Res<Backgrounds>, picked: Res<Picked>, check: Res<Check>) {
+    let new = backgrounds.is_changed() || picked.is_changed();
+    if !new || backgrounds.is_added() || check.scripted() {
+        return;
+    }
+    let chosen = Remembered {
+        backgrounds: *backgrounds,
+        picked: *picked,
+    };
+    if let Err(error) = chosen.remember() {
+        warn!("The settings could not be saved: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_are_read_back_as_they_were_written() {
+        for backgrounds in Backgrounds::ALL {
+            for (matchup, surprise) in [(Matchup::STARTER, true), (Matchup::ALL[5], false)] {
+                let picked = Picked { matchup, surprise };
+                let chosen = Remembered {
+                    backgrounds,
+                    picked,
+                };
+                assert_eq!(Remembered::read(&chosen.written()), chosen);
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_that_makes_no_sense_leaves_everything_as_usual() {
+        for text in [
+            "",
+            "backgrounds",
+            "backgrounds = beach",
+            "decks = loup",
+            "sound = city",
+        ] {
+            assert_eq!(Remembered::read(text), Remembered::default(), "{text:?}");
+        }
+    }
+}

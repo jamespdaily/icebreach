@@ -289,6 +289,35 @@ fn let_them_dream_fetches_an_agenda_and_is_worth_less_to_the_runner() {
 }
 
 #[test]
+fn lotus_haze_keeps_regions_apart() {
+    let mut game = table(&["lotus_haze", "shackleton_grid", "shackleton_grid"], &[]);
+    let grid = install(&mut game, "shackleton_grid", HQ);
+    install(
+        &mut game,
+        "shackleton_grid",
+        Destination::Server(ServerId::Rd),
+    );
+    next_action(&mut game, Side::Runner);
+    rez(&mut game, grid);
+    next_action(&mut game, Side::Corp);
+    let agenda = score_one(&mut game, "lotus_haze", 4);
+    let choice = loop {
+        if let Some(choice) = paid(&game, agenda) {
+            break choice;
+        }
+        let first = game.decision().expect("going on").options[0];
+        choose(&mut game, first);
+    };
+    choose(&mut game, choice);
+    if offers(&game, Choice::Target(grid)) {
+        choose(&mut game, Choice::Target(grid));
+    }
+    // R&D has a region of its own [3.6.5e].
+    assert!(offers(&game, Choice::Server(ServerId::Archives)));
+    assert!(!offers(&game, Choice::Server(ServerId::Rd)));
+}
+
+#[test]
 fn lotus_haze_moves_a_rezzed_upgrade() {
     let mut game = table(&["lotus_haze", "perfect_recall"], &[]);
     let upgrade = install(&mut game, "perfect_recall", HQ);

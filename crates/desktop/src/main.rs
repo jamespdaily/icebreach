@@ -1,4 +1,5 @@
-//! Icebreach on the desktop: the table in 3D, played with the mouse.
+//! Icebreach on the desktop: one living scene with the cards on it, played with
+//! the mouse.
 
 // A game should not open a console window beside itself.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -11,44 +12,75 @@
 mod banner;
 mod cards;
 mod check;
-mod circuit;
+mod choices;
+mod console;
 mod counters;
-mod depths;
+mod decklist;
 mod drag;
 mod game;
 mod hud;
 mod layout;
+mod menu;
 mod mesh;
+mod places;
+mod result;
 mod run;
+mod saves;
+mod scene;
+mod settings;
+mod shafts;
 mod table;
 mod theme;
-mod tracing;
 mod turn;
 mod words;
 
+use bevy::camera::Hdr;
 use bevy::camera::visibility::VisibilitySystems;
-use bevy::camera::{CameraMainTextureUsages, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::picking::mesh_picking::{MeshPickingCamera, MeshPickingSettings};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureUsages;
+use bevy::render::camera::MipBias;
 use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
-use game::{Happened, Pick, Playback, Preview, Table};
+use game::{Go, Happened, Pick, Playback, Preview, Screen, Table};
 use icebreach_play::Session;
 
 fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
-    let matchup = check.matchup;
-    let mut table = if check.punishing {
-        Table::playing(matchup, Session::punishing(matchup, seed))
+    let settings::Remembered {
+        backgrounds,
+        mut picked,
+    } = if check.scripted() {
+        settings::Remembered::default()
     } else {
-        Table::new(matchup, seed)
+        settings::Remembered::last()
+    };
+    let backgrounds = check.backgrounds.unwrap_or(backgrounds);
+    if let Some(matchup) = check.asked() {
+        picked = menu::Picked {
+            matchup,
+            surprise: false,
+        };
+    }
+    let matchup = picked.matchup;
+    let mut table = match check.begins() {
+        Screen::Game if check.punishing => {
+            Table::playing(matchup, Session::punishing(matchup, seed))
+        }
+        Screen::Game => Table::new(matchup, seed),
+        Screen::Result => Table::played_out(matchup, seed),
+        lobby => Table::empty(lobby, matchup, picked.surprise),
     };
     table.skip(check.played);
+    let shelf = saves::Shelf::new(check.folder());
+    let mut left = menu::Left::default();
+    if table.on == Screen::Home {
+        left = menu::Left::since(shelf.take_up());
+        table = left.home(picked);
+    }
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -67,17 +99,24 @@ fn main() -> AppExit {
     )
     .add_plugins((
         MeshPickingPlugin,
-        MaterialPlugin::<circuit::Circuit>::default(),
-        MaterialPlugin::<turn::Etched>::default(),
-        MaterialPlugin::<turn::City>::default(),
-        tracing::plugin,
+        scene::plugin,
+        shafts::plugin,
+        choices::plugin,
+        menu::plugin,
+        result::plugin,
     ))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
         ..default()
     })
     .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
-    .insert_resource(theme::Theme::new(&table))
+    .insert_resource(GlobalAmbientLight::NONE)
+    .insert_resource(theme::Theme::new(&table, backgrounds))
+    .insert_resource(backgrounds)
+    .insert_resource(picked)
+    .init_resource::<settings::Open>()
+    .insert_resource(left)
+    .insert_resource(shelf)
     .insert_resource(table)
     .insert_resource(check.clock())
     .insert_resource(check)
@@ -86,7 +125,9 @@ fn main() -> AppExit {
     .init_resource::<turn::Turn>()
     .init_resource::<drag::Dragging>()
     .init_resource::<drag::Raised>()
+    .init_resource::<table::Soft>()
     .init_resource::<cards::CardArt>()
+    .init_resource::<cards::Shrinking>()
     .init_resource::<run::RunArt>()
     .init_resource::<hud::Letters>()
     .add_message::<Happened>()
@@ -100,55 +141,62 @@ fn main() -> AppExit {
             (
                 game::land,
                 game::pick,
+                menu::go,
                 game::play,
                 drag::forget,
                 drag::raise,
             )
                 .chain(),
+            (settings::keep, settings::draw, saves::keep),
             (theme::choose, cards::fetch, cards::find_glows),
-            (
-                table::build,
-                circuit::lay,
-                counters::build,
-                run::set_up,
-                table::reflect,
-            )
+            (table::clear, scene::build, counters::build, run::set_up)
                 .chain()
                 .run_if(resource_changed::<theme::Theme>),
             (
-                (turn::pass, turn::wake).chain(),
-                table::draw_lanes,
-                table::light_lanes,
+                fit_view,
+                (turn::pass, scene::wake).chain(),
+                scene::slide,
+                scene::light_rings,
+                scene::stir,
                 table::draw_piles,
-                table::dim,
+                counters::hide_heap,
                 drag::light_area,
-                circuit::react,
             ),
+            cards::frame
+                .run_if(resource_changed::<theme::Theme>.or_else(resource_changed::<game::Table>)),
+            (counters::light, counters::throw_coins, counters::fly_coins).chain(),
             (
-                counters::show_clicks,
-                counters::show_memory,
-                counters::light,
-                counters::deal_tags,
-                counters::slide_tags,
-                counters::throw_coins,
-                counters::fly_coins,
+                cards::deal,
+                cards::glide,
+                cards::cast,
+                cards::dim,
+                cards::outline,
             )
                 .chain(),
-            (cards::deal, cards::glide, cards::outline).chain(),
             (
                 run::power,
-                depths::light_walls,
-                depths::hang,
-                depths::fall,
+                (shafts::raise, shafts::light).chain(),
+                shafts::glow_around,
                 run::strike,
                 run::project,
                 run::unfold,
                 run::fly,
-                run::colour_bars,
             )
                 .chain(),
             (
                 hud::draw,
+                (
+                    menu::draw,
+                    menu::point_out,
+                    decklist::draw,
+                    decklist::show_front,
+                    result::draw,
+                    result::go_on,
+                )
+                    .chain(),
+                choices::aim,
+                choices::light_up,
+                choices::light_subroutines,
                 hud::forecast,
                 hud::explain,
                 hud::look_closer,
@@ -164,7 +212,7 @@ fn main() -> AppExit {
     )
     .add_systems(
         PostUpdate,
-        (hud::pin, hud::follow_bars)
+        (hud::pin, choices::follow_ice)
             .after(TransformSystems::Propagate)
             .before(bevy::ui::UiSystems::Prepare)
             // Or words that were just written stay hidden for a frame.
@@ -185,23 +233,19 @@ fn asset_folder() -> String {
     beside.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/assets").to_owned())
 }
 
-/// The camera stays still, straight above and tipped very slightly.
+/// The camera hangs straight above the middle and never moves.
 fn look(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
-        // Ray tracing writes to the picture directly.
-        CameraMainTextureUsages::default().with(TextureUsages::STORAGE_BINDING),
         Hdr,
-        Projection::from(PerspectiveProjection {
-            fov: 0.571,
-            ..default()
-        }),
-        Transform::from_translation(table::at(0.0, -4.2, 13.2))
-            .looking_at(table::at(0.0, 0.33, 0.0), Vec3::Y),
-        Tonemapping::KhronosPbrNeutral,
+        Projection::from(PerspectiveProjection::default()),
+        Transform::from_translation(table::at(0.0, 0.0, table::CAMERA))
+            .looking_at(Vec3::ZERO, Vec3::NEG_Z),
+        // Colours come out as they were painted.
+        Tonemapping::None,
         // Only what is brighter than white glows, or everything would be hazy.
         Bloom {
-            intensity: 0.1,
+            intensity: 0.12,
             prefilter: BloomPrefilter {
                 threshold: 1.0,
                 threshold_softness: 0.2,
@@ -210,35 +254,42 @@ fn look(mut commands: Commands) {
             ..Bloom::NATURAL
         },
         Msaa::Sample4,
+        // Picks the larger of two copies of a picture, so that print stays crisp.
+        MipBias(-0.5),
         MeshPickingCamera,
     ));
 }
 
+/// Keeps everything on the screen, whatever shape the window is.
+fn fit_view(window: Single<&Window>, mut camera: Single<&mut Projection>) {
+    let shape = window.width() / window.height().max(1.0);
+    let tall = table::VIEW.y.max(table::VIEW.x / shape);
+    let wanted = 2.0 * (tall / 2.0 / table::CAMERA).atan();
+    let now = match **camera {
+        Projection::Perspective(ref now) => now.fov,
+        _ => return,
+    };
+    if (now - wanted).abs() > 1e-4
+        && let Projection::Perspective(view) = &mut **camera
+    {
+        view.fov = wanted;
+    }
+}
+
 fn keys(
-    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut playback: ResMut<Playback>,
-    mut table: ResMut<Table>,
-    mut asked: Local<Option<f32>>,
+    table: Res<Table>,
     mut window: Single<&mut Window>,
     mut picks: MessageWriter<Pick>,
+    mut settings: ResMut<settings::Open>,
+    dragging: Res<drag::Dragging>,
 ) {
     if keys.just_pressed(KeyCode::F11) {
         window.mode = match window.mode {
             WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
             _ => WindowMode::Windowed,
         };
-    }
-    if keys.just_pressed(KeyCode::F2) && !playback.busy() {
-        let now = time.elapsed_secs();
-        // Asks once first, because the game being played is lost.
-        if asked.take().is_some_and(|then| now - then < 5.0) {
-            picks.write(Pick::OtherDecks);
-        } else {
-            *asked = Some(now);
-            let next = table.matchup.next().title();
-            table.caption = format!("Press F2 again to leave this game and play {next}");
-        }
     }
     if keys.just_pressed(KeyCode::Space) {
         playback.hurry();
@@ -247,6 +298,14 @@ fn keys(
         picks.write(Pick::Undo);
     }
     if keys.just_pressed(KeyCode::Escape) {
-        picks.write(Pick::CloseMenu);
+        // It closes what is open, or opens the settings if nothing is.
+        let nothing = table.menu.is_none() && dragging.0.is_none();
+        if settings.0 || nothing && table.on != Screen::Matchup {
+            settings.0 = !settings.0;
+        } else if table.on == Screen::Matchup {
+            picks.write(Pick::Go(Go::Home));
+        } else {
+            picks.write(Pick::CloseMenu);
+        }
     }
 }

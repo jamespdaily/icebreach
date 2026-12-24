@@ -1,52 +1,64 @@
-//! What a run looks like: power goes from the rig through a port and up the
-//! server's lane, and the ice it meets throws up a hologram of itself.
-
-use std::f32::consts::FRAC_PI_2;
+//! What a run looks like: power goes from the rig through the net and up the
+//! server's shaft, and the ice it meets is thrown up large with what it does.
 
 use bevy::prelude::*;
 use icebreach_play::show::{IceShown, Name};
 
-use crate::cards::CardArt;
-use crate::depths::{DOOR, END, dive};
-use crate::game::{Happened, Preview, Table};
-use crate::layout::{PORT_Y, ice_front, lanes, shaft_front};
+use crate::cards::{Card, CardArt};
+use crate::game::{Happened, Table};
+use crate::layout::{CARD, ICE, PORT_Y, Zone, ice_front, lanes};
 use crate::mesh::Shape;
-use crate::table::{ACID, Furniture, StandIn, Unreflected, at, glow};
+use crate::shafts::{DOOR, END};
+use crate::table::{Furniture, HALF_TURN, Soft, at, ease, glow, seen, shine};
 use crate::theme::Theme;
 
-/// How wide the hologram is. Its picture keeps its own shape.
+/// How wide the ice is thrown up, and how tall.
 pub const WIDTH: f32 = 2.1;
-const PICTURE: Vec2 = Vec2::new(WIDTH, WIDTH * 525.0 / 485.0);
-/// Between one subroutine's bar and the next.
-const BAR_STEP: f32 = 0.33;
+pub const HEIGHT: f32 = WIDTH * ICE;
+/// Where its words begin, from its middle.
+pub const BESIDE: f32 = WIDTH / 2.0 + 0.24;
+/// How much room there is for them.
+const WORDS: f32 = 3.0;
+/// Where the first subroutine is from its middle, and the next from there.
+pub fn bar_z(number: usize) -> f32 {
+    -0.06 + 0.37 * number as f32
+}
 /// How high it floats, and how far up the table.
-const FLOAT: (f32, f32) = (3.6, 0.22);
+const FLOAT: (f32, f32) = (1.6, 1.12);
 /// How much larger things look at that height than on the table.
-const NEARER: f32 = 1.37;
+const NEARER: f32 = 1.138;
 
 /// What runs reuse.
 #[derive(Resource)]
 pub struct RunArt {
     pane: Handle<Mesh>,
     edge: Handle<Mesh>,
-    bar: Handle<Mesh>,
     cube: Handle<Mesh>,
+    blob: Handle<Mesh>,
 }
 
 impl FromWorld for RunArt {
     fn from_world(world: &mut World) -> Self {
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         Self {
-            pane: meshes.add(Shape::default().sheet(PICTURE, 0.03, 0.0).build()),
-            edge: meshes.add(Shape::default().band(PICTURE, 0.03, 0.025).build()),
-            bar: meshes.add(
+            pane: meshes.add(
                 Shape::default()
-                    .sheet(Vec2::new(WIDTH, 0.07), 0.034, 0.05)
+                    .sheet(Vec2::new(1.0, CARD) * HEIGHT, 0.045 * HEIGHT, 0.0)
+                    .build(),
+            ),
+            edge: meshes.add(
+                Shape::default()
+                    .band(Vec2::new(1.0, CARD) * HEIGHT, 0.045 * HEIGHT, 0.025)
                     .build(),
             ),
             cube: meshes.add(
                 Shape::default()
-                    .sheet(Vec2::new(1.0, 1.0), 0.05, 0.6)
+                    .sheet(Vec2::new(1.0, 1.0), 0.05, 0.1)
+                    .build(),
+            ),
+            blob: meshes.add(
+                Shape::default()
+                    .sheet(Vec2::splat(1.0), 0.0001, 0.0)
                     .build(),
             ),
         }
@@ -57,12 +69,11 @@ impl FromWorld for RunArt {
 #[derive(Component)]
 pub struct Head;
 
-/// The line of power behind it: from the rig to the port, over the glass, and down the shaft.
+/// The line of power behind it: from the rig to the net, and up the server.
 #[derive(Component, PartialEq)]
 pub enum Line {
-    Table,
-    Glass,
-    Shaft,
+    Rig,
+    Server,
 }
 
 /// The hologram over a piece of ice.
@@ -74,13 +85,13 @@ pub struct Hologram {
     closing: bool,
 }
 
-/// One subroutine, standing under the hologram as a bar of light.
+/// Where one subroutine stands beside the hologram. Its words are drawn there.
 #[derive(Component)]
 pub struct Bar {
     pub number: usize,
-    colour: LinearRgba,
+    pub colour: LinearRgba,
     /// How long it still flashes after taking effect.
-    flash: f32,
+    pub flash: f32,
 }
 
 /// A splinter flying off.
@@ -93,26 +104,24 @@ pub struct Shard {
 pub fn set_up(
     mut commands: Commands,
     art: Res<RunArt>,
+    soft: Res<Soft>,
     theme: Res<Theme>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let runner = theme.runner;
-    let mut signal = |color, power| {
+    let mut signal = |colour: LinearRgba, power| {
         materials.add(StandardMaterial {
-            alpha_mode: AlphaMode::Add,
-            reflectance: 0.0,
-            // It shines through the cards it runs under.
-            depth_bias: 4.0e6,
-            ..glow(color, power)
+            emissive_texture: Some(soft.spot.clone()),
+            ..shine(colour, power)
         })
     };
-    let line = signal(runner.accent, 12.0);
-    for part in [Line::Table, Line::Glass, Line::Shaft] {
+    let line = signal(runner.hot, 3.0);
+    let around = signal(runner.accent, 1.6);
+    for part in [Line::Rig, Line::Server] {
         commands.spawn((
             Furniture,
             part,
-            Unreflected,
-            Mesh3d(art.cube.clone()),
+            Mesh3d(art.blob.clone()),
             MeshMaterial3d(line.clone()),
             Transform::default(),
             Visibility::Hidden,
@@ -122,25 +131,19 @@ pub fn set_up(
         .spawn((
             Furniture,
             Head,
-            Unreflected,
-            Mesh3d(art.cube.clone()),
-            MeshMaterial3d(signal(runner.hot, 22.0)),
-            Transform::from_translation(at(0.0, PORT_Y - 0.6, 0.1)),
+            Mesh3d(art.blob.clone()),
+            MeshMaterial3d(signal(runner.hot, 3.0)),
+            Transform::from_translation(at(0.0, PORT_Y, 0.02)),
             Visibility::Hidden,
         ))
         .with_child((
-            StandIn,
-            PointLight {
-                color: runner.light.into(),
-                intensity: 40_000.0,
-                range: 6.0,
-                ..default()
-            },
-            Transform::from_xyz(0.0, 2.5, 0.0),
+            Mesh3d(art.blob.clone()),
+            MeshMaterial3d(around),
+            Transform::from_xyz(0.0, -0.002, 0.0).with_scale(Vec3::splat(2.6)),
         ));
 }
 
-/// Sends the power down the server to where the run has got to.
+/// Sends the power up the server to where the run has got to.
 pub fn power(
     mut commands: Commands,
     time: Res<Time>,
@@ -150,15 +153,11 @@ pub fn power(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut head: Single<(&mut Transform, &mut Visibility), (With<Head>, Without<Line>)>,
     mut lines: Query<(&Line, &mut Transform, &mut Visibility), Without<Head>>,
+    cards: Query<&Card>,
     mut inside: Local<bool>,
 ) {
-    let (place, seen) = &mut *head;
-    let shown = if table.scene.run.is_some() {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    seen.set_if_neq(shown);
+    let (place, visible) = &mut *head;
+    visible.set_if_neq(seen(table.scene.run.is_some()));
     let servers = &table.scene.board.servers;
     let running = table.scene.run.as_ref().and_then(|run| {
         let number = servers
@@ -167,10 +166,10 @@ pub fn power(
         Some((run, &servers[number], lanes(servers.len())[number]))
     });
     let Some((run, server, lane)) = running else {
-        place.translation = at(0.0, PORT_Y, 0.1);
+        place.translation = at(0.0, PORT_Y, 0.02);
         *inside = false;
-        for (_, _, mut seen) in &mut lines {
-            seen.set_if_neq(Visibility::Hidden);
+        for (_, _, mut visible) in &mut lines {
+            visible.set_if_neq(Visibility::Hidden);
         }
         return;
     };
@@ -181,44 +180,51 @@ pub fn power(
         DOOR
     } else if run.at_ice {
         // Pressed against the ice.
-        ice_front(lane, run.ahead, count) - 0.04
+        ice_front(lane, run.ahead, count) - 0.02
     } else if run.ahead == count {
-        PORT_Y + 0.12
+        PORT_Y + 0.2
     } else {
         ice_front(lane, run.ahead - 1, count) - 0.14
     };
-    let ease = 1.0 - (-time.delta_secs() * 5.0).exp();
     let y = -place.translation.z;
-    let y = y + (to - y) * ease;
-    let tremble = (time.elapsed_secs() * 31.0).sin() * 0.008;
-    let front = shaft_front(lane, count);
-    let tip = dive(lane, front, y) + Vec3::X * tremble;
-    **place = Transform::from_translation(tip).with_scale(Vec3::splat(0.12));
-    let port = at(lane.x, PORT_Y, 0.12);
-    let edge = at(lane.x, front, 0.12);
-    // From the top edge of the rig, clear of the cards in it.
-    let rig = at(lane.x, -0.4, 0.085);
-    for (line, mut place, mut seen) in &mut lines {
+    let y = y + (to - y) * ease(&time, 5.0);
+    let beat = (time.elapsed_secs() * 13.0).sin() * 0.5 + 0.5;
+    let tip = at(lane.x, y, 0.02);
+    **place = Transform::from_translation(tip).with_scale(Vec3::new(
+        0.75 + 0.1 * beat,
+        1.0,
+        0.42 + 0.06 * beat,
+    ));
+    let port = at(lane.x, PORT_Y, -0.01);
+    // From the icebreaker for what is in the way, or the nearest card in the rig.
+    let breaker = table.breaker();
+    let rig = cards
+        .iter()
+        .map(|card| &card.place)
+        .filter(|place| place.zone == Zone::Rig)
+        .filter(|place| breaker.is_none_or(|breaker| breaker == place.key))
+        .map(|place| place.at + Vec2::Y * (place.width * CARD / 2.0))
+        .min_by(|a, b| {
+            let far = |spot: &Vec2| spot.distance(Vec2::new(lane.x, PORT_Y));
+            far(a).total_cmp(&far(b))
+        })
+        .unwrap_or(Vec2::new(lane.x, -0.7));
+    let rig = at(rig.x, rig.y - 0.1, -0.01);
+    for (line, mut place, mut visible) in &mut lines {
         let (from, to) = match line {
-            Line::Table => (rig, port),
-            Line::Glass if y > front => (port, edge),
-            Line::Glass => (port, tip),
-            Line::Shaft if y > front => (edge, tip),
-            Line::Shaft => (tip, tip),
+            Line::Rig => (rig, port),
+            Line::Server => (port, tip.with_y(-0.01)),
         };
         let way = to - from;
         *place = Transform::from_translation((from + to) / 2.0)
             .looking_to(way.normalize_or(Vec3::NEG_Z), Vec3::Y)
-            .with_scale(Vec3::new(0.035 + tremble.abs(), 0.03, way.length()));
-        seen.set_if_neq(if way.length() > 0.001 {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+            // It fades out towards its ends, so they overlap.
+            .with_scale(Vec3::new(0.16 + 0.05 * beat, 1.0, way.length() * 1.35));
+        visible.set_if_neq(seen(way.length() > 0.001));
     }
     let arrived = run.successful && END - y < 0.25;
     if arrived && !std::mem::replace(&mut *inside, arrived) {
-        let shard = materials.add(glow(theme.runner.hot, 9.0));
+        let shard = materials.add(glow(theme.runner.hot, 1.8));
         scatter(&mut commands, &art, &shard, tip, lane.width * 0.8, 60);
     }
 }
@@ -251,9 +257,14 @@ pub fn project(
     let servers = &table.scene.board.servers;
     let number = servers.iter().position(|server| server.name == run.server);
     let lane = lanes(servers.len())[number.unwrap_or(0)];
-    // Beside the ice, towards the middle, so that both can be seen.
-    let aside = if lane.x < 0.0 { 3.1 } else { -3.1 };
-    let x = (lane.x + aside) / NEARER;
+    // Beside the ice and clear of it, with room to the right for its words.
+    let aside = lane.width / 2.0 + 0.1 + WIDTH * NEARER / 2.0;
+    let x = if lane.x < 0.9 {
+        lane.x + aside
+    } else {
+        lane.x - aside - WORDS
+    };
+    let x = x / NEARER;
     raise(
         &mut commands,
         &art,
@@ -275,13 +286,7 @@ fn raise(
     x: f32,
 ) {
     let colour = cards.glow_of(ice.name);
-    // The picture itself is shown as it was painted. Effects go around it.
-    let pane = materials.add(StandardMaterial {
-        base_color_texture: cards.paintings.get(ice.name).cloned(),
-        unlit: true,
-        ..default()
-    });
-    let edge = materials.add(glow(colour, 5.0));
+    let edge = materials.add(glow(colour.mix(&LinearRgba::WHITE, 0.2), 1.25));
     let root = commands
         .spawn((
             Hologram {
@@ -289,53 +294,44 @@ fn raise(
                 open: 0.0,
                 closing: false,
             },
-            Transform::from_translation(at(x, FLOAT.1, FLOAT.0))
-                .with_rotation(Quat::from_rotation_x(0.31)),
+            Transform::from_translation(at(x, FLOAT.1, FLOAT.0)),
             Visibility::default(),
         ))
         .id();
+    // Sideways, as ice lies.
+    let turn = Quat::from_rotation_y(-HALF_TURN / 2.0);
     commands.spawn((
         ChildOf(root),
-        Unreflected,
-        Mesh3d(art.pane.clone()),
-        MeshMaterial3d(pane),
-        Transform::default(),
+        Mesh3d(cards.shadow_mesh.clone()),
+        MeshMaterial3d(cards.shadow.clone()),
+        Transform::from_xyz(0.06, -0.02, 0.1)
+            .with_rotation(turn)
+            .with_scale(Vec3::splat(HEIGHT)),
     ));
     commands.spawn((
         ChildOf(root),
-        Unreflected,
+        Mesh3d(art.pane.clone()),
+        MeshMaterial3d(cards.front(ice.name)),
+        Transform::from_rotation(turn),
+    ));
+    commands.spawn((
+        ChildOf(root),
         Mesh3d(art.edge.clone()),
         MeshMaterial3d(edge),
-        Transform::default(),
-    ));
-    commands.spawn((
-        ChildOf(root),
-        StandIn,
-        RectLight {
-            color: Color::LinearRgba(colour),
-            intensity: 260_000.0,
-            range: 9.0,
-            width: PICTURE.x,
-            height: PICTURE.y,
-        },
-        Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+        Transform::from_rotation(turn),
     ));
     for number in 0..ice.subroutines.len() {
         if broken.get(number) == Some(&true) {
             continue;
         }
-        let z = PICTURE.y / 2.0 + 0.30 + BAR_STEP * number as f32;
         commands.spawn((
             ChildOf(root),
-            Unreflected,
             Bar {
                 number,
                 colour,
                 flash: 0.0,
             },
-            Mesh3d(art.bar.clone()),
-            MeshMaterial3d(materials.add(glow(colour, 6.0))),
-            Transform::from_xyz(0.0, 0.0, z),
+            Transform::from_xyz(BESIDE, 0.0, bar_z(number)),
         ));
     }
 }
@@ -357,7 +353,7 @@ pub fn unfold(
         let down = ((hologram.open - 0.3) / 0.7).clamp(0.01, 1.0);
         let ease = |t: f32| 1.0 - (1.0 - t).powi(3);
         place.scale = Vec3::new(ease(across), 1.0, ease(down));
-        place.translation.y = FLOAT.0 + (time.elapsed_secs() * 1.4).sin() * 0.03;
+        place.translation.y = FLOAT.0 + (time.elapsed_secs() * 1.4).sin() * 0.04;
     }
 }
 
@@ -373,8 +369,9 @@ pub fn strike(
         let hit = bars.iter_mut().find(|(_, bar, _)| bar.number == beat.index);
         match (beat.kind, hit) {
             ("subroutine_broken", Some((entity, bar, place))) => {
-                let shard = materials.add(glow(bar.colour.mix(&LinearRgba::WHITE, 0.25), 9.0));
-                scatter(&mut commands, &art, &shard, place.translation(), WIDTH, 46);
+                let shard = materials.add(glow(bar.colour.mix(&LinearRgba::WHITE, 0.25), 1.6));
+                let words = place.translation() + Vec3::X * (WORDS / 3.0);
+                scatter(&mut commands, &art, &shard, words, WORDS * 0.66, 60);
                 commands.entity(entity).despawn();
             }
             ("subroutine_fired", Some((_, mut bar, _))) => bar.flash = 1.0,
@@ -405,7 +402,6 @@ fn scatter(
                 ),
                 left: 0.6 + 0.8 * any(0),
             },
-            Unreflected,
             Mesh3d(art.cube.clone()),
             MeshMaterial3d(material.clone()),
             Transform::from_translation(from + Vec3::X * along)
@@ -440,35 +436,6 @@ pub fn fly(
         place.rotate_y(step * 5.0);
         if shard.left < 0.3 {
             place.scale *= 1.0 - (step * 6.0).min(0.9);
-        }
-    }
-}
-
-/// Colours the bars: those the option being pointed at would break, and those
-/// taking effect.
-pub fn colour_bars(
-    time: Res<Time>,
-    table: Res<Table>,
-    preview: Res<Preview>,
-    mut bars: Query<(&mut Bar, &MeshMaterial3d<StandardMaterial>)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let option = preview.0.and_then(|number| table.options().get(number));
-    let breaks = option.and_then(|option| option.breaks.as_ref());
-    for (mut bar, material) in &mut bars {
-        bar.flash = (bar.flash - time.delta_secs() * 1.2).max(0.0);
-        let to = if bar.flash > 0.0 {
-            LinearRgba::rgb(1.0, 0.75, 0.7) * (6.0 + 40.0 * bar.flash)
-        } else if breaks.is_some_and(|breaks| breaks.get(bar.number) == Some(&true)) {
-            ACID * 9.0
-        } else {
-            bar.colour * 6.0
-        };
-        let differs = materials
-            .get(&material.0)
-            .is_some_and(|now| now.emissive != to);
-        if differs && let Some(mut material) = materials.get_mut(&material.0) {
-            material.emissive = to;
         }
     }
 }

@@ -348,7 +348,7 @@ pub fn picking(pick: &Pick, by: Side) -> String {
 }
 
 /// "net", "meat" or "core".
-const fn kind_of_damage(kind: DamageKind) -> &'static str {
+pub const fn kind_of_damage(kind: DamageKind) -> &'static str {
     match kind {
         DamageKind::Net => "net",
         DamageKind::Meat => "meat",

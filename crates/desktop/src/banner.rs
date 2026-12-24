@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use icebreach_play::show::title;
 
 use crate::game::{Happened, Table};
-use crate::hud::{Letters, PANEL, SOFT};
+use crate::hud::{Letters, PANEL, SOFT, Size};
 use crate::theme::Theme;
 
 /// How many seconds a banner stays.
@@ -22,6 +22,7 @@ pub fn announce(
     mut commands: Commands,
     mut happened: MessageReader<Happened>,
     table: Res<Table>,
+    theme: Res<Theme>,
     letters: Res<Letters>,
     old: Query<Entity, With<Banner>>,
 ) {
@@ -36,7 +37,6 @@ pub fn announce(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let theme = Theme::new(&table);
     let (whose, who, colour, from) = if yours {
         let runner = title(table.scene.identity);
         ("YOUR TURN", runner, theme.runner.accent, -1.0)
@@ -93,8 +93,8 @@ pub fn announce(
                 Pickable::IGNORE,
             ))
             .with_children(|words| {
-                words.spawn(letters.text(whose, 84.0, colour));
-                words.spawn(letters.text(who, 24.0, SOFT));
+                words.spawn(letters.text(whose, Size::Headline, colour));
+                words.spawn(letters.text(who, Size::Strong, SOFT));
             });
             band.spawn(line());
         });

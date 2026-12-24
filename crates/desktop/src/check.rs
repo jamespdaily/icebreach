@@ -1,18 +1,22 @@
 //! Playing by itself and taking pictures, to check the game without a player.
 //!
 //! `--seed 3` deals the same game every time. `--size 1920x1080` sets the
-//! window, and `--trace` starts with ray tracing on. `--played 40` starts that
+//! window, and `--played 40` starts that
 //! many choices into the game, made without much thought. `--punishing` gives
 //! the Corp ice that tags and does core damage, and `--decks nbn` deals the
-//! first two decks with that in their names. `--script` takes steps separated
-//! by `;` and quits after the last:
+//! first two decks with that in their names. `--backgrounds city` shows those
+//! pictures behind the cards. `--screen result` shows how a game went that the
+//! practice Runner played. `--screen home` and `--screen matchup` begin there,
+//! as the game does when none of these ask for anything else. `--folder somewhere`
+//! keeps the game that is being played there: a script leaves the player's own
+//! alone. `--script` takes steps separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
 //! - `?` lists the options
 //! - `~1.5` waits that many seconds
 //! - `@out.png` takes a picture
-//! - `swap` starts a new game between the next two decks
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
+//! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
@@ -31,17 +35,23 @@ use bevy::window::{CursorMoved, WindowEvent};
 
 use icebreach_play::Matchup;
 
-use crate::game::{Pick, Playback, Table};
+use crate::game::{Pick, Playback, Screen, Table};
+use crate::settings::{self, Backgrounds};
 use crate::table::at;
 
 #[derive(Resource)]
 pub struct Check {
     pub seed: Option<u64>,
     pub size: (u32, u32),
-    pub trace: bool,
     pub played: usize,
     pub punishing: bool,
     pub matchup: Matchup,
+    pub backgrounds: Option<Backgrounds>,
+    /// Where to begin.
+    pub screen: Option<Screen>,
+    /// The decks were asked for.
+    decks: bool,
+    folder: Option<PathBuf>,
     script: Option<VecDeque<String>>,
     wait: f32,
 }
@@ -51,18 +61,17 @@ impl Check {
         let mut check = Self {
             seed: None,
             size: (1600, 900),
-            trace: false,
             played: 0,
             punishing: false,
             matchup: Matchup::ANARCH_AGAINST_WEYLAND,
+            backgrounds: None,
+            screen: None,
+            decks: false,
+            folder: None,
             script: None,
             wait: 0.0,
         };
         while let Some(name) = args.next() {
-            if name == "--trace" {
-                check.trace = true;
-                continue;
-            }
             if name == "--punishing" {
                 check.punishing = true;
                 continue;
@@ -72,8 +81,19 @@ impl Check {
                 "--decks" => {
                     let mut all = Matchup::ALL.into_iter();
                     let found = all.find(|matchup| matchup.to_string().contains(&value));
+                    check.decks = found.is_some();
                     check.matchup = found.unwrap_or(check.matchup);
                 }
+                "--screen" => {
+                    check.screen = match value.as_str() {
+                        "home" => Some(Screen::Home),
+                        "matchup" => Some(Screen::Matchup),
+                        "result" => Some(Screen::Result),
+                        _ => Some(Screen::Game),
+                    }
+                }
+                "--backgrounds" => check.backgrounds = Backgrounds::named(&value),
+                "--folder" => check.folder = Some(value.into()),
                 "--seed" => check.seed = value.parse().ok(),
                 "--played" => check.played = value.parse().unwrap_or(0),
                 "--script" => check.script = Some(value.split(';').map(str::to_owned).collect()),
@@ -86,6 +106,33 @@ impl Check {
             }
         }
         check
+    }
+
+    /// Where to begin: at home, unless something was asked for that needs a game.
+    pub fn begins(&self) -> Screen {
+        let game = self.scripted() || self.seed.is_some() || self.played > 0;
+        let usual = if game || self.decks || self.punishing {
+            Screen::Game
+        } else {
+            Screen::Home
+        };
+        self.screen.unwrap_or(usual)
+    }
+
+    /// The decks that were asked for.
+    pub fn asked(&self) -> Option<Matchup> {
+        (self.decks || self.scripted()).then_some(self.matchup)
+    }
+
+    /// Whether nobody is playing.
+    pub fn scripted(&self) -> bool {
+        self.script.is_some()
+    }
+
+    /// Where the game that is being played is kept.
+    pub fn folder(&self) -> Option<PathBuf> {
+        let usual = || (!self.scripted()).then(settings::folder).flatten();
+        self.folder.clone().or_else(usual)
     }
 
     /// How time passes. A script gets the same steps on any computer, however
@@ -150,6 +197,8 @@ pub fn drive(
         table.scene.core_damage = amount.parse().unwrap_or(0);
     } else if let Some(amount) = step.strip_prefix("tags ") {
         table.scene.tags = amount.parse().unwrap_or(0);
+    } else if let Some(amount) = step.strip_prefix("publicity ") {
+        table.scene.board.bad_publicity = amount.parse().unwrap_or(0);
     } else if let Some(count) = step.strip_prefix("grip ") {
         let hand = &mut table.scene.hand;
         let held = hand.clone();
@@ -178,9 +227,6 @@ pub fn drive(
         {
             script.push_front("release".to_owned());
         }
-    } else if step == "swap" {
-        picks.write(Pick::OtherDecks);
-        check.wait = 1.0;
     } else if playback.busy() {
         if let Some(script) = &mut check.script {
             script.push_front(step);

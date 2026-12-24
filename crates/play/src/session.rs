@@ -1,16 +1,21 @@
 use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
 use icebreach_engine::{
     Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
-    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, RunCost, SeenCard, ServerId,
-    ServerView, Side, View, WinReason,
+    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ReplayError, RunCost,
+    SeenCard, ServerId, ServerView, Side, View, WinReason,
 };
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::corp;
 use crate::decks::Matchup;
+use crate::net::Net;
 use crate::plan::{self, Plan};
 use crate::reading;
 use crate::scoreboard::Player;
 use crate::show::{self, Beat, CardShown, Ending, Prompt, RunShown, Scene, Shown, TollShown};
+use crate::story::Story;
 use crate::text::{self, count};
 use crate::thinker::{Effort, Thinker};
 
@@ -30,6 +35,29 @@ pub struct Session {
     asked_in: u32,
     /// Positions that may still be returned to, and what the Corp knew then.
     undo: Vec<Before>,
+}
+
+/// A game that was left at one of the player's choices, to be put away and
+/// picked up again later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    replay: Replay,
+    /// How many choices there were at the window that was passed by.
+    window: Option<usize>,
+    asked_in: u32,
+    /// How things stood, in case another version plays it back differently.
+    stands: String,
+}
+
+/// Why a game could not be picked up again.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum RestoreError {
+    /// It cannot be played back.
+    #[error(transparent)]
+    Replay(#[from] ReplayError),
+    /// It can, but it comes out differently.
+    #[error("the cards or rules have changed since, so it plays out differently")]
+    Changed,
 }
 
 /// A position that may be returned to.
@@ -75,13 +103,13 @@ impl Session {
         Self::from_game(game, None)
     }
 
-    /// As [`Session::between`], against a Corp that thinks ahead. It can take a
-    /// second over a choice, so [`Session::choose_and_tell`] belongs on a thread
+    /// As [`Session::between`], against a Corp that thinks ahead and
+    /// goes by what a network has learned. It can take a second over a choice, so [`Session::choose_and_tell`] belongs on a thread
     /// of its own.
     #[must_use]
     pub fn thinking(matchup: Matchup, seed: u64, effort: Effort) -> Self {
         let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
-        Self::from_game(game, Some(Thinker::corp(effort)))
+        Self::from_game(game, Some(Thinker::corp(effort).trained(Net::ours())))
     }
 
     /// As [`Session::between`], but the Corp has ice that tags the Runner and does
@@ -107,10 +135,63 @@ impl Session {
         Some(Self::from_game(game, None))
     }
 
+    /// Everything it takes to go on from here another time. The one thing that is
+    /// left out is what could be taken back.
+    #[must_use]
+    pub fn save(&self) -> Saved {
+        Saved {
+            replay: self.game.replay(),
+            window: self.window.as_ref().map(Game::choices_made),
+            asked_in: self.asked_in,
+            stands: stands(&self.game),
+        }
+    }
+
+    /// Goes on with a game from [`Session::save`], against a Corp that thinks
+    /// ahead and still knows whatever it knew.
+    pub fn restore(saved: Saved, effort: Effort) -> Result<Self, RestoreError> {
+        let mut corp = Thinker::corp(effort).trained(Net::ours());
+        let mut window = None;
+        let game = Game::from_replay_telling(saved.replay, |game, events| {
+            for event in events {
+                corp.saw(&event.seen_by(Side::Corp));
+            }
+            if saved.window == Some(game.choices_made()) {
+                window = Some(game.clone());
+            }
+        })?;
+        let mut session = Self {
+            game,
+            options: Vec::new(),
+            corp: Some(corp),
+            window,
+            asked_in: saved.asked_in,
+            undo: Vec::new(),
+        };
+        session.options = session.offers();
+        if stands(&session.game) != saved.stands || session.options.is_empty() {
+            return Err(RestoreError::Changed);
+        }
+        Ok(session)
+    }
+
+    /// Whether somebody has won.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        self.game.outcome().is_some()
+    }
+
     /// The game so far.
     #[must_use]
     pub fn replay(&self) -> Replay {
         self.game.replay()
+    }
+
+    /// What there is to say about the game, once it is over.
+    #[must_use]
+    pub fn story(&self) -> Option<Story> {
+        self.game.outcome()?;
+        Story::of(self.game.replay(), &Net::ours())
     }
 
     fn from_game(game: Game, corp: Option<Thinker>) -> Self {
@@ -357,6 +438,24 @@ impl Session {
     }
 }
 
+/// Everything that is easy to tell apart about a game, in words.
+fn stands(game: &Game) -> String {
+    let of = |side| {
+        let own = game.view(side).own;
+        format!(
+            "{} points, {} credits, {} clicks, {} in the deck, holding {}, discarded {}",
+            own.points,
+            own.credits,
+            own.clicks,
+            own.deck_size,
+            show::names(&own.hand).join(" "),
+            show::names(&own.discard).join(" "),
+        )
+    };
+    let (corp, runner) = (of(Side::Corp), of(Side::Runner));
+    format!("Turn {}. Corp: {corp}. Runner: {runner}.", game.turn())
+}
+
 struct Step<'a> {
     tell: &'a mut dyn FnMut(Vec<Beat>),
     /// Whether anything happened that cannot be taken back.
@@ -597,6 +696,7 @@ fn offers(game: &Game) -> Vec<Offer> {
             } else {
                 Vec::new()
             },
+            goes_on: goes_on(*choice),
             ..describe(&view, decision, *choice)
         },
         choices: vec![*choice],
@@ -605,10 +705,26 @@ fn offers(game: &Game) -> Vec<Offer> {
     decision.options.iter().map(offer).collect()
 }
 
+/// Whether a choice goes on, stops or declines, rather than picking one of
+/// several things.
+fn goes_on(choice: Choice) -> bool {
+    matches!(
+        choice,
+        Choice::Keep
+            | Choice::Mulligan
+            | Choice::Continue
+            | Choice::JackOut
+            | Choice::Pass
+            | Choice::Done
+            | Choice::TrashAccessed
+            | Choice::Steal
+    )
+}
+
 fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
     let left = plan.broken.iter().filter(|broken| !**broken).count();
     let label = if plan.using.is_empty() {
-        "Let the subroutines fire".to_owned()
+        "Let them fire".to_owned()
     } else if left == 0 {
         match plan.broken.len() {
             1 => "Break the subroutine".to_owned(),
@@ -661,6 +777,14 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
                 .to_owned(),
             costs,
             group: "break",
+            goes_on: plan.using.is_empty(),
+            // Not the ice itself, which some can be paid to let the Runner by.
+            with: plan
+                .using
+                .iter()
+                .filter(|(card, _)| view.rig.iter().any(|i| i.card.id == *card))
+                .map(|(card, _)| show::id(*card))
+                .collect(),
             breaks: Some(plan.broken),
             ..Shown::default()
         },
@@ -842,6 +966,7 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
             Event::CreditsSpent {
                 side: Side::Runner,
                 amount,
+                ..
             }
             | Event::HostedCreditsSpent { amount, .. } => credits += amount,
             _ => {}
@@ -951,17 +1076,13 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             Some(run) if run.encounter.is_some() => shown("step", "Stay in the encounter", ""),
             Some(run) if run.ice_ahead > 0 => shown(
                 "step",
-                "Continue the run",
+                "Continue",
                 &format!(
                     "Approach the next ice. {} left.",
                     text::pieces(run.ice_ahead)
                 ),
             ),
-            _ => shown(
-                "step",
-                "Continue the run",
-                "Approach the server and breach it.",
-            ),
+            _ => shown("step", "Continue", "Approach the server and breach it."),
         },
         Choice::JackOut => shown(
             "step",
@@ -2051,7 +2172,7 @@ mod tests {
     fn the_forecast_prices_only_ice_the_runner_can_see() {
         let mut session = midgame();
         assert!(session.forecast("Server 1").is_empty());
-        for label in ["Run Server 1", "Let the subroutines fire", "Jack out"] {
+        for label in ["Run Server 1", "Let them fire", "Jack out"] {
             pick(&mut session, label);
         }
         // Karunā is face up now, and nothing in the rig breaks a sentry.
@@ -2066,9 +2187,9 @@ mod tests {
         let mut styles = Vec::new();
         for label in [
             "Run Server 1",
-            "Let the subroutines fire",
+            "Let them fire",
             "Stay in the encounter",
-            "Continue the run",
+            "Continue",
             "Break only \"End the run\"",
         ] {
             let beats = pick(&mut session, label);
@@ -2077,6 +2198,96 @@ mod tests {
         }
         // Cleaver is the cheapest way in clicks, so it is offered first.
         assert_eq!(styles, ["anarch", "anarch"]);
+    }
+
+    #[test]
+    fn a_way_to_break_ice_says_which_cards_it_uses() {
+        let mut session = midgame();
+        for label in [
+            "Run Server 1",
+            "Let them fire",
+            "Stay in the encounter",
+            "Continue",
+        ] {
+            pick(&mut session, label);
+        }
+        let scene = session.scene();
+        let cleaver = scene.rig.iter().find(|card| card.name == "cleaver");
+        let cleaver = &cleaver.expect("it is installed").id;
+        let options = scene.prompt.expect("the ice can be broken").options;
+        let going_on: Vec<_> = options.iter().filter(|option| option.goes_on).collect();
+        assert_eq!(going_on.len(), 1);
+        assert_eq!(going_on[0].label, "Let them fire");
+        assert!(options.iter().any(|option| option.with.contains(cleaver)));
+        for option in &options {
+            // This ice can also be broken with clicks, which uses no card.
+            let uses = option.detail.contains("Cleaver");
+            assert_eq!(option.with.contains(cleaver), uses, "{option:?}");
+            let in_rig = |id: &String| scene.rig.iter().any(|card| card.id == *id);
+            assert!(option.with.iter().all(in_rig), "{option:?}");
+        }
+    }
+
+    #[test]
+    fn a_saved_game_goes_on_as_if_it_had_never_been_away() {
+        let effort = Effort {
+            games: 1,
+            rounds: 1,
+            turns: 1,
+            threads: 1,
+        };
+        for (number, matchup) in Matchup::ALL.into_iter().enumerate().step_by(5) {
+            let mut session = Session::thinking(matchup, number as u64, effort);
+            let mut random = number as u64 + 1;
+            let mut choose = |sessions: &mut [&mut Session]| {
+                random = random
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                let options = sessions[0].options.len().max(1);
+                for session in sessions {
+                    session.choose((random >> 33) as usize % options);
+                }
+            };
+            for _ in 0..40 {
+                let before = session.clone();
+                choose(&mut [&mut session]);
+                if session.is_over() {
+                    session = before;
+                    break;
+                }
+            }
+            let looks = |session: &Session| {
+                let scene = Scene {
+                    can_undo: false,
+                    ..session.scene()
+                };
+                serde_json::to_string(&scene).expect("plain data")
+            };
+            let text = serde_json::to_string(&session.save()).expect("plain data");
+            let saved = serde_json::from_str(&text).expect("it was just written");
+            let mut restored = Session::restore(saved, effort).expect("nothing has changed");
+            assert_eq!(restored.save(), session.save(), "{matchup}");
+            for _ in 0..6 {
+                assert_eq!(looks(&restored), looks(&session), "{matchup}");
+                choose(&mut [&mut session, &mut restored]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_game_that_plays_out_differently_is_not_picked_up() {
+        let saved = Session::between(Matchup::STARTER, 4).save();
+        let effort = Effort::default();
+        let other_seed = Saved {
+            stands: Session::between(Matchup::STARTER, 5).save().stands,
+            ..saved.clone()
+        };
+        let refused = Session::restore(other_seed, effort).map(|_| ());
+        assert_eq!(refused, Err(RestoreError::Changed));
+        let mut old = saved;
+        old.replay.rules = "old".to_owned();
+        let refused = Session::restore(old, effort).map(|_| ());
+        assert!(matches!(refused, Err(RestoreError::Replay(_))));
     }
 
     #[test]

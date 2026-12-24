@@ -561,3 +561,94 @@ fn complete_image_goes_on_for_as_long_as_it_names_the_right_card() {
     assert_ne!(common::kind(&game), Some(DecisionKind::Name));
     assert_eq!(hand_size(&game, Side::Runner), hand - 3);
 }
+
+/// Everything that happens until this side's next action, with nothing optional
+/// done on the way.
+fn meanwhile(game: &mut Game, side: Side) -> Vec<Event> {
+    let mut events = Vec::new();
+    while let Some(decision) = game.decision() {
+        if decision.kind == DecisionKind::Action && decision.side == side {
+            break;
+        }
+        let least = [Choice::Continue, Choice::Pass];
+        let least = least.into_iter().find(|it| decision.options.contains(it));
+        let choice = least.unwrap_or(decision.options[0]);
+        events.extend(choose(game, choice));
+    }
+    events
+}
+
+/// The Corp's first turn, with this card in a remote and 1 bad publicity.
+fn disgraced(card: &str) -> (Game, ObjectId) {
+    let mut game = table(&[card, "hedge_fund", "vulture_fund"], &[]);
+    play(&mut game, "hedge_fund");
+    play(&mut game, "vulture_fund");
+    let card = install(&mut game, card, NEW);
+    assert_eq!(game.view(Side::Corp).bad_publicity, 1);
+    (game, card)
+}
+
+#[test]
+fn public_health_portal_pays_and_shows_the_next_card() {
+    let mut game = table(&["public_health_portal"], &[]);
+    let portal = install(&mut game, "public_health_portal", NEW);
+    rez(&mut game, portal);
+    quietly(&mut game, Side::Runner);
+    let before = credits(&game, Side::Corp);
+    let events = meanwhile(&mut game, Side::Corp);
+    assert_eq!(credits(&game, Side::Corp), before + 2);
+    let shown = events.iter().find_map(|event| match event {
+        Event::Revealed { cards, .. } => Some(cards[0].def.id),
+        _ => None,
+    });
+    // The card shown is the one then drawn for the turn.
+    let hand = game.view(Side::Corp).own.hand;
+    let drawn = hand.last().expect("they drew").def.id;
+    assert_eq!(shown, Some(drawn));
+}
+
+#[test]
+fn increased_drop_rates_washes_a_name_unless_the_runner_is_tagged() {
+    for tagged in [true, false] {
+        let (mut game, _) = disgraced("increased_drop_rates");
+        quietly(&mut game, Side::Runner);
+        let pay = Choice::Pay(Cost::TakeTags(1));
+        let answer = if tagged { &[pay][..] } else { &[] };
+        run_through(&mut game, FIRST, answer);
+        let view = game.view(Side::Corp);
+        let expected = if tagged { (1, 1) } else { (0, 0) };
+        assert_eq!((view.tags, view.bad_publicity), expected);
+    }
+}
+
+#[test]
+fn tiered_subscription_pays_for_the_first_run_each_turn() {
+    let mut game = table(&["tiered_subscription"], &[]);
+    let card = install(&mut game, "tiered_subscription", NEW);
+    rez(&mut game, card);
+    for _ in 0..2 {
+        quietly(&mut game, Side::Runner);
+        let before = credits(&game, Side::Corp);
+        for _ in 0..2 {
+            run_through(&mut game, ServerId::Archives, &[]);
+            assert_eq!(credits(&game, Side::Corp), before + 1);
+        }
+        quietly(&mut game, Side::Corp);
+    }
+}
+
+#[test]
+fn roughneck_repair_squad_spends_a_turn_on_money_and_a_name() {
+    for wash in [true, false] {
+        let (mut game, squad) = disgraced("roughneck_repair_squad");
+        rez(&mut game, squad);
+        quietly(&mut game, Side::Runner);
+        quietly(&mut game, Side::Corp);
+        let before = credits(&game, Side::Corp);
+        common::act(&mut game, squad);
+        through(&mut game, &[Choice::Option(usize::from(!wash))]);
+        let view = game.view(Side::Corp);
+        assert_eq!((view.own.credits, view.own.clicks), (before + 6, 0));
+        assert_eq!(view.bad_publicity, u32::from(!wash));
+    }
+}

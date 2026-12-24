@@ -102,11 +102,15 @@ impl Player for Runner {
         let view = game.view(Side::Runner);
         if is_encounter(&view, decision) {
             let run = view.run.as_ref()?;
-            let mut tactic = self.tactic.take().or_else(|| {
+            let tactic = self.tactic.take().or_else(|| {
                 let thinking = self.thinking(game, view.clone(), decision);
                 let inside = thinking.worth_of_breaching(run.bound_for, 0);
                 best_tactic(&view, inside).map(|(tactic, _)| tactic)
-            })?;
+            });
+            let Some(mut tactic) = tactic else {
+                // The ice was trashed while they were at it.
+                return Some(Choice::Pass);
+            };
             let next = tactic.next(&view, decision);
             self.tactic = Some(tactic);
             return Some(next);

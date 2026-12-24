@@ -113,3 +113,22 @@ fn a_deck_holds_only_its_own_kind_of_card() {
         );
     }
 }
+
+/// Some neutral cards have influence dots, which count in every deck [1.4.5].
+#[test]
+fn neutral_cards_can_cost_influence_too() {
+    let spends_15 = legal().with("manegarm_skunkworks", 3).with("bran_1_0", 3);
+    let problem = DeckProblem::TooMuchInfluence {
+        spent: 16,
+        limit: 15,
+    };
+    let deck = spends_15.with("the_powers_that_be", 1);
+    assert!(deck.problems().contains(&problem));
+}
+
+#[test]
+fn an_identity_cannot_be_in_a_deck() {
+    let deck = legal().with("weyland_consortium_built_to_last", 1);
+    let problem = DeckProblem::Identity("Weyland Consortium: Built to Last");
+    assert_eq!(deck.problems(), [problem]);
+}

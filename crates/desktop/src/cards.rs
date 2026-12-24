@@ -2,21 +2,30 @@
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use icebreach_engine::CardType;
 use icebreach_play::Matchup;
 use icebreach_play::show::Name;
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
-use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, ICE, Place, ROOT_Y, STACK, Zone, places};
+use crate::game::{Pick, Playback, Screen, Table};
+use crate::layout::{
+    CARD, CORP_SEAT, ICE, Place, ROOT_Y, RUNNER_SEAT, SEAT, STACK, Zone, places, seats,
+};
 use crate::mesh::Shape;
-use crate::table::{ACID, HALF_TURN, TEAL, Unreflected, at, glow};
+use crate::scene::Layer;
+use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, seen};
+use crate::theme::Theme;
+use crate::turn::Turn;
 
 /// How thick a card is for a width of 1.
-const THICK: f32 = 0.018;
+const THICK: f32 = 0.004;
 
 /// Every picture and mesh the cards need.
 #[derive(Resource)]
@@ -34,6 +43,13 @@ pub struct CardArt {
     /// Outlines what can be clicked, and what is being pointed at.
     pub ready: Handle<StandardMaterial>,
     pub pointed: Handle<StandardMaterial>,
+    pub shadow_mesh: Handle<Mesh>,
+    pub shadow: Handle<StandardMaterial>,
+    /// Lies on cards that have no part in a run.
+    shade: Handle<StandardMaterial>,
+    /// Around each side's identity.
+    runner_frame: Handle<StandardMaterial>,
+    corp_frame: Handle<StandardMaterial>,
 }
 
 #[derive(Default)]
@@ -41,24 +57,38 @@ struct CardMeshes {
     face: Handle<Mesh>,
     back: Handle<Mesh>,
     outline: Handle<Mesh>,
+    shade: Handle<Mesh>,
+    /// Only the portrait of an identity, and what is around it.
+    runner: Handle<Mesh>,
+    corp: Handle<Mesh>,
+    frame: Handle<Mesh>,
+    /// Around a portrait that is much larger.
+    thin_frame: Handle<Mesh>,
+    portrait_outline: Handle<Mesh>,
 }
 
 impl FromWorld for CardArt {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>().clone();
         let picture = |file: String| -> Handle<Image> { assets.load(format!("backs/{file}.jpg")) };
+        let soft = world.resource::<Soft>().card.clone();
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
-        let mut printed = |image, own_light| materials.add(printed(image, own_light));
+        let mut printed = |image| materials.add(printed(image));
         let mut art = Self {
             fronts: HashMap::new(),
             paintings: HashMap::new(),
             glows: HashMap::new(),
-            corp_back: printed(picture("corp".into()), 0.4),
-            runner_back: printed(picture("runner".into()), 0.4),
+            corp_back: printed(picture("corp".into())),
+            runner_back: printed(picture("runner".into())),
             meshes: CardMeshes::default(),
             pile: Handle::default(),
             ready: Handle::default(),
             pointed: Handle::default(),
+            shadow_mesh: Handle::default(),
+            shadow: materials.add(flat(Color::srgba(0.0, 0.0, 0.03, 0.62), Some(soft))),
+            shade: materials.add(flat(Color::srgba(0.0, 0.01, 0.04, 0.0), None)),
+            runner_frame: materials.add(glow(LinearRgba::WHITE, 1.0)),
+            corp_frame: materials.add(glow(LinearRgba::WHITE, 1.0)),
         };
         // Seen from behind around a card that is face down.
         let mut around = |colour, power| {
@@ -67,53 +97,56 @@ impl FromWorld for CardArt {
                 ..glow(colour, power)
             })
         };
-        art.ready = around(TEAL, 2.6);
-        art.pointed = around(ACID, 5.0);
+        art.ready = around(TEAL, 1.15);
+        art.pointed = around(ACID, 1.3);
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         art.meshes = CardMeshes::new(&mut meshes);
         let pile = Shape::default().sheet(Vec2::new(1.0, CARD), 0.045, 1.0);
         art.pile = meshes.add(pile.build());
+        let shadow = Shape::default().sheet(Vec2::new(1.26, CARD + 0.26), 0.0001, 0.0);
+        art.shadow_mesh = meshes.add(shadow.build());
         art
     }
 }
 
-/// Cards glow a little, so that they can be read in the dark.
-fn printed(image: Handle<Image>, own_light: f32) -> StandardMaterial {
-    StandardMaterial {
-        base_color: Color::srgb(0.86, 0.86, 0.86),
-        base_color_texture: Some(image.clone()),
-        emissive: LinearRgba::WHITE * own_light,
-        emissive_texture: Some(image),
-        perceptual_roughness: 0.5,
-        reflectance: 0.35,
-        ..default()
-    }
+/// What is printed is shown just as it is, whatever is behind it.
+fn printed(image: Handle<Image>) -> StandardMaterial {
+    flat(Color::srgb(0.95, 0.95, 0.95), Some(image))
 }
 
-/// Loads the pictures of every card in the decks being played.
+/// How many seconds decks have to stay picked before all their cards are loaded.
+const SETTLED: f32 = 0.7;
+
+/// Loads the pictures of every card in the decks being played: at once in a game,
+/// and once the player has stopped looking around while decks are picked.
 pub fn fetch(
+    time: Res<Time>,
     table: Res<Table>,
     assets: Res<AssetServer>,
     mut art: ResMut<CardArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut playing: Local<Option<Matchup>>,
+    mut picked: Local<Option<(Matchup, f32)>>,
+    mut loaded: Local<Option<Matchup>>,
 ) {
-    if playing.replace(table.matchup) == Some(table.matchup) {
+    let new = picked.is_none_or(|(matchup, _)| matchup != table.matchup);
+    let since = picked.filter(|_| !new).map_or(0.0, |(_, since)| since);
+    *picked = Some((table.matchup, since + time.delta_secs()));
+    let all = table.on == Screen::Game || since > SETTLED;
+    if !new && (!all || *loaded == Some(table.matchup)) {
         return;
     }
-    for def in table.matchup.cards() {
+    if all {
+        *loaded = Some(table.matchup);
+    }
+    let mut cards = table.matchup.cards();
+    cards.retain(|def| all || matches!(def.card_type, CardType::Identity { .. }));
+    for def in cards {
         let name = def.id;
         if art.fronts.contains_key(name) {
             continue;
         }
         let front = assets.load(format!("fronts/{name}.jpg"));
-        // The table's coloured light would tint what is printed on them, and
-        // they have to be read, so nearly all of it is their own.
-        let front = StandardMaterial {
-            base_color: Color::srgb(0.42, 0.42, 0.42),
-            reflectance: 0.12,
-            ..printed(front, 0.66)
-        };
+        let front = printed(front);
         art.fronts.insert(name, materials.add(front));
         if def.is_ice() {
             let painting = assets.load(format!("art/{name}.jpg"));
@@ -171,11 +204,27 @@ impl CardMeshes {
             face: meshes.add(Shape::default().sheet(size, 0.045, THICK).build()),
             back: meshes.add(Shape::default().underside(size, 0.045, -THICK).build()),
             outline: meshes.add(Shape::default().band(size, 0.045, 0.035).build()),
+            shade: meshes.add(Shape::default().sheet(size, 0.045, 0.0).build()),
+            runner: portrait(meshes, Vec2::new(0.5, 0.33), 0.27),
+            corp: portrait(meshes, Vec2::new(0.5, 0.33), 0.32),
+            frame: meshes.add(Shape::default().hexagon_band(0.11).build()),
+            thin_frame: meshes.add(Shape::default().hexagon_band(0.055).build()),
+            portrait_outline: meshes.add(Shape::default().hexagon_band(0.18).build()),
         }
     }
 }
 
+/// The part of an identity's art around `middle`, in a hexagon.
+fn portrait(meshes: &mut Assets<Mesh>, middle: Vec2, reach: f32) -> Handle<Mesh> {
+    let shape = Shape::default().hexagon(middle, Vec2::new(reach, reach / CARD));
+    meshes.add(shape.build())
+}
+
 impl CardArt {
+    pub fn front(&self, name: Name) -> Handle<StandardMaterial> {
+        self.fronts.get(name).unwrap_or(&self.corp_back).clone()
+    }
+
     /// The colour a piece of ice glows.
     pub fn glow_of(&self, ice: Name) -> LinearRgba {
         let pale = LinearRgba::rgb(0.8, 0.85, 1.0);
@@ -195,74 +244,148 @@ impl CardArt {
     }
 }
 
+type Loaded = (AssetId<Image>, Image);
+
+/// Makes smaller copies of pictures on a thread of its own. The threads of the
+/// engine have to get the first frames ready meanwhile.
+#[derive(Resource)]
+pub struct Shrinking {
+    plain: Sender<Loaded>,
+    shrunk: Mutex<Receiver<Loaded>>,
+}
+
+impl Default for Shrinking {
+    fn default() -> Self {
+        let (plain, waiting) = channel::<Loaded>();
+        let (done, shrunk) = channel();
+        thread::spawn(move || {
+            for (id, image) in waiting {
+                if done.send((id, with_copies(image))).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            plain,
+            shrunk: Mutex::new(shrunk),
+        }
+    }
+}
+
 /// Makes smaller copies of each picture as it loads. Without them, small print
-/// shimmers whenever a card moves.
+/// shimmers whenever a card moves. It takes too long to do between two frames.
+///
+/// Only pictures from files are done. The sheets that letters are kept on look
+/// just like them, but letters are added all the time, and those would be lost
+/// when an older sheet came back.
 pub fn shrink_copies(
     mut loaded: MessageReader<AssetEvent<Image>>,
+    files: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
+    mut shrinking: ResMut<Shrinking>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut layers: ResMut<Assets<Layer>>,
 ) {
-    let mut shrunk = false;
     for event in loaded.read() {
         let AssetEvent::Added { id } = event else {
             continue;
         };
-        let plain = images.get(*id).is_some_and(|image| {
-            let texture = &image.texture_descriptor;
-            texture.mip_level_count == 1
-                && texture.size.depth_or_array_layers == 1
-                && texture.size.width > 256
-                && image.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
-                && image.data.as_ref().is_some_and(|data| {
-                    data.len() == (texture.size.width * texture.size.height * 4) as usize
-                })
-        });
-        if !plain {
-            continue;
+        let from_file = files.get_path(*id).is_some();
+        let plain = images.get(*id).filter(|image| has_no_copies(image));
+        if let Some(image) = plain.filter(|_| from_file) {
+            let sent = shrinking.plain.send((*id, image.clone()));
+            sent.expect("the thread making smaller pictures stopped");
         }
-        let Some(mut image) = images.get_mut(*id) else {
-            continue;
-        };
-        let size = image.texture_descriptor.size;
-        let (mut width, mut height) = (size.width as usize, size.height as usize);
-        let mut data = image.data.take().unwrap_or_default();
-        let mut from = 0;
-        let mut levels = 1;
-        while width > 1 || height > 1 {
-            let (w, h) = ((width / 2).max(1), (height / 2).max(1));
-            let to = data.len();
-            for y in 0..h {
-                for x in 0..w {
-                    let (left, top) = ((x * 2).min(width - 1), (y * 2).min(height - 1));
-                    let (right, bottom) = ((left + 1).min(width - 1), (top + 1).min(height - 1));
-                    for channel in 0..4 {
-                        let of = |x: usize, y: usize| {
-                            u16::from(data[from + (y * width + x) * 4 + channel])
-                        };
-                        let sum =
-                            of(left, top) + of(right, top) + of(left, bottom) + of(right, bottom);
-                        data.push(((sum + 2) / 4) as u8);
-                    }
-                }
-            }
-            (width, height, from) = (w, h, to);
-            levels += 1;
+    }
+    let mut shrunk = false;
+    let done = shrinking.shrunk.get_mut();
+    for (id, image) in done.expect("only used here").try_iter() {
+        // Nothing may be showing it any more.
+        if let Some(mut plain) = images.get_mut(id) {
+            *plain = image;
+            shrunk = true;
         }
-        image.data = Some(data);
-        image.texture_descriptor.mip_level_count = levels;
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            anisotropy_clamp: 16,
-            ..default()
-        });
-        shrunk = true;
     }
     // A material goes on using the picture it first found until it is touched.
     if shrunk {
         for _ in materials.iter_mut() {}
+        for _ in layers.iter_mut() {}
     }
+}
+
+/// Whether it is a large picture that can be made smaller.
+fn has_no_copies(image: &Image) -> bool {
+    let texture = &image.texture_descriptor;
+    texture.mip_level_count == 1
+        && texture.size.depth_or_array_layers == 1
+        && texture.size.width > 256
+        && image.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
+        && image.data.as_ref().is_some_and(|data| {
+            data.len() == (texture.size.width * texture.size.height * 4) as usize
+        })
+}
+
+fn with_copies(mut image: Image) -> Image {
+    let size = image.texture_descriptor.size;
+    let (mut width, mut height) = (size.width as usize, size.height as usize);
+    let mut data = image.data.take().unwrap_or_default();
+    let mut last = data.clone();
+    let mut levels = 1;
+    while width > 1 || height > 1 {
+        (last, width, height) = halved(&last, width, height);
+        data.extend_from_slice(&last);
+        levels += 1;
+    }
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..default()
+    });
+    image
+}
+
+/// A picture at half its size, with its edges kept crisp. A plain average of
+/// neighbours would leave small print soft.
+fn halved(from: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
+    let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+    let mut narrow = Vec::with_capacity(w * height * 4);
+    for row in from.chunks_exact(width * 4) {
+        for x in 0..w {
+            let near = nearest(x, w, width);
+            for channel in 0..4 {
+                narrow.push(crisp(near.map(|x| row[x * 4 + channel])));
+            }
+        }
+    }
+    let mut half = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let near = nearest(y, h, height);
+        for x in 0..w * 4 {
+            half.push(crisp(near.map(|y| narrow[y * w * 4 + x])));
+        }
+    }
+    (half, w, h)
+}
+
+/// The four of `many` that lie around the middle of number `one` of `few`.
+fn nearest(one: usize, few: usize, many: usize) -> [usize; 4] {
+    let after = (2 * one + 1) * many / (2 * few);
+    [
+        after.saturating_sub(2),
+        after.saturating_sub(1),
+        after.min(many - 1),
+        (after + 1).min(many - 1),
+    ]
+}
+
+/// The middle two, pushed a little away from the two outside them.
+fn crisp([a, b, c, d]: [u8; 4]) -> u8 {
+    let [a, b, c, d] = [a, b, c, d].map(i32::from);
+    ((5 * (b + c) - a - d + 4) / 8).clamp(0, 255) as u8
 }
 
 /// A card on the table.
@@ -300,6 +423,8 @@ pub struct Parts {
     face: Entity,
     back: Entity,
     outline: Entity,
+    shadow: Entity,
+    shade: Entity,
 }
 
 fn resting(place: &Place) -> Transform {
@@ -311,9 +436,8 @@ fn resting(place: &Place) -> Transform {
         width *= ICE;
     }
     match place.zone {
-        // Tipped up towards the player.
-        Zone::Hand => turn = Quat::from_rotation_x(0.32) * turn,
-        Zone::Show => turn = Quat::from_rotation_x(0.31) * turn,
+        // An identity's hexagon is measured from its middle.
+        Zone::Identity => width /= 2.0,
         _ if place.name.is_none() => turn *= Quat::from_rotation_z(HALF_TURN),
         _ => {}
     }
@@ -338,10 +462,20 @@ fn origin(place: &Place, table: &Table) -> Transform {
     let (x, y) = match place.zone {
         Zone::Hand => (STACK.x, STACK.y),
         Zone::Ice | Zone::Root => (lane("HQ"), ROOT_Y),
+        Zone::Hq => (lane("R&D"), ROOT_Y),
         Zone::Show => match &table.scene.run {
             Some(run) => (lane(&run.server), ROOT_Y),
             None => (lane("HQ"), ROOT_Y),
         },
+        // From where they sat while decks were picked.
+        Zone::Identity if table.on == Screen::Game => {
+            let runner = place.at.y < 0.0;
+            return resting(&Place {
+                at: if runner { RUNNER_SEAT } else { CORP_SEAT },
+                width: SEAT,
+                ..place.clone()
+            });
+        }
         _ => return resting(place),
     };
     let hidden = Place {
@@ -367,7 +501,12 @@ pub fn deal(
     if !table.is_changed() {
         return;
     }
-    let mut wanted = places(&table.scene, table.show);
+    let mut wanted = if table.on == Screen::Game {
+        places(&table.scene, table.show)
+    } else {
+        let corp = Some(table.scene.board.identity).filter(|name| !name.is_empty());
+        seats(table.on, table.scene.identity, corp, table.won())
+    };
     let mut left: Vec<(Entity, Place)> = Vec::new();
     let mut moves: Vec<(Entity, Place)> = Vec::new();
     for (entity, card, ..) in &cards {
@@ -378,7 +517,10 @@ pub fn deal(
         }
     }
     wanted.retain(|place| {
-        let fits = |(_, old): &(Entity, Place)| old.name == place.name;
+        // A portrait is another shape than a card.
+        let portrait = |place: &Place| place.zone == Zone::Identity;
+        let fits =
+            |(_, old): &(Entity, Place)| old.name == place.name && portrait(old) == portrait(place);
         let Some(number) = left.iter().position(fits).filter(|_| place.name.is_some()) else {
             return true;
         };
@@ -410,9 +552,17 @@ pub fn deal(
     for place in wanted {
         let meshes = &art.meshes;
         let from = origin(&place, &table);
+        let identity = place.zone == Zone::Identity;
+        let runner = place.at.y < 0.0;
+        let (face, outline) = match (identity, runner) {
+            (true, true) => (&meshes.runner, &meshes.portrait_outline),
+            (true, false) => (&meshes.corp, &meshes.portrait_outline),
+            _ => (&meshes.face, &meshes.outline),
+        };
+        let face_mesh = face;
         let face = commands
             .spawn((
-                Mesh3d(meshes.face.clone()),
+                Mesh3d(face.clone()),
                 MeshMaterial3d(art.face(&place)),
                 Pickable::default(),
             ))
@@ -422,17 +572,56 @@ pub fn deal(
                 Mesh3d(meshes.back.clone()),
                 MeshMaterial3d(art.back(&place)),
                 Pickable::default(),
+                // A portrait has nothing behind it.
+                seen(!identity),
             ))
             .id();
         let outline = commands
             .spawn((
-                Unreflected,
-                Mesh3d(meshes.outline.clone()),
+                Mesh3d(outline.clone()),
                 MeshMaterial3d(art.ready.clone()),
                 Transform::from_xyz(0.0, -THICK, 0.0),
                 Visibility::Hidden,
             ))
             .id();
+        let shadow = commands
+            .spawn((
+                Mesh3d(art.shadow_mesh.clone()),
+                MeshMaterial3d(art.shadow.clone()),
+                Transform::default(),
+            ))
+            .id();
+        let shade = commands
+            .spawn((
+                Mesh3d(if identity {
+                    face_mesh.clone()
+                } else {
+                    meshes.shade.clone()
+                }),
+                MeshMaterial3d(art.shade.clone()),
+                Transform::from_xyz(0.0, 0.003, 0.0),
+                Visibility::Hidden,
+            ))
+            .id();
+        let mut parts = vec![face, back, outline, shadow, shade];
+        if identity {
+            let frame = if runner {
+                &art.runner_frame
+            } else {
+                &art.corp_frame
+            };
+            let around = if place.width > SEAT {
+                &meshes.thin_frame
+            } else {
+                &meshes.frame
+            };
+            let frame = commands.spawn((
+                Mesh3d(around.clone()),
+                MeshMaterial3d(frame.clone()),
+                Transform::from_xyz(0.0, 0.002, 0.0),
+            ));
+            parts.push(frame.id());
+        }
         commands
             .spawn((
                 Glide {
@@ -444,17 +633,57 @@ pub fn deal(
                     face,
                     back,
                     outline,
+                    shadow,
+                    shade,
                 },
                 Hovered(false),
                 from,
                 Visibility::default(),
             ))
-            .add_children(&[face, back, outline])
+            .add_children(&parts)
             .observe(pointed_at)
             .observe(left_alone)
             .observe(use_card)
             .observe(pick_up)
             .observe(let_go);
+    }
+}
+
+/// Around a Runner who is tagged.
+const WARNED: LinearRgba = LinearRgba::rgb(1.0, 0.30, 0.0);
+
+/// Colours the frames around the identities. A Runner who is tagged has a warning
+/// around them.
+pub fn frame(
+    theme: Res<Theme>,
+    table: Res<Table>,
+    art: Res<CardArt>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let softened = |colour: LinearRgba| colour.mix(&LinearRgba::WHITE, 0.12);
+    let lost = |runner: bool| table.on == Screen::Result && table.won() != runner;
+    const LOST: LinearRgba = LinearRgba::rgb(0.11, 0.13, 0.22);
+    let runner = if lost(true) {
+        LOST
+    } else if table.scene.tags > 0 {
+        WARNED
+    } else {
+        softened(theme.runner.accent)
+    };
+    for (frame, colour) in [
+        (&art.runner_frame, runner),
+        (
+            &art.corp_frame,
+            if lost(false) {
+                LOST
+            } else {
+                softened(theme.corp.accent)
+            },
+        ),
+    ] {
+        if let Some(mut frame) = materials.get_mut(frame) {
+            frame.emissive = colour;
+        }
     }
 }
 
@@ -473,7 +702,11 @@ fn use_card(
         return;
     };
     match table.about_card(&card.place.key)[..] {
-        [] => {}
+        [] => {
+            if let Some(number) = table.breaks_with(&card.place.key) {
+                picks.write(Pick::Option(number));
+            }
+        }
         [only] => {
             picks.write(Pick::Option(only));
         }
@@ -520,15 +753,15 @@ pub fn glide(
             let lean = lean.clamp(Vec3::splat(-0.35), Vec3::splat(0.35));
             glide.now.translation = glide.now.translation.lerp(held.at, fast(step, 34.0));
             to = Transform::from_translation(glide.now.translation)
-                .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.2 + lean.z, 0.0, -lean.x))
+                .with_rotation(Quat::from_euler(EulerRot::XYZ, lean.z, 0.0, -lean.x))
                 .with_scale(Vec3::splat(size));
             speed = 20.0;
         } else if in_hand && raised.0.as_ref() == Some(&card.place.key) {
             // Up out of the fan, straight, and large enough to read. It still
             // reaches the bottom of the screen, so that it can't slip out from
             // under the pointer and drop back.
-            to.translation = at(card.place.at.x, -2.52, 2.6);
-            to.rotation = Quat::from_rotation_x(0.31);
+            to.translation = at(card.place.at.x, -2.06, 2.6);
+            to.rotation = Quat::IDENTITY;
             to.scale = Vec3::splat(1.75);
             speed = 26.0;
         } else if let Some(x) = spread.filter(|_| in_hand) {
@@ -537,7 +770,7 @@ pub fn glide(
             speed = 20.0;
         } else if in_hand && glide.now.translation.distance(to.translation) < 2.0 {
             speed = 18.0;
-        } else if hovered.0 && !playback.busy() && !table.about_card(&card.place.key).is_empty() {
+        } else if hovered.0 && !playback.busy() && table.usable(&card.place.key) {
             to.translation.y += 0.14;
         }
         let ease = fast(step, speed);
@@ -559,6 +792,92 @@ pub fn glide(
     }
 }
 
+/// Keeps each card's shadow under it. It falls further away the higher the card
+/// is held.
+pub fn cast(
+    cards: Query<(&Card, &Transform, &Parts), Changed<Transform>>,
+    mut shadows: Query<&mut Transform, Without<Card>>,
+) {
+    for (card, place, parts) in &cards {
+        let Ok(mut shadow) = shadows.get_mut(parts.shadow) else {
+            continue;
+        };
+        let height = place.translation.y.max(0.0);
+        let far = match card.place.zone {
+            // The grip lies on itself.
+            Zone::Hand if height < 1.0 => 0.04,
+            _ => 0.03 + 0.05 * height,
+        };
+        let way = Vec3::new(far * 0.6, -0.008, far);
+        // Standing on edge, it hardly has one.
+        let flat = place.up().y;
+        let turned = place.compute_affine().inverse();
+        let size = match card.place.zone {
+            Zone::Identity => Vec3::new(1.95, 1.0, 1.5),
+            _ => Vec3::new(flat.abs().max(0.05), 1.0, 1.0),
+        };
+        *shadow = Transform {
+            translation: turned.transform_vector3(way),
+            rotation: if flat < 0.0 {
+                Quat::from_rotation_z(HALF_TURN)
+            } else {
+                Quat::IDENTITY
+            },
+            scale: size,
+        };
+    }
+}
+
+/// Darkens the cards that have no part in a run while it is on.
+pub fn dim(
+    turn: Res<Turn>,
+    table: Res<Table>,
+    art: Res<CardArt>,
+    cards: Query<(&Card, &Parts)>,
+    mut shades: Query<(&mut Visibility, &mut Transform)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let over = table.on == Screen::Result;
+    let dark = if over { 1.2 } else { turn.dark };
+    if (turn.is_changed() || table.is_changed())
+        && let Some(mut shade) = materials.get_mut(&art.shade)
+    {
+        shade.base_color.set_alpha(0.52 * dark);
+    }
+    let strips = crate::layout::lanes(table.scene.board.servers.len());
+    let running = table.scene.run.as_ref().and_then(|run| {
+        let mut servers = table.scene.board.servers.iter();
+        let number = servers.position(|server| server.name == run.server)?;
+        Some(strips[number])
+    });
+    for (card, parts) in &cards {
+        let place = &card.place;
+        let aside = match place.zone {
+            // Whoever lost.
+            Zone::Identity => over && table.won() != (place.at.y < 0.0),
+            Zone::Hand | Zone::Show => false,
+            Zone::Rig | Zone::Hosted if place.at.y < 0.0 => {
+                !table.usable(&place.key) && table.breaker() != Some(place.key.as_str())
+            }
+            _ => running.is_none_or(|lane| (place.at.x - lane.x).abs() > lane.width / 2.0),
+        };
+        let Ok((mut visible, mut on)) = shades.get_mut(parts.shade) else {
+            continue;
+        };
+        visible.set_if_neq(seen(aside && dark > 0.0));
+        // Over whichever side of it is up.
+        let up = if place.name.is_some() { 0.003 } else { -0.007 };
+        if on.translation.y != up {
+            on.translation.y = up;
+            on.rotation = if up > 0.0 {
+                Quat::IDENTITY
+            } else {
+                Quat::from_rotation_z(HALF_TURN)
+            };
+        }
+    }
+}
+
 /// Outlines the cards that can be used now.
 pub fn outline(
     table: Res<Table>,
@@ -570,7 +889,7 @@ pub fn outline(
     mut outlines: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     for (card, hovered, parts) in &cards {
-        let Ok((mut seen, mut material)) = outlines.get_mut(parts.outline) else {
+        let Ok((mut visible, mut material)) = outlines.get_mut(parts.outline) else {
             continue;
         };
         let key = &card.place.key;
@@ -585,16 +904,11 @@ pub fn outline(
                     Zone::Hand if raised.0.is_some() => raised.0.as_ref() == Some(key),
                     _ => hovered.0,
                 };
-                let usable = !playback.busy() && !table.about_card(key).is_empty();
+                let usable = !playback.busy() && table.usable(key);
                 (usable, pointed)
             }
         };
-        let show = if usable {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        seen.set_if_neq(show);
+        visible.set_if_neq(seen(usable));
         let colour = if pointed { &art.pointed } else { &art.ready };
         if material.0 != *colour {
             material.0 = colour.clone();
@@ -623,12 +937,65 @@ mod tests {
         }
     }
 
-    /// Cards in the grip are tipped up, so one that lies lower on the table can
-    /// cut through its neighbour.
+    /// Letters went missing when a sheet of them was shrunk like a picture.
+    #[test]
+    fn what_is_added_to_a_sheet_of_letters_stays_there() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Layer>()
+            .init_resource::<Shrinking>()
+            .add_systems(Update, shrink_copies);
+        let size = bevy::render::render_resource::Extent3d {
+            width: 512,
+            height: 512,
+            ..default()
+        };
+        let sheet = Image::new_fill(
+            size,
+            bevy::render::render_resource::TextureDimension::D2,
+            &[0; 4],
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::all(),
+        );
+        assert!(has_no_copies(&sheet));
+        let sheet = app.world_mut().resource_mut::<Assets<Image>>().add(sheet);
+        app.update();
+        app.update();
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        let mut letters = images.get_mut(&sheet).expect("it is there");
+        letters.data.as_mut().expect("it is kept")[0] = 255;
+        drop(letters);
+        for _ in 0..20 {
+            thread::sleep(std::time::Duration::from_millis(10));
+            app.update();
+        }
+        let images = app.world().resource::<Assets<Image>>();
+        let sheet = images.get(&sheet).expect("it is there");
+        assert_eq!(sheet.data.as_ref().expect("it is kept")[0], 255);
+        assert_eq!(sheet.texture_descriptor.mip_level_count, 1);
+    }
+
+    #[test]
+    fn a_smaller_copy_stays_in_place_and_keeps_its_edges() {
+        // Dark on the left, light on the right, seven wide and two high.
+        let row = [0, 0, 0, 0, 200, 200, 200].map(|shade| [shade; 4]);
+        let (half, width, height) = halved(&[row, row].concat().concat(), 7, 2);
+        assert_eq!((width, height), (3, 1));
+        let shades: Vec<u8> = half.chunks(4).map(|texel| texel[0]).collect();
+        assert_eq!(shades[0], 0);
+        assert!(shades[2] >= 200, "{shades:?}");
+
+        let plain = vec![90; 5 * 3 * 4];
+        assert!(halved(&plain, 5, 3).0.iter().all(|&shade| shade == 90));
+        assert_eq!(halved(&[7; 4], 1, 1), (vec![7; 4], 1, 1));
+    }
+
     #[test]
     fn each_card_of_a_fan_lies_on_the_one_before() {
         for count in 2..=16 {
-            let cards: Vec<Transform> = crate::layout::fan(count, -3.2)
+            let cards: Vec<Transform> = crate::layout::fan(count, crate::layout::GRIP_Y)
                 .into_iter()
                 .map(|place| {
                     resting(&Place {

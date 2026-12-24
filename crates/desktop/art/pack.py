@@ -1,11 +1,10 @@
 """Turns the pictures made by the other scripts here into the game's textures.
 
-Only needed when a card back or the table is redrawn. From an empty folder, with
+Only needed when a card back or a symbol is redrawn. From an empty folder, with
 Playwright, Pillow and numpy installed:
 
     node  <here>/symbols.mjs  the table's symbols
     python <here>/backs.py    the card backs, from pictures it names
-    python <here>/table.py    the surfaces of the table
     python <here>/pack.py     all of them into ../assets
 """
 
@@ -42,14 +41,3 @@ side = max(right - left, bottom - top)
 left, top = (left + right - side) // 2, (top + bottom - side) // 2
 virus = virus.crop((left, top, left + side, top + side))
 virus.save(os.path.join(ASSETS, "symbols/virus.png"))
-save(Image.open("symbols/tag.png").convert("RGB"), "table/tag.jpg", 92)
-plain = ("pcb", "pcb-glow", "hex", "emblem", "steel", "bench")
-anarch = ("pcb-anarch", "pcb-anarch-glow", "steel-anarch")
-weyland = ("rails", "emblem-weyland")
-for name in plain + anarch + weyland:
-    save(Image.open(f"dtex/{name}.png").convert("RGB"), f"table/{name}.jpg", 86)
-# How rough the steel is goes in the green channel, and how bare in the blue.
-bare = Image.open("dtex/steel-bare.png").convert("L")
-rough = bare.point(lambda v: int(150 - 70 * v / 255))
-save(Image.merge("RGB", (Image.new("L", bare.size), rough, bare)), "table/steel-mr.jpg", 88)
-Image.open("dtex/stencil-anarch.png").save(os.path.join(ASSETS, "table/stencil-anarch.png"))

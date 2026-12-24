@@ -327,12 +327,21 @@ impl Game {
 
     /// Plays a saved game back to where it stopped.
     pub fn from_replay(replay: Replay) -> Result<Self, ReplayError> {
+        Self::from_replay_telling(replay, |_, _| ())
+    }
+
+    /// As [`Game::from_replay`], and tells what happened after every choice.
+    pub fn from_replay_telling(
+        replay: Replay,
+        mut tell: impl FnMut(&Self, &[Event]),
+    ) -> Result<Self, ReplayError> {
         if replay.rules != RULES_VERSION {
             return Err(ReplayError::RulesVersion(replay.rules));
         }
         let (mut game, _) = Self::new(replay.setup)?;
         for choice in replay.choices {
-            game.choose(choice)?;
+            let events = game.choose(choice)?;
+            tell(&game, &events);
         }
         Ok(game)
     }
@@ -391,6 +400,12 @@ impl Game {
     #[must_use]
     pub const fn choices_made(&self) -> usize {
         self.choices.len()
+    }
+
+    /// What the game began with.
+    #[must_use]
+    pub fn setup(&self) -> &Setup {
+        &self.setup
     }
 
     /// How many agenda points win.

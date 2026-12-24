@@ -3,7 +3,7 @@
 mod common;
 
 use common::{CORP, RUNNER, choose, corp_deck, pass_to, play, runner_deck, started};
-use icebreach_engine::{Choice, Deck, Event, Game, ObjectId, Setup, SetupError, Side};
+use icebreach_engine::{Choice, Deck, Event, Game, ObjectId, Setup, SetupError, Side, SpentOn};
 
 fn runner_turn(card: &str) -> Game {
     let mut game = started(corp_deck("hedge_fund", 30), runner_deck(card, 30));
@@ -167,4 +167,25 @@ fn illegal_decks_are_refused() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn events_say_where_credits_came_from_and_went() {
+    let mut game = runner_turn("sure_gamble");
+    let events = play(&mut game, "sure_gamble");
+    let spent = Event::CreditsSpent {
+        side: Side::Runner,
+        amount: 5,
+        on: SpentOn::Playing,
+    };
+    assert!(events.contains(&spent), "{events:?}");
+    let source = |event: &Event| match event {
+        Event::CreditsGained { from, .. } => Some(from.map(|card| card.def.title)),
+        _ => None,
+    };
+    assert_eq!(events.iter().find_map(source), Some(Some("Sure Gamble")));
+    let clicked = game
+        .choose(Choice::GainCredit)
+        .expect("there are clicks left");
+    assert_eq!(clicked.iter().find_map(source), Some(None));
 }

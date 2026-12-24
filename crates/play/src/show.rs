@@ -55,6 +55,55 @@ pub struct Scene {
     pub ending: Option<Ending>,
 }
 
+impl Scene {
+    /// A table with nothing on it but the two identities. The Corp's can be one
+    /// that nobody knows yet.
+    #[must_use]
+    pub fn empty(runner: Name, corp: Option<Name>) -> Self {
+        Self {
+            yours: true,
+            identity: runner,
+            identity_id: String::new(),
+            credits: 0,
+            clicks: 0,
+            deck: 0,
+            heap: Vec::new(),
+            points: 0,
+            stolen: Vec::new(),
+            on_stolen: Vec::new(),
+            points_to_win: 0,
+            memory: (0, 0),
+            tags: 0,
+            core_damage: 0,
+            maximum_hand_size: 0,
+            hand: Vec::new(),
+            rig: Vec::new(),
+            run_credits: 0,
+            board: Board {
+                identity: corp.unwrap_or_default(),
+                on_identity: 0,
+                credits: 0,
+                clicks: 0,
+                bad_publicity: 0,
+                hand: 0,
+                deck: 0,
+                archives: (Vec::new(), 0),
+                points: 0,
+                scored: Vec::new(),
+                on_scored: Vec::new(),
+                points_to_win: 0,
+                mark: None,
+                servers: Vec::new(),
+                lasting: Vec::new(),
+            },
+            run: None,
+            prompt: None,
+            can_undo: false,
+            ending: None,
+        }
+    }
+}
+
 /// The Corp's side of the table.
 #[derive(Clone, Debug, Serialize)]
 pub struct Board {
@@ -190,6 +239,11 @@ pub struct Shown {
     pub onto: Option<String>,
     /// The server it is about.
     pub server: Option<String>,
+    /// Whether it goes on, stops or declines, rather than being one of several
+    /// things to pick from.
+    pub goes_on: bool,
+    /// The cards in the rig it would break subroutines with.
+    pub with: Vec<String>,
     /// What each subroutine would do if this were picked: `true` if broken.
     pub breaks: Option<Vec<bool>>,
 }
@@ -651,7 +705,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         ..Beat::default()
     };
     let beat = match event {
-        Event::CreditsGained { side, amount } => Beat {
+        Event::CreditsGained { side, amount, .. } => Beat {
             say: match side {
                 Side::Corp => format!(
                     "The Corp gained {}",
@@ -661,24 +715,17 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             },
             ..plain("credits_gained", *side, *amount)
         },
-        Event::CreditsTaken { side, card, amount } => {
-            let paid_by = installed_cards(view).find(|installed| installed.card.id == *card);
-            let paid_by = paid_by.and_then(|installed| installed.card.known);
-            Beat {
-                cards: paid_by.iter().map(|card| card.def.id).collect(),
-                say: match paid_by {
-                    Some(card) if *side == Side::Corp => {
-                        format!("The Corp took {amount} credits from {}", card.def.title)
-                    }
-                    // It was trashed with its last credit.
-                    None if *side == Side::Corp => {
-                        format!("The Corp took {}", text::count(*amount as usize, "credit"))
-                    }
-                    _ => String::new(),
-                },
-                ..plain("credits_gained", *side, *amount)
-            }
-        }
+        Event::CreditsTaken { side, card, amount } => Beat {
+            cards: vec![card.def.id],
+            say: match side {
+                Side::Corp => {
+                    let credits = text::count(*amount as usize, "credit");
+                    format!("The Corp took {credits} from {}", card.def.title)
+                }
+                Side::Runner => String::new(),
+            },
+            ..plain("credits_gained", *side, *amount)
+        },
         Event::ClicksGained { side, amount } => plain("clicks_gained", *side, *amount),
         Event::AbilityUsed {
             side: Side::Corp,
@@ -697,7 +744,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             say: format!("You accessed {} in Archives", list(&titles(cards))),
             ..plain("archives", Side::Runner, 0)
         },
-        Event::CreditsSpent { side, amount } => plain("credits_spent", *side, *amount),
+        Event::CreditsSpent { side, amount, .. } => plain("credits_spent", *side, *amount),
         Event::CreditsLost { side, amount } => plain("credits_spent", *side, *amount),
         Event::ClicksSpent { side, amount } => plain("clicks_spent", *side, *amount),
         Event::ClicksLost { side, amount } => Beat {
