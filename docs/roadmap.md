@@ -99,8 +99,9 @@ What we know, from looking in December 2026:
 
 - Reading published decks needs no account. Anything of a player's own does:
   `/api/v3/private` answers 401. The [documentation](https://api-preview.netrunnerdb.com/api/docs/)
-  covers only the public part and does not say how to sign in, so ask the site
-  how a desktop game should, and whether it has to be registered with them.
+  covers only the public part and does not say how to sign in, so we still
+  need the site's answer on how a desktop game should, whether it has to be
+  registered with them, and how many requests are too many.
 - Decks can also be searched by identity, and by cards they must or must not
   have, which suits finding decks like the one being built.
 
@@ -111,8 +112,8 @@ How to go about it:
   place for such things.
 - Save to an account only when the player presses the button for it.
 
-- The site has agreed to training on its decks. Ask separately about browsing
-  from inside the game.
+- The site has agreed to training on its decks, to browsing them from inside
+  the game, and to players signing in to their accounts.
 - Fetch slowly, keep what was fetched, and never need the site in order to play.
 - Show each deck's author and link to its page.
 - Our own decks come with the game. We do not post them to the site; a player
