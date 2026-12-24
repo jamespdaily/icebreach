@@ -668,3 +668,59 @@ fn valentina_is_paid_when_tags_go() {
     choose(&mut game, Choice::RemoveTag);
     assert_eq!(credits(&game, Side::Runner), before - 2 + 1);
 }
+
+/// Takes the first of these choices that is offered.
+fn go_on_once(game: &mut Game, choices: &[Choice]) {
+    let choice = choices.iter().find(|choice| offers(game, **choice));
+    choose(game, *choice.expect("one of them is offered"));
+}
+
+#[test]
+fn pressure_spike_surges_once_a_run_under_threat() {
+    let spire = "the_basalt_spire";
+    for threat in [false, true] {
+        let mut game = table(
+            &["palisade", spire, spire],
+            &["pressure_spike", "sure_gamble"],
+        );
+        let ice = install(&mut game, "palisade", HQ);
+        if threat {
+            for _ in 0..2 {
+                common::score_one(&mut game, spire, 5);
+                next_action(&mut game, Side::Runner);
+                next_action(&mut game, Side::Corp);
+            }
+        }
+        next_action(&mut game, Side::Runner);
+        play(&mut game, "sure_gamble");
+        let spike = install(&mut game, "pressure_spike", RIG);
+        let boost = |ability| Choice::UsePaid {
+            card: spike,
+            ability,
+        };
+        for _ in 0..2 {
+            run(&mut game, ServerId::Hq);
+            while !offers(&game, boost(1)) {
+                go_on_once(
+                    &mut game,
+                    &[Choice::Rez(ice), Choice::Continue, Choice::Pass],
+                );
+            }
+            assert_eq!(offers(&game, boost(2)), threat);
+            assert!(!offers(&game, boost(0)), "too weak to break it");
+            if threat {
+                choose(&mut game, boost(2));
+                assert_eq!(installed(&game, spike).expect("there").strength, Some(10));
+                until(&mut game, DecisionKind::Window);
+                assert!(!offers(&game, boost(2)), "once a run");
+            } else {
+                choose(&mut game, boost(1));
+                assert_eq!(installed(&game, spike).expect("there").strength, Some(4));
+            }
+            until(&mut game, DecisionKind::Window);
+            choose(&mut game, boost(0));
+            through(&mut game, &[Choice::Break(0)]);
+            another_turn(&mut game);
+        }
+    }
+}

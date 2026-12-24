@@ -4,7 +4,7 @@ mod common;
 
 use common::{choose, starter_setup};
 use icebreach_engine::{
-    CardDef, CardType, DecisionKind, Deck, Destination, Game, Outcome, Replay, ReplayError,
+    CardDef, CardType, DecisionKind, Deck, Destination, Event, Game, Outcome, Replay, ReplayError,
     SeenCard, ServerId, Setup, Side, WinReason, cards,
 };
 
@@ -364,18 +364,47 @@ fn check_view(game: &Game) {
     }
 }
 
+/// Each player's credits and clicks, the Corp's first.
+fn wealth(game: &Game) -> [i64; 4] {
+    let view = game.view(Side::Corp);
+    let (corp, runner) = (view.own, view.opponent);
+    [corp.credits, corp.clicks, runner.credits, runner.clicks].map(i64::from)
+}
+
+/// Adds up what the events say came of a player's credits and clicks.
+fn follow(wealth: &mut [i64; 4], events: &[Event]) {
+    for event in events {
+        let (side, what, amount) = match *event {
+            Event::CreditsGained { side, amount } | Event::CreditsTaken { side, amount, .. } => {
+                (side, 0, i64::from(amount))
+            }
+            Event::CreditsSpent { side, amount } | Event::CreditsLost { side, amount } => {
+                (side, 0, -i64::from(amount))
+            }
+            Event::ClicksGained { side, amount } => (side, 1, i64::from(amount)),
+            Event::ClicksSpent { side, amount } | Event::ClicksLost { side, amount } => {
+                (side, 1, -i64::from(amount))
+            }
+            _ => continue,
+        };
+        wealth[usize::from(side == Side::Runner) * 2 + what] += amount;
+    }
+}
+
 fn play_randomly(seed: u64) -> Game {
     let setup = setup(seed);
     let sizes: [usize; 2] =
         [&setup.corp, &setup.runner].map(|deck| deck.cards.iter().map(|(_, copies)| copies).sum());
     let (mut game, _) = Game::new(setup).expect("the decks are legal");
     let mut random = seed;
+    let mut expected = wealth(&game);
     for _ in 0..5_000 {
         let Some(decision) = game.decision() else {
             return game;
         };
         let choice = decision.options[next(&mut random) % decision.options.len()];
-        choose(&mut game, choice);
+        follow(&mut expected, &choose(&mut game, choice));
+        assert_eq!(wealth(&game), expected, "seed {seed}, {choice:?}");
         let owned = [Side::Corp, Side::Runner].map(|side| cards_owned(&game, side));
         assert_eq!(owned, sizes, "seed {seed}");
         check_view(&game);

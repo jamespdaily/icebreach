@@ -428,6 +428,28 @@ fn hoshiko_shiro_turns_over_when_she_accesses_and_when_she_does_not() {
 }
 
 #[test]
+fn hoshiko_shiro_has_link_only_once_turned_over() {
+    let identity = "hoshiko_shiro_untold_protagonist";
+    let mut game = table_for(CORP, &["winchester", "hedge_fund"], identity, &[]);
+    play(&mut game, "hedge_fund");
+    let ice = install(&mut game, "winchester", HQ);
+    let links = |game: &mut Game| {
+        quietly(game, Side::Runner);
+        let events = run_through(game, ServerId::Hq, &[Choice::Rez(ice), Choice::Bid(0)]);
+        let link = events.iter().find_map(|event| match event {
+            Event::Traced { link, .. } => Some(*link),
+            _ => None,
+        });
+        link.expect("there was a trace")
+    };
+    assert_eq!(links(&mut game), 0);
+    // An access turns the identity over at the end of the turn.
+    run_through(&mut game, ServerId::Rd, &[]);
+    quietly(&mut game, Side::Corp);
+    assert_eq!(links(&mut game), 1);
+}
+
+#[test]
 fn keiko_pays_once_a_turn_for_companions() {
     let mut game = runner_turn(&[], &["keiko", "mystic_maemi", "sure_gamble"]);
     let before = credits(&game, Side::Runner);

@@ -1084,7 +1084,12 @@ impl State {
     /// The servers whose roots a card in play could move to.
     pub fn other_roots(&self, card: Card) -> Vec<ServerId> {
         let here = self.whereabouts(card.id);
-        let servers = self.servers.iter().map(|server| server.id);
+        let region = |card: Card| card.def.is(Subtype::Region);
+        // A server has room for one region [3.6.5e].
+        let has_room =
+            |server: &&Server| !region(card) || !server.root.iter().any(|there| region(there.card));
+        let servers = self.servers.iter().filter(has_room);
+        let servers = servers.map(|server| server.id);
         servers
             .filter(|server| Some(*server) != here && card.def.can_be_in(*server))
             .collect()

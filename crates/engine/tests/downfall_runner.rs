@@ -651,3 +651,21 @@ fn direct_access_silences_identities_and_goes_back_into_the_stack() {
     assert_eq!(gains(""), (true, 0));
     assert_eq!(gains("direct_access"), (false, 1));
 }
+
+#[test]
+fn bukhgalter_pays_for_the_first_ice_it_breaks_each_turn() {
+    let mut game = table(&["tithe"], &["bukhgalter"]);
+    let ice = install(&mut game, "tithe", Destination::Server(ServerId::Hq));
+    quietly(&mut game, Side::Runner);
+    let killer = install(&mut game, "bukhgalter", RIG);
+    let break_one = Choice::UsePaid {
+        card: killer,
+        ability: 0,
+    };
+    let choices = [Choice::Rez(ice), break_one, Choice::Break(0)];
+    // Each of the two subroutines costs a credit.
+    for left in [2, 0] {
+        run_through(&mut game, ServerId::Hq, &choices);
+        assert_eq!(credits(&game, Side::Runner), left);
+    }
+}
