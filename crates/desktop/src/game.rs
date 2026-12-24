@@ -8,7 +8,7 @@ use std::thread;
 
 use bevy::prelude::*;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
-use icebreach_play::{Effort, Landing, Matchup, Session, Spot};
+use icebreach_play::{Effort, Landing, Matchup, Session};
 
 use crate::drag::Dropped;
 
@@ -72,14 +72,19 @@ impl Playback {
         self.behind
     }
 
+    /// Goes on to the next beat at once.
+    pub fn hurry(&mut self) {
+        self.wait = 0.0;
+    }
+
     /// Carries out a choice on a thread of its own, so that the Corp can think
     /// about its next move while the last one is still being shown.
-    fn start(&mut self, mut session: Session, number: usize, on: Option<Spot>) {
+    fn start(&mut self, mut session: Session, number: usize, on: Option<String>) {
         let (tell, told) = channel();
         thread::spawn(move || {
             // Nobody is listening once a new game has begun.
             let mut say = |beats| drop(tell.send(Told::Beats(beats)));
-            session.choose_onto(number, on.as_ref(), &mut say);
+            session.choose_onto(number, on.as_deref(), &mut say);
             drop(tell.send(Told::Done(Box::new(session))));
         });
         *self = Self {
@@ -198,13 +203,20 @@ impl Table {
     pub fn picked_in_place(&self) -> bool {
         matches!(
             self.asking(),
-            "Action" | "EndTurn" | "Discard" | "Server" | "TrashFromHand"
+            "Action" | "EndTurn" | "Discard" | "Server" | "NameServer" | "TrashFromHand"
         )
     }
 
     /// Changes the table to show a beat, and returns how many seconds to leave
     /// it before the next.
     fn play(&mut self, beat: &Beat) -> f32 {
+        let takes = self.change(beat);
+        takes.max(time_to_read(beat, self.scene.yours))
+    }
+
+    /// Changes the table to show a beat, and returns how many seconds that
+    /// takes to look right.
+    fn change(&mut self, beat: &Beat) -> f32 {
         if let Some(board) = &beat.board {
             self.scene.board = board.clone();
         }
@@ -231,7 +243,7 @@ impl Table {
                 if beat.board.is_none() {
                     scene.board.credits += beat.amount;
                 }
-                if beat.say.is_empty() { 0.2 } else { 0.8 }
+                0.2
             }
             ("credits_spent", true) => {
                 scene.credits = scene.credits.saturating_sub(beat.amount);
@@ -255,7 +267,13 @@ impl Table {
             }
             ("clicks_spent", false) => {
                 scene.board.clicks = scene.board.clicks.saturating_sub(beat.amount);
+                // Whatever it did before is over.
+                self.show = None;
                 0.0
+            }
+            ("used", _) => {
+                self.show = first;
+                1.2
             }
             ("mulliganed", true) => {
                 scene.hand.clear();
@@ -583,6 +601,19 @@ impl Table {
     }
 }
 
+/// How many seconds it takes to notice and read a beat. The player knows what
+/// they did themselves, but not what the Corp is up to.
+fn time_to_read(beat: &Beat, yours: bool) -> f32 {
+    let theirs = !beat.runner || !yours;
+    match beat.kind {
+        "turn" if beat.runner => 1.2,
+        "turn" => 2.0,
+        "drew" if theirs => 1.2,
+        _ if theirs && !beat.say.is_empty() => 1.7,
+        _ => 0.0,
+    }
+}
+
 /// Uses the card the player dropped somewhere.
 pub fn land(
     mut dropped: MessageReader<Dropped>,
@@ -612,6 +643,8 @@ pub fn pick(
         match pick {
             Pick::Option(number) => {
                 table.menu = None;
+                // It has been answered.
+                table.scene.prompt = None;
                 playback.start(table.session.clone(), number, None);
             }
             Pick::Menu(number) => table.menu = table.options()[number].card.clone(),
@@ -695,6 +728,58 @@ mod tests {
         assert!(playback.busy() && playback.coming.is_none());
         assert_eq!(playback.beats.len(), beats.len());
         assert_eq!(ended.replay(), expected.replay());
+    }
+
+    /// Whatever the Corp does with a click is said, and stays long enough to be
+    /// read.
+    #[test]
+    fn the_corps_turn_can_be_followed() {
+        let kinds = |beats: &[Beat]| -> Vec<_> { beats.iter().map(|beat| beat.kind).collect() };
+        let mut clicks = 0;
+        for (seed, matchup) in Matchup::ALL.into_iter().enumerate() {
+            let mut table = Table::playing(matchup, Session::between(matchup, seed as u64));
+            for turn in 0..60 {
+                let count = table.options().len();
+                if count == 0 {
+                    break;
+                }
+                let beats = table.session.choose(turn * 31 % count);
+                let mut since: Option<(bool, f32)> = None;
+                for beat in &beats {
+                    let time = table.play(beat);
+                    let spent = beat.kind == "clicks_spent" && !beat.runner;
+                    if spent && since == Some((false, 0.0)) {
+                        // One action that takes several clicks.
+                        continue;
+                    }
+                    let over = spent || beat.kind == "turn";
+                    if over && let Some((said, seen)) = since.take() {
+                        assert!(
+                            said,
+                            "nothing said before {}: {:?}",
+                            beat.kind,
+                            kinds(&beats)
+                        );
+                        assert!(
+                            seen >= 1.2,
+                            "{seen} s before {}: {:?}",
+                            beat.kind,
+                            kinds(&beats)
+                        );
+                    }
+                    if spent {
+                        clicks += 1;
+                        since = Some((false, 0.0));
+                    }
+                    if let Some((said, seen)) = &mut since {
+                        *said |= !beat.say.is_empty();
+                        *seen += time;
+                    }
+                }
+                table.catch_up();
+            }
+        }
+        assert!(clicks > 200, "{clicks} clicks");
     }
 
     /// What the player sees change one beat at a time has to end up where the

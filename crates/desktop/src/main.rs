@@ -8,6 +8,7 @@
     reason = "a system's arguments are everything it reads and changes"
 )]
 
+mod banner;
 mod cards;
 mod check;
 mod circuit;
@@ -29,7 +30,7 @@ use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraMainTextureUsages, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::picking::mesh_picking::{MeshPickingCamera, MeshPickingSettings};
-use bevy::post_process::bloom::Bloom;
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::window::{MonitorSelection, WindowMode};
@@ -153,6 +154,8 @@ fn main() -> AppExit {
                 hud::look_closer,
                 hud::say_landing,
                 hud::hurt,
+                banner::announce,
+                banner::unfold,
                 hud::pop,
             )
                 .chain(),
@@ -196,8 +199,14 @@ fn look(mut commands: Commands) {
         Transform::from_translation(table::at(0.0, -4.2, 13.2))
             .looking_at(table::at(0.0, 0.33, 0.0), Vec3::Y),
         Tonemapping::KhronosPbrNeutral,
+        // Only what is brighter than white glows, or everything would be hazy.
         Bloom {
-            intensity: 0.16,
+            intensity: 0.1,
+            prefilter: BloomPrefilter {
+                threshold: 1.0,
+                threshold_softness: 0.2,
+            },
+            composite_mode: BloomCompositeMode::Additive,
             ..Bloom::NATURAL
         },
         Msaa::Sample4,
@@ -208,7 +217,7 @@ fn look(mut commands: Commands) {
 fn keys(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    playback: Res<Playback>,
+    mut playback: ResMut<Playback>,
     mut table: ResMut<Table>,
     mut asked: Local<Option<f32>>,
     mut window: Single<&mut Window>,
@@ -230,6 +239,9 @@ fn keys(
             let next = table.matchup.next().title();
             table.caption = format!("Press F2 again to leave this game and play {next}");
         }
+    }
+    if keys.just_pressed(KeyCode::Space) {
+        playback.hurry();
     }
     if keys.just_pressed(KeyCode::KeyU) {
         picks.write(Pick::Undo);

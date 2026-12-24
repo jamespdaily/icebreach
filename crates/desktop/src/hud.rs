@@ -10,18 +10,17 @@ use crate::counters::{Control, click_spots, hidden_tags};
 use crate::drag::Dragging;
 use crate::game::{Happened, Pick, Playback, Preview, Table};
 use crate::layout::{
-    CARD, CORP_SCREEN, DIAL, HEAP, ICE, MEMORY, Place, STACK, Zone, ice_y, lanes, places,
+    CARD, CORP_SCREEN, DIAL, Grip, HEAP, ICE, MEMORY, Place, STACK, Zone, ice_y, lanes, places,
 };
 use crate::run::{Bar, Hologram, WIDTH};
 use crate::table::{ServerPad, at};
 use crate::theme::Theme;
 use crate::words::{Look, Piece, text_of};
-use icebreach_play::Spot;
 
 /// The screen height everything is sized for.
 const HEIGHT: f32 = 1080.0;
 const INK: Color = Color::srgb(0.93, 0.96, 1.0);
-const SOFT: Color = Color::srgb(0.62, 0.80, 0.90);
+pub const SOFT: Color = Color::srgb(0.62, 0.80, 0.90);
 const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
 const LIME: Color = Color::srgb(0.84, 1.0, 0.30);
 const RED: Color = Color::srgb(1.0, 0.27, 0.22);
@@ -31,7 +30,7 @@ const POWER: Color = Color::srgb(0.45, 0.85, 1.0);
 /// Something the Corp would rather nobody knew.
 const SCANDAL: Color = Color::srgb(1.0, 0.72, 0.2);
 const SPENT: Color = Color::srgba(1.0, 1.0, 1.0, 0.24);
-const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
+pub const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 
 #[derive(Resource)]
 pub struct Letters {
@@ -79,7 +78,7 @@ impl FromWorld for Letters {
 }
 
 impl Letters {
-    fn text(&self, words: &str, size: f32, colour: Color) -> impl Bundle + use<> {
+    pub fn text(&self, words: &str, size: f32, colour: Color) -> impl Bundle + use<> {
         let bold = size >= 22.0;
         self.print(
             words,
@@ -286,6 +285,20 @@ pub fn draw(
             Pickable::IGNORE,
             children![l.text(&table.caption, 26.0, INK)],
         ));
+        if busy && !scene.yours {
+            commands.spawn((
+                Redrawn,
+                Caption,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(20),
+                    right: px(24),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                children![l.text("Space to skip ahead", 16.0, SOFT)],
+            ));
+        }
     }
     if let Some(run) = &scene.run {
         ice(&mut commands, run, l);
@@ -735,6 +748,24 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
         panel(commands, l, title, detail, &uses, true, true);
         return;
     }
+    if prompt.kind == "Server" || prompt.kind == "NameServer" {
+        // The servers themselves are picked on the table.
+        let others: Vec<_> = numbered
+            .filter(|(_, option)| option.server.is_none())
+            .collect();
+        let detail = format!("{} Pick one that is lit up.", prompt.detail);
+        panel(
+            commands,
+            l,
+            &prompt.title,
+            detail.trim(),
+            &others,
+            false,
+            true,
+        );
+        undo(commands, table, l);
+        return;
+    }
     if !table.picked_in_place() {
         panel(
             commands,
@@ -743,7 +774,7 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
             &prompt.detail,
             &numbered.collect::<Vec<_>>(),
             false,
-            table.scene.run.is_none(),
+            table.scene.run.is_none() && Grip::of(&table.scene) == Grip::Fan,
         );
         return;
     }
@@ -762,6 +793,10 @@ fn choices(commands: &mut Commands, table: &Table, l: &Letters) {
             ))
             .with_child(l.text(&prompt.title, 28.0, LIME));
     }
+    undo(commands, table, l);
+}
+
+fn undo(commands: &mut Commands, table: &Table, l: &Letters) {
     if table.scene.can_undo {
         commands
             .spawn((
@@ -793,7 +828,9 @@ fn panel(
             Node {
                 position_type: PositionType::Absolute,
                 bottom: px(if above_hand { 292 } else { 16 }),
-                width: percent(100),
+                left: px(0),
+                // Beside the grip's place there is the stack.
+                right: px(if above_hand { 0 } else { 120 }),
                 justify_content: JustifyContent::Center,
                 ..default()
             },
@@ -1052,14 +1089,11 @@ pub fn say_landing(
         if let Some(landing) = held.landing() {
             return (landing.does.clone(), true);
         }
-        let goes_on = |wanted: fn(&Spot) -> bool| {
-            let mut spots = held.landings.iter().filter_map(|to| to.on.as_ref());
-            spots.any(wanted)
-        };
         let hint = match () {
             () if held.landings.is_empty() => "You can't play this now",
-            () if goes_on(|on| matches!(on, Spot::Server(_))) => "Drop it on a server",
-            () if goes_on(|on| matches!(on, Spot::Card(_))) => "Drop it on a card that is lit up",
+            () if held.landings.iter().any(|to| to.on.is_some()) => {
+                "Drop it on a card that is lit up"
+            }
             () => "Drop it on the table",
         };
         (hint.to_owned(), false)

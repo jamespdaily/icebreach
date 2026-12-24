@@ -651,7 +651,16 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         ..Beat::default()
     };
     let beat = match event {
-        Event::CreditsGained { side, amount } => plain("credits_gained", *side, *amount),
+        Event::CreditsGained { side, amount } => Beat {
+            say: match side {
+                Side::Corp => format!(
+                    "The Corp gained {}",
+                    text::count(*amount as usize, "credit")
+                ),
+                Side::Runner => String::new(),
+            },
+            ..plain("credits_gained", *side, *amount)
+        },
         Event::CreditsTaken { side, card, amount } => {
             let paid_by = installed_cards(view).find(|installed| installed.card.id == *card);
             let paid_by = paid_by.and_then(|installed| installed.card.known);
@@ -661,12 +670,24 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     Some(card) if *side == Side::Corp => {
                         format!("The Corp took {amount} credits from {}", card.def.title)
                     }
+                    // It was trashed with its last credit.
+                    None if *side == Side::Corp => {
+                        format!("The Corp took {}", text::count(*amount as usize, "credit"))
+                    }
                     _ => String::new(),
                 },
                 ..plain("credits_gained", *side, *amount)
             }
         }
         Event::ClicksGained { side, amount } => plain("clicks_gained", *side, *amount),
+        Event::AbilityUsed {
+            side: Side::Corp,
+            card,
+        } => Beat {
+            cards: vec![card.def.id],
+            say: format!("The Corp used {}", card.def.title),
+            ..plain("used", Side::Corp, 0)
+        },
         Event::Mulliganed { side, .. } => Beat {
             say: format!("{} took a mulligan", who(*side)),
             ..plain("mulliganed", *side, 0)
@@ -678,9 +699,14 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::CreditsSpent { side, amount } => plain("credits_spent", *side, *amount),
         Event::CreditsLost { side, amount } => plain("credits_spent", *side, *amount),
-        Event::ClicksSpent { side, amount } | Event::ClicksLost { side, amount } => {
-            plain("clicks_spent", *side, *amount)
-        }
+        Event::ClicksSpent { side, amount } => plain("clicks_spent", *side, *amount),
+        Event::ClicksLost { side, amount } => Beat {
+            say: match side {
+                Side::Corp => format!("The Corp lost {}", text::count(*amount as usize, "click")),
+                Side::Runner => String::new(),
+            },
+            ..plain("clicks_spent", *side, *amount)
+        },
         Event::TurnBegan { side, .. } => Beat {
             say: if *side == Side::Corp {
                 "The Corp's turn".to_owned()
@@ -691,6 +717,10 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Drew { side, cards } => Beat {
             cards: names_of(cards),
+            say: match side {
+                Side::Corp => format!("The Corp drew {}", text::count(amount_of(cards), "card")),
+                Side::Runner => String::new(),
+            },
             ..plain("drew", *side, u32::try_from(amount_of(cards)).ok()?)
         },
         Event::Played { side, card } => Beat {
