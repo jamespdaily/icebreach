@@ -52,6 +52,9 @@ DECKS FROM NETRUNNERDB
   to look for those. Play this deck, or Keep a copy, makes it one of yours. Decks
   with cards that Icebreach does not have yet are left out until you click Only
   cards we have.
+  A deck you keep remembers whose it was: click From a deck by to see its page.
+  While you change a deck, Decks like this shows what others have made for the
+  same identity, and Back returns to yours.
   Icebreach uses the internet only for this, and for a link that you paste. It
   asks for decks and sends nothing about you. What you have seen
   is kept, so that it is still there without a connection.

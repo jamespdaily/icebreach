@@ -22,8 +22,8 @@ mod worth;
 
 pub use corp::Scripted;
 pub use decks::{
-    DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Pasted, Players, PoolError, all_decks, kind_of,
-    simplified,
+    DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Pasted, Players, PoolError, Source, all_decks,
+    kind_of, simplified,
 };
 pub use runner::Runner;
 pub use session::{Landing, RestoreError, Saved, Session};

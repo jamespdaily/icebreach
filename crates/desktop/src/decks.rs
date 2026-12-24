@@ -53,8 +53,12 @@ pub enum Act {
     Paste,
     /// Puts the deck that is listed on the clipboard.
     CopyText,
-    /// Shows its own page in the browser.
-    OpenPage(DeckId),
+    /// Shows the page it came from in the browser.
+    OpenPage,
+    /// Looks for published decks with the identity of the one being changed.
+    Alike,
+    /// Looks for decks with any identity again.
+    Anyone,
     /// Looks only for decks of this faction.
     Of(Option<Faction>),
     /// Leaves out decks with cards that are not in the game, or shows them.
@@ -95,6 +99,8 @@ pub enum Tab {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Wanted {
     faction: Option<Faction>,
+    /// Only decks with the identity of this one, which was being changed.
+    alike: Option<(Name, DeckId)>,
     words: String,
     /// Those with cards that are not in the game too.
     incomplete: bool,
@@ -178,6 +184,7 @@ impl Bench {
         self.chosen = Some(id);
         self.making = false;
         self.sure = false;
+        self.wanted.alike = None;
         self.editing = Some(Editing {
             id,
             list,
@@ -279,6 +286,7 @@ impl Bench {
     fn turn_to(&mut self, side: Side) {
         if self.side != side {
             self.wanted.faction = None;
+            self.wanted.alike = None;
         }
         self.side = side;
     }
@@ -406,6 +414,7 @@ pub fn act(
             Act::Tab(tab) => {
                 bench.tab = tab;
                 bench.making = false;
+                bench.wanted.alike = None;
                 bench.choose_one(&library, &site);
             }
             Act::Side(side) => {
@@ -447,11 +456,28 @@ pub fn act(
                 };
                 bench.notice = Some(said.to_owned());
             }
-            Act::OpenPage(id) => {
-                if let DeckId::Published(number) = id {
-                    open_page(number);
+            Act::OpenPage => {
+                let listed = bench.listed(&library, &site);
+                if let Some(source) = listed.and_then(|(list, _)| list.source.as_ref()) {
+                    open_page(source);
                 }
             }
+            Act::Alike => {
+                let Some(editing) = &bench.editing else {
+                    continue;
+                };
+                let (who, id) = (identity(&editing.list), editing.id);
+                bench.leave(&mut library);
+                bench.tab = Tab::Published;
+                bench.wanted = Wanted {
+                    alike: Some((who, id)),
+                    incomplete: bench.wanted.incomplete,
+                    ..Wanted::default()
+                };
+                bench.chosen = None;
+                table.on = Screen::Decks;
+            }
+            Act::Anyone => bench.wanted.alike = None,
             Act::Keep(id, then) => {
                 let Some(deck) = site.find(id) else { continue };
                 let copy = library.copy_of(&deck.list);
@@ -476,6 +502,7 @@ pub fn act(
                 let id = library.add(Decklist {
                     name: name.split_once(':').map_or(name, |(who, _)| who).to_owned(),
                     deck: Deck::new(who),
+                    source: None,
                 });
                 bench.edit(id, &mut library);
                 table.on = Screen::Editor;
@@ -499,9 +526,12 @@ pub fn act(
             Act::Back => {
                 bench.leave(&mut library);
                 if !std::mem::take(&mut bench.making) {
-                    let to = match (table.on, bench.from) {
-                        (Screen::Editor, _) => Go::Decks,
-                        (_, Screen::Matchup) => Go::Matchup,
+                    let alike = bench.wanted.alike.map(|(_, deck)| deck);
+                    let to = match (table.on, alike, bench.from) {
+                        (Screen::Editor, ..) => Go::Decks,
+                        // Back to the deck that others were looked for from.
+                        (_, Some(deck), _) if library.find(deck).is_some() => Go::Edit(deck),
+                        (_, _, Screen::Matchup) => Go::Matchup,
                         _ => Go::Home,
                     };
                     commands.write_message(Pick::Go(to));
@@ -616,6 +646,7 @@ pub fn browse(
     let search = Search {
         side: bench.side,
         faction: bench.wanted.faction,
+        identity: bench.wanted.alike.map(|(who, _)| who),
         words: words.trim().to_owned(),
     };
     let quietly = site.bypass_change_detection();
@@ -767,7 +798,7 @@ fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
         let problem = || list.deck.problems().first().map(said_of);
         let problem = missing.or_else(problem);
         let about = || match published {
-            Some(deck) => format!("{}, {}", cut(&deck.by, 14), deck.day()),
+            Some(deck) => format!("{}, {}", cut(deck.by().unwrap_or_default(), 14), deck.day()),
             None => count(list.size(), "card"),
         };
         Cell {
@@ -1161,6 +1192,18 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
     };
     let hint = "Type a name, a player or a card";
     search_field(page, field, &wanted.words, hint, true, pen.letters);
+    if let Some((who, _)) = wanted.alike {
+        let who = title(who).split(':').next().unwrap_or_default();
+        page.spawn(row(0.0, spot(478.0, 98.0)))
+            .with_children(|toggle| {
+                let words = format!("Only {}", cut(who, 32));
+                let wide = 60.0 + 10.0 * words.chars().count() as f32;
+                let colour = pen.theme.runner.clicks;
+                pen.toggle(toggle, &words, true, colour, wide, Pick::Deck(Act::Anyone));
+            });
+        over_whole(page, wanted, pen);
+        return;
+    }
     let factions = factions_of(bench.side);
     let all = std::iter::once(None).chain(factions.into_iter().map(Some));
     page.spawn(row(8.0, spot(478.0, 98.0)))
@@ -1172,6 +1215,11 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
                 pen.choice(factions, name, faction == wanted.faction, wide, pick);
             }
         });
+    over_whole(page, wanted, pen);
+}
+
+/// Leaves out what can't be played yet, or not.
+fn over_whole(page: &mut ChildSpawnerCommands, wanted: &Wanted, pen: &Pen) {
     page.spawn(row(0.0, spot(1086.0, 98.0)))
         .with_children(|toggle| {
             let there = !wanted.incomplete;
@@ -1389,16 +1437,39 @@ fn who(
             } else if failed {
                 words.spawn(l.text("This could not be saved", Size::Small, WARNING));
             } else if editing.is_some() {
-                words.spawn(l.text("Kept as you go", Size::Small, SOFT));
+                words
+                    .spawn(row(22.0, Node::default()))
+                    .with_children(|line| {
+                        line.spawn(l.text("Kept as you go", Size::Small, SOFT));
+                        link(line, "Decks like this", Act::Alike, l);
+                    });
             } else if let Some(deck) = published {
-                let by = if deck.has_page() {
-                    format!("By {}, {}", cut(&deck.by, 28), deck.day())
-                } else {
-                    "Pasted just now".to_owned()
+                let by = match (deck.by(), deck.day()) {
+                    (None, _) => "Pasted just now".to_owned(),
+                    (Some(by), day) if day.is_empty() => format!("By {}", cut(by, 28)),
+                    (Some(by), day) => format!("By {}, {day}", cut(by, 28)),
                 };
                 words.spawn(l.text(&by, Size::Small, SOFT));
+            } else if let Some(source) = &list.source {
+                // It may have been changed a lot since.
+                let from = format!("From a deck by {}", cut(&source.by, 28));
+                link(words, &from, Act::OpenPage, l);
             }
         });
+}
+
+/// Words that can be clicked, with the same line under them as a deck's name.
+fn link(parent: &mut ChildSpawnerCommands, words: &str, act: Act, l: &Letters) {
+    let mut link = parent.spawn((
+        Node {
+            border: UiRect::bottom(px(2)),
+            ..default()
+        },
+        BorderColor::all(light(TEAL)),
+        Hovered(false),
+    ));
+    link.with_child(l.text(words, Size::Small, INK));
+    picked_by(&mut link, Pick::Deck(act));
 }
 
 /// Where the measures begin, and how far apart they are.
@@ -1691,8 +1762,8 @@ fn what_to_do_with(
             small_key(keys, words, Pick::Deck(Act::Keep(id, then)), pen);
         }
         small_key(keys, "Copy as text", Pick::Deck(Act::CopyText), pen);
-        if deck.has_page() {
-            small_key(keys, "See its page", Pick::Deck(Act::OpenPage(id)), pen);
+        if deck.by().is_some() {
+            small_key(keys, "See its page", Pick::Deck(Act::OpenPage), pen);
         }
     });
 }
@@ -1879,7 +1950,7 @@ mod tests {
         let library = app.world().resource::<Library>();
         let own: Vec<_> = library.own(Side::Runner).collect();
         assert_eq!(own.len(), 1);
-        assert_eq!(*own[0].1, *list);
+        assert!(own[0].1.is_same(list));
         let mut picks = app.world_mut().resource_mut::<Messages<Pick>>();
         let play = |pick| matches!(pick, Pick::Go(Go::Play(id)) if id == own[0].0);
         assert!(picks.drain().any(play));
@@ -1914,6 +1985,39 @@ mod tests {
         let mut bench = Bench::default();
         bench.take_in(Paste::Nothing, &Site::new(None));
         assert!(bench.notice.is_some() && bench.chosen.is_none());
+    }
+
+    #[test]
+    fn decks_like_the_one_being_changed_are_looked_for_and_left_again() {
+        let list = Matchup::STARTER.runner();
+        let (bench, library) = editing(list);
+        let mut app = app(bench, library);
+        doing(&mut app, &[Act::Alike]);
+        assert_eq!(app.world().resource::<Table>().on, Screen::Decks);
+        let wanted = |app: &App| app.world().resource::<Bench>().wanted.alike;
+        let (who, deck) = wanted(&app).expect("it looks for somebody");
+        assert_eq!(who, list.deck.identity);
+        // Back leads to the deck.
+        doing(&mut app, &[Act::Back]);
+        let mut picks = app.world_mut().resource_mut::<Messages<Pick>>();
+        assert!(
+            picks
+                .drain()
+                .any(|pick| matches!(pick, Pick::Go(Go::Edit(id)) if id == deck))
+        );
+        doing(&mut app, &[Act::Anyone]);
+        assert_eq!(wanted(&app), None);
+    }
+
+    #[test]
+    fn a_kept_deck_remembers_who_published_it() {
+        let (site, id) = with_a_deck(Matchup::STARTER.runner(), &[]);
+        let mut app = app(Bench::default(), Library::new(None));
+        app.insert_resource(site);
+        doing(&mut app, &[Act::Keep(id, Then::Stay)]);
+        let library = app.world().resource::<Library>();
+        let (_, list) = library.own(Side::Runner).next().expect("it was kept");
+        assert_eq!(list.source.as_ref().expect("somebody did").by, "Someone");
     }
 
     #[test]

@@ -91,8 +91,8 @@ Where it comes in:
 | Training | Real decks for the network to learn from | Before self-play |
 | Deck shelf | Browse, search and keep published decks | Done |
 | Deck shelf | Paste a list or a link, and copy a deck as text | Done |
-| Deck shelf | Kept decks remember their author and their page | Next |
-| Editor | "Decks like this": published decks with the same identity | Next |
+| Deck shelf | Kept decks remember their author and their page | Done |
+| Editor | "Decks like this": published decks with the same identity | Done |
 | Account | Sign in, open your own decks and save to them | Waits for the site's answer, below |
 
 What we know, from looking in December 2026:

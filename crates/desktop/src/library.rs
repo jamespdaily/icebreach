@@ -165,9 +165,7 @@ impl Library {
 
     /// The player's own copy of a deck, as long as it is still the same.
     pub fn copy_of(&self, list: &Decklist) -> Option<DeckId> {
-        let written = list.written();
-        let mut own = self.own.iter().filter(|(_, own)| own.name == list.name);
-        let copy = own.find(|(_, own)| own.written() == written);
+        let copy = self.own.iter().find(|(_, own)| own.is_same(list));
         copy.map(|(number, _)| DeckId::Own(*number))
     }
 
