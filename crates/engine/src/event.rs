@@ -25,9 +25,18 @@ pub enum Event {
     /// Clicks were lost to an effect.
     ClicksLost { side: Side, amount: u32 },
     /// Credits were gained.
-    CreditsGained { side: Side, amount: u32 },
+    CreditsGained {
+        side: Side,
+        amount: u32,
+        /// The card that gave them, unless it was the basic action.
+        from: Option<Card>,
+    },
     /// Credits were spent.
-    CreditsSpent { side: Side, amount: u32 },
+    CreditsSpent {
+        side: Side,
+        amount: u32,
+        on: SpentOn,
+    },
     /// Cards moved from a player's deck to their hand.
     Drew { side: Side, cards: Cards },
     /// A card was played from hand.
@@ -66,11 +75,7 @@ pub enum Event {
     /// The Corp purged this many virus counters.
     Purged { amount: u32 },
     /// Credits moved from a card to its controller's pool.
-    CreditsTaken {
-        side: Side,
-        card: ObjectId,
-        amount: u32,
-    },
+    CreditsTaken { side: Side, card: Card, amount: u32 },
     /// An ability of a card began to resolve.
     AbilityUsed { side: Side, card: Card },
     /// The Corp scored an agenda.
@@ -205,7 +210,11 @@ pub enum Event {
     CreditsLost { side: Side, amount: u32 },
     /// The Runner spent credits that were on a card, or, if it is the Corp's
     /// identity, that they had for its bad publicity.
-    HostedCreditsSpent { card: ObjectId, amount: u32 },
+    HostedCreditsSpent {
+        card: Card,
+        amount: u32,
+        on: SpentOn,
+    },
     /// The Runner began a run, with this many credits for the Corp's bad
     /// publicity to spend during it.
     RunBegan { server: ServerId, fund: u32 },
@@ -328,6 +337,30 @@ impl Cards {
             Self::Hidden(count) => Self::Hidden(*count),
         }
     }
+}
+
+/// What a player spent credits on. It never says which card, because that can be
+/// a secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpentOn {
+    /// Playing a card.
+    Playing,
+    /// Installing one.
+    Installing,
+    /// Rezzing one.
+    Rezzing,
+    /// An ability of one of their own cards.
+    Using,
+    /// Trashing one of their opponent's cards.
+    Trashing,
+    /// Advancing a card.
+    Advancing,
+    /// The basic action that removes a tag.
+    RemovingTags,
+    /// What a card of their opponent's has them pay.
+    Taxes,
+    /// Anything else, such as a trace.
+    Other,
 }
 
 impl Event {

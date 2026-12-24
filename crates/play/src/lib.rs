@@ -3,6 +3,7 @@
 
 mod corp;
 mod decks;
+pub mod money;
 pub mod net;
 mod plan;
 mod reading;

@@ -27,6 +27,14 @@ pub enum Screen {
     Result,
 }
 
+/// What the line on the result screen is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Chart {
+    #[default]
+    Chance,
+    Credits,
+}
+
 /// What is on the table right now. While a choice plays out, this is behind
 /// the rules engine and catches up one beat at a time.
 #[derive(Resource)]
@@ -38,6 +46,7 @@ pub struct Table {
     pub scene: Scene,
     /// What there is to say about the game, once it is over.
     pub story: Option<Story>,
+    pub chart: Chart,
     /// A card held up for everyone to see.
     pub show: Option<Name>,
     /// The line saying what just happened.
@@ -98,6 +107,8 @@ pub enum Go {
     Table,
     /// How that game went.
     Result,
+    /// The same game, told by this line.
+    Chart(Chart),
     /// On with the game that was left.
     Continue,
     Settings,
@@ -169,6 +180,7 @@ impl Table {
             scene: session.scene(),
             session: Some(session),
             story: None,
+            chart: Chart::default(),
             show: None,
             caption: String::new(),
             menu: None,
@@ -204,6 +216,7 @@ impl Table {
             session: None,
             scene: Scene::empty(identity(matchup.runner()), corp),
             story: None,
+            chart: Chart::default(),
             show: None,
             caption: String::new(),
             menu: None,

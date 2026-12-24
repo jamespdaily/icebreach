@@ -169,11 +169,12 @@ impl Watch {
             }
         };
         match *event {
-            Event::CreditsGained { side, amount } | Event::CreditsTaken { side, amount, .. } => {
+            Event::CreditsGained { side, amount, .. }
+            | Event::CreditsTaken { side, amount, .. } => {
                 change(side, amount.into(), 0);
                 self.gain(side, amount.into());
             }
-            Event::CreditsSpent { side, amount } | Event::CreditsLost { side, amount } => {
+            Event::CreditsSpent { side, amount, .. } | Event::CreditsLost { side, amount } => {
                 change(side, -i64::from(amount), 0);
             }
             Event::ClicksGained { side, amount } => change(side, 0, amount.into()),

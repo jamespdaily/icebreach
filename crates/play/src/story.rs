@@ -1,8 +1,10 @@
 //! What there is to say about a game once it is over: how likely the Runner was
-//! to win after every turn, who got which agendas, and which turn decided it.
+//! to win after every turn, who got which agendas, which turn decided it, and
+//! what became of everyone's credits.
 
 use icebreach_engine::{Card, DamageKind, Event, Game, Replay, Side, WinReason};
 
+use crate::money::{Ledger, Money};
 use crate::net::{self, Net, Position};
 use crate::show::list;
 use crate::text::{self, count};
@@ -26,6 +28,8 @@ pub struct Story {
     pub points: (u32, u32),
     /// How many each of them needed.
     pub points_to_win: (u32, u32),
+    /// The Runner's credits over the whole game, and the Corp's.
+    pub money: (Money, Money),
 }
 
 /// A turn of the Corp, and the Runner's that came after it.
@@ -35,6 +39,8 @@ pub struct Turn {
     pub chance: f32,
     /// Agenda points the Runner got during it, and the Corp.
     pub points: (i32, i32),
+    /// How many credits the Runner had once it was over, and the Corp.
+    pub credits: (u32, u32),
     /// The most important things that happened, in words.
     pub what: String,
 }
@@ -52,12 +58,15 @@ impl Story {
         let (game, _) = Game::new(replay.setup).ok()?;
         // Nothing here has to be taken back.
         let mut game = game.fork();
+        let view = game.view(Side::Runner);
+        let mut ledger = Ledger::new(view.own.credits, view.opponent.credits);
         let mut start = None;
         let mut turns: Vec<Turn> = Vec::new();
         let mut now = Notes::default();
         let mut last_damage = None;
         for choice in replay.choices {
             for event in game.choose(choice).ok()? {
+                ledger.take(&event);
                 match &event {
                     Event::TurnBegan { side, .. } => {
                         now.yours = *side == Side::Runner;
@@ -68,7 +77,7 @@ impl Story {
                         if start.is_none() {
                             start = Some(chance);
                         } else {
-                            turns.push(std::mem::take(&mut now).end(chance));
+                            turns.push(std::mem::take(&mut now).end(chance, ledger.left()));
                         }
                     }
                     Event::Damaged {
@@ -85,7 +94,7 @@ impl Story {
         }
         let outcome = game.outcome()?;
         let won = outcome.winner == Side::Runner;
-        turns.push(now.end(if won { 1.0 } else { 0.0 }));
+        turns.push(now.end(if won { 1.0 } else { 0.0 }, ledger.left()));
         let start = start?;
         let view = game.view(Side::Runner);
         let points = (view.own.points, view.opponent.points);
@@ -118,12 +127,20 @@ impl Story {
             turns,
             points,
             points_to_win: (view.own.points_to_win, view.opponent.points_to_win),
+            money: ledger.end(),
         })
     }
 
     /// How likely the Runner was to win at the start and after every turn.
     pub fn chances(&self) -> impl Iterator<Item = f32> {
         std::iter::once(self.start).chain(self.turns.iter().map(|turn| turn.chance))
+    }
+
+    /// How many credits the Runner and the Corp had at the start and after every
+    /// turn.
+    pub fn credits(&self) -> impl Iterator<Item = (u32, u32)> {
+        let start = (self.money.0.start, self.money.1.start);
+        std::iter::once(start).chain(self.turns.iter().map(|turn| turn.credits))
     }
 }
 
@@ -221,9 +238,10 @@ impl Notes {
         }
     }
 
-    fn end(self, chance: f32) -> Turn {
+    fn end(self, chance: f32, credits: (u32, u32)) -> Turn {
         Turn {
             chance,
+            credits,
             points: self.points,
             what: self.words(),
         }
@@ -330,6 +348,9 @@ mod tests {
             let after = story.turns[story.decided].chance;
             assert_eq!(after > before, story.won, "{about}");
             assert!(story.turns.iter().all(|turn| !turn.what.is_empty()));
+            let credits = (view.own.credits, view.opponent.credits);
+            assert_eq!(story.credits().last(), Some(credits), "{about}");
+            assert_eq!((story.money.0.left(), story.money.1.left()), credits);
             won[usize::from(story.won)] += 1;
         }
         assert!(won.iter().all(|games| *games > 5), "{won:?}");

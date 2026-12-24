@@ -876,6 +876,7 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
             Event::CreditsSpent {
                 side: Side::Runner,
                 amount,
+                ..
             }
             | Event::HostedCreditsSpent { amount, .. } => credits += amount,
             _ => {}

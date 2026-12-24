@@ -705,7 +705,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         ..Beat::default()
     };
     let beat = match event {
-        Event::CreditsGained { side, amount } => Beat {
+        Event::CreditsGained { side, amount, .. } => Beat {
             say: match side {
                 Side::Corp => format!(
                     "The Corp gained {}",
@@ -715,24 +715,17 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             },
             ..plain("credits_gained", *side, *amount)
         },
-        Event::CreditsTaken { side, card, amount } => {
-            let paid_by = installed_cards(view).find(|installed| installed.card.id == *card);
-            let paid_by = paid_by.and_then(|installed| installed.card.known);
-            Beat {
-                cards: paid_by.iter().map(|card| card.def.id).collect(),
-                say: match paid_by {
-                    Some(card) if *side == Side::Corp => {
-                        format!("The Corp took {amount} credits from {}", card.def.title)
-                    }
-                    // It was trashed with its last credit.
-                    None if *side == Side::Corp => {
-                        format!("The Corp took {}", text::count(*amount as usize, "credit"))
-                    }
-                    _ => String::new(),
-                },
-                ..plain("credits_gained", *side, *amount)
-            }
-        }
+        Event::CreditsTaken { side, card, amount } => Beat {
+            cards: vec![card.def.id],
+            say: match side {
+                Side::Corp => {
+                    let credits = text::count(*amount as usize, "credit");
+                    format!("The Corp took {credits} from {}", card.def.title)
+                }
+                Side::Runner => String::new(),
+            },
+            ..plain("credits_gained", *side, *amount)
+        },
         Event::ClicksGained { side, amount } => plain("clicks_gained", *side, *amount),
         Event::AbilityUsed {
             side: Side::Corp,
@@ -751,7 +744,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             say: format!("You accessed {} in Archives", list(&titles(cards))),
             ..plain("archives", Side::Runner, 0)
         },
-        Event::CreditsSpent { side, amount } => plain("credits_spent", *side, *amount),
+        Event::CreditsSpent { side, amount, .. } => plain("credits_spent", *side, *amount),
         Event::CreditsLost { side, amount } => plain("credits_spent", *side, *amount),
         Event::ClicksSpent { side, amount } => plain("clicks_spent", *side, *amount),
         Event::ClicksLost { side, amount } => Beat {

@@ -7,6 +7,8 @@ struct Line {
     // How wide the line's own part of the node is, how high, how many points
     // there are, and how much of it is drawn. Sizes are before scaling.
     shape: vec4<f32>,
+    // How much light there is under it.
+    under: vec4<f32>,
     // Where every point is, from 0 at the bottom to 1.
     points: array<vec4<f32>, 16>,
 }
@@ -56,6 +58,6 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let stroke = clamp((THICK - away) * scale + 0.5, 0.0, 1.0);
     let near = clamp(1.0 - (away - THICK) / (GLOW - THICK), 0.0, 1.0);
     let glow = near * near * 0.4;
-    let area = step(0.0, p.y) * step(p.y, under) * mix(0.10, 0.34, clamp(p.y / own.y, 0.0, 1.0));
+    let area = step(0.0, p.y) * step(p.y, under) * mix(0.10, 0.34, clamp(p.y / own.y, 0.0, 1.0)) * line.under.x;
     return vec4(line.colour.rgb, max(stroke, max(glow, area)));
 }

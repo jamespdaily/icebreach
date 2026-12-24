@@ -18,7 +18,7 @@ use crate::setup::ResolvedDeck;
 use crate::state::{Installing, STARTING_HAND, State, Tossed, Whence};
 use crate::{
     Ability, Card, CardDef, CardType, Choice, DamageKind, Decision, DecisionKind, Destination,
-    Effect, Event, Instruction, ObjectId, Pile, ServerId, Servers, Side, Subtype, Waiting,
+    Effect, Event, Instruction, ObjectId, Pile, ServerId, Servers, Side, SpentOn, Subtype, Waiting,
     WinReason,
 };
 
@@ -1566,7 +1566,7 @@ impl Position {
             }
             Choice::GainCredit => {
                 self.state.spend_click(side, events);
-                self.state.gain_credits(side, 1, events);
+                self.state.gain_credits(side, 1, None, events);
             }
             Choice::Draw => {
                 self.state.spend_click(side, events);
@@ -1585,12 +1585,14 @@ impl Position {
             Choice::InstallFaceup { card, at } => self.install(side, card, at, true, events),
             Choice::RemoveTag => {
                 self.state.spend_click(side, events);
-                self.state.spend_credits(side, TAG_ACTION_COST, events);
+                self.state
+                    .spend_credits(side, TAG_ACTION_COST, SpentOn::RemovingTags, events);
                 self.remove_tags(side, 1, events);
             }
             Choice::TrashResource(id) => {
                 self.state.spend_click(side, events);
-                self.state.spend_credits(side, TAG_ACTION_COST, events);
+                self.state
+                    .spend_credits(side, TAG_ACTION_COST, SpentOn::Trashing, events);
                 let resource = self.installed_mut(id).card;
                 let tax = self.state.trashing_tax(resource);
                 self.frames.push(Frame::TrashResource(id));
@@ -1607,7 +1609,8 @@ impl Position {
             }
             Choice::Advance(id) => {
                 self.state.spend_click(side, events);
-                self.state.spend_credits(side, 1, events);
+                self.state
+                    .spend_credits(side, 1, SpentOn::Advancing, events);
                 let installed = self.installed_mut(id);
                 let counters = &mut installed.counters[Counter::Advancement];
                 let untouched = *counters == 0;
@@ -1922,7 +1925,8 @@ impl Position {
         }
         if self.state.purses(side, Spending::Playing(card)).is_empty() {
             // Paid at once, in case the card locks the player's pool.
-            self.state.spend_credits(side, price, events);
+            self.state
+                .spend_credits(side, price, SpentOn::Playing, events);
         } else {
             self.owe(side, price, Spending::Playing(card));
         }

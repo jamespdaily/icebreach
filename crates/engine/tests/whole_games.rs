@@ -375,10 +375,9 @@ fn wealth(game: &Game) -> [i64; 4] {
 fn follow(wealth: &mut [i64; 4], events: &[Event]) {
     for event in events {
         let (side, what, amount) = match *event {
-            Event::CreditsGained { side, amount } | Event::CreditsTaken { side, amount, .. } => {
-                (side, 0, i64::from(amount))
-            }
-            Event::CreditsSpent { side, amount } | Event::CreditsLost { side, amount } => {
+            Event::CreditsGained { side, amount, .. }
+            | Event::CreditsTaken { side, amount, .. } => (side, 0, i64::from(amount)),
+            Event::CreditsSpent { side, amount, .. } | Event::CreditsLost { side, amount } => {
                 (side, 0, -i64::from(amount))
             }
             Event::ClicksGained { side, amount } => (side, 1, i64::from(amount)),

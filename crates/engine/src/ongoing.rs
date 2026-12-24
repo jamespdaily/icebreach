@@ -11,7 +11,9 @@ use crate::past::{Deed, Span};
 use crate::run::{Accessed, AccessedFrom, Run, RunCost};
 use crate::server::{Counters, Installed, Kinds, Server};
 use crate::state::State;
-use crate::{Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, Subtype};
+use crate::{
+    Card, CardDef, CardType, Event, IceKind, ObjectId, ServerId, Servers, Side, SpentOn, Subtype,
+};
 
 const MAXIMUM_HAND_SIZE: u32 = 5;
 const MEMORY_LIMIT: u32 = 4;
@@ -39,6 +41,23 @@ pub(crate) enum Spending {
     /// an ability of a card if it is on one.
     Stealth(Option<Card>),
     Other,
+}
+
+impl Spending {
+    /// What to tell both players about it, when this player does it.
+    pub fn told(self, side: Side) -> SpentOn {
+        match self {
+            Self::Installing(_) => SpentOn::Installing,
+            Self::Playing(_) => SpentOn::Playing,
+            Self::Rezzing(_) => SpentOn::Rezzing,
+            Self::Trashing => SpentOn::Trashing,
+            Self::Using(card) | Self::Stealth(Some(card)) if card.def.side == side => {
+                SpentOn::Using
+            }
+            Self::Using(_) | Self::Stealth(Some(_)) => SpentOn::Taxes,
+            Self::Stealth(None) | Self::Other => SpentOn::Other,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -671,18 +690,23 @@ impl State {
         &mut self,
         id: ObjectId,
         amount: u32,
+        on: SpentOn,
         events: &mut Vec<Event>,
     ) -> Option<Card> {
-        events.push(Event::HostedCreditsSpent { card: id, amount });
+        let mut tell = |card| events.push(Event::HostedCreditsSpent { card, amount, on });
         if let Some(played) = self.play_area.iter_mut().find(|p| p.card.id == id) {
+            tell(played.card);
             played.counters[Counter::Credit] -= amount;
             return None;
         }
-        if id == self.players[Side::Corp].identity.id {
+        let corp = self.players[Side::Corp].identity;
+        if id == corp.id {
+            tell(corp);
             self.run_mut().fund -= amount;
             return None;
         }
         let installed = self.find_installed_mut(id)?;
+        tell(installed.card);
         installed.counters[Counter::Credit] -= amount;
         (installed.counters[Counter::Credit] == 0).then_some(installed.card)
     }

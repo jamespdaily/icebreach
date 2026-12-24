@@ -1,13 +1,15 @@
-//! What comes after a game: who won and how, and how close it was, turn by turn.
+//! What comes after a game: who won and how, how close it was, turn by turn, and
+//! what became of the credits.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_play::Story;
+use icebreach_play::money::largest;
 
 use crate::choices::{Face, Look, Pen};
-use crate::game::{Go, Pick, Screen, Table};
+use crate::game::{Chart, Go, Pick, Screen, Table};
 use crate::hud::{INK, Letters, PANEL, PINK, Pin, Redrawn, SOFT, Size, light};
 use crate::layout::{KEY, seats};
 use crate::menu::{Hexagon, centred, spot};
@@ -36,6 +38,8 @@ struct Shape {
     /// How wide and high the line is, how many points it has, and how much of it
     /// is drawn.
     shape: Vec4,
+    /// How much light there is under it.
+    under: Vec4,
     points: [Vec4; MOST / 4],
 }
 
@@ -53,7 +57,7 @@ impl UiMaterial for Graph {
 }
 
 impl Graph {
-    fn new(points: &[f32], colour: LinearRgba) -> Self {
+    fn new(points: &[f32], colour: LinearRgba, under: f32) -> Self {
         let mut all = [Vec4::ZERO; MOST / 4];
         for (number, point) in points.iter().enumerate() {
             all[number / 4][number % 4] = *point;
@@ -62,6 +66,7 @@ impl Graph {
             shape: Shape {
                 colour: colour.to_vec4(),
                 shape: Vec4::new(WIDE, HIGH, points.len() as f32, 0.0),
+                under: Vec4::splat(under),
                 points: all,
             },
         }
@@ -144,21 +149,31 @@ pub fn draw(
             page.spawn((spot(LEFT, 196.0), Pickable::IGNORE))
                 .with_child(l.text(how.unwrap_or(&ending.detail), Size::Title, INK));
             if let Some(story) = &table.story {
-                page.spawn((spot(LEFT, 264.0), Pickable::IGNORE))
-                    .with_child(l.text("Your chance of winning, turn by turn", Size::Words, SOFT));
-                graph(page, story, l, &theme, &mut graphs, &mut hexagons);
-                let turn = &story.turns[story.decided];
-                page.spawn((spot(LEFT, 706.0), Pickable::IGNORE))
-                    .with_child(l.text("The turn that decided it", Size::Words, SOFT));
-                let words = format!("Turn {}: {}.", story.decided + 1, turn.what);
                 page.spawn((
                     Node {
-                        max_width: px(WIDE + 60.0),
-                        ..spot(LEFT, 736.0)
+                        column_gap: px(14),
+                        ..spot(LEFT, 258.0)
                     },
                     Pickable::IGNORE,
                 ))
-                .with_child(l.text(&words, Size::Figure, INK));
+                .with_children(|tabs| {
+                    for (words, wide, chart) in [
+                        ("Chance of winning", 220.0, Chart::Chance),
+                        ("Credits", 220.0, Chart::Credits),
+                    ] {
+                        let pick = Pick::Go(Go::Chart(chart));
+                        pen.choice(tabs, words, chart == table.chart, wide, pick);
+                    }
+                });
+                let mut brush = Brush {
+                    theme: *theme,
+                    graphs: &mut graphs,
+                    hexagons: &mut hexagons,
+                };
+                match table.chart {
+                    Chart::Chance => chance(page, story, l, &mut brush),
+                    Chart::Credits => credits(page, story, l, &mut brush),
+                }
             }
             page.spawn((
                 Node {
@@ -227,26 +242,9 @@ pub fn draw(
     }
 }
 
-/// The line, and who got points where.
-fn graph(
-    page: &mut ChildSpawnerCommands,
-    story: &Story,
-    l: &Letters,
-    theme: &Theme,
-    graphs: &mut Assets<Graph>,
-    hexagons: &mut Assets<Hexagon>,
-) {
-    /// How far a mark reaches from its middle.
-    const REACH: f32 = 20.0;
-    page.spawn((
-        Node {
-            width: px(WIDE),
-            height: px(2),
-            ..spot(LEFT, TOP + HIGH / 2.0 - 1.0)
-        },
-        BackgroundColor(Color::WHITE.with_alpha(0.16)),
-        Pickable::IGNORE,
-    ));
+/// How likely the player was to win.
+fn chance(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, brush: &mut Brush) {
+    rule(page, 0.5);
     page.spawn((
         Node {
             height: px(24),
@@ -257,18 +255,299 @@ fn graph(
     ))
     .with_child(l.text("50%", Size::Small, SOFT));
     let chances: Vec<f32> = story.chances().collect();
+    brush.line(page, &chances, brush.theme.runner.accent, 1.0);
+    let mark = |number: usize, _| chances[number + 1];
+    brush.marks(page, story, Some(story.decided), l, mark);
+    let turn = &story.turns[story.decided];
+    page.spawn((spot(LEFT, 706.0), Pickable::IGNORE))
+        .with_child(l.text("The turn that decided it", Size::Words, SOFT));
+    let words = format!("Turn {}: {}.", story.decided + 1, turn.what);
     page.spawn((
-        Drawing(0.0),
-        MaterialNode(graphs.add(Graph::new(&thinned(&chances), theme.runner.accent))),
         Node {
-            width: px(WIDE + 2.0 * GLOW),
-            height: px(HIGH + 2.0 * GLOW),
-            ..spot(LEFT - GLOW, TOP - GLOW)
+            max_width: px(WIDE + 60.0),
+            ..spot(LEFT, 736.0)
         },
         Pickable::IGNORE,
+    ))
+    .with_child(l.text(&words, Size::Figure, INK));
+}
+
+/// How many credits both players had, and what became of them.
+fn credits(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, brush: &mut Brush) {
+    let (yours, theirs): (Vec<u32>, Vec<u32>) = story.credits().unzip();
+    let top = ceiling(yours.iter().chain(&theirs).copied().max().unwrap_or(0));
+    let part = |credits: u32| credits as f32 / top as f32;
+    for credits in [0, top / 2, top] {
+        rule(page, part(credits));
+        page.spawn((
+            Node {
+                width: px(60),
+                height: px(24),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::End,
+                ..spot(LEFT - 74.0, TOP + (1.0 - part(credits)) * HIGH - 12.0)
+            },
+            Pickable::IGNORE,
+        ))
+        .with_child(l.text(&credits.to_string(), Size::Small, SOFT));
+    }
+    let parts = |credits: &[u32]| credits.iter().map(|credits| part(*credits)).collect();
+    let heights: [Vec<f32>; 2] = [parts(&yours), parts(&theirs)];
+    let (you, corp) = (brush.theme.runner.accent, brush.theme.corp.accent);
+    // Only yours has light under it, so that they differ in more than colour.
+    brush.line(page, &heights[1], corp, 0.0);
+    brush.line(page, &heights[0], you, 1.0);
+    brush.marks(page, story, None, l, |number, yours| {
+        heights[usize::from(!yours)][number + 1]
+    });
+    let ends = [yours, theirs].map(|credits| credits.last().copied().unwrap_or(0));
+    let places = apart(ends.map(|credits| (1.0 - part(credits)) * HIGH));
+    for ((who, colour), (credits, place)) in [("You", you), ("Corp", corp)]
+        .into_iter()
+        .zip(ends.into_iter().zip(places))
+    {
+        page.spawn((
+            Reached(1.0),
+            Visibility::Hidden,
+            Node {
+                height: px(NAME),
+                align_items: AlignItems::Center,
+                column_gap: px(7),
+                ..spot(LEFT + WIDE + 26.0, TOP + place - NAME / 2.0)
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|name| {
+            name.spawn((
+                Node {
+                    width: px(12),
+                    height: px(12),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(light(colour)),
+                Pickable::IGNORE,
+            ));
+            let words = format!("{who} {credits}");
+            name.spawn((l.text(&words, Size::Words, INK), TextLayout::no_wrap()));
+        });
+    }
+    breakdown(page, story, l);
+}
+
+/// How many credits the top of the chart stands for, if this is the most anyone
+/// had.
+fn ceiling(most: u32) -> u32 {
+    most.max(1).next_multiple_of(10)
+}
+
+/// How high the name at the end of a line is.
+const NAME: f32 = 28.0;
+
+/// These two places, moved away from each other if names there would overlap.
+fn apart([a, b]: [f32; 2]) -> [f32; 2] {
+    let missing = NAME - (a - b).abs();
+    if missing <= 0.0 {
+        return [a, b];
+    }
+    let away = if a <= b {
+        missing / 2.0
+    } else {
+        -missing / 2.0
+    };
+    [a - away, b + away]
+}
+
+/// Both players' totals, and where the player's credits came from and went.
+fn breakdown(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters) {
+    /// How many lines each list has.
+    const LINES: usize = 5;
+    let (you, corp) = &story.money;
+    let turns = story.turns.len() as f32;
+    let each = |credits: u32| format!("{:.1}", credits as f32 / turns);
+    let totals = [
+        (
+            "Gained",
+            you.gained().to_string(),
+            corp.gained().to_string(),
+        ),
+        (
+            "Spent or lost",
+            you.spent().to_string(),
+            corp.spent().to_string(),
+        ),
+        ("Gained per turn", each(you.gained()), each(corp.gained())),
+    ];
+    let others = |others| format!("{others} others");
+    let lists = [
+        ("Where yours came from", largest(&you.from, LINES, others)),
+        (
+            "Where yours went",
+            largest(&you.to, LINES, |_| "Everything else".to_owned()),
+        ),
+    ];
+    let column = |wide: f32| {
+        (
+            Node {
+                width: px(wide),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            Pickable::IGNORE,
+        )
+    };
+    let line = |lines: &mut ChildSpawnerCommands, name: &str, soft: bool, numbers: &[&str]| {
+        lines
+            .spawn((
+                Node {
+                    height: px(26),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|line| {
+                line.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_child((l.text(name, Size::Words, SOFT), TextLayout::no_wrap()));
+                for number in numbers {
+                    line.spawn((
+                        Node {
+                            width: px(64),
+                            justify_content: JustifyContent::End,
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_child(l.text(
+                        number,
+                        Size::Words,
+                        if soft { SOFT } else { INK },
+                    ));
+                }
+            });
+    };
+    page.spawn((
+        Node {
+            column_gap: px(56),
+            ..spot(LEFT, 690.0)
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|columns| {
+        columns.spawn(column(290.0)).with_children(|lines| {
+            line(lines, "", true, &["You", "Corp"]);
+            for (name, yours, theirs) in &totals {
+                line(lines, name, false, &[yours, theirs]);
+            }
+        });
+        for (title, shares) in &lists {
+            columns.spawn(column(330.0)).with_children(|lines| {
+                lines
+                    .spawn((
+                        Node {
+                            height: px(26),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_child(l.text(title, Size::Words, INK));
+                if shares.is_empty() {
+                    line(lines, "Nothing at all", false, &[]);
+                }
+                for (name, credits) in shares {
+                    line(lines, name, false, &[&credits.to_string()]);
+                }
+            });
+        }
+    });
+}
+
+/// A thin line across the chart, this far up.
+fn rule(page: &mut ChildSpawnerCommands, up: f32) {
+    page.spawn((
+        Node {
+            width: px(WIDE),
+            height: px(2),
+            ..spot(LEFT, TOP + (1.0 - up) * HIGH - 1.0)
+        },
+        BackgroundColor(Color::WHITE.with_alpha(0.16)),
+        Pickable::IGNORE,
     ));
-    let mut middle =
-        |along: f32, chance: f32, inside: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+}
+
+/// Draws lines and what is on them.
+struct Brush<'a> {
+    theme: Theme,
+    graphs: &'a mut Assets<Graph>,
+    hexagons: &'a mut Assets<Hexagon>,
+}
+
+impl Brush<'_> {
+    /// A line through these points, from 0 to 1, with this much light under it.
+    fn line(
+        &mut self,
+        page: &mut ChildSpawnerCommands,
+        points: &[f32],
+        colour: LinearRgba,
+        under: f32,
+    ) {
+        let graph = Graph::new(&thinned(points), colour, under);
+        page.spawn((
+            Drawing(0.0),
+            MaterialNode(self.graphs.add(graph)),
+            Node {
+                width: px(WIDE + 2.0 * GLOW),
+                height: px(HIGH + 2.0 * GLOW),
+                ..spot(LEFT - GLOW, TOP - GLOW)
+            },
+            Pickable::IGNORE,
+        ));
+    }
+
+    /// Who got points where, and the turn that decided it. `height` says how far
+    /// up the mark of a turn is, for the player or for the Corp.
+    fn marks(
+        &mut self,
+        page: &mut ChildSpawnerCommands,
+        story: &Story,
+        decided: Option<usize>,
+        l: &Letters,
+        height: impl Fn(usize, bool) -> f32,
+    ) {
+        /// How far a mark reaches from its middle.
+        const REACH: f32 = 20.0;
+        let round = |wide: f32, border: f32, fill: Color| {
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: px(wide),
+                    height: px(wide),
+                    border: UiRect::all(px(border)),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BorderColor::all(Color::WHITE),
+                BackgroundColor(fill),
+                Pickable::IGNORE,
+            )
+        };
+        // With a line for each of them, a mark is on that of whoever got the points.
+        let named = decided.is_some();
+        for (number, turn) in story.turns.iter().enumerate() {
+            let (yours, theirs) = turn.points;
+            let decided = decided == Some(number);
+            if !decided && yours <= 0 && theirs <= 0 {
+                continue;
+            }
+            let along = (number + 1) as f32 / story.turns.len() as f32;
+            let up = height(number, yours > 0);
             page.spawn((
                 Reached(along),
                 Visibility::Hidden,
@@ -277,83 +556,71 @@ fn graph(
                     justify_content: JustifyContent::Center,
                     width: px(0),
                     height: px(0),
-                    ..spot(LEFT + along * WIDE, TOP + (1.0 - chance) * HIGH)
+                    ..spot(LEFT + along * WIDE, TOP + (1.0 - up) * HIGH)
                 },
                 Pickable::IGNORE,
             ))
-            .with_children(inside);
-        };
-    let along = |number: usize| (number + 1) as f32 / story.turns.len() as f32;
-    let round = |wide: f32, border: f32, fill: Color| {
-        (
-            Node {
-                position_type: PositionType::Absolute,
-                width: px(wide),
-                height: px(wide),
-                border: UiRect::all(px(border)),
-                border_radius: BorderRadius::MAX,
-                ..default()
-            },
-            BorderColor::all(Color::WHITE),
-            BackgroundColor(fill),
-            Pickable::IGNORE,
-        )
-    };
-    for (number, turn) in story.turns.iter().enumerate() {
-        let (yours, theirs) = turn.points;
-        let decided = number == story.decided;
-        if !decided && yours <= 0 && theirs <= 0 {
-            continue;
-        }
-        middle(along(number), turn.chance, &mut |mark| {
-            if decided {
-                mark.spawn(round(58.0, 3.0, PANEL.with_alpha(0.5)));
-            }
-            if yours <= 0 && theirs <= 0 {
-                mark.spawn(round(24.0, 0.0, Color::WHITE));
-                return;
-            }
-            let look = if yours > 0 {
-                theme.runner.accent
-            } else {
-                theme.corp.accent
-            };
-            mark.spawn((
-                MaterialNode(hexagons.add(Hexagon::filled(look, REACH, l.agenda.clone()))),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: px(4.0 * REACH),
-                    height: px(4.0 * REACH),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-            mark.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_child(l.symbol(&l.agenda, 25.0, Color::srgb(0.03, 0.03, 0.08)));
-            // What the Runner got stands above it, and what the Corp got below.
-            for (who, points, up) in [("You", yours, -46.0), ("Corp", theirs, 46.0)] {
-                if points > 0 {
-                    mark.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            ..default()
-                        },
-                        UiTransform::from_translation(Val2::px(0.0, up)),
-                        Pickable::IGNORE,
-                    ))
-                    .with_child((
-                        l.text(&format!("{who} +{points}"), Size::Small, INK),
-                        TextLayout::no_wrap(),
-                    ));
+            .with_children(|mark| {
+                if decided {
+                    mark.spawn(round(58.0, 3.0, PANEL.with_alpha(0.5)));
                 }
-            }
-        });
+                if yours <= 0 && theirs <= 0 {
+                    mark.spawn(round(24.0, 0.0, Color::WHITE));
+                    return;
+                }
+                let look = if yours > 0 {
+                    self.theme.runner.accent
+                } else {
+                    self.theme.corp.accent
+                };
+                mark.spawn((
+                    MaterialNode(
+                        self.hexagons
+                            .add(Hexagon::filled(look, REACH, l.agenda.clone())),
+                    ),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: px(4.0 * REACH),
+                        height: px(4.0 * REACH),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ));
+                mark.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_child(l.symbol(
+                    &l.agenda,
+                    25.0,
+                    Color::srgb(0.03, 0.03, 0.08),
+                ));
+                // What the Runner got stands above it, and what the Corp got below, unless
+                // there is no room there.
+                let below = if up < 0.15 && yours <= 0 { -46.0 } else { 46.0 };
+                for (who, points, up) in [("You", yours, -46.0), ("Corp", theirs, below)] {
+                    if points > 0 {
+                        let words = if named || (yours > 0 && theirs > 0) {
+                            format!("{who} +{points}")
+                        } else {
+                            format!("+{points}")
+                        };
+                        mark.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                ..default()
+                            },
+                            UiTransform::from_translation(Val2::px(0.0, up)),
+                            Pickable::IGNORE,
+                        ))
+                        .with_child((l.text(&words, Size::Small, INK), TextLayout::no_wrap()));
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -394,6 +661,18 @@ pub fn way_back(commands: &mut Commands, pen: &mut Pen) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_at_the_ends_of_lines_never_overlap() {
+        assert_eq!(apart([10.0, 90.0]), [10.0, 90.0]);
+        assert_eq!(apart([50.0, 50.0]), [36.0, 64.0]);
+        assert_eq!(apart([60.0, 50.0]), [69.0, 41.0]);
+    }
+
+    #[test]
+    fn the_top_of_the_chart_is_a_round_number() {
+        assert_eq!([0, 9, 10, 11, 64].map(ceiling), [10, 10, 10, 20, 70]);
+    }
 
     #[test]
     fn a_long_game_keeps_its_beginning_and_end() {

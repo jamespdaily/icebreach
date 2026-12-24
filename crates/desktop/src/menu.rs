@@ -101,6 +101,7 @@ pub fn go(
             }
             Go::Table => table.look_back(),
             Go::Result => table.sum_up(),
+            Go::Chart(chart) => table.chart = chart,
             Go::Corp(deck) => {
                 picked.surprise = deck.is_none();
                 if let Some(deck) = deck {

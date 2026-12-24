@@ -11,7 +11,7 @@ use crate::server::{Counters, Installed, Kinds, Server};
 use crate::setup::ResolvedDeck;
 use crate::{
     Card, CardDef, CardType, Cards, Choice, Counter, DamageKind, Destination, Event, ObjectId,
-    Origin, Pile, ServerId, Side, cards,
+    Origin, Pile, ServerId, Side, SpentOn, cards,
 };
 
 pub(crate) const STARTING_CREDITS: u32 = 5;
@@ -530,20 +530,26 @@ impl State {
         events.push(Event::GameEnded(outcome));
     }
 
-    pub fn gain_credits(&mut self, side: Side, amount: u32, events: &mut Vec<Event>) {
+    pub fn gain_credits(
+        &mut self,
+        side: Side,
+        amount: u32,
+        from: Option<Card>,
+        events: &mut Vec<Event>,
+    ) {
         if amount > 0 {
             self.players[side].credits += amount;
-            events.push(Event::CreditsGained { side, amount });
+            events.push(Event::CreditsGained { side, amount, from });
         }
     }
 
-    pub fn spend_credits(&mut self, side: Side, amount: u32, events: &mut Vec<Event>) {
+    pub fn spend_credits(&mut self, side: Side, amount: u32, on: SpentOn, events: &mut Vec<Event>) {
         let credits = &mut self.players[side].credits;
         *credits = credits
             .checked_sub(amount)
             .expect("only affordable choices are offered");
         if amount > 0 {
-            events.push(Event::CreditsSpent { side, amount });
+            events.push(Event::CreditsSpent { side, amount, on });
         }
     }
 

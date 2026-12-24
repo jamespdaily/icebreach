@@ -176,7 +176,7 @@ impl Position {
         match effect {
             Effect::GainCredits(amount) => {
                 let amount = self.amount(*amount, context);
-                self.state.gain_credits(side, amount, events);
+                self.state.gain_credits(side, amount, Some(source), events);
                 if amount > 0 {
                     self.announce(Happening::GainedCredits(source));
                 }
@@ -1639,7 +1639,7 @@ impl Position {
         self.state.players[side].credits += amount;
         events.push(Event::CreditsTaken {
             side,
-            card: source.id,
+            card: source,
             amount,
         });
         if emptied {
@@ -2021,7 +2021,7 @@ impl Position {
             Do::DerezForCost => {
                 for id in cards {
                     let cost = self.installed_mut(*id).card.def.cost;
-                    self.state.gain_credits(side, cost, events);
+                    self.state.gain_credits(side, cost, Some(source), events);
                     self.state.derez(*id, events);
                 }
                 self.announce(Happening::GainedCredits(source));

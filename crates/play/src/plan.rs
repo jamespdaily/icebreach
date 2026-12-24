@@ -138,6 +138,7 @@ fn last_plan(view: &View, choices: Vec<Choice>, events: &[Event], start: Resourc
             Event::CreditsSpent {
                 side: Side::Runner,
                 amount,
+                ..
             }
             | Event::HostedCreditsSpent { amount, .. } => plan.credits += amount,
             Event::ClicksSpent {
