@@ -16,6 +16,9 @@ pub enum DeckProblem {
     /// The card belongs to the other player.
     #[error("{0} is for the other side")]
     WrongSide(&'static str),
+    /// An identity is not part of a deck [1.4.4].
+    #[error("{0} is an identity, which cannot be in a deck")]
+    Identity(&'static str),
     /// The deck has fewer cards than its identity asks for [1.4.3].
     #[error("it has {size} cards and needs {minimum}")]
     TooSmall {
@@ -34,7 +37,7 @@ pub enum DeckProblem {
         /// Copies allowed.
         limit: usize,
     },
-    /// Cards from other factions cost more influence than there is [1.4.5].
+    /// Cards from outside the faction cost more influence than there is [1.4.5].
     #[error("it spends {spent} influence and has {limit}")]
     TooMuchInfluence {
         /// What its cards cost.
@@ -54,6 +57,20 @@ pub enum DeckProblem {
         /// The fewer of the two totals allowed.
         least: u32,
     },
+}
+
+impl CardDef {
+    /// What one copy costs in influence in a deck of this faction. Neutral
+    /// cards are out of faction in every deck, so theirs counts too [1.4.5].
+    #[must_use]
+    pub fn influence_in(&self, faction: Faction) -> u32 {
+        let neutral = matches!(self.faction, Faction::NeutralCorp | Faction::NeutralRunner);
+        if self.faction == faction && !neutral {
+            0
+        } else {
+            self.influence.unwrap_or(0)
+        }
+    }
 }
 
 impl Deck {
@@ -92,6 +109,10 @@ impl Deck {
             if card.side != identity.side {
                 problems.push(DeckProblem::WrongSide(card.title));
             }
+            if matches!(card.card_type, CardType::Identity { .. }) {
+                problems.push(DeckProblem::Identity(card.title));
+                continue;
+            }
             if copies > most {
                 problems.push(DeckProblem::TooManyCopies {
                     card: card.title,
@@ -101,9 +122,7 @@ impl Deck {
             }
             let count = u32::try_from(copies).unwrap_or(u32::MAX);
             let foreign = card.faction != identity.faction && !is_neutral(card.faction);
-            if foreign {
-                spent += card.influence.unwrap_or(0) * count;
-            }
+            spent += card.influence_in(identity.faction) * count;
             if let CardType::Agenda { points: each, .. } = card.card_type {
                 points += each * count;
                 let from_there = agendas.iter().filter(|faction| **faction == card.faction);

@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use icebreach_engine::{CardDef, CardType, Deck, Faction, Setup, Side, cards};
+use icebreach_engine::{CardDef, CardType, Deck, Setup, Side, cards};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -95,13 +95,7 @@ impl Decklist {
     /// What one copy of a card costs this deck in influence.
     #[must_use]
     pub fn influence_of(&self, card: &CardDef) -> u32 {
-        let own = cards::find(&self.deck.identity).map(|identity| identity.faction);
-        let neutral = matches!(card.faction, Faction::NeutralCorp | Faction::NeutralRunner);
-        if neutral || own == Some(card.faction) {
-            0
-        } else {
-            card.influence.unwrap_or(0)
-        }
+        cards::find(&self.deck.identity).map_or(0, |identity| card.influence_in(identity.faction))
     }
 
     /// The influence it spends, and how much it may spend if there is a limit.
