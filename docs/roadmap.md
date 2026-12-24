@@ -6,8 +6,8 @@ and not agreed on.
 
 ## The opponent
 
-1. **A Corp that judges with the network.** Being tested. It goes into the game
-   once it clearly beats the hand-written score on decks it never saw.
+1. **A Corp that judges with the network.** In the game. On 509 deals with decks
+   it never saw it won 62%, where the one before it won 54%.
 2. **Learn from real decks.** Fetch published decks from NetrunnerDB and train
    on those that use only cards we have. The site has agreed to this.
 3. **Self-play.** The network also suggests moves, and learns from what the

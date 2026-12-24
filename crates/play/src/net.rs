@@ -9,7 +9,7 @@
 //! `tools/train.py` trains it on games from `examples/games.rs`.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use icebreach_engine::{
     Card, CardDef, Counter, Game, InstalledView, ServerId, ServerView, Setup, Side, View, cards,
@@ -308,7 +308,20 @@ fn cut_off_below_zero(numbers: &mut [f32]) {
     }
 }
 
+/// The one that comes with the game.
+static OURS: LazyLock<Arc<Net>> = LazyLock::new(|| {
+    let net = Net::read(include_bytes!("../nets/corp.bin"));
+    Arc::new(net.expect("it was trained for this version of the game"))
+});
+
 impl Net {
+    /// The network the Corp goes by at the table. Whoever adds a card or changes
+    /// what a network sees has to train it again.
+    #[must_use]
+    pub fn ours() -> Arc<Self> {
+        Arc::clone(&OURS)
+    }
+
     /// Reads what the training script wrote.
     ///
     /// # Errors
@@ -474,6 +487,21 @@ mod tests {
             logit(&position, &[]),
             0.1 * (0.3 + 0.1 * server + 0.1) + 0.1,
         );
+    }
+
+    /// It was trained for the cards there are now, and knows who is ahead.
+    #[test]
+    fn ours_can_tell_who_is_winning() {
+        let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(3);
+        let (net, decks) = (Net::ours(), decks(&setup));
+        let mut last = 0.0;
+        let played = play_and_tell(setup, &mut Scripted, &mut Runner::default(), |game, _| {
+            if game.outcome().is_none() {
+                last = net.chance(&Position::new(game), &decks);
+            }
+        });
+        let corp_won = played.outcome.winner == Side::Corp;
+        assert_eq!(last > 0.5, corp_won, "{last} before the last choice");
     }
 
     #[test]

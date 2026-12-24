@@ -7,6 +7,7 @@ use icebreach_engine::{
 
 use crate::corp;
 use crate::decks::Matchup;
+use crate::net::Net;
 use crate::plan::{self, Plan};
 use crate::reading;
 use crate::scoreboard::Player;
@@ -75,13 +76,13 @@ impl Session {
         Self::from_game(game, None)
     }
 
-    /// As [`Session::between`], against a Corp that thinks ahead. It can take a
-    /// second over a choice, so [`Session::choose_and_tell`] belongs on a thread
+    /// As [`Session::between`], against a Corp that thinks ahead and
+    /// goes by what a network has learned. It can take a second over a choice, so [`Session::choose_and_tell`] belongs on a thread
     /// of its own.
     #[must_use]
     pub fn thinking(matchup: Matchup, seed: u64, effort: Effort) -> Self {
         let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
-        Self::from_game(game, Some(Thinker::corp(effort)))
+        Self::from_game(game, Some(Thinker::corp(effort).trained(Net::ours())))
     }
 
     /// As [`Session::between`], but the Corp has ice that tags the Runner and does

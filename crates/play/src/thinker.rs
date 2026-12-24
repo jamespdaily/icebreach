@@ -42,9 +42,10 @@ impl Effort {
         Self {
             games: 4,
             rounds: 4,
+            // The network does best looking no further than this.
+            turns: 2,
             // Leaves the other half for drawing.
             threads: (cores / 2).clamp(1, 8),
-            ..Self::default()
         }
     }
 }

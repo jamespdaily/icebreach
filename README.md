@@ -5,7 +5,7 @@ against a Corp that thinks ahead. In early development.
 
 - `crates/engine`: the rules engine. No graphics, no input, no clock.
 - `crates/play`: a game as a player sees it, with the Corp that thinks
-  ahead and the planner that works out ways past a piece of ice. To see how often the Corp
+  ahead, the network it judges games with (`nets/corp.bin`) and the planner that works out ways past a piece of ice. To see how often the Corp
   beats a practice Runner over many games, run
   `cargo run --release -p icebreach-play --example scoreboard -- 1000`.
 - `crates/desktop`: the game on the desktop, built on Bevy. Run it with
