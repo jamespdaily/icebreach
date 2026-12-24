@@ -11,7 +11,7 @@ use icebreach_play::show::{Prompt, RunShown, Shown};
 
 use crate::cards::{Card, Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
-use crate::game::{Pick, Playback, Preview, Table};
+use crate::game::{Go, Pick, Playback, Preview, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed, light, plate};
 use crate::layout::{Grip, KEY};
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram, bar_z};
@@ -208,8 +208,39 @@ impl Pen<'_> {
         key.id()
     }
 
+    /// A large key with a line under its name.
+    pub fn wide_key(
+        &mut self,
+        parent: &mut ChildSpawnerCommands,
+        words: &str,
+        about: Option<&str>,
+        size: Vec2,
+        pick: Pick,
+    ) {
+        let key = self.around(parent, Look::Main, Cut::Pointed, size, |inside, l| {
+            inside
+                .spawn((column(AlignItems::Center, 0.0), Pickable::IGNORE))
+                .with_children(|lines| {
+                    let large = if about.is_some() {
+                        Size::Title
+                    } else {
+                        Size::Purse
+                    };
+                    lines.spawn(l.text(words, large, Color::WHITE));
+                    if let Some(about) = about {
+                        lines.spawn(l.text(about, Size::Words, Color::WHITE));
+                    }
+                });
+        });
+        let commands = parent.commands_mut();
+        let mut key = commands.entity(key);
+        key.insert(Hovered(false))
+            .observe(pointed_at)
+            .observe(left_alone);
+        picked_by(&mut key, pick);
+    }
+
     /// The shape of a key around whatever is put in it, which can be a control.
-    /// Its glow takes no room of its own.
     pub fn shape(
         &mut self,
         parent: &mut ChildSpawnerCommands,
@@ -219,6 +250,23 @@ impl Pen<'_> {
         size: Vec2,
         inside: impl FnOnce(&mut ChildSpawnerCommands, &Letters),
     ) {
+        let key = self.around(parent, look, cut, size, inside);
+        if let Some(control) = control {
+            control_with(parent.commands_mut(), key, control);
+        } else {
+            parent.commands_mut().entity(key).insert(Pickable::IGNORE);
+        }
+    }
+
+    /// Its glow takes no room of its own.
+    fn around(
+        &mut self,
+        parent: &mut ChildSpawnerCommands,
+        look: Look,
+        cut: Cut,
+        size: Vec2,
+        inside: impl FnOnce(&mut ChildSpawnerCommands, &Letters),
+    ) -> Entity {
         let face = Face {
             colours: look.colours(&self.theme, false, cut),
         };
@@ -242,24 +290,11 @@ impl Pen<'_> {
             },
         ));
         key.with_children(|key| inside(key, self.letters));
-        let key = key.id();
-        if let Some(control) = control {
-            control_with(parent.commands_mut(), key, control);
-        } else {
-            parent.commands_mut().entity(key).insert(Pickable::IGNORE);
-        }
+        key.id()
     }
 
     fn line(&self, parent: &mut ChildSpawnerCommands, option: &Shown, number: usize) {
-        let colour = light(self.theme.runner.clicks);
-        let mut line = parent.spawn((
-            Line { colour, lit: false },
-            Hovered(false),
-            band_node(9.0),
-            BorderColor::all(colour),
-            fading(PANEL, 0.92),
-        ));
-        line.with_children(|inside| {
+        self.band(parent, Pick::Option(number), |inside| {
             inside
                 .spawn((
                     Node {
@@ -276,10 +311,38 @@ impl Pen<'_> {
             if !option.detail.is_empty() {
                 inside.spawn(self.letters.text(&option.detail, Size::Small, SOFT));
             }
-        })
-        .observe(pointed_at)
-        .observe(left_alone);
-        picked_by(&mut line, Pick::Option(number));
+        });
+    }
+
+    /// Somewhere to go from here.
+    pub fn row(&self, parent: &mut ChildSpawnerCommands, name: &str, about: &str, to: Go) {
+        self.band(parent, Pick::Go(to), |inside| {
+            inside.spawn(self.letters.text(name, Size::Figure, INK));
+            if !about.is_empty() {
+                inside.spawn(self.letters.text(about, Size::Small, SOFT));
+            }
+        });
+    }
+
+    /// A line to pick, with a bar of light at its left.
+    fn band(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        pick: Pick,
+        inside: impl FnOnce(&mut ChildSpawnerCommands),
+    ) {
+        let colour = light(self.theme.runner.clicks);
+        let mut line = parent.spawn((
+            Line { colour, lit: false },
+            Hovered(false),
+            band_node(9.0),
+            BorderColor::all(colour),
+            fading(PANEL, 0.92),
+        ));
+        line.with_children(inside)
+            .observe(pointed_at)
+            .observe(left_alone);
+        picked_by(&mut line, pick);
     }
 
     /// What the choice is about, over the lines there are to pick from.
@@ -325,7 +388,8 @@ impl Pen<'_> {
     }
 }
 
-fn picked_by(entity: &mut EntityCommands, pick: Pick) {
+/// Clicking on it picks this.
+pub fn picked_by(entity: &mut EntityCommands, pick: Pick) {
     if let Pick::Option(number) = pick {
         entity.insert(Picks(number));
     }
@@ -690,7 +754,7 @@ pub fn light_up(
     mut lines: Query<(
         &mut Line,
         &Hovered,
-        &Picks,
+        Option<&Picks>,
         &mut BorderColor,
         &mut BackgroundGradient,
     )>,
@@ -698,7 +762,7 @@ pub fn light_up(
     mut faces: ResMut<Assets<Face>>,
 ) {
     for (mut line, hovered, picks, mut bar, mut behind) in &mut lines {
-        let lit = hovered.0 || preview.0 == Some(picks.0);
+        let lit = hovered.0 || picks.is_some_and(|picks| preview.0 == Some(picks.0));
         if line.lit != lit {
             line.lit = lit;
             *bar = BorderColor::all(if lit { LIME } else { line.colour });

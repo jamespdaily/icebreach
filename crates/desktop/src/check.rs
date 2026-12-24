@@ -5,14 +5,14 @@
 //! many choices into the game, made without much thought. `--punishing` gives
 //! the Corp ice that tags and does core damage, and `--decks nbn` deals the
 //! first two decks with that in their names. `--backgrounds city` shows those
-//! pictures behind the cards. `--script` takes steps separated
+//! pictures behind the cards. `--screen home` and `--screen matchup` begin there,
+//! as the game does when none of these ask for anything else. `--script` takes steps separated
 //! by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
 //! - `?` lists the options
 //! - `~1.5` waits that many seconds
 //! - `@out.png` takes a picture
-//! - `swap` starts a new game between the next two decks
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
 //! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
@@ -33,7 +33,7 @@ use bevy::window::{CursorMoved, WindowEvent};
 
 use icebreach_play::Matchup;
 
-use crate::game::{Pick, Playback, Table};
+use crate::game::{Pick, Playback, Screen, Table};
 use crate::settings::Backgrounds;
 use crate::table::at;
 
@@ -45,6 +45,10 @@ pub struct Check {
     pub punishing: bool,
     pub matchup: Matchup,
     pub backgrounds: Option<Backgrounds>,
+    /// Where to begin.
+    pub screen: Option<Screen>,
+    /// The decks were asked for.
+    decks: bool,
     script: Option<VecDeque<String>>,
     wait: f32,
 }
@@ -58,6 +62,8 @@ impl Check {
             punishing: false,
             matchup: Matchup::ANARCH_AGAINST_WEYLAND,
             backgrounds: None,
+            screen: None,
+            decks: false,
             script: None,
             wait: 0.0,
         };
@@ -71,7 +77,15 @@ impl Check {
                 "--decks" => {
                     let mut all = Matchup::ALL.into_iter();
                     let found = all.find(|matchup| matchup.to_string().contains(&value));
+                    check.decks = found.is_some();
                     check.matchup = found.unwrap_or(check.matchup);
+                }
+                "--screen" => {
+                    check.screen = match value.as_str() {
+                        "home" => Some(Screen::Home),
+                        "matchup" => Some(Screen::Matchup),
+                        _ => Some(Screen::Game),
+                    }
                 }
                 "--backgrounds" => check.backgrounds = Backgrounds::named(&value),
                 "--seed" => check.seed = value.parse().ok(),
@@ -86,6 +100,22 @@ impl Check {
             }
         }
         check
+    }
+
+    /// Where to begin: at home, unless something was asked for that needs a game.
+    pub fn begins(&self) -> Screen {
+        let game = self.scripted() || self.seed.is_some() || self.played > 0;
+        let usual = if game || self.decks || self.punishing {
+            Screen::Game
+        } else {
+            Screen::Home
+        };
+        self.screen.unwrap_or(usual)
+    }
+
+    /// The decks that were asked for.
+    pub fn asked(&self) -> Option<Matchup> {
+        (self.decks || self.scripted()).then_some(self.matchup)
     }
 
     /// Whether nobody is playing.
@@ -185,9 +215,6 @@ pub fn drive(
         {
             script.push_front("release".to_owned());
         }
-    } else if step == "swap" {
-        picks.write(Pick::OtherDecks);
-        check.wait = 1.0;
     } else if playback.busy() {
         if let Some(script) = &mut check.script {
             script.push_front(step);

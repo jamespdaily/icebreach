@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
-use crate::game::{Happened, Pick, Playback, Table};
+use crate::game::{Happened, Pick, Playback, Screen, Table};
 use crate::layout::{CARD, CORP_CREDITS, CREDITS, HEAP, PILE, STACK};
 use crate::mesh::Shape;
 use crate::table::{ACID, Builder, at, flat, pile_height, seen};
@@ -57,6 +57,23 @@ pub struct CounterArt {
     corp_coin: Handle<StandardMaterial>,
 }
 
+/// Where the heap goes, while nothing is in it.
+#[derive(Component)]
+pub struct HeapOutline;
+
+/// There is no heap without a game.
+pub fn hide_heap(
+    table: Res<Table>,
+    mut outlines: Query<&mut Visibility, With<HeapOutline>>,
+    new: Query<(), Added<HeapOutline>>,
+) {
+    if table.is_changed() || !new.is_empty() {
+        for mut outline in &mut outlines {
+            *outline = seen(table.on == Screen::Game);
+        }
+    }
+}
+
 pub fn build(
     commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -81,7 +98,8 @@ pub fn build(
     let faint = b
         .materials
         .add(flat(Color::srgba(1.0, 1.0, 1.0, 0.25), None));
-    b.put(edge(0.012), &faint, there(HEAP, 0.0));
+    let heap = b.put(edge(0.012), &faint, there(HEAP, 0.0));
+    b.commands.entity(heap).insert(HeapOutline);
     let coin = |colour: LinearRgba| StandardMaterial {
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,

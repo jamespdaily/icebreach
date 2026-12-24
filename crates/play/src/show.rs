@@ -55,6 +55,55 @@ pub struct Scene {
     pub ending: Option<Ending>,
 }
 
+impl Scene {
+    /// A table with nothing on it but the two identities. The Corp's can be one
+    /// that nobody knows yet.
+    #[must_use]
+    pub fn empty(runner: Name, corp: Option<Name>) -> Self {
+        Self {
+            yours: true,
+            identity: runner,
+            identity_id: String::new(),
+            credits: 0,
+            clicks: 0,
+            deck: 0,
+            heap: Vec::new(),
+            points: 0,
+            stolen: Vec::new(),
+            on_stolen: Vec::new(),
+            points_to_win: 0,
+            memory: (0, 0),
+            tags: 0,
+            core_damage: 0,
+            maximum_hand_size: 0,
+            hand: Vec::new(),
+            rig: Vec::new(),
+            run_credits: 0,
+            board: Board {
+                identity: corp.unwrap_or_default(),
+                on_identity: 0,
+                credits: 0,
+                clicks: 0,
+                bad_publicity: 0,
+                hand: 0,
+                deck: 0,
+                archives: (Vec::new(), 0),
+                points: 0,
+                scored: Vec::new(),
+                on_scored: Vec::new(),
+                points_to_win: 0,
+                mark: None,
+                servers: Vec::new(),
+                lasting: Vec::new(),
+            },
+            run: None,
+            prompt: None,
+            can_undo: false,
+            ending: None,
+        }
+    }
+}
+
 /// The Corp's side of the table.
 #[derive(Clone, Debug, Serialize)]
 pub struct Board {

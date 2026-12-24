@@ -3,7 +3,7 @@
 //! same whoever is playing.
 
 use bevy::prelude::*;
-use icebreach_engine::{Faction, cards};
+use icebreach_engine::{Faction, Side, cards};
 use icebreach_play::show::Name;
 
 use crate::game::Table;
@@ -144,6 +144,22 @@ fn corp(identity: Name) -> &'static CorpLook {
         Some(Faction::Nbn) => &NBN,
         Some(Faction::WeylandConsortium) => &WEYLAND,
         _ => &MEGACORP,
+    }
+}
+
+/// The colour of an identity's faction.
+pub fn accent(identity: Name) -> LinearRgba {
+    match cards::find(identity).map(|def| def.side) {
+        Some(Side::Runner) => runner(identity).accent,
+        _ => corp(identity).accent,
+    }
+}
+
+/// Where an identity's faction is at home.
+pub fn home_of(identity: Name) -> &'static Place {
+    match cards::find(identity).map(|def| def.side) {
+        Some(Side::Runner) => runner(identity).place,
+        _ => corp(identity).place,
     }
 }
 

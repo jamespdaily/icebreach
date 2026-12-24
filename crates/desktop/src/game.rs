@@ -7,17 +7,31 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
+use icebreach_engine::cards;
+use icebreach_play::Decklist;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
 use icebreach_play::{Effort, Landing, Matchup, Session};
 
 use crate::drag::Dropped;
 
+/// What the player is doing at the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// Deciding what to do.
+    Home,
+    /// Picking both decks.
+    Matchup,
+    Game,
+}
+
 /// What is on the table right now. While a choice plays out, this is behind
 /// the rules engine and catches up one beat at a time.
 #[derive(Resource)]
 pub struct Table {
+    pub on: Screen,
     pub matchup: Matchup,
-    session: Session,
+    /// The game, once there is one.
+    session: Option<Session>,
     pub scene: Scene,
     /// A card held up for everyone to see.
     pub show: Option<Name>,
@@ -59,9 +73,26 @@ pub enum Pick {
     Menu(usize),
     CloseMenu,
     Undo,
-    NewGame,
-    /// A new game between the other two.
-    OtherDecks,
+    /// The same two decks again.
+    Rematch,
+    Go(Go),
+}
+
+/// Something picked away from the game itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Go {
+    Home,
+    /// To where decks are picked.
+    Matchup,
+    /// This Corp's deck, by the name of its file, or a surprise.
+    Corp(Option<&'static str>),
+    Runner(&'static str),
+    /// A new game with the decks that were picked.
+    Start,
+    /// On with the game that was left.
+    Continue,
+    Settings,
+    Quit,
 }
 
 /// The option the player is pointing at.
@@ -124,14 +155,40 @@ impl Table {
 
     pub fn playing(matchup: Matchup, session: Session) -> Self {
         Self {
+            on: Screen::Game,
             matchup,
             scene: session.scene(),
-            session,
+            session: Some(session),
             show: None,
             caption: String::new(),
             menu: None,
             breaking: None,
         }
+    }
+
+    /// A table without a game on it, only whoever would play. The Corp can be a
+    /// surprise.
+    pub fn empty(on: Screen, matchup: Matchup, surprise: bool) -> Self {
+        let identity = |list: &Decklist| {
+            let identity = cards::find(&list.deck.identity);
+            identity.expect("every deck has one").id
+        };
+        let corp = (!surprise).then(|| identity(matchup.corp()));
+        Self {
+            on,
+            matchup,
+            session: None,
+            scene: Scene::empty(identity(matchup.runner()), corp),
+            show: None,
+            caption: String::new(),
+            menu: None,
+            breaking: None,
+        }
+    }
+
+    /// Whether there is a game that is not over yet.
+    pub fn unfinished(&self) -> bool {
+        self.on == Screen::Game && self.scene.ending.is_none()
     }
 
     /// Plays on for some choices without showing them: it builds up a rig and
@@ -150,7 +207,9 @@ impl Table {
             let options = self.options();
             let find = |start: &&str| options.iter().position(|o| o.label.starts_with(start));
             let pick = wanted.iter().find_map(find).unwrap_or(0);
-            self.session.choose(pick);
+            if let Some(session) = &mut self.session {
+                session.choose(pick);
+            }
             self.catch_up();
         }
     }
@@ -200,7 +259,8 @@ impl Table {
 
     /// Everywhere a card in the grip can be dropped to use it.
     pub fn landings(&self, card: &str) -> Vec<Landing> {
-        self.session.landings(card)
+        let session = self.session.as_ref();
+        session.map_or_else(Vec::new, |session| session.landings(card))
     }
 
     /// The number of the option to pick a server.
@@ -218,7 +278,8 @@ impl Table {
 
     /// What it would take to break everything on the way into a server.
     pub fn forecast(&self, server: &str) -> Vec<TollShown> {
-        self.session.forecast(server)
+        let session = self.session.as_ref();
+        session.map_or_else(Vec::new, |session| session.forecast(server))
     }
 
     /// Whether options are picked on the table itself, not from a list.
@@ -615,7 +676,9 @@ impl Table {
 
     /// Catches up with the rules engine.
     fn catch_up(&mut self) {
-        self.scene = self.session.scene();
+        if let Some(session) = &self.session {
+            self.scene = session.scene();
+        }
         let looking = matches!(self.asking(), "Access" | "TrashAccessed");
         if !looking {
             self.show = None;
@@ -643,9 +706,8 @@ pub fn land(
     mut playback: ResMut<Playback>,
 ) {
     for Dropped(landing) in dropped.read() {
-        if !playback.busy() {
-            let on = landing.on.clone();
-            playback.start(table.session.clone(), landing.option, on);
+        if let Some(session) = table.session.clone().filter(|_| !playback.busy()) {
+            playback.start(session, landing.option, landing.on.clone());
         }
     }
 }
@@ -664,27 +726,28 @@ pub fn pick(
         preview.0 = None;
         match pick {
             Pick::Option(number) => {
+                let Some(session) = table.session.clone() else {
+                    continue;
+                };
                 table.menu = None;
                 table.breaking = table.options()[number].with.first().cloned();
                 // It has been answered.
                 table.scene.prompt = None;
-                playback.start(table.session.clone(), number, None);
+                playback.start(session, number, None);
             }
             Pick::Menu(number) => table.menu = table.options()[number].card.clone(),
             Pick::CloseMenu => table.menu = None,
             Pick::Undo => {
-                if table.session.undo() {
+                if table.session.as_mut().is_some_and(Session::undo) {
                     table.menu = None;
                     table.show = None;
                     table.caption = "Taken back".to_owned();
                     table.catch_up();
                 }
             }
-            Pick::NewGame => *table = Table::new(table.matchup, seed_from_clock()),
-            Pick::OtherDecks => {
-                let other = table.matchup.next();
-                *table = Table::new(other, seed_from_clock());
-            }
+            Pick::Rematch => *table = Table::new(table.matchup, seed_from_clock()),
+            // The lobby sees to it.
+            Pick::Go(_) => {}
         }
     }
 }
@@ -706,7 +769,7 @@ pub fn play(
         return;
     }
     if let Some(session) = playback.listen() {
-        table.session = session;
+        table.session = Some(session);
     }
     playback.wait -= time.delta_secs();
     while playback.wait <= 0.0 {
@@ -766,7 +829,11 @@ mod tests {
                 if count == 0 {
                     break;
                 }
-                let beats = table.session.choose(turn * 31 % count);
+                let beats = table
+                    .session
+                    .as_mut()
+                    .expect("a game")
+                    .choose(turn * 31 % count);
                 let mut since: Option<(bool, f32)> = None;
                 for beat in &beats {
                     let time = table.play(beat);
@@ -824,11 +891,14 @@ mod tests {
                 }
                 let pick = (turn * 31 + seed as usize * 17) % count;
                 let label = table.options()[pick].label.clone();
-                let beats = table.session.choose(pick);
+                let beats = table.session.as_mut().expect("a game").choose(pick);
                 for beat in &beats {
                     assert!(table.play(beat) >= 0.0);
                 }
-                let (shown, real) = (&table.scene, table.session.scene());
+                let (shown, real) = (
+                    &table.scene,
+                    table.session.as_ref().expect("a game").scene(),
+                );
                 let about = format!("seed {seed}, choice {turn}: {label}");
                 assert_eq!(shown.credits, real.credits, "credits, {about}");
                 assert_eq!(

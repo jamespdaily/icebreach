@@ -10,7 +10,7 @@ use crate::choices::{self, Face, Look as KeyLook, Pen};
 use crate::console;
 use crate::counters::Control;
 use crate::drag::Dragging;
-use crate::game::{Happened, Pick, Playback, Table};
+use crate::game::{Go, Happened, Pick, Playback, Screen, Table};
 use crate::layout::{
     CARD, CONSOLE, CORP_CONSOLE, Grip, HEAP, ICE, KEY, PILE, Place, STACK, Zone, ice_y, lanes,
     places,
@@ -38,6 +38,8 @@ pub const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 /// looks the same.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Size {
+    /// What the game is called.
+    Name,
     /// Across the whole screen.
     Headline,
     /// The credits someone has.
@@ -55,6 +57,7 @@ pub enum Size {
 impl Size {
     pub fn px(self) -> f32 {
         match self {
+            Self::Name => 112.0,
             Self::Headline => 72.0,
             Self::Purse => 42.0,
             Self::Title => 32.0,
@@ -337,13 +340,17 @@ pub fn draw(
     let pointed = pads.iter().find(|(_, hovered)| hovered.0);
     let pointed = pointed.map(|(pad, _)| pad.0.clone());
     let now = (busy, pointed);
-    if !table.is_changed() && *before == now {
+    let lobby = table.on != Screen::Game;
+    if !table.is_changed() && (lobby || *before == now) {
         return;
     }
     before.clone_from(&now);
     let pointed = now.1;
     for entity in &old {
         commands.entity(entity).despawn();
+    }
+    if lobby {
+        return;
     }
     let scene = &table.scene;
     let l = &*letters;
@@ -425,7 +432,21 @@ pub fn draw(
                     if ending.won { LIME } else { PINK },
                 ));
                 screen.spawn(l.text(&ending.detail, Size::Strong, INK));
-                pen.key(screen, "New game", &[], KeyLook::Main, Some(Pick::NewGame));
+                screen
+                    .spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(18),
+                        ..default()
+                    })
+                    .with_children(|keys| {
+                        for (words, look, pick) in [
+                            ("Rematch", KeyLook::Main, Pick::Rematch),
+                            ("Change decks", KeyLook::Other, Pick::Go(Go::Matchup)),
+                            ("Home", KeyLook::Dark, Pick::Go(Go::Home)),
+                        ] {
+                            pen.key(keys, words, &[], look, Some(pick));
+                        }
+                    });
             });
     }
 }

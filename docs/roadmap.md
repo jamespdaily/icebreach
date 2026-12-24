@@ -56,7 +56,9 @@ first four are any good.
 
 ## From launch to a game
 
-A proposal to start the design pass from:
+Home and Matchup are in the game, with the built-in decks. Still to come are
+Result, a game that is still there after closing Icebreach, difficulty, and
+everything about decks of your own.
 
     Launch -> Home -+- Continue -> the saved game
                     +- Play     -> Matchup -> game -> Result -+- Rematch
@@ -64,7 +66,7 @@ A proposal to start the design pass from:
                     +- Settings                               +- Home
 
 - **Home** is the table itself, with the last deck on it.
-- **Matchup** shows both identities, the difficulty and one button to start.
+- **Matchup** always comes before a game, with the last decks picked. It shows both identities, the difficulty and one button to start.
   The Corp's deck can be a surprise.
 - **Decks** are identity cards on a shelf: yours, built in, NetrunnerDB.
 - **Editor**: the card pool on one side and the deck on the other, by dragging.
@@ -75,7 +77,6 @@ A proposal to start the design pass from:
 
 To decide:
 
-- Does Play always go through Matchup, or straight into the last one again?
 - How are decks sorted and searched when there are thousands?
 
 ## NetrunnerDB

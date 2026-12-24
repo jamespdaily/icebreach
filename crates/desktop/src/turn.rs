@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use icebreach_engine::Side;
 
-use crate::game::Table;
+use crate::game::{Screen, Table};
 use crate::table::ease;
 
 /// How awake each side is and how dark a run makes it, from 0 to 1.
@@ -23,16 +23,16 @@ impl Turn {
         }
     }
 
-    /// Moves on towards whoever's turn it is, and into or out of a run.
-    fn towards(self, yours: bool, running: bool, ease: f32) -> Self {
+    /// Moves on towards which sides are awake, and into or out of a run.
+    fn towards(self, runner: bool, corp: bool, running: bool, ease: f32) -> Self {
         let near = |now: f32, active: bool| {
             let to = f32::from(u8::from(active));
             let next = now + (to - now) * ease;
             if (to - next).abs() < 0.002 { to } else { next }
         };
         Self {
-            runner: near(self.runner, yours),
-            corp: near(self.corp, !yours),
+            runner: near(self.runner, runner),
+            corp: near(self.corp, corp),
             dark: near(self.dark, running),
         }
     }
@@ -41,7 +41,10 @@ impl Turn {
 /// Follows the turn. It is only touched while it changes.
 pub fn pass(time: Res<Time>, table: Res<Table>, mut turn: ResMut<Turn>) {
     let running = table.scene.run.is_some();
-    let next = turn.towards(table.scene.yours, running, ease(&time, 3.2));
+    // Before a game, neither waits for the other.
+    let lobby = table.on != Screen::Game;
+    let (runner, corp) = (table.scene.yours || lobby, !table.scene.yours || lobby);
+    let next = turn.towards(runner, corp, running, ease(&time, 3.2));
     turn.set_if_neq(next);
 }
 
@@ -51,8 +54,9 @@ mod tests {
 
     #[test]
     fn only_the_side_whose_turn_it_is_stays_awake() {
-        let after =
-            |turn: Turn, yours| (0..300).fold(turn, |turn, _| turn.towards(yours, false, 0.05));
+        let after = |turn: Turn, yours| {
+            (0..300).fold(turn, |turn, _| turn.towards(yours, !yours, false, 0.05))
+        };
         let yours = after(Turn::default(), true);
         assert_eq!((yours.runner, yours.corp), (1.0, 0.0));
         let theirs = after(yours, false);

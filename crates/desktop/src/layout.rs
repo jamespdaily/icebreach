@@ -6,6 +6,8 @@
 use bevy::math::Vec2;
 use icebreach_play::show::{Board, CardShown, Name, Scene};
 
+use crate::game::Screen;
+
 /// Height of an upright card for a width of 1.
 pub const CARD: f32 = 1.397;
 /// Height of a piece of ice, which lies sideways, for a width of 1.
@@ -134,6 +136,42 @@ pub fn ice_y(lane: Lane, number: usize, of: usize) -> f32 {
 /// The edge of a piece of ice that a run comes up against.
 pub fn ice_front(lane: Lane, number: usize, of: usize) -> f32 {
     ice_y(lane, number, of) - ice_width(lane) * ICE / 2.0
+}
+
+/// Where the identity cards lie while decks are picked, and how wide they are.
+pub const RUNNER_SEAT: Vec2 = Vec2::new(-5.39, -2.1);
+pub const CORP_SEAT: Vec2 = Vec2::new(5.39, 2.1);
+pub const SEAT: f32 = 2.34;
+/// Whoever played last, large, while nothing is being played.
+pub const LAST: Vec2 = Vec2::new(3.26, -0.15);
+
+/// Where the two identities go when there is no game: only their portraits at
+/// home, and the whole cards where decks are picked. A Corp that is a surprise
+/// lies face down.
+pub fn seats(on: Screen, runner: Name, corp: Option<Name>) -> Vec<Place> {
+    let place = |key: &str, name, zone, at, width| Place {
+        key: key.to_owned(),
+        name,
+        zone,
+        at,
+        height: 0.1,
+        width,
+        turn: 0.0,
+    };
+    let runner = Some(runner);
+    match on {
+        Screen::Home => {
+            let at = Vec2::new(5.84, 2.28);
+            let runner = place("runner at home", runner, Zone::Identity, LAST, 4.7);
+            let corp = corp.map(|corp| place("corp at home", Some(corp), Zone::Identity, at, 1.66));
+            std::iter::once(runner).chain(corp).collect()
+        }
+        Screen::Matchup => vec![
+            place("runner's seat", runner, Zone::Rig, RUNNER_SEAT, SEAT),
+            place("corp's seat", corp, Zone::Root, CORP_SEAT, SEAT),
+        ],
+        Screen::Game => Vec::new(),
+    }
 }
 
 /// Where everything goes. `show` is a card being held up.

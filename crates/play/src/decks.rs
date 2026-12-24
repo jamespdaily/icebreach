@@ -246,8 +246,8 @@ pub const HELD_OUT: [&str; 16] = [
     "padma",
 ];
 
-/// Every deck of one side, by the name of its file.
-fn all_decks(side: Side) -> impl Iterator<Item = (&'static str, &'static Decklist)> {
+/// Every deck of one side that comes with the game, by the name of its file.
+pub fn all_decks(side: Side) -> impl Iterator<Item = (&'static str, &'static Decklist)> {
     let decks = DECKS.iter().map(|(file, list)| (*file, list));
     decks.filter(move |(_, list)| {
         cards::find(&list.deck.identity).is_some_and(|identity| identity.side == side)
@@ -639,21 +639,37 @@ impl Matchup {
         deck(self.runner)
     }
 
-    /// What to call it, such as "Loup against Weyland".
+    /// The one that is written like this, such as `loup-against-weyland`.
     #[must_use]
-    pub fn title(self) -> String {
-        let short = |list: &'static Decklist| {
-            let name = list.name.split_once(':');
-            name.map_or(&*list.name, |(short, _)| short)
+    pub fn named(name: &str) -> Option<Self> {
+        let (runner, corp) = name.split_once("-against-")?;
+        let file = |side, wanted| {
+            let mut files = all_decks(side).map(|(file, _)| file);
+            files.find(|file| *file == wanted)
         };
-        format!("{} against {}", short(self.runner()), short(self.corp()))
+        Some(Self {
+            corp: file(Side::Corp, corp)?,
+            runner: file(Side::Runner, runner)?,
+        })
     }
 
-    /// The one after this, and the first after the last.
+    /// The same, but with this deck from [`all_decks`] in place of the one on its
+    /// side.
     #[must_use]
-    pub fn next(self) -> Self {
-        let place = Self::ALL.iter().position(|matchup| *matchup == self);
-        Self::ALL[place.map_or(0, |place| (place + 1) % Self::ALL.len())]
+    pub fn with(self, side: Side, file: &'static str) -> Self {
+        match side {
+            Side::Corp => Self { corp: file, ..self },
+            Side::Runner => Self {
+                runner: file,
+                ..self
+            },
+        }
+    }
+
+    /// Whether one side has the deck of this name.
+    #[must_use]
+    pub fn has(self, file: &str) -> bool {
+        self.corp == file || self.runner == file
     }
 
     /// Every card that can turn up, once each.
@@ -731,6 +747,22 @@ mod tests {
             let side = |deck: &Decklist| cards::find(&deck.deck.identity).map(|def| def.side);
             assert_eq!(side(matchup.corp()), Some(Side::Corp));
             assert_eq!(side(matchup.runner()), Some(Side::Runner));
+        }
+    }
+
+    #[test]
+    fn any_two_decks_can_meet_and_be_remembered() {
+        for (corp, _) in all_decks(Side::Corp) {
+            for (runner, _) in all_decks(Side::Runner) {
+                let matchup = Matchup::STARTER
+                    .with(Side::Corp, corp)
+                    .with(Side::Runner, runner);
+                assert!(matchup.has(corp) && matchup.has(runner));
+                assert_eq!(Matchup::named(&matchup.to_string()), Some(matchup));
+            }
+        }
+        for name in ["", "loup", "weyland-against-loup", "loup-against-nobody"] {
+            assert_eq!(Matchup::named(name), None, "{name:?}");
         }
     }
 

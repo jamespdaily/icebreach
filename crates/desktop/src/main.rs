@@ -19,6 +19,7 @@ mod drag;
 mod game;
 mod hud;
 mod layout;
+mod menu;
 mod mesh;
 mod places;
 mod run;
@@ -40,24 +41,34 @@ use bevy::render::camera::MipBias;
 use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
-use game::{Happened, Pick, Playback, Preview, Table};
+use game::{Go, Happened, Pick, Playback, Preview, Screen, Table};
 use icebreach_play::Session;
 
 fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
-    let matchup = check.matchup;
-    let backgrounds = check.backgrounds.unwrap_or_else(|| {
-        if check.scripted() {
-            settings::Backgrounds::default()
-        } else {
-            settings::Backgrounds::remembered()
-        }
-    });
-    let mut table = if check.punishing {
-        Table::playing(matchup, Session::punishing(matchup, seed))
+    let settings::Remembered {
+        backgrounds,
+        mut picked,
+    } = if check.scripted() {
+        settings::Remembered::default()
     } else {
-        Table::new(matchup, seed)
+        settings::Remembered::last()
+    };
+    let backgrounds = check.backgrounds.unwrap_or(backgrounds);
+    if let Some(matchup) = check.asked() {
+        picked = menu::Picked {
+            matchup,
+            surprise: false,
+        };
+    }
+    let matchup = picked.matchup;
+    let mut table = match check.begins() {
+        Screen::Game if check.punishing => {
+            Table::playing(matchup, Session::punishing(matchup, seed))
+        }
+        Screen::Game => Table::new(matchup, seed),
+        lobby => Table::empty(lobby, matchup, picked.surprise),
     };
     table.skip(check.played);
     let mut app = App::new();
@@ -81,6 +92,7 @@ fn main() -> AppExit {
         scene::plugin,
         shafts::plugin,
         choices::plugin,
+        menu::plugin,
     ))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
@@ -90,6 +102,7 @@ fn main() -> AppExit {
     .insert_resource(GlobalAmbientLight::NONE)
     .insert_resource(theme::Theme::new(&table, backgrounds))
     .insert_resource(backgrounds)
+    .insert_resource(picked)
     .init_resource::<settings::Open>()
     .insert_resource(table)
     .insert_resource(check.clock())
@@ -114,6 +127,7 @@ fn main() -> AppExit {
             (
                 game::land,
                 game::pick,
+                menu::go,
                 game::play,
                 drag::forget,
                 drag::raise,
@@ -131,6 +145,7 @@ fn main() -> AppExit {
                 scene::light_rings,
                 scene::stir,
                 table::draw_piles,
+                counters::hide_heap,
                 drag::light_area,
             ),
             cards::frame
@@ -156,6 +171,7 @@ fn main() -> AppExit {
                 .chain(),
             (
                 hud::draw,
+                (menu::draw, menu::point_out, menu::keep_places).chain(),
                 choices::aim,
                 choices::light_up,
                 choices::light_subroutines,
@@ -239,11 +255,9 @@ fn fit_view(window: Single<&Window>, mut camera: Single<&mut Projection>) {
 }
 
 fn keys(
-    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut playback: ResMut<Playback>,
-    mut table: ResMut<Table>,
-    mut asked: Local<Option<f32>>,
+    table: Res<Table>,
     mut window: Single<&mut Window>,
     mut picks: MessageWriter<Pick>,
     mut settings: ResMut<settings::Open>,
@@ -255,17 +269,6 @@ fn keys(
             _ => WindowMode::Windowed,
         };
     }
-    if keys.just_pressed(KeyCode::F2) && !playback.busy() {
-        let now = time.elapsed_secs();
-        // Asks once first, because the game being played is lost.
-        if asked.take().is_some_and(|then| now - then < 5.0) {
-            picks.write(Pick::OtherDecks);
-        } else {
-            *asked = Some(now);
-            let next = table.matchup.next().title();
-            table.caption = format!("Press F2 again to leave this game and play {next}");
-        }
-    }
     if keys.just_pressed(KeyCode::Space) {
         playback.hurry();
     }
@@ -274,8 +277,11 @@ fn keys(
     }
     if keys.just_pressed(KeyCode::Escape) {
         // It closes what is open, or opens the settings if nothing is.
-        if settings.0 || table.menu.is_none() && dragging.0.is_none() {
+        let nothing = table.menu.is_none() && dragging.0.is_none();
+        if settings.0 || nothing && table.on != Screen::Matchup {
             settings.0 = !settings.0;
+        } else if table.on == Screen::Matchup {
+            picks.write(Pick::Go(Go::Home));
         } else {
             picks.write(Pick::CloseMenu);
         }

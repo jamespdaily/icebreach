@@ -16,15 +16,17 @@ PLAYING
   Click End turn, at the right, when you have no clicks left.
   Point at any face-up card to read it.
 
-  You play Loup, an Anarch, against Weyland. The Corp thinks ahead: it knows
-  which cards are in your deck, but never looks at your grip.
+  You play the Runner. Pick your deck and the Corp's from the small portraits,
+  or the ? to be surprised, then choose Jack in. Leaving for Home keeps your game
+  waiting there until you close Icebreach.
+  The Corp thinks ahead: it knows which cards are in your deck, but never looks
+  at your grip.
 
 KEYS
-  F2   New game with the other decks: the plain starter decks, or back again
   F11  Full screen
   U    Take back the last choice, if nothing was revealed since
-  Esc  Settings, where you can change the backgrounds. So does the button in the
-       top left corner.
+  Esc  Settings, where you can change the backgrounds or go home. So does the
+       button in the top left corner.
 
 This is an unofficial, non-commercial fan project. It is not made or endorsed
 by Null Signal Games. CREDITS.md lists the artists whose work it uses.

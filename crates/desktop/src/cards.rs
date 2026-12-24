@@ -6,12 +6,15 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use icebreach_engine::CardType;
 use icebreach_play::Matchup;
 use icebreach_play::show::Name;
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
-use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, ICE, Place, ROOT_Y, STACK, Zone, places};
+use crate::game::{Pick, Playback, Screen, Table};
+use crate::layout::{
+    CARD, CORP_SEAT, ICE, Place, ROOT_Y, RUNNER_SEAT, SEAT, STACK, Zone, places, seats,
+};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, seen};
 use crate::theme::Theme;
@@ -55,6 +58,8 @@ struct CardMeshes {
     runner: Handle<Mesh>,
     corp: Handle<Mesh>,
     frame: Handle<Mesh>,
+    /// Around a portrait that is much larger.
+    thin_frame: Handle<Mesh>,
     portrait_outline: Handle<Mesh>,
 }
 
@@ -105,18 +110,33 @@ fn printed(image: Handle<Image>) -> StandardMaterial {
     flat(Color::srgb(0.95, 0.95, 0.95), Some(image))
 }
 
-/// Loads the pictures of every card in the decks being played.
+/// How many seconds decks have to stay picked before all their cards are loaded.
+const SETTLED: f32 = 0.7;
+
+/// Loads the pictures of every card in the decks being played: at once in a game,
+/// and once the player has stopped looking around while decks are picked.
 pub fn fetch(
+    time: Res<Time>,
     table: Res<Table>,
     assets: Res<AssetServer>,
     mut art: ResMut<CardArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut playing: Local<Option<Matchup>>,
+    mut picked: Local<Option<(Matchup, f32)>>,
+    mut loaded: Local<Option<Matchup>>,
 ) {
-    if playing.replace(table.matchup) == Some(table.matchup) {
+    let new = picked.is_none_or(|(matchup, _)| matchup != table.matchup);
+    let since = picked.filter(|_| !new).map_or(0.0, |(_, since)| since);
+    *picked = Some((table.matchup, since + time.delta_secs()));
+    let all = table.on == Screen::Game || since > SETTLED;
+    if !new && (!all || *loaded == Some(table.matchup)) {
         return;
     }
-    for def in table.matchup.cards() {
+    if all {
+        *loaded = Some(table.matchup);
+    }
+    let mut cards = table.matchup.cards();
+    cards.retain(|def| all || matches!(def.card_type, CardType::Identity { .. }));
+    for def in cards {
         let name = def.id;
         if art.fronts.contains_key(name) {
             continue;
@@ -184,6 +204,7 @@ impl CardMeshes {
             runner: portrait(meshes, Vec2::new(0.5, 0.33), 0.27),
             corp: portrait(meshes, Vec2::new(0.5, 0.33), 0.32),
             frame: meshes.add(Shape::default().hexagon_band(0.11).build()),
+            thin_frame: meshes.add(Shape::default().hexagon_band(0.055).build()),
             portrait_outline: meshes.add(Shape::default().hexagon_band(0.18).build()),
         }
     }
@@ -393,6 +414,15 @@ fn origin(place: &Place, table: &Table) -> Transform {
             Some(run) => (lane(&run.server), ROOT_Y),
             None => (lane("HQ"), ROOT_Y),
         },
+        // From where they sat while decks were picked.
+        Zone::Identity if table.on == Screen::Game => {
+            let runner = place.at.y < 0.0;
+            return resting(&Place {
+                at: if runner { RUNNER_SEAT } else { CORP_SEAT },
+                width: SEAT,
+                ..place.clone()
+            });
+        }
         _ => return resting(place),
     };
     let hidden = Place {
@@ -418,7 +448,12 @@ pub fn deal(
     if !table.is_changed() {
         return;
     }
-    let mut wanted = places(&table.scene, table.show);
+    let mut wanted = if table.on == Screen::Game {
+        places(&table.scene, table.show)
+    } else {
+        let corp = Some(table.scene.board.identity).filter(|name| !name.is_empty());
+        seats(table.on, table.scene.identity, corp)
+    };
     let mut left: Vec<(Entity, Place)> = Vec::new();
     let mut moves: Vec<(Entity, Place)> = Vec::new();
     for (entity, card, ..) in &cards {
@@ -429,7 +464,10 @@ pub fn deal(
         }
     }
     wanted.retain(|place| {
-        let fits = |(_, old): &(Entity, Place)| old.name == place.name;
+        // A portrait is another shape than a card.
+        let portrait = |place: &Place| place.zone == Zone::Identity;
+        let fits =
+            |(_, old): &(Entity, Place)| old.name == place.name && portrait(old) == portrait(place);
         let Some(number) = left.iter().position(fits).filter(|_| place.name.is_some()) else {
             return true;
         };
@@ -514,8 +552,13 @@ pub fn deal(
             } else {
                 &art.corp_frame
             };
+            let around = if place.width > SEAT {
+                &meshes.thin_frame
+            } else {
+                &meshes.frame
+            };
             let frame = commands.spawn((
-                Mesh3d(meshes.frame.clone()),
+                Mesh3d(around.clone()),
                 MeshMaterial3d(frame.clone()),
                 Transform::from_xyz(0.0, 0.002, 0.0),
             ));
