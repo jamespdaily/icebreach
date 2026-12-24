@@ -155,22 +155,38 @@ pub fn accent(identity: Name) -> LinearRgba {
     }
 }
 
-/// Where an identity's faction is at home.
-pub fn home_of(identity: Name) -> &'static Place {
-    match cards::find(identity).map(|def| def.side) {
-        Some(Side::Runner) => runner(identity).place,
-        _ => corp(identity).place,
-    }
-}
-
 fn faction(card: Name) -> Option<Faction> {
     cards::find(card).map(|def| def.faction)
 }
 
 /// Changes the look when other people sit down to play, or when the player asks
-/// for other backgrounds.
-pub fn choose(table: Res<Table>, backgrounds: Res<Backgrounds>, mut theme: ResMut<Theme>) {
-    theme.set_if_neq(Theme::new(&table, *backgrounds));
+/// for other backgrounds. The last places stay until the next have loaded, so
+/// that nothing goes dark in between.
+pub fn choose(
+    table: Res<Table>,
+    backgrounds: Res<Backgrounds>,
+    assets: Res<AssetServer>,
+    mut theme: ResMut<Theme>,
+    mut coming: Local<Vec<Handle<Image>>>,
+) {
+    let next = Theme::new(&table, *backgrounds);
+    if next == *theme {
+        coming.clear();
+        return;
+    }
+    let files = [next.corp_place, next.runner_place].map(Place::files);
+    *coming = files
+        .into_iter()
+        .flatten()
+        .map(|file| assets.load(file))
+        .collect();
+    let waiting = |picture: &Handle<Image>| {
+        let state = assets.load_state(picture);
+        !state.is_loaded() && !state.is_failed()
+    };
+    if !coming.iter().any(waiting) {
+        *theme = next;
+    }
 }
 
 #[cfg(test)]

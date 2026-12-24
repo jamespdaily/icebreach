@@ -1,7 +1,7 @@
 //! What comes before a game: home, and where the decks are picked. Both are the
 //! same table with nobody playing at it yet.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -9,6 +9,7 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_engine::{Faction, Side, cards};
 use icebreach_play::show::{Name, title};
+use icebreach_play::text::count;
 use icebreach_play::{Decklist, Matchup, all_decks};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
@@ -16,9 +17,9 @@ use crate::choices::{Cut, Face, Look, Pen, picked_by};
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
 use crate::layout::{CARD, CORP_SEAT, LAST, RUNNER_SEAT, SEAT};
-use crate::settings::{Backgrounds, Open};
+use crate::settings::Open;
 use crate::table::{VIEW, at};
-use crate::theme::{Theme, accent, home_of};
+use crate::theme::{Theme, accent};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(UiMaterialPlugin::<Hexagon>::default())
@@ -180,14 +181,19 @@ impl UiMaterial for Hexagon {
     }
 }
 
-/// A deck that can be picked. `None` is a surprise.
+/// Someone to play as or against. `None` is a surprise.
 #[derive(Component, Clone, Copy)]
 pub struct Choice {
     side: Side,
-    deck: Option<&'static Decklist>,
+    who: Option<Name>,
+    decks: usize,
     colour: LinearRgba,
     picked: bool,
 }
+
+/// A line that picks the deck in this file.
+#[derive(Component)]
+pub struct Listed(pub &'static str);
 
 impl Choice {
     fn frame(&self, lit: bool) -> Frame {
@@ -203,14 +209,16 @@ impl Choice {
     }
 
     fn name(&self) -> &'static str {
-        self.deck.map_or("A surprise", |list| &list.name)
+        self.who.map_or("A surprise", title)
     }
 
     fn detail(&self) -> String {
-        match self.deck {
-            Some(list) => said_of(list),
-            None => "You find out who it is once you jack in".to_owned(),
-        }
+        let Some(who) = self.who else {
+            return "You find out who it is once you jack in".to_owned();
+        };
+        let faction = cards::find(who).and_then(|def| faction_name(def.faction));
+        let faction = faction.unwrap_or("No faction");
+        format!("{faction}, {}", count(self.decks, "deck"))
     }
 }
 
@@ -238,8 +246,8 @@ const fn faction_name(faction: Faction) -> Option<&'static str> {
     }
 }
 
-/// The name of the deck that is picked or pointed at, or what there is to say
-/// about it.
+/// The name of whoever is picked or pointed at, or what there is to say about
+/// them.
 #[derive(Component)]
 pub struct Said {
     side: Side,
@@ -247,30 +255,49 @@ pub struct Said {
 }
 
 /// How far a small portrait reaches from its middle, and how far apart they are.
-const REACH: f32 = 41.0;
-const APART: Vec2 = Vec2::new(76.0, 66.0);
-
-/// The decks of one side in rows, one for each faction, and those of no faction.
-fn shelves(side: Side) -> (Vec<Vec<Deck>>, Vec<Deck>) {
-    let mut factions: Vec<(Faction, Vec<Deck>)> = Vec::new();
-    let mut others = Vec::new();
-    for (file, list) in all_decks(side) {
-        let faction = cards::find(identity(list)).map(|def| def.faction);
-        match faction.filter(|faction| faction_name(*faction).is_some()) {
-            None => others.push((file, list)),
-            Some(faction) => match factions.iter_mut().find(|(other, _)| *other == faction) {
-                Some((_, row)) => row.push((file, list)),
-                None => factions.push((faction, vec![(file, list)])),
-            },
-        }
-    }
-    (factions.into_iter().map(|(_, row)| row).collect(), others)
-}
+const REACH: f32 = 38.0;
+const APART: Vec2 = Vec2::new(70.0, 61.0);
 
 /// A deck and the name of its file.
 type Deck = (&'static str, &'static Decklist);
+/// Everyone of one faction who has decks, and those.
+type Row = Vec<(Name, Vec<Deck>)>;
 
-/// Draws home or the decks, whenever the table changes to them.
+/// Everyone who can be played on one side, in a row for each faction. Those of no
+/// faction come last.
+fn shelves(side: Side) -> Vec<Row> {
+    let mut rows: Vec<(Option<&str>, Row)> = Vec::new();
+    for deck in all_decks(side) {
+        let who = identity(deck.1);
+        let faction = cards::find(who).and_then(|def| faction_name(def.faction));
+        let number = rows.iter().position(|(other, _)| *other == faction);
+        let number = number.unwrap_or_else(|| {
+            rows.push((faction, Vec::new()));
+            rows.len() - 1
+        });
+        let row = &mut rows[number].1;
+        match row.iter_mut().find(|(other, _)| *other == who) {
+            Some((_, decks)) => decks.push(deck),
+            None => row.push((who, vec![deck])),
+        }
+    }
+    rows.sort_by_key(|(faction, _)| faction.is_none());
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// What sets a deck apart from others with the same identity, which its name
+/// begins with.
+fn short_name(list: &Decklist) -> String {
+    let name = list
+        .name
+        .split_once(": ")
+        .map_or(&*list.name, |(_, own)| own);
+    let mut letters = name.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+/// Draws home or the decks, whenever the table or its colours change.
 pub fn draw(
     mut commands: Commands,
     table: Res<Table>,
@@ -282,7 +309,8 @@ pub fn draw(
     mut faces: ResMut<Assets<Face>>,
     mut hexagons: ResMut<Assets<Hexagon>>,
 ) {
-    if !table.is_changed() || table.on == Screen::Game {
+    let changed = table.is_changed() || theme.is_changed();
+    if !changed || table.on == Screen::Game {
         return;
     }
     let mut pen = Pen {
@@ -312,29 +340,10 @@ pub fn draw(
             pen.wide_key(spot, "Jack in", warning, size, Pick::Go(Go::Start));
         });
     commands
-        .spawn(centred(at(6.17, -3.5, 0.0)))
+        .spawn(centred(at(-6.2, 3.55, 0.0)))
         .with_children(|spot| {
             pen.key(spot, "Back", &[], Look::Dark, Some(Pick::Go(Go::Home)));
         });
-}
-
-/// Keeps the pictures of every place at hand while decks are picked, so that the
-/// table never goes dark while it changes.
-pub fn keep_places(
-    table: Res<Table>,
-    backgrounds: Res<Backgrounds>,
-    assets: Res<AssetServer>,
-    mut kept: Local<Vec<Handle<Image>>>,
-) {
-    if table.on != Screen::Matchup || *backgrounds != Backgrounds::Factions {
-        kept.clear();
-    } else if kept.is_empty() {
-        let decks = [Side::Corp, Side::Runner].into_iter().flat_map(all_decks);
-        let files: HashSet<_> = decks
-            .flat_map(|(_, list)| home_of(identity(list)).files())
-            .collect();
-        kept.extend(files.into_iter().map(|file| assets.load(file)));
-    }
 }
 
 /// Something whose middle is on a point of the table.
@@ -469,7 +478,8 @@ fn standing(game: &Table) -> String {
     format!("Against {corp}, {yours} points to {theirs}")
 }
 
-/// Every deck of one side, beside the identity of the one that is picked.
+/// Everyone who can be played on one side, and the decks of whoever is picked,
+/// beside their card.
 fn decks(
     commands: &mut Commands,
     side: Side,
@@ -478,6 +488,10 @@ fn decks(
     hexagons: &mut Assets<Hexagon>,
     pen: &Pen,
 ) {
+    const MARGIN: f32 = 36.0;
+    /// Where the deck names begin, past the widest row of portraits.
+    const NAMES: f32 = 590.0;
+    const WIDE: f32 = 950.0;
     let corp = side == Side::Corp;
     let (seat, inwards) = if corp {
         (CORP_SEAT, -1.0)
@@ -486,13 +500,32 @@ fn decks(
     };
     let tall = SEAT * CARD * 135.0;
     let edge = seat + Vec2::new(inwards * SEAT / 2.0, SEAT * CARD / 2.0);
-    let (rows, others) = shelves(side);
-    let wide = 980.0;
     let across = if corp { -100.0 } else { 0.0 };
-    let deck = if corp {
-        (!picked.surprise).then(|| picked.matchup.corp())
-    } else {
-        Some(picked.matchup.runner())
+    let rows = shelves(side);
+    let is_picked = |(file, _): &Deck| !(corp && picked.surprise) && picked.matchup.has(file);
+    let mut everyone = rows.iter().flatten();
+    let now = everyone.find(|(_, decks)| decks.iter().any(is_picked));
+    let choice = |of: Option<&(Name, Vec<Deck>)>| Choice {
+        side,
+        who: of.map(|(who, _)| *who),
+        decks: of.map_or(0, |(_, decks)| decks.len()),
+        colour: of.map_or(LinearRgba::rgb(0.3, 0.36, 0.6), |(who, _)| accent(who)),
+        picked: of.map(|(who, _)| who) == now.map(|(who, _)| who),
+    };
+    let go = |file| {
+        if corp {
+            Go::Corp(file)
+        } else {
+            Go::Runner(file.unwrap_or_default())
+        }
+    };
+    // Counted from the card, which is at the right of the Corp's.
+    let from_card = |distance: f32, wide: f32| {
+        if corp {
+            WIDE - distance - wide
+        } else {
+            distance
+        }
     };
     commands
         .spawn((
@@ -500,7 +533,7 @@ fn decks(
             Pin(at(edge.x, edge.y, 0.0)),
             Node {
                 position_type: PositionType::Absolute,
-                width: px(wide),
+                width: px(WIDE),
                 height: px(tall),
                 ..default()
             },
@@ -510,111 +543,106 @@ fn decks(
             Pickable::IGNORE,
         ))
         .with_children(|band| {
-            let margin = 44.0;
+            let l = pen.letters;
             let heading = Node {
                 position_type: PositionType::Absolute,
-                top: px(26),
-                left: if corp { auto() } else { px(margin) },
-                right: if corp { px(margin) } else { auto() },
+                top: px(16),
+                left: if corp { auto() } else { px(MARGIN) },
+                right: if corp { px(MARGIN) } else { auto() },
                 flex_direction: FlexDirection::Column,
                 align_items: if corp {
                     AlignItems::End
                 } else {
                     AlignItems::Start
                 },
-                row_gap: px(5),
+                row_gap: px(3),
                 ..default()
-            };
-            let now = Choice {
-                side,
-                deck,
-                colour: LinearRgba::WHITE,
-                picked: true,
             };
             band.spawn((heading, Pickable::IGNORE))
                 .with_children(|words| {
-                    let l = pen.letters;
+                    let now = choice(now);
                     let said = |name| Said { side, name };
                     words.spawn((said(true), l.text(now.name(), Size::Title, INK)));
                     words.spawn((said(false), l.text(&now.detail(), Size::Words, SOFT)));
                 });
-            let mut hang = |column: f32, row: usize, deck: Option<Deck>| {
-                let list = deck.map(|(_, list)| list);
-                let name = list.map(identity);
-                let choice = Choice {
-                    side,
-                    deck: list,
-                    colour: name.map_or(LinearRgba::rgb(0.3, 0.36, 0.6), accent),
-                    picked: match deck {
-                        Some((file, _)) => !(corp && picked.surprise) && picked.matchup.has(file),
-                        None => picked.surprise,
-                    },
-                };
-                let file = deck.map(|(file, _)| file);
-                let to = match (corp, file) {
-                    (false, Some(file)) => Go::Runner(file),
-                    (_, file) => Go::Corp(file),
-                };
-                // Every other row stands between the portraits of the last.
-                let aside = if row % 2 == 1 { 0.5 } else { 0.0 };
-                let from_edge = margin - 4.0 + (column + aside) * APART.x;
-                let left = if corp {
-                    wide - from_edge - APART.x
-                } else {
-                    from_edge
-                };
-                let mut cell = band.spawn((
-                    choice,
-                    Hovered(false),
-                    Node {
-                        width: px(APART.x),
-                        height: px(APART.y),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        ..spot(left, 118.0 + row as f32 * APART.y)
-                    },
-                    ZIndex(i32::from(choice.picked)),
-                ));
-                let picture = name.and_then(|name| portraits.identities.get(name));
-                cell.with_child((
-                    MaterialNode(hexagons.add(Hexagon {
-                        frame: choice.frame(false),
-                        picture: picture.unwrap_or(&portraits.unknown).clone(),
-                    })),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: px(4.0 * REACH),
-                        height: px(4.0 * REACH),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-                if deck.is_none() {
-                    cell.with_child(pen.letters.text("?", Size::Purse, Color::WHITE));
-                }
-                cell.observe(pointed_at).observe(left_alone);
-                picked_by(&mut cell, Pick::Go(to));
-            };
             for (number, row) in rows.iter().enumerate() {
-                for (column, deck) in row.iter().enumerate() {
+                // The surprise is in the last row.
+                let surprise = corp && number == rows.len() - 1;
+                let all = row.iter().map(Some).chain(surprise.then_some(None));
+                let count = row.len() + usize::from(surprise);
+                for (column, someone) in all.enumerate() {
                     // Both sides read from left to right.
-                    let column = if corp { row.len() - 1 - column } else { column };
-                    hang(column as f32, number, Some(*deck));
+                    let column = if corp { count - 1 - column } else { column };
+                    // Every other row stands between the portraits of the last.
+                    let aside = if number % 2 == 1 { 0.5 } else { 0.0 };
+                    let distance = MARGIN - 3.0 + (column as f32 + aside) * APART.x;
+                    let place = spot(from_card(distance, APART.x), 98.0 + number as f32 * APART.y);
+                    let choice = choice(someone);
+                    let picture = choice.who.and_then(|who| portraits.identities.get(who));
+                    let picture = picture.unwrap_or(&portraits.unknown).clone();
+                    // Picking someone again keeps the deck they have.
+                    let decks = someone.map(|(_, decks)| decks.iter());
+                    let deck = decks.and_then(|mut decks| {
+                        decks.clone().find(|deck| is_picked(deck)).or(decks.next())
+                    });
+                    let mut cell = band.spawn((
+                        choice,
+                        Hovered(false),
+                        Node {
+                            width: px(APART.x),
+                            height: px(APART.y),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            ..place
+                        },
+                        ZIndex(i32::from(choice.picked)),
+                    ));
+                    cell.with_child((
+                        MaterialNode(hexagons.add(Hexagon {
+                            frame: choice.frame(false),
+                            picture,
+                        })),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            width: px(4.0 * REACH),
+                            height: px(4.0 * REACH),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                    if someone.is_none() {
+                        cell.with_child(l.text("?", Size::Purse, Color::WHITE));
+                    }
+                    cell.observe(pointed_at).observe(left_alone);
+                    picked_by(&mut cell, Pick::Go(go(deck.map(|(file, _)| *file))));
                 }
             }
-            // Those of no faction stand at the end.
-            let end = rows.iter().map(Vec::len).max().unwrap_or(0) as f32 + 0.35;
-            let surprise = corp.then_some(None);
-            let others = surprise.into_iter().chain(others.into_iter().map(Some));
-            for (row, deck) in others.enumerate() {
-                hang(end, row, deck);
-            }
+            let Some((_, decks)) = now else { return };
+            let wide = WIDE - NAMES;
+            band.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(8),
+                    ..spot(from_card(NAMES, wide), 98.0)
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|names| {
+                for deck in decks {
+                    let (file, list) = *deck;
+                    let pick = Pick::Go(go(Some(file)));
+                    let line = pen.choice(names, &short_name(list), is_picked(deck), wide, pick);
+                    if !corp {
+                        names.commands_mut().entity(line).insert(Listed(file));
+                    }
+                }
+            });
         });
 }
 
 /// Dark behind the decks, as if they were pulled out from behind the card.
 fn drawer(to_the_left: bool) -> BackgroundGradient {
-    let stops = [(0.93, 0.0), (0.88, 62.0), (0.0, 100.0)];
+    let stops = [(0.93, 0.0), (0.86, 88.0), (0.0, 100.0)];
     let stops = stops.map(|(dark, along)| ColorStop::percent(PANEL.with_alpha(dark), along));
     BackgroundGradient::from(if to_the_left {
         LinearGradient::to_left(stops.into())
@@ -623,7 +651,7 @@ fn drawer(to_the_left: bool) -> BackgroundGradient {
     })
 }
 
-/// Lights the deck being pointed at, and says what it is.
+/// Lights whoever is being pointed at, and says who they are.
 pub fn point_out(
     choices: Query<(Ref<Hovered>, &Choice, &Children)>,
     hexagons: Query<&MaterialNode<Hexagon>>,
@@ -667,23 +695,27 @@ pub fn point_out(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
 
     use super::*;
 
     #[test]
-    fn every_deck_has_a_place_and_a_portrait() {
+    fn every_deck_has_a_place_and_everyone_a_portrait() {
         let portraits = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/portraits");
         assert!(portraits.join("corp_back.jpg").exists());
         for side in [Side::Corp, Side::Runner] {
-            let (rows, others) = shelves(side);
-            assert!(rows.iter().all(|row| row.len() <= 10));
-            assert!(rows.len() <= 4 && others.len() < 4);
-            let shown = rows.iter().flatten().chain(&others);
-            assert_eq!(shown.clone().count(), all_decks(side).count());
-            for (file, list) in shown {
-                let portrait = portraits.join(format!("{}.jpg", identity(list)));
-                assert!(portrait.exists(), "{file} has no portrait");
+            let rows = shelves(side);
+            assert!(rows.len() <= 5 && rows.iter().all(|row| row.len() <= 7));
+            let everyone = || rows.iter().flatten();
+            let decks: usize = everyone().map(|(_, decks)| decks.len()).sum();
+            assert_eq!(decks, all_decks(side).count());
+            for (who, decks) in everyone() {
+                assert!(portraits.join(format!("{who}.jpg")).exists(), "{who}");
+                // More would not fit beside the portraits.
+                assert!(decks.len() <= 7, "{who}");
+                let names: HashSet<_> = decks.iter().map(|(_, list)| short_name(list)).collect();
+                assert_eq!(names.len(), decks.len(), "{who} has two decks of one name");
             }
         }
     }

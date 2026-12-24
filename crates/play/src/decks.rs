@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use icebreach_engine::{CardDef, CardType, Deck, Setup, Side, cards};
+use icebreach_engine::{CardDef, CardType, Deck, Faction, Setup, Side, cards};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -65,6 +65,84 @@ impl Decklist {
                 cards: deck,
             },
         })
+    }
+}
+
+impl Decklist {
+    /// Its cards and how many there are of each, by kind and then by name, the
+    /// way NetrunnerDB lists them.
+    #[must_use]
+    pub fn groups(&self) -> Vec<(&'static str, Vec<(usize, &'static CardDef)>)> {
+        let mut all: Vec<(usize, &'static CardDef)> = Vec::new();
+        for (id, copies) in &self.deck.cards {
+            let Some(card) = cards::find(id) else {
+                continue;
+            };
+            match all.iter_mut().find(|(_, other)| other.id == card.id) {
+                Some((count, _)) => *count += copies,
+                None => all.push((*copies, card)),
+            }
+        }
+        all.sort_by_key(|(_, card)| plain(card.title));
+        let groups = KINDS.map(|kind| {
+            let ours = all.iter().filter(|(_, card)| kind_of(card) == kind);
+            (kind, ours.copied().collect::<Vec<_>>())
+        });
+        let used = groups.into_iter().filter(|(_, cards)| !cards.is_empty());
+        used.collect()
+    }
+
+    /// What one copy of a card costs this deck in influence.
+    #[must_use]
+    pub fn influence_of(&self, card: &CardDef) -> u32 {
+        let own = cards::find(&self.deck.identity).map(|identity| identity.faction);
+        let neutral = matches!(card.faction, Faction::NeutralCorp | Faction::NeutralRunner);
+        if neutral || own == Some(card.faction) {
+            0
+        } else {
+            card.influence.unwrap_or(0)
+        }
+    }
+
+    /// The influence it spends, and how much it may spend if there is a limit.
+    #[must_use]
+    pub fn influence(&self) -> (u32, Option<u32>) {
+        let spent = self.deck.cards.iter().map(|(id, copies)| {
+            let each = cards::find(id).map_or(0, |card| self.influence_of(card));
+            each * u32::try_from(*copies).unwrap_or(u32::MAX)
+        });
+        let identity = cards::find(&self.deck.identity);
+        (spent.sum(), identity.and_then(|def| def.influence_limit))
+    }
+}
+
+/// The headings of a list, in their order.
+const KINDS: [&str; 10] = [
+    "Event",
+    "Hardware",
+    "Resource",
+    "Icebreaker",
+    "Program",
+    "Agenda",
+    "Asset",
+    "Upgrade",
+    "Operation",
+    "ICE",
+];
+
+const fn kind_of(card: &CardDef) -> &'static str {
+    match card.card_type {
+        CardType::Identity { .. } => "Identity",
+        CardType::Event => "Event",
+        CardType::Hardware { .. } => "Hardware",
+        CardType::Resource => "Resource",
+        CardType::Program { .. } if card.is_icebreaker() => "Icebreaker",
+        CardType::Program { .. } => "Program",
+        CardType::Agenda { .. } => "Agenda",
+        CardType::Asset { .. } => "Asset",
+        CardType::Upgrade { .. } => "Upgrade",
+        CardType::Operation { .. } => "Operation",
+        CardType::Ice { .. } => "ICE",
     }
 }
 
@@ -763,6 +841,18 @@ mod tests {
         }
         for name in ["", "loup", "weyland-against-loup", "loup-against-nobody"] {
             assert_eq!(Matchup::named(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_has_every_card_and_spends_no_more_influence_than_it_may() {
+        for (file, list) in [Side::Corp, Side::Runner].into_iter().flat_map(all_decks) {
+            let listed = list.groups().into_iter().flat_map(|(_, cards)| cards);
+            let listed: usize = listed.map(|(copies, _)| copies).sum();
+            let held: usize = list.deck.cards.iter().map(|(_, copies)| copies).sum();
+            assert_eq!(listed, held, "{file}");
+            let (spent, limit) = list.influence();
+            assert!(limit.is_none_or(|limit| spent <= limit), "{file}");
         }
     }
 

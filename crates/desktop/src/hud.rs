@@ -341,7 +341,7 @@ pub fn draw(
     let pointed = pointed.map(|(pad, _)| pad.0.clone());
     let now = (busy, pointed);
     let lobby = table.on != Screen::Game;
-    if !table.is_changed() && (lobby || *before == now) {
+    if !table.is_changed() && !theme.is_changed() && (lobby || *before == now) {
         return;
     }
     before.clone_from(&now);

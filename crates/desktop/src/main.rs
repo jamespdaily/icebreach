@@ -15,6 +15,7 @@ mod check;
 mod choices;
 mod console;
 mod counters;
+mod decklist;
 mod drag;
 mod game;
 mod hud;
@@ -114,6 +115,7 @@ fn main() -> AppExit {
     .init_resource::<drag::Raised>()
     .init_resource::<table::Soft>()
     .init_resource::<cards::CardArt>()
+    .init_resource::<cards::Shrinking>()
     .init_resource::<run::RunArt>()
     .init_resource::<hud::Letters>()
     .add_message::<Happened>()
@@ -171,7 +173,13 @@ fn main() -> AppExit {
                 .chain(),
             (
                 hud::draw,
-                (menu::draw, menu::point_out, menu::keep_places).chain(),
+                (
+                    menu::draw,
+                    menu::point_out,
+                    decklist::draw,
+                    decklist::show_front,
+                )
+                    .chain(),
                 choices::aim,
                 choices::light_up,
                 choices::light_subroutines,

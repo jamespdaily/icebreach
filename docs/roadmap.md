@@ -68,6 +68,8 @@ everything about decks of your own.
 - **Home** is the table itself, with the last deck on it.
 - **Matchup** always comes before a game, with the last decks picked. It shows both identities, the difficulty and one button to start.
   The Corp's deck can be a surprise.
+  Your deck is listed there by kind of card, and gets a way into the editor
+  once there is one.
 - **Decks** are identity cards on a shelf: yours, built in, NetrunnerDB.
 - **Editor**: the card pool on one side and the deck on the other, by dragging.
   What breaks a deck-building rule is said next to it, and an unfinished deck

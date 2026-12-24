@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -16,6 +19,7 @@ use crate::layout::{
     CARD, CORP_SEAT, ICE, Place, ROOT_Y, RUNNER_SEAT, SEAT, STACK, Zone, places, seats,
 };
 use crate::mesh::Shape;
+use crate::scene::Layer;
 use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, seen};
 use crate::theme::Theme;
 use crate::turn::Turn;
@@ -240,59 +244,101 @@ impl CardArt {
     }
 }
 
+type Loaded = (AssetId<Image>, Image);
+
+/// Makes smaller copies of pictures on a thread of its own. The threads of the
+/// engine have to get the first frames ready meanwhile.
+#[derive(Resource)]
+pub struct Shrinking {
+    plain: Sender<Loaded>,
+    shrunk: Mutex<Receiver<Loaded>>,
+}
+
+impl Default for Shrinking {
+    fn default() -> Self {
+        let (plain, waiting) = channel::<Loaded>();
+        let (done, shrunk) = channel();
+        thread::spawn(move || {
+            for (id, image) in waiting {
+                if done.send((id, with_copies(image))).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            plain,
+            shrunk: Mutex::new(shrunk),
+        }
+    }
+}
+
 /// Makes smaller copies of each picture as it loads. Without them, small print
-/// shimmers whenever a card moves.
+/// shimmers whenever a card moves. It takes too long to do between two frames.
 pub fn shrink_copies(
     mut loaded: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
+    mut shrinking: ResMut<Shrinking>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut layers: ResMut<Assets<Layer>>,
 ) {
-    let mut shrunk = false;
     for event in loaded.read() {
         let AssetEvent::Added { id } = event else {
             continue;
         };
-        let plain = images.get(*id).is_some_and(|image| {
-            let texture = &image.texture_descriptor;
-            texture.mip_level_count == 1
-                && texture.size.depth_or_array_layers == 1
-                && texture.size.width > 256
-                && image.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
-                && image.data.as_ref().is_some_and(|data| {
-                    data.len() == (texture.size.width * texture.size.height * 4) as usize
-                })
-        });
-        if !plain {
-            continue;
+        if let Some(image) = images.get(*id).filter(|image| has_no_copies(image)) {
+            let sent = shrinking.plain.send((*id, image.clone()));
+            sent.expect("the thread making smaller pictures stopped");
         }
-        let Some(mut image) = images.get_mut(*id) else {
-            continue;
-        };
-        let size = image.texture_descriptor.size;
-        let (mut width, mut height) = (size.width as usize, size.height as usize);
-        let mut data = image.data.take().unwrap_or_default();
-        let mut last = data.clone();
-        let mut levels = 1;
-        while width > 1 || height > 1 {
-            (last, width, height) = halved(&last, width, height);
-            data.extend_from_slice(&last);
-            levels += 1;
+    }
+    let mut shrunk = false;
+    let done = shrinking.shrunk.get_mut();
+    for (id, image) in done.expect("only used here").try_iter() {
+        // Nothing may be showing it any more.
+        if let Some(mut plain) = images.get_mut(id) {
+            *plain = image;
+            shrunk = true;
         }
-        image.data = Some(data);
-        image.texture_descriptor.mip_level_count = levels;
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            anisotropy_clamp: 16,
-            ..default()
-        });
-        shrunk = true;
     }
     // A material goes on using the picture it first found until it is touched.
     if shrunk {
         for _ in materials.iter_mut() {}
+        for _ in layers.iter_mut() {}
     }
+}
+
+/// Whether it is a large picture that can be made smaller.
+fn has_no_copies(image: &Image) -> bool {
+    let texture = &image.texture_descriptor;
+    texture.mip_level_count == 1
+        && texture.size.depth_or_array_layers == 1
+        && texture.size.width > 256
+        && image.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
+        && image.data.as_ref().is_some_and(|data| {
+            data.len() == (texture.size.width * texture.size.height * 4) as usize
+        })
+}
+
+fn with_copies(mut image: Image) -> Image {
+    let size = image.texture_descriptor.size;
+    let (mut width, mut height) = (size.width as usize, size.height as usize);
+    let mut data = image.data.take().unwrap_or_default();
+    let mut last = data.clone();
+    let mut levels = 1;
+    while width > 1 || height > 1 {
+        (last, width, height) = halved(&last, width, height);
+        data.extend_from_slice(&last);
+        levels += 1;
+    }
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..default()
+    });
+    image
 }
 
 /// A picture at half its size, with its edges kept crisp. A plain average of

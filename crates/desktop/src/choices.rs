@@ -345,6 +345,40 @@ impl Pen<'_> {
         picked_by(&mut line, pick);
     }
 
+    /// One of several things of which one is always chosen.
+    pub fn choice(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        name: &str,
+        chosen: bool,
+        wide: f32,
+        pick: Pick,
+    ) -> Entity {
+        let colour = if chosen {
+            Color::WHITE
+        } else {
+            light(self.theme.runner.clicks).with_alpha(0.45)
+        };
+        let mut line = parent.spawn((
+            Line { colour, lit: false },
+            Hovered(false),
+            Node {
+                width: px(wide),
+                padding: UiRect::axes(px(12), px(8)),
+                border: UiRect::left(px(if chosen { 6 } else { 4 })),
+                ..default()
+            },
+            BorderColor::all(colour),
+            fading(PANEL, 0.92),
+        ));
+        let words = if chosen { INK } else { SOFT };
+        line.with_child(self.letters.text(name, Size::Words, words))
+            .observe(pointed_at)
+            .observe(left_alone);
+        picked_by(&mut line, pick);
+        line.id()
+    }
+
     /// What the choice is about, over the lines there are to pick from.
     fn list(
         &self,

@@ -16,8 +16,9 @@ PLAYING
   Click End turn, at the right, when you have no clicks left.
   Point at any face-up card to read it.
 
-  You play the Runner. Pick your deck and the Corp's from the small portraits,
-  or the ? to be surprised, then choose Jack in. Leaving for Home keeps your game
+  You play the Runner. Pick yours and the Corp from the small portraits, or the
+  ? to be surprised, then one of their decks. Your deck is listed at the right:
+  point at a card's name to see it. Then choose Jack in. Leaving for Home keeps your game
   waiting there until you close Icebreach.
   The Corp thinks ahead: it knows which cards are in your deck, but never looks
   at your grip.
