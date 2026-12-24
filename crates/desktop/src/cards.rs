@@ -274,8 +274,13 @@ impl Default for Shrinking {
 
 /// Makes smaller copies of each picture as it loads. Without them, small print
 /// shimmers whenever a card moves. It takes too long to do between two frames.
+///
+/// Only pictures from files are done. The sheets that letters are kept on look
+/// just like them, but letters are added all the time, and those would be lost
+/// when an older sheet came back.
 pub fn shrink_copies(
     mut loaded: MessageReader<AssetEvent<Image>>,
+    files: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut shrinking: ResMut<Shrinking>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -285,7 +290,9 @@ pub fn shrink_copies(
         let AssetEvent::Added { id } = event else {
             continue;
         };
-        if let Some(image) = images.get(*id).filter(|image| has_no_copies(image)) {
+        let from_file = files.get_path(*id).is_some();
+        let plain = images.get(*id).filter(|image| has_no_copies(image));
+        if let Some(image) = plain.filter(|_| from_file) {
             let sent = shrinking.plain.send((*id, image.clone()));
             sent.expect("the thread making smaller pictures stopped");
         }
@@ -908,6 +915,46 @@ mod tests {
                 assert!(assets.join(&file).is_file(), "{file} is missing");
             }
         }
+    }
+
+    /// Letters went missing when a sheet of them was shrunk like a picture.
+    #[test]
+    fn what_is_added_to_a_sheet_of_letters_stays_there() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Layer>()
+            .init_resource::<Shrinking>()
+            .add_systems(Update, shrink_copies);
+        let size = bevy::render::render_resource::Extent3d {
+            width: 512,
+            height: 512,
+            ..default()
+        };
+        let sheet = Image::new_fill(
+            size,
+            bevy::render::render_resource::TextureDimension::D2,
+            &[0; 4],
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::all(),
+        );
+        assert!(has_no_copies(&sheet));
+        let sheet = app.world_mut().resource_mut::<Assets<Image>>().add(sheet);
+        app.update();
+        app.update();
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        let mut letters = images.get_mut(&sheet).expect("it is there");
+        letters.data.as_mut().expect("it is kept")[0] = 255;
+        drop(letters);
+        for _ in 0..20 {
+            thread::sleep(std::time::Duration::from_millis(10));
+            app.update();
+        }
+        let images = app.world().resource::<Assets<Image>>();
+        let sheet = images.get(&sheet).expect("it is there");
+        assert_eq!(sheet.data.as_ref().expect("it is kept")[0], 255);
+        assert_eq!(sheet.texture_descriptor.mip_level_count, 1);
     }
 
     #[test]
