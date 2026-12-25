@@ -569,6 +569,21 @@ impl DeckPool {
             Side::Runner => &self.runner,
         }
     }
+
+    /// The game of this number. Every deck comes up as often as any other,
+    /// against another each time.
+    #[must_use]
+    pub fn deal(&self, number: u64, seed: u64) -> Setup {
+        let (corps, runners) = (&self.corp, &self.runner);
+        let number = number as usize;
+        let number_of_runner = number + number / corps.len();
+        Setup {
+            seed,
+            points_to_win: 7,
+            corp: corps[number % corps.len()].clone(),
+            runner: runners[number_of_runner % runners.len()].clone(),
+        }
+    }
 }
 
 /// The two decks of a game.

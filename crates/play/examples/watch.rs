@@ -8,11 +8,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 
 use icebreach_engine::{Side, cards};
-use icebreach_play::scoreboard::play_and_tell;
+use icebreach_play::scoreboard::{play_and_tell, share};
 use icebreach_play::watch::{Influence, Watch};
 use icebreach_play::{Matchup, Runner, Scripted};
 
@@ -34,20 +32,7 @@ struct Seen {
 fn main() {
     let games = env::args().nth(1).and_then(|games| games.parse().ok());
     let count = games.unwrap_or(60) * Matchup::ALL.len();
-    let next = AtomicUsize::new(0);
-    let some = || {
-        let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
-        let numbers = numbers.take_while(|number| *number < count);
-        numbers.map(watched).collect::<Vec<_>>()
-    };
-    let mut seen: Vec<Seen> = thread::scope(|scope| {
-        let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
-        let workers: Vec<_> = (0..cores).map(|_| scope.spawn(some)).collect();
-        let done = workers.into_iter().map(|worker| worker.join());
-        done.flat_map(|done| done.expect("every game ends"))
-            .collect()
-    });
-    seen.sort_by_key(|game| game.number);
+    let seen = share(0..count as u64, |number| watched(number as usize));
 
     let odd = seen.iter().filter(|game| !game.odd.is_empty());
     println!("== {} of {count} games were odd", odd.clone().count());

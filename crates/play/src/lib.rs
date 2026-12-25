@@ -3,6 +3,7 @@
 
 mod corp;
 mod decks;
+mod level;
 pub mod money;
 pub mod net;
 mod plan;
@@ -25,6 +26,7 @@ pub use decks::{
     DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Pasted, Players, PoolError, Source, all_decks,
     kind_of, simplified,
 };
+pub use level::Level;
 pub use runner::Runner;
 pub use session::{Landing, RestoreError, Saved, Session};
 pub use story::{Story, Turn};

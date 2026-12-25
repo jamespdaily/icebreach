@@ -6,6 +6,7 @@
 //! time.
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZero;
 use std::sync::Arc;
 use std::thread;
@@ -21,7 +22,7 @@ use crate::runner::Runner;
 use crate::scoreboard::Player;
 
 /// How hard to think.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Effort {
     /// Games imagined for each choice before the worse half is dropped. Each
     /// round after that imagines twice as many.
@@ -32,6 +33,11 @@ pub struct Effort {
     pub turns: u32,
     /// How many games to play at the same time.
     pub threads: usize,
+    /// How far it can be wrong about what a choice does to its odds of winning, as
+    /// a power of e. It is wrong about each choice in a way of its own, but never
+    /// about one that wins or loses for certain. 0 is as good as it gets. Only for
+    /// a player with a network, since only that tells odds.
+    pub misjudges: f32,
 }
 
 impl Effort {
@@ -46,6 +52,7 @@ impl Effort {
             turns: 2,
             // Leaves the other half for drawing.
             threads: (cores / 2).clamp(1, 8),
+            misjudges: 0.0,
         }
     }
 }
@@ -59,6 +66,7 @@ impl Default for Effort {
             // looking 2 ahead did worse as Weyland.
             turns: 6,
             threads: 1,
+            misjudges: 0.0,
         }
     }
 }
@@ -201,7 +209,10 @@ impl Thinker {
             let choices: Vec<Choice> = tried.iter().map(|tried| tried.choice).collect();
             let results = self.imagine(game, &seeds, &choices, last_turn);
             for (tried, results) in tried.iter_mut().zip(results) {
-                tried.results.extend(results);
+                let wrong = self.wrong_about(game, tried.choice);
+                tried
+                    .results
+                    .extend(results.iter().map(|chance| at_odds(*chance, wrong)));
             }
             let rest = &mut tried[1..];
             rest.sort_by(|a, b| b.mean().total_cmp(&a.mean()));
@@ -209,6 +220,19 @@ impl Thinker {
         }
         let best = tried[1..].iter().find(|other| other.beats(&tried[0]));
         best.unwrap_or(&tried[0]).choice
+    }
+
+    /// How much better this choice looks to it than it is, the same every time it
+    /// is asked. Small mistakes are more common than large ones.
+    fn wrong_about(&self, game: &Game, choice: Choice) -> f32 {
+        if self.effort.misjudges == 0.0 || self.net.is_none() {
+            return 0.0;
+        }
+        let mut hasher = DefaultHasher::new();
+        (game.setup().seed, game.choices_made(), choice).hash(&mut hasher);
+        let dice = hasher.finish();
+        let part = |bits: u64| (bits & 0xffff) as f32 / 65_535.0;
+        self.effort.misjudges * (part(dice) - part(dice >> 16))
     }
 
     /// Plays each choice in the game imagined for each seed. The results are by
@@ -228,6 +252,7 @@ impl Thinker {
                 let looks = judge.outlook(&looks);
                 match self.side {
                     Side::Corp => looks,
+                    Side::Runner if self.net.is_some() => 1.0 - looks,
                     Side::Runner => -looks,
                 }
             };
@@ -250,6 +275,15 @@ impl Thinker {
         let of_choice = |choice: usize| by_seed.iter().map(|results| results[choice]).collect();
         (0..choices.len()).map(of_choice).collect()
     }
+}
+
+/// This chance with its odds changed by a power of e. What is certain stays so.
+fn at_odds(chance: f32, by: f32) -> f32 {
+    if by == 0.0 {
+        return chance;
+    }
+    let better = chance * by.exp();
+    better / (better + (1.0 - chance))
 }
 
 /// Tells how good a game looks for the Corp.
@@ -429,6 +463,14 @@ mod tests {
         rounds: 2,
         turns: 2,
         threads: 1,
+        misjudges: 0.0,
+    };
+
+    const WRONG: Effort = Effort {
+        games: 1,
+        rounds: 1,
+        misjudges: 0.5,
+        ..EFFORT
     };
 
     /// Plays a game and asks this player about each of its choices.
@@ -463,7 +505,11 @@ mod tests {
     /// order, it would do exactly the same.
     #[test]
     fn it_does_not_cheat() {
-        for thinker in [Thinker::corp(EFFORT), Thinker::runner(EFFORT)] {
+        // Nor does what it gets wrong hang on what it cannot see.
+        let erring = [Thinker::corp(WRONG), Thinker::runner(WRONG)];
+        let erring = erring.map(|thinker| thinker.trained(Net::ours()));
+        let usual = [Thinker::corp(EFFORT), Thinker::runner(EFFORT)];
+        for thinker in usual.into_iter().chain(erring) {
             let side = thinker.side;
             let mut asked = 0;
             ask_about(1, thinker, |thinker, game, choice| {
@@ -481,5 +527,28 @@ mod tests {
             corp.effort.threads = 3;
             assert_eq!(corp.answer(game), Some(choice));
         });
+    }
+
+    #[test]
+    fn it_can_be_wrong_about_anything_but_what_is_certain() {
+        for by in [-4.0, -0.2, 0.2, 4.0] {
+            assert_eq!([0.0, 1.0].map(|sure| at_odds(sure, by)), [0.0, 1.0]);
+            let wrong = at_odds(0.5, by);
+            assert_eq!(wrong > 0.5, by > 0.0);
+            assert!(wrong > 0.0 && wrong < 1.0);
+        }
+        let thinker = Thinker::corp(WRONG).trained(Net::ours());
+        let (mut asked, mut wrong) = (0, 0);
+        ask_about(3, thinker, |thinker, game, choice| {
+            assert_eq!(
+                thinker.answer(game),
+                Some(choice),
+                "it is wrong the same way"
+            );
+            thinker.effort.misjudges = 0.0;
+            asked += 1;
+            wrong += u32::from(thinker.answer(game) != Some(choice));
+        });
+        assert!(wrong > 0 && wrong < asked, "{wrong} of {asked}");
     }
 }

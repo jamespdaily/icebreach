@@ -8,7 +8,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use serde_json::{Value, json};
 
-use icebreach_play::{Decklist, Effort, Matchup, Players, Saved, Session};
+use icebreach_play::{Decklist, Level, Matchup, Players, Saved, Session};
 
 use crate::game::Table;
 
@@ -34,10 +34,13 @@ impl Shelf {
         read(&text).map(Some)
     }
 
-    fn put(&self, players: &Players, saved: &Saved) -> Result<()> {
+    fn put(&self, players: &Players, level: Level, saved: &Saved) -> Result<()> {
         let Some(file) = &self.0 else { return Ok(()) };
         let decks = [&players.runner, &players.corp].map(|list| list.written());
-        write_whole(file, &json!({ "decks": decks, "game": saved }).to_string())
+        write_whole(
+            file,
+            &json!({ "decks": decks, "level": level.word(), "game": saved }).to_string(),
+        )
     }
 
     fn clear(&self) -> Result<()> {
@@ -76,8 +79,11 @@ fn read(text: &str) -> Result<Table> {
     let mut kept: Value = serde_json::from_str(text)?;
     let saved: Saved = serde_json::from_value(kept["game"].take())?;
     let players = decks(&kept["decks"]).ok_or_else(|| Error::other("its decks are gone"))?;
-    let session = Session::restore(saved, Effort::at_the_table()).map_err(Error::other)?;
-    Ok(Table::playing(players, session))
+    // There was only one once.
+    let level = kept["level"].as_str().and_then(Level::named);
+    let level = level.unwrap_or_default();
+    let session = Session::restore(saved, level.effort()).map_err(Error::other)?;
+    Ok(Table::playing(players, level, session))
 }
 
 /// Writes the game down whenever it has moved on, until its end has been seen.
@@ -98,7 +104,7 @@ pub fn keep(table: Res<Table>, shelf: Res<Shelf>, mut last: Local<Option<Saved>>
         if last.as_ref() == Some(&saved) {
             return;
         }
-        shelf.put(&table.players, last.insert(saved))
+        shelf.put(&table.players, table.level, last.insert(saved))
     };
     if let Err(error) = done {
         warn!("The game could not be saved: {error}");
@@ -153,7 +159,7 @@ pub mod tests {
         );
         let players = Matchup::ALL[3].players();
         let session = Session::between(Matchup::ALL[3], 5);
-        let mut table = Table::playing(players.clone(), session);
+        let mut table = Table::playing(players.clone(), Level::Easy, session);
         table.skip(9);
         let credits = table.scene.credits;
         let mut app = playing(folder.shelf(), table);
@@ -164,6 +170,7 @@ pub mod tests {
         assert_eq!(kept.players.corp.written(), players.corp.written());
         assert_eq!(kept.players.runner.written(), players.runner.written());
         assert_eq!(kept.scene.credits, credits);
+        assert_eq!(kept.level, Level::Easy);
         // Being somewhere else does not lose it.
         app.insert_resource(Table::empty(
             Screen::Home,
@@ -179,7 +186,11 @@ pub mod tests {
                 .expect("nothing is wrong")
                 .is_some()
         );
-        app.insert_resource(Table::played_out(Matchup::STARTER.players(), 1));
+        app.insert_resource(Table::played_out(
+            Matchup::STARTER.players(),
+            Level::Hard,
+            1,
+        ));
         app.update();
         assert!(
             folder
@@ -207,13 +218,18 @@ pub mod tests {
         let kept = json!({ "decks": Matchup::STARTER.to_string(), "game": saved });
         let table = read(&kept.to_string()).expect("it is sound");
         assert_eq!(table.players, Matchup::STARTER.players());
+        assert_eq!(table.level, Level::Hard);
     }
 
     #[test]
     fn nothing_is_kept_without_a_folder() {
         let shelf = Shelf::new(None);
         let saved = Session::between(Matchup::STARTER, 1).save();
-        assert!(shelf.put(&Matchup::STARTER.players(), &saved).is_ok());
+        assert!(
+            shelf
+                .put(&Matchup::STARTER.players(), Level::Easy, &saved)
+                .is_ok()
+        );
         assert!(shelf.take_up().expect("nothing is wrong").is_none());
     }
 }

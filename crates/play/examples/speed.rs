@@ -10,12 +10,10 @@
 
 use std::env;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use icebreach_engine::{Game, Side};
-use icebreach_play::scoreboard::{Played, Player, play};
+use icebreach_play::scoreboard::{Played, Player, play, share};
 use icebreach_play::{Effort, Matchup, Runner, Scripted, Thinker};
 
 /// Time spent on one kind of work.
@@ -55,7 +53,9 @@ fn main() {
 
     println!("== Simple players, {games} games a matchup, every core");
     let start = Instant::now();
-    let played = share(games * matchups, |game| simple(game, matchups));
+    let played = share(0..(games * matchups) as u64, |game| {
+        simple(game as usize, matchups)
+    });
     let seconds = start.elapsed().as_secs_f64();
     let mut rates: Vec<(f64, Matchup)> = Matchup::ALL
         .into_iter()
@@ -120,26 +120,6 @@ fn games_of(played: usize, matchups: usize) -> f64 {
     (played / matchups).max(1) as f64
 }
 
-/// Does `count` pieces of work on every core there is, each core taking the
-/// next as soon as it is free. The results are in order.
-fn share<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
-    let next = AtomicUsize::new(0);
-    let some = || {
-        let mine = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
-        let mine = mine.take_while(|piece| *piece < count);
-        mine.map(|piece| (piece, work(piece))).collect::<Vec<_>>()
-    };
-    let mut done = thread::scope(|scope| {
-        let workers: Vec<_> = (0..cores).map(|_| scope.spawn(some)).collect();
-        let done = workers.into_iter().map(|worker| worker.join());
-        done.flat_map(|done| done.expect("no game went wrong"))
-            .collect::<Vec<_>>()
-    });
-    done.sort_by_key(|(piece, _)| *piece);
-    done.into_iter().map(|(_, result)| result).collect()
-}
-
 /// The game of this number, against each kind of Runner in turn.
 fn simple(game: usize, matchups: usize) -> Played {
     let runners = Runner::kinds();
@@ -187,10 +167,10 @@ fn deal(number: usize) -> Game {
 fn think(effort: Effort) {
     const LONG: Duration = Duration::from_secs(20);
     let start = Instant::now();
-    let decided = share(Matchup::ALL.len() * 100, |number| {
+    let decided = share(0..Matchup::ALL.len() as u64 * 100, |number| {
         let mut corp = Thinker::corp(effort);
         let mut runner = Thinker::runner(effort);
-        let mut game = deal(number);
+        let mut game = deal(number as usize);
         while let Some(decision) = game.decision().filter(|_| start.elapsed() < LONG) {
             let choice = match decision.side {
                 Side::Corp => corp.answer(&game),

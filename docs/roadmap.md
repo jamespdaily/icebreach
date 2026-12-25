@@ -25,7 +25,10 @@ and not agreed on.
    first, since that is who the player meets.
 5. **A small transformer**, against the simple network at equal thinking time.
    It stays only if it wins. If a big one is better still, it teaches a small one.
-6. **Difficulty levels.**
+6. **Difficulty levels.** Built: Easy, Normal and Hard. All think ahead just as
+   far and see no hidden cards; the weaker ones misjudge which choice is better.
+   Against Hard, in 60 games on each side, Hard won 34 as the Corp and 26 as the
+   Runner, Normal 25 and 17, Easy 13 and 8. How they feel to a person is open.
 7. **Deck helper.** Suggests cards and finds synergies while a deck is built.
 8. **Balance pass** over the decks that come with the game.
 
@@ -71,7 +74,7 @@ first four are any good.
 
 ## From launch to a game
 
-All of it is in the game but difficulty and the decks from NetrunnerDB.
+All of it is in the game.
 
     Launch -> Home -+- Continue -> the saved game
                     +- Play     -> Matchup -> game -> Result -+- Rematch

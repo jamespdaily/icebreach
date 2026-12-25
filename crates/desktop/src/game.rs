@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use icebreach_engine::{Side, cards};
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
-use icebreach_play::{Decklist, Effort, Landing, Players, Runner, Scripted, Session, Story};
+use icebreach_play::{Decklist, Landing, Level, Players, Runner, Scripted, Session, Story};
 
 use crate::decks::Act;
 use crate::drag::Dropped;
@@ -47,6 +47,8 @@ pub enum Chart {
 pub struct Table {
     pub on: Screen,
     pub players: Players,
+    /// How good the opponent is.
+    pub level: Level,
     /// The game, once there is one.
     session: Option<Session>,
     pub scene: Scene,
@@ -115,6 +117,8 @@ pub enum Go {
     /// This deck for the Corp, or a surprise if that is the opponent.
     Corp(Option<DeckId>),
     Runner(Option<DeckId>),
+    /// An opponent this good.
+    Level(Level),
     /// The player takes the other side.
     SwitchSides,
     /// A new game with the decks that were picked.
@@ -185,17 +189,18 @@ impl Playback {
 
 impl Table {
     /// A new game with the player on this side, against an opponent that thinks
-    /// ahead.
-    pub fn new(you: Side, players: Players, seed: u64) -> Self {
-        let effort = Effort::at_the_table();
-        let session = Session::thinking(players.setup(seed), you, effort);
-        Self::playing(players, session)
+    /// ahead and is this good.
+    pub fn new(you: Side, players: Players, level: Level, seed: u64) -> Self {
+        let session = Session::thinking(players.setup(seed), you, level.effort());
+        Self::playing(players, level, session)
     }
 
-    pub fn playing(players: Players, session: Session) -> Self {
+    /// This game, in which any new opponent will be this good.
+    pub fn playing(players: Players, level: Level, session: Session) -> Self {
         Self {
             on: Screen::Game,
             players,
+            level,
             scene: session.scene(),
             session: Some(session),
             story: None,
@@ -209,14 +214,14 @@ impl Table {
 
     /// How a game went that nobody watched, between the practice Runner and a
     /// Corp that does not think ahead.
-    pub fn played_out(players: Players, seed: u64) -> Self {
+    pub fn played_out(players: Players, level: Level, seed: u64) -> Self {
         let mut last = None;
         let (mut corp, mut runner) = (Scripted, Runner::default());
         play_and_tell(players.setup(seed), &mut corp, &mut runner, |game, _| {
             last = Some(game.replay());
         });
         let session = last.and_then(Session::resume);
-        let mut table = Self::playing(players, session.expect("it was just played"));
+        let mut table = Self::playing(players, level, session.expect("it was just played"));
         table.sum_up();
         table
     }
@@ -235,6 +240,7 @@ impl Table {
             on,
             scene: Scene::empty(you, runner, corp),
             players,
+            level: Level::default(),
             session: None,
             story: None,
             chart: Chart::default(),
@@ -889,7 +895,12 @@ pub fn pick(
                 }
             }
             Pick::Rematch => {
-                *table = Table::new(table.you(), table.players.clone(), seed_from_clock());
+                *table = Table::new(
+                    table.you(),
+                    table.players.clone(),
+                    table.level,
+                    seed_from_clock(),
+                );
             }
             // The lobby sees to it.
             Pick::Go(_) | Pick::Deck(_) => {}
@@ -951,7 +962,7 @@ mod tests {
                 break before;
             }
         };
-        let table = Table::playing(matchup.players(), last.clone());
+        let table = Table::playing(matchup.players(), Level::Hard, last.clone());
         let mut playback = Playback::default();
         playback.start(last, 0, None);
         let mut app = App::new();
@@ -975,7 +986,8 @@ mod tests {
     fn a_game_that_is_over_is_summed_up_and_can_be_looked_back_at() {
         let mut won = [false; 2];
         for seed in 0..12 {
-            let mut table = Table::played_out(Matchup::ALL[seed].players(), seed as u64);
+            let mut table =
+                Table::played_out(Matchup::ALL[seed].players(), Level::Hard, seed as u64);
             won[usize::from(table.won())] = true;
             let story = table.story.clone().expect("it is over");
             assert_eq!(story.won, table.won());
@@ -1021,8 +1033,11 @@ mod tests {
         let kinds = |beats: &[Beat]| -> Vec<_> { beats.iter().map(|beat| beat.kind).collect() };
         let mut clicks = 0;
         for (seed, matchup) in Matchup::ALL.into_iter().enumerate() {
-            let mut table =
-                Table::playing(matchup.players(), Session::between(matchup, seed as u64));
+            let mut table = Table::playing(
+                matchup.players(),
+                Level::Hard,
+                Session::between(matchup, seed as u64),
+            );
             for turn in 0..60 {
                 let count = table.options().len();
                 if count == 0 {
@@ -1083,7 +1098,7 @@ mod tests {
                 1 => Session::punishing(matchup, seed),
                 _ => Session::simple(matchup.setup(seed), Side::Corp),
             };
-            let mut table = Table::playing(matchup.players(), session);
+            let mut table = Table::playing(matchup.players(), Level::Hard, session);
             for turn in 0..160 {
                 let count = table.options().len();
                 if count == 0 {
