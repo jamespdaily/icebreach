@@ -212,16 +212,3 @@ fn only_the_newest_copy_of_a_unique_card_stays() {
     let server = ServerId::Remote(2);
     assert!(events.contains(&Event::ServerRemoved { server }));
 }
-
-#[test]
-fn a_half_finished_install_can_be_undone() {
-    let mut game = corp_game(corp_deck("palisade", 30), &[]);
-    let old = install(&mut game, "palisade", HQ);
-    let before = game.replay();
-    begin(&mut game, Side::Corp, "palisade", HQ);
-    choose(&mut game, Choice::Trash(old));
-    assert!(game.undo(Side::Corp));
-    assert!(game.undo(Side::Corp));
-    assert_eq!(game.replay(), before);
-    assert!(installed(&game, old).is_some());
-}

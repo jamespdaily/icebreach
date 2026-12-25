@@ -761,6 +761,16 @@ impl State {
     /// the Corp's score area [3.2.3], unless they say they are installed face up
     /// [3.2.3a]. One or two say they work in the Runner's as well.
     pub fn active_cards(&self, side: Side) -> impl Iterator<Item = Card> {
+        self.active_where(side, |_| true)
+    }
+
+    /// The active cards that print something in particular. Whether a card is
+    /// blank takes long to find out, so only these are asked.
+    pub fn active_where(
+        &self,
+        side: Side,
+        prints: impl Fn(&CardDef) -> bool + Copy,
+    ) -> impl Iterator<Item = Card> {
         let (scored, stolen) = match side {
             Side::Corp => (
                 self.players[Side::Corp].score_area.as_slice(),
@@ -777,18 +787,18 @@ impl State {
             matches!(card.def.card_type, CardType::Agenda { .. }) && !card.def.installs_faceup()
         };
         let is_agenda = |card: &Card| matches!(card.def.card_type, CardType::Agenda { .. });
-        self.installed(side)
-            .filter(|installed| installed.is_faceup())
-            .map(|installed| installed.card)
-            .filter(move |card| !waits(card) && !self.is_blank(card.id))
-            .chain(scored.iter().copied().filter(is_agenda))
-            .chain(stolen)
-            .chain(
-                [self.players[side].identity]
-                    .into_iter()
-                    .filter(|card| !self.is_blank(card.id)),
-            )
-            .chain(self.lingering().filter(move |card| card.def.side == side))
+        let wanted = move |card: &Card| prints(card.def);
+        let works = |card: &Card| !self.is_blank(card.id);
+        let installed = self.installed(side).filter(|card| card.is_faceup());
+        let installed = installed.map(|installed| installed.card);
+        let identity = [self.players[side].identity].into_iter();
+        let lingering = self.lingering().filter(move |card| card.def.side == side);
+        installed
+            .filter(move |card| wanted(card) && !waits(card) && works(card))
+            .chain(scored.iter().copied().filter(is_agenda).filter(wanted))
+            .chain(stolen.filter(wanted))
+            .chain(identity.filter(move |card| wanted(card) && works(card)))
+            .chain(lingering.filter(wanted))
     }
 
     /// Cards in the play area that stay there once they have been played.

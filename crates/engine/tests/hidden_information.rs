@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    choose, corp_deck, install, installed, mixed_setup, pass_to, play, runner_deck, started,
+    can_be_undone, choose, corp_deck, install, installed, pass_to, play, runner_deck, started,
     started_with,
 };
 use icebreach_engine::{Cards, Choice, Counter, Destination, Event, Game, ServerId, Side};
@@ -61,45 +61,22 @@ fn runner_discards_are_face_up() {
 #[test]
 fn a_choice_can_be_undone_until_something_is_revealed() {
     let mut game = economy_game();
-    let before = game.replay();
-    assert!(!game.can_undo(Side::Corp));
-
-    choose(&mut game, Choice::GainCredit);
-    play(&mut game, "hedge_fund");
-    assert!(!game.can_undo(Side::Runner));
-    assert!(game.undo(Side::Corp));
-    let own = game.view(Side::Corp).own;
-    assert_eq!((own.credits, own.clicks, own.hand.len()), (6, 2, 6));
-    assert!(game.undo(Side::Corp));
-    assert_eq!(game.replay(), before);
-
-    choose(&mut game, Choice::Draw);
-    assert!(!game.undo(Side::Corp));
+    assert!(can_be_undone(&choose(&mut game, Choice::GainCredit)));
+    assert!(can_be_undone(&play(&mut game, "hedge_fund")));
+    assert!(!can_be_undone(&choose(&mut game, Choice::Draw)));
 }
 
 #[test]
-fn undo_also_takes_back_what_the_opponent_did_since() {
-    let (mut game, _) = Game::new(mixed_setup(1)).expect("the decks are legal");
-    let before = game.replay();
-    choose(&mut game, Choice::Keep);
-    assert!(game.undo(Side::Corp));
-    assert_eq!(game.replay(), before);
-    assert_eq!(game.decision().map(|d| d.side), Some(Side::Corp));
-}
-
-#[test]
-fn a_fork_goes_its_own_way_and_takes_nothing_back() {
+fn a_copy_goes_its_own_way() {
     let mut game = economy_game();
     choose(&mut game, Choice::GainCredit);
     let before = game.replay();
-    let mut fork = game.fork();
-    choose(&mut fork, Choice::GainCredit);
+    let mut copy = game.clone();
+    choose(&mut copy, Choice::GainCredit);
     assert_eq!(game.replay(), before);
-    assert!(!fork.undo(Side::Corp) && game.undo(Side::Corp));
 
     choose(&mut game, Choice::GainCredit);
-    choose(&mut game, Choice::GainCredit);
-    assert_eq!(fork.replay(), game.replay());
+    assert_eq!(copy.replay(), game.replay());
 }
 
 /// The only ice that can be advanced has to be the ice that was.

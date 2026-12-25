@@ -88,7 +88,7 @@ impl Story {
         let chance = |game: &Game| 1.0 - net.chance(&Position::new(game), &decks);
         let (game, _) = Game::new(replay.setup).ok()?;
         // Nothing here has to be taken back.
-        let mut game = game.fork();
+        let mut game = game.clone();
         let view = game.view(Side::Runner);
         let mut ledger = Ledger::new(view.own.credits, view.opponent.credits);
         let mut start = None;

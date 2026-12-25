@@ -248,7 +248,7 @@ impl Thinker {
         let play = |seed: &u64| -> Vec<f32> {
             let imagined = game.imagine(*seed);
             let play = |choice: &Choice| {
-                let looks = play_on(imagined.fork(), *choice, self.runner_for(*seed), last_turn);
+                let looks = play_on(imagined.clone(), *choice, self.runner_for(*seed), last_turn);
                 let looks = judge.outlook(&looks);
                 match self.side {
                     Side::Corp => looks,

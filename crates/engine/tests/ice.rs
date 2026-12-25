@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play, ready_to_act, run,
-    runner_deck, started, started_with, until,
+    can_be_undone, choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play,
+    ready_to_act, run, runner_deck, started, started_with, until,
 };
 use icebreach_engine::Choice::{Break, Continue, Done, JackOut, Pass};
 use icebreach_engine::{
@@ -429,15 +429,12 @@ fn strength_can_be_taken_back_but_passing_unrezzed_ice_cannot() {
     run(&mut game, ServerId::Hq);
     rez(&mut game, ice);
     let choice = paid(&game, mayfly, false);
-    choose(&mut game, choice);
+    assert!(can_be_undone(&choose(&mut game, choice)));
     assert_eq!(strength(&game, mayfly), Some(2));
-    assert!(game.undo(Side::Runner));
-    assert_eq!(strength(&game, mayfly), Some(1));
 
     let (mut game, _) = against_ice("tithe", "mayfly");
     run(&mut game, ServerId::Hq);
-    choose(&mut game, Pass);
-    assert!(!game.can_undo(Side::Runner));
+    assert!(!can_be_undone(&choose(&mut game, Pass)));
 }
 
 #[test]

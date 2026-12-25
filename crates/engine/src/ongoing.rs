@@ -529,10 +529,11 @@ impl State {
         let outlasting = self.outlasting.iter().map(|(card, _)| *card);
         let outlasting = outlasting.filter(move |card| card.def.side == side);
         let persistent = outlasting
-            .flat_map(|card| card.changes().map(move |change| (card, change)))
+            .flat_map(|card| card.def.changes().map(move |change| (card, change)))
             .filter(|(_, change)| change.persistent);
-        self.active_cards(side)
-            .flat_map(|card| card.changes().map(move |change| (card, change)))
+        let makes_any = move |def: &CardDef| def.changes().any(|change| change.stat == stat);
+        self.active_where(side, makes_any)
+            .flat_map(|card| card.def.changes().map(move |change| (card, change)))
             .chain(persistent)
             .filter(move |(_, change)| change.stat == stat)
     }
@@ -543,6 +544,7 @@ impl State {
         let installed = self.find_installed(card.id);
         let own_abilities_work = own_abilities_work && !self.is_blank(card.id);
         let own: i32 = card
+            .def
             .changes()
             .filter(|change| own_abilities_work && change.stat == stat && change.of == Scope::This)
             .map(|change| self.by(change, card.id))
@@ -650,7 +652,9 @@ impl State {
                 Constant::PaysFor(purpose) => self.pays(purpose, installed.card, spending),
                 _ => false,
             };
-            installed.is_faceup() && self.constants_of(installed.card).any(pays)
+            installed.is_faceup()
+                && installed.card.def.constants().any(pays)
+                && !self.is_blank(installed.card.id)
         });
         purses.extend(paying.map(|card| (card.card, card.counters[Counter::Credit])));
         let stealth = matches!(spending, Spending::Stealth(_));
@@ -1172,7 +1176,15 @@ impl State {
     /// What the Runner has to pay to run this server, on top of anything else.
     pub fn cost_to_run(&self, server: ServerId) -> RunCost {
         let mut total = RunCost::default();
-        for card in self.active_cards(Side::Corp) {
+        let taxes = |def: &CardDef| {
+            def.constants().any(|constant| {
+                matches!(
+                    constant,
+                    Constant::RunningAlsoCosts(..) | Constant::RunningHereAlsoCosts(_)
+                )
+            })
+        };
+        for card in self.active_where(Side::Corp, taxes) {
             for constant in card.def.constants() {
                 match constant {
                     Constant::RunningAlsoCosts(servers, cost) if servers.include(server) => {
@@ -1281,17 +1293,15 @@ impl State {
     }
 }
 
-impl Card {
+impl CardDef {
     /// The changes this card makes for as long as it is active.
-    fn changes(self) -> impl Iterator<Item = &'static Change> {
-        self.def.constants().filter_map(|constant| match constant {
+    fn changes(&self) -> impl Iterator<Item = &Change> {
+        self.constants().filter_map(|constant| match constant {
             Constant::Change(change) => Some(change),
             _ => None,
         })
     }
-}
 
-impl CardDef {
     /// Whether a card says it can be in this server.
     pub(crate) fn can_be_in(&self, server: ServerId) -> bool {
         self.constants().all(|constant| match constant {

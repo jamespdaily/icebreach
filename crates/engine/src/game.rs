@@ -15,9 +15,6 @@ pub struct Game {
     setup: Arc<Setup>,
     choices: Vec<Choice>,
     position: Position,
-    /// Earlier positions that may still be returned to, unless this is only a
-    /// copy to try things on.
-    undo: Option<Vec<Position>>,
 }
 
 /// A point where the game waits for a player.
@@ -320,7 +317,6 @@ impl Game {
             setup: Arc::new(setup),
             choices: Vec::new(),
             position,
-            undo: Some(Vec::new()),
         };
         Ok((game, events))
     }
@@ -346,19 +342,7 @@ impl Game {
         Ok(game)
     }
 
-    /// A copy to try things on. Nothing done to it can be taken back, which
-    /// makes it much quicker than a clone.
-    #[must_use]
-    pub fn fork(&self) -> Self {
-        Self {
-            setup: Arc::clone(&self.setup),
-            choices: self.choices.clone(),
-            position: self.position.clone(),
-            undo: None,
-        }
-    }
-
-    /// A fork in which everything the player to move cannot see is dealt again
+    /// A copy in which everything the player to move cannot see is dealt again
     /// at random: the order of both decks, the other side's hand and facedown
     /// cards, and what chance does next. Every such game looks the same to that
     /// player, so one who plans with these cannot cheat.
@@ -367,7 +351,7 @@ impl Game {
     /// result cannot be replayed.
     #[must_use]
     pub fn imagine(&self, seed: u64) -> Self {
-        let mut game = self.fork();
+        let mut game = self.clone();
         if let Some(decision) = self.decision() {
             game.position.state.redeal(decision.side, seed);
         }
@@ -408,12 +392,6 @@ impl Game {
         &self.setup
     }
 
-    /// How many agenda points win.
-    #[must_use]
-    pub fn points_to_win(&self) -> u32 {
-        self.setup.points_to_win
-    }
-
     /// How the game ended, if it has.
     #[must_use]
     pub const fn outcome(&self) -> Option<Outcome> {
@@ -448,50 +426,11 @@ impl Game {
             Some(decision) if decision.options.contains(&choice) => decision.side,
             _ => return Err(IllegalChoice(choice)),
         };
-        let before = self.undo.is_some().then(|| self.position.clone());
         let mut events = Vec::new();
         self.position.answer(side, choice, &mut events);
         self.position.run(&mut events);
         self.choices.push(choice);
-        if let Some(undo) = &mut self.undo {
-            if events.iter().any(Event::prevents_undo) {
-                undo.clear();
-            } else {
-                undo.extend(before);
-            }
-        }
         Ok(events)
-    }
-
-    /// Whether [`Game::undo`] would take anything back for `side`.
-    #[must_use]
-    pub fn can_undo(&self, side: Side) -> bool {
-        self.undo_index(side).is_some()
-    }
-
-    /// Takes back `side`'s last choice and anything after it, unless hidden
-    /// information or chance has come into play since. Returns whether it did.
-    pub fn undo(&mut self, side: Side) -> bool {
-        let Some(index) = self.undo_index(side) else {
-            return false;
-        };
-        let Some(undo) = &mut self.undo else {
-            return false;
-        };
-        let undone = undo.len() - index;
-        self.choices.truncate(self.choices.len() - undone);
-        self.position = undo.swap_remove(index);
-        undo.truncate(index);
-        true
-    }
-
-    fn undo_index(&self, side: Side) -> Option<usize> {
-        self.undo.as_ref()?.iter().rposition(|position| {
-            position
-                .decision
-                .as_ref()
-                .is_some_and(|decision| decision.side == side)
-        })
     }
 }
 

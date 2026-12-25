@@ -983,7 +983,7 @@ impl Thinking<'_> {
             if goals.is_empty() {
                 continue;
             }
-            let mut start = self.game.fork();
+            let mut start = self.game.clone();
             if start.choose(*choice).is_err() {
                 continue;
             }
@@ -994,7 +994,7 @@ impl Thinking<'_> {
                 if prize <= least(best) {
                     continue;
                 }
-                let mut start = start.fork();
+                let mut start = start.clone();
                 if to_choose && start.choose(Choice::Run(server)).is_err() {
                     continue;
                 }
@@ -1473,7 +1473,7 @@ impl Thinking<'_> {
             };
         }
         let inside = self.worth_of_breaching(run.bound_for, 0);
-        let mut start = self.game.fork();
+        let mut start = self.game.clone();
         let carries_on = start.choose(Choice::Continue).is_ok();
         let worth = || {
             let way = self.way_in(start, inside)?;

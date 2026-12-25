@@ -46,7 +46,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
     };
     let mut found: Vec<Plan> = Vec::new();
     let mut seen = HashSet::new();
-    let mut queue = VecDeque::from([(game.fork(), view, Vec::new(), Stage::Weaken)]);
+    let mut queue = VecDeque::from([(game.clone(), view, Vec::new(), Stage::Weaken)]);
     while let Some((game, view, choices, stage)) = queue.pop_front() {
         let Some(decision) = game.decision() else {
             continue;
@@ -78,7 +78,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
                 }
                 _ => stage,
             };
-            let mut next = game.fork();
+            let mut next = game.clone();
             let Ok(events) = next.choose(choice) else {
                 continue;
             };
@@ -165,7 +165,7 @@ fn last_plan(view: &View, choices: Vec<Choice>, events: &[Event], start: Resourc
 /// stops at the first one that cannot be broken completely, because what
 /// happens after that is up to chance or the player.
 pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
-    let mut game = game.fork();
+    let mut game = game.clone();
     let mut tolls = Vec::new();
     if game.choose(Choice::Run(server)).is_err() {
         return tolls;
@@ -201,7 +201,7 @@ pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
 /// the cheapest way to break all of it, if there is one. There is no telling if
 /// something else happens first.
 pub fn if_rezzed(game: &Game, ice: ObjectId) -> Option<Option<Plan>> {
-    let mut game = game.fork();
+    let mut game = game.clone();
     let mut next = Choice::Rez(ice);
     loop {
         let events = game.choose(next).ok()?;

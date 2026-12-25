@@ -4,8 +4,8 @@
 mod common;
 
 use common::{
-    act, choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play, run,
-    runner_deck, started, started_with, until,
+    act, can_be_undone, choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play,
+    run, runner_deck, started, started_with, until,
 };
 use icebreach_engine::Choice::{Access, Continue, JackOut, Pass, PayFromCard, TrashAccessed};
 use icebreach_engine::{
@@ -413,10 +413,6 @@ fn a_successful_run_pays_pennyshaver_and_discounts_carmen() {
 #[test]
 fn a_run_can_be_taken_back_until_something_is_learned() {
     let mut game = against("hedge_fund", "sure_gamble");
-    run(&mut game, ServerId::Hq);
-    assert!(game.undo(Side::Runner));
-    assert_eq!(game.view(Side::Runner).own.clicks, 4);
-    run(&mut game, ServerId::Hq);
-    choose(&mut game, Continue);
-    assert!(!game.can_undo(Side::Runner));
+    assert!(can_be_undone(&choose(&mut game, Choice::Run(ServerId::Hq))));
+    assert!(!can_be_undone(&choose(&mut game, Continue)));
 }

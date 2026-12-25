@@ -142,7 +142,7 @@ fn measure(games: usize) -> Costs {
                 Side::Runner => costs.runner.on(|| runner.answer(&game)),
             };
             let choice = choice.expect("a player answers its own decisions");
-            costs.fork.on(|| game.fork());
+            costs.fork.on(|| game.clone());
             costs.imagine.on(|| game.imagine(1));
             costs.view.on(|| game.view(side));
             let events = costs.choose.on(|| game.choose(choice));
@@ -159,7 +159,7 @@ fn measure(games: usize) -> Costs {
 fn deal(number: usize) -> Game {
     let matchup = Matchup::ALL[number % Matchup::ALL.len()];
     let (game, _) = Game::new(matchup.setup(1 + number as u64)).expect("the decks are legal");
-    game.fork()
+    game.clone()
 }
 
 /// Plays with both sides thinking until the time is up, and counts decisions.

@@ -3,8 +3,9 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, choose, corp_deck, credits, facing, go_on, in_hand, install, installed, kind,
-    meet, next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with, until,
+    HQ, RIG, act, can_be_undone, choose, corp_deck, credits, facing, go_on, in_hand, install,
+    installed, kind, meet, next_action, offers, paid, play, ready_to_act, run, runner_deck,
+    started_with, until,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Setup,
@@ -242,10 +243,10 @@ fn madani_holds_programs_and_installs_one_each_turn() {
         let card = game.decision().expect("a program").options[0];
         choose(&mut game, card);
     }
-    choose(&mut game, Choice::Done);
+    let events = choose(&mut game, Choice::Done);
+    assert!(can_be_undone(&events), "nothing hidden came of it");
     assert_eq!(game.view(Side::Corp).hosted.len(), 2);
     assert_eq!(kind(&game), Some(DecisionKind::Window));
-    assert!(game.can_undo(Side::Runner), "nothing hidden came of it");
     let ability = paid(&game, madani).expect("one to install");
     choose(&mut game, ability);
     let first = game.decision().expect("one of two").options[0];

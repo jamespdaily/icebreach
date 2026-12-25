@@ -4,8 +4,8 @@
 mod common;
 
 use common::{
-    choose, corp_deck, go_on, install, next_action, offers, play, run, runner_deck, started_with,
-    until,
+    can_be_undone, choose, corp_deck, go_on, install, next_action, offers, play, run, runner_deck,
+    started_with, until,
 };
 use icebreach_engine::{
     Choice, DamageKind, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side, WinReason,
@@ -63,15 +63,13 @@ fn ping_tags_the_runner_only_when_rezzed_and_both_players_see_it() {
 fn removing_a_tag_costs_a_click_and_2_credits() {
     let mut game = tagged();
     let before = game.view(Side::Runner).own;
-    choose(&mut game, Choice::RemoveTag);
+    let events = choose(&mut game, Choice::RemoveTag);
     let view = game.view(Side::Runner);
     assert_eq!(view.tags, 0);
     assert_eq!(view.own.clicks, before.clicks - 1);
     assert_eq!(view.own.credits, before.credits - 2);
     assert!(!offers(&game, Choice::RemoveTag));
-    // Nothing was revealed, so it can be taken back.
-    assert!(game.undo(Side::Runner));
-    assert_eq!(game.view(Side::Runner).tags, 1);
+    assert!(can_be_undone(&events), "nothing was revealed");
 }
 
 /// Cleaver at 3 and

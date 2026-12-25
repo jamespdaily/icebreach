@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    act, can_act, choose, corp_deck, go_on, install, installed, kind, next_action, offers, pass_to,
-    play, remote, runner_deck, started_with,
+    act, can_act, can_be_undone, choose, corp_deck, go_on, install, installed, kind, next_action,
+    offers, pass_to, play, remote, runner_deck, started_with,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, Outcome, ServerId,
@@ -57,7 +57,7 @@ fn an_asset_is_rezzed_for_its_cost_and_shown_to_the_runner() {
     let shown = game.view(Side::Runner).servers[3].root[0];
     assert!(shown.faceup && shown.card.known.is_some());
     assert_eq!(shown.counters[Counter::Credit], 9);
-    assert!(!game.can_undo(Side::Corp));
+    assert!(!can_be_undone(&events));
 }
 
 #[test]

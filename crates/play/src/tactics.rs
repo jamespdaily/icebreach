@@ -497,7 +497,7 @@ mod tests {
 
     /// Breaks everything the way `tactic` says and returns what that cost.
     fn carry_out(game: &Game, mut tactic: Tactic) -> f32 {
-        let mut game = game.fork();
+        let mut game = game.clone();
         let money = |view: &View| {
             let virus = view.rig.iter().map(|card| card.counters[Counter::Virus]);
             let virus: u32 = virus.sum();

@@ -4,7 +4,7 @@ use crate::ability::{Ability, Agendas, Filter, Trigger};
 use crate::position::is_same_action;
 use crate::server::Installed;
 use crate::state::{State, Whence};
-use crate::{Card, CardType, Choice, ObjectId, ServerId, Side};
+use crate::{Card, CardDef, CardType, Choice, ObjectId, ServerId, Side};
 
 /// Something that happened. Those from this turn are remembered, so that
 /// abilities can ask whether it was the first time.
@@ -567,7 +567,7 @@ impl State {
         }
     }
 
-    /// Every card that hears about something, starting with the one it
+    /// Every card with an ability that could wait for something, starting with the one it
     /// happened to. A card being accessed or stolen hears it face down too
     /// [7.1.3], and a rezzed one hears that it was trashed.
     pub fn listeners(&self, happening: Happening) -> Vec<Card> {
@@ -587,11 +587,15 @@ impl State {
         };
         let id = happening.subject();
         let outlasting = self.outlasting.iter().map(|(card, _)| *card);
+        let listens = |def: &CardDef| {
+            let mut abilities = def.abilities.iter();
+            abilities.any(|ability| matches!(ability, Ability::When { .. }))
+        };
         let mut listeners: Vec<Card> = subject.into_iter().collect();
         listeners.extend(
             [Side::Corp, Side::Runner]
                 .into_iter()
-                .flat_map(|side| self.active_cards(side))
+                .flat_map(|side| self.active_where(side, listens))
                 .chain(outlasting)
                 .chain(self.alert_in_discard())
                 .filter(|card| subject.is_none_or(|subject| subject.id != card.id)),

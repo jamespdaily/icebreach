@@ -5,6 +5,11 @@ use icebreach_engine::{
     ObjectId, ServerId, Setup, Side,
 };
 
+/// Whether nothing came of this that keeps a player from taking it back.
+pub fn can_be_undone(events: &[Event]) -> bool {
+    !events.iter().any(Event::prevents_undo)
+}
+
 pub const CORP: &str = "the_syndicate_profit_over_principle";
 pub const RUNNER: &str = "the_catalyst_convention_breaker";
 

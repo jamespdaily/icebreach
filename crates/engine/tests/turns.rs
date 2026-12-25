@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::{choose, corp_deck, mixed_setup, offers, pass_to, runner_deck, started};
+use common::{
+    can_be_undone, choose, corp_deck, mixed_setup, offers, pass_to, runner_deck, started,
+};
 use icebreach_engine::{Choice, DecisionKind, Event, Game, Outcome, Side, WinReason};
 
 fn economy_game() -> Game {
@@ -74,13 +76,11 @@ fn a_turn_ends_only_when_every_click_is_spent() {
     pass_to(&mut game, Side::Runner);
     for _ in 0..4 {
         assert!(!offers(&game, Choice::EndTurn));
-        choose(&mut game, Choice::GainCredit);
+        // Even the last click can still be taken back.
+        assert!(can_be_undone(&choose(&mut game, Choice::GainCredit)));
     }
     let decision = game.decision().expect("the turn has not ended");
     assert_eq!(decision.options, [Choice::EndTurn]);
-    // The last click can still be taken back.
-    assert!(game.undo(Side::Runner));
-    assert_eq!(game.view(Side::Runner).own.clicks, 1);
 }
 
 #[test]
