@@ -10,7 +10,7 @@ on:
       branch:
         description: Branch to build
         required: true
-        default: claude/desktop-table
+        default: main
       notes:
         description: What is new (leave blank to list the changes since the last release)
         required: false
