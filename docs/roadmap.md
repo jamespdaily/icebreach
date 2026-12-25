@@ -40,11 +40,10 @@ need no graphics card or connection for it.
    below.
 4. **Deck screen and editor.** Built, for decks of your own and those that come
    with the game, and those from NetrunnerDB.
-5. **Playing as the Corp.** After the Runner is a decent opponent. Pictures
-   first. The rules are there, but the table takes the player for the Runner. It
-   needs hidden cards the other way round, installing into servers and advancing
-   by dragging, runs that can be followed, and a way to offer rezzing in the
-   Runner's turn that does not stop the game all the time.
+5. **Playing as the Corp.** In the game. The Matchup screen switches sides, and
+   the opponent is the Runner that thinks ahead. The game stops on the Runner's
+   turn when there is something worth rezzing or using, and a setting makes it
+   stop wherever anything could be used.
 6. **Sound, and bigger moments for steals and scores.** *Idea.*
 7. **Boards for the other factions, a web version.** *Ideas.*
 
