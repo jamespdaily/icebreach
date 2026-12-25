@@ -1,14 +1,12 @@
 mod effects;
 mod run;
 
-use std::cmp::Reverse;
 use std::mem::discriminant;
 
 use self::effects::Context;
 use self::run::{AccessStep, RunStep};
 use crate::ability::{
-    Amount, Change, Constant, Cost, Count, Counter, Duration, Filter, Forbidden, Install, Pick,
-    Price, Stat, Users,
+    Constant, Cost, Counter, Duration, Filter, Forbidden, Install, Pick, Price, Users,
 };
 use crate::happening::Happening;
 use crate::ongoing::Spending;
@@ -1100,8 +1098,8 @@ impl Position {
     }
 
     /// Whether the Runner can still pay for a card once they have trashed this
-    /// one and whatever else has to go to make room. Only cards that cost less
-    /// for each icebreaker can go up in price on the way.
+    /// one and whatever else has to go to make room. What goes may be what made
+    /// the card cheaper, or have the credits for it. The Corp always can.
     fn can_make_room(
         &self,
         card: Card,
@@ -1109,40 +1107,31 @@ impl Position {
         at: Destination,
         trashed: Option<ObjectId>,
     ) -> bool {
-        let by_icebreakers = |constant: &Constant| {
-            matches!(
-                constant,
-                Constant::Change(Change {
-                    stat: Stat::InstallCost,
-                    by: Amount::Each(_, Count::Icebreakers),
-                    ..
-                })
-            )
-        };
-        if !card.def.constants().any(by_icebreakers) {
+        if card.def.side == Side::Corp {
             return true;
         }
+        let Some(trashed) = trashed else {
+            return self.some_way_fits(&self.state, card, price, at);
+        };
         let mut state = self.state.clone();
-        if let Some(trashed) = trashed {
-            state.leave_out(trashed);
+        state.leave_out(trashed);
+        self.some_way_fits(&state, card, price, at)
+    }
+
+    /// Whether trashing some of the programs there, or none, leaves enough
+    /// memory and credits for this card.
+    fn some_way_fits(&self, state: &State, card: Card, price: Price, at: Destination) -> bool {
+        if state.memory_used() + card.def.memory() <= state.memory_limit() {
+            let funds = state.funds(Side::Runner, Spending::Installing(card));
+            return self.rig_price(state, card, price, at) <= funds;
         }
-        while state.memory_used() + card.def.memory() > state.memory_limit() {
-            let programs = state.rig.iter().map(|installed| installed.card);
-            let least_missed = programs
-                .filter(|program| program.def.memory() > 0)
-                .min_by_key(|program| {
-                    let mut without = state.clone();
-                    without.leave_out(program.id);
-                    let breakers = without.rig.iter().filter(|c| c.card.def.is_icebreaker());
-                    (Reverse(breakers.count()), without.memory_used())
-                });
-            let Some(least_missed) = least_missed else {
-                return false;
-            };
-            state.leave_out(least_missed.id);
-        }
-        let funds = state.funds(Side::Runner, Spending::Installing(card));
-        self.rig_price(&state, card, price, at) <= funds
+        let programs = state.rig.iter().map(|installed| installed.card);
+        let mut in_the_way = programs.filter(|program| program.def.memory() > 0);
+        in_the_way.any(|program| {
+            let mut without = state.clone();
+            without.leave_out(program.id);
+            self.some_way_fits(&without, card, price, at)
+        })
     }
 
     /// Ice costs 1 credit for each piece already there. Other Corp cards are
