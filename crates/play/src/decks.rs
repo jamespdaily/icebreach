@@ -15,6 +15,30 @@ pub struct Decklist {
     pub name: String,
     /// The cards.
     pub deck: Deck,
+    /// Where it came from, if somebody else published it.
+    pub source: Option<Source>,
+}
+
+/// A deck that somebody published, which another one began as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// Who published it.
+    pub by: String,
+    /// Its page.
+    pub page: String,
+}
+
+impl Source {
+    const MARK: &str = "Published by ";
+
+    /// The line that says so in a list.
+    fn read(line: &str) -> Option<Self> {
+        let (by, page) = line.strip_prefix(Self::MARK)?.rsplit_once(" at ")?;
+        Some(Self {
+            by: by.to_owned(),
+            page: page.to_owned(),
+        })
+    }
 }
 
 /// A deck that was written down somewhere else, and may have cards that are not
@@ -82,12 +106,14 @@ impl Decklist {
         let mut identity = None;
         let mut deck = Vec::new();
         let mut missing = Vec::new();
+        let mut source = None;
         for line in lines {
             let digits = line.bytes().take_while(u8::is_ascii_digit).count();
             // Anything else without a number is a heading or a comment.
             let Ok(copies) = line[..digits].parse::<usize>() else {
                 let title = titled(line).filter(|def| is_identity(def));
                 identity = identity.or(title);
+                source = source.or_else(|| Source::read(line));
                 continue;
             };
             let copies = copies.min(MOST);
@@ -113,6 +139,7 @@ impl Decklist {
                 identity: identity.id.to_owned(),
                 cards: deck,
             },
+            source,
         };
         Ok(Pasted { list, missing })
     }
@@ -155,6 +182,21 @@ impl Decklist {
     /// Writes it down the way [`Decklist::read`] reads it.
     #[must_use]
     pub fn written(&self) -> String {
+        let mut text = self.contents();
+        if let Some(Source { by, page }) = &self.source {
+            let done = write!(text, "\n{}{by} at {page}\n", Source::MARK);
+            done.expect("text can always be added to");
+        }
+        text
+    }
+
+    /// Whether it has the same name and the same cards, wherever it came from.
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.name == other.name && self.contents() == other.contents()
+    }
+
+    fn contents(&self) -> String {
         let title = |id: &str| cards::find(id).map_or("", |def| def.title);
         let mut text = format!("{}\n\n{}\n", self.name, title(&self.deck.identity));
         for (kind, cards) in self.groups() {
@@ -969,7 +1011,7 @@ mod tests {
 
     #[test]
     fn every_deck_keeps_to_the_rules() {
-        for (file, Decklist { name, deck }) in DECKS.iter() {
+        for (file, Decklist { name, deck, .. }) in DECKS.iter() {
             assert_eq!(deck.problems(), [], "{file}");
             assert!(!name.is_empty() && cards::find(name).is_none());
         }
@@ -1056,6 +1098,25 @@ mod tests {
             assert_eq!(read.list.written(), list.written(), "{file}");
             assert_eq!(read.missing, [], "{file}");
         }
+    }
+
+    #[test]
+    fn a_deck_remembers_who_published_it() {
+        let mut list = Matchup::STARTER.runner().clone();
+        let before = list.clone();
+        list.source = Some(Source {
+            by: "Look at me".to_owned(),
+            page: "https://example.com/1".to_owned(),
+        });
+        let text = list.written();
+        for read in [
+            Decklist::read(&text).expect("it is a deck"),
+            Decklist::pasted(&text).expect("it is a deck").list,
+        ] {
+            assert_eq!(read.source, list.source);
+            assert_eq!(read.size(), list.size());
+        }
+        assert!(list.is_same(&before));
     }
 
     #[test]
