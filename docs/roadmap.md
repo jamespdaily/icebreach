@@ -8,12 +8,15 @@ and not agreed on.
 
 1. **A Corp that judges with the network.** In the game. On 509 deals with decks
    it never saw it won 62%, where the one before it won 54%.
-2. **Learn from real decks**, for both sides. Under way, with 3,418 published
-   decks that use only cards we have, and 300 more kept apart to test with. The
-   site has agreed to this. A new network replaces the one in the game only if
-   it wins more.
+2. **Learn from real decks**, for both sides. In the game. It learned from
+   260,000 games with 3,418 published decks. Against the network before it, on
+   the same deals with decks neither had seen, the Corp won 71% where it had won
+   61%. Thinking longer, it was 68% to 63% over 240 deals, which could still be
+   luck. As the Runner it is no better for certain.
 3. **A Runner worth beating.** Measure the one that thinks ahead with the network
-   and improve it. The player meets it once they can play the Corp.
+   and improve it. The player meets it once they can play the Corp. It mostly
+   dies: 101 of 240 games ended in a flatline. 57 of those were in the
+   Corp's turn, and in 48 of them the Runner began it with 3 cards or fewer in the grip.
 4. **Self-play.** The network also suggests moves, and learns from what the
    search makes of them, against a pool of its older versions. The Corp comes
    first, since that is who the player meets.
