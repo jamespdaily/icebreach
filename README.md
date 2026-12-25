@@ -26,6 +26,7 @@ What works today:
 - A deck editor that knows the deckbuilding rules.
 - Published decks from [NetrunnerDB](https://netrunnerdb.com), to browse, keep
   and play, each with its author and a link to its page.
+- A log of everything both players did, during a game and after it.
 - Saving a game and picking it up again.
 
 What may come next is in [`docs/roadmap.md`](docs/roadmap.md).

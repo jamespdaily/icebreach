@@ -4,6 +4,7 @@
 
 use icebreach_engine::{Card, DamageKind, Event, Game, Replay, Side, WinReason};
 
+use crate::log::Log;
 use crate::money::{Ledger, Money};
 use crate::net::{self, Net, Position};
 use crate::show::list;
@@ -30,6 +31,8 @@ pub struct Story {
     pub points_to_win: (u32, u32),
     /// The player's credits over the whole game, and their opponent's.
     pub money: (Money, Money),
+    /// Everything that happened, with every card named.
+    pub log: Log,
 }
 
 /// A turn of the Corp, and the Runner's that came after it.
@@ -53,11 +56,13 @@ impl Story {
     /// of it, with every card on the table for it to see.
     #[must_use]
     pub fn of(replay: Replay, you: Side, net: &Net) -> Option<Self> {
+        let log = Log::revealed(replay.clone(), you).ok()?;
         let story = Self::of_runner(replay, net)?;
-        Some(match you {
+        let story = match you {
             Side::Runner => story,
             Side::Corp => story.turned_round(),
-        })
+        };
+        Some(Self { log, ..story })
     }
 
     /// The same game as the Corp would tell it.
@@ -79,6 +84,7 @@ impl Story {
             points: other_way(self.points),
             points_to_win: other_way(self.points_to_win),
             money: (self.money.1, self.money.0),
+            log: self.log,
         }
     }
 
@@ -159,6 +165,7 @@ impl Story {
             points,
             points_to_win: (view.own.points_to_win, view.opponent.points_to_win),
             money: ledger.end(),
+            log: Log::default(),
         })
     }
 

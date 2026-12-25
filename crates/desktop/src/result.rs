@@ -13,6 +13,7 @@ use crate::choices::{Face, Look, Pen};
 use crate::game::{Chart, Go, Pick, Screen, Table};
 use crate::hud::{INK, Letters, PANEL, PINK, Redrawn, SOFT, Size, light};
 use crate::layout::{Layout, seats};
+use crate::log;
 use crate::menu::{Hexagon, centred, page, spot};
 use crate::table::{at, seen};
 use crate::theme::Theme;
@@ -151,6 +152,7 @@ pub fn draw(
                     for (words, wide, chart) in [
                         ("Chance of winning", 220.0, Chart::Chance),
                         ("Credits", 220.0, Chart::Credits),
+                        ("Log", 220.0, Chart::Log),
                     ] {
                         let pick = Pick::Go(Go::Chart(chart));
                         pen.choice(tabs, words, chart == table.chart, wide, pick);
@@ -164,6 +166,7 @@ pub fn draw(
                 match table.chart {
                     Chart::Chance => chance(page, story, l, &mut brush),
                     Chart::Credits => credits(page, story, l, &mut brush),
+                    Chart::Log => log::rounds(page, story, l, *theme),
                 }
             }
             page.spawn((
@@ -181,6 +184,7 @@ pub fn draw(
                     ("Change decks", Look::Other, Go::Matchup),
                     ("See the table", Look::Dark, Go::Table),
                     ("Home", Look::Dark, Go::Home),
+                    ("Save game file", Look::Dark, Go::KeepGame),
                 ] {
                     pen.key(keys, words, &[], look, Some(Pick::Go(to)));
                 }
@@ -539,6 +543,7 @@ impl Brush<'_> {
                 Pickable::IGNORE,
             )
         };
+        let mut labels: Vec<Rect> = Vec::new();
         // With a line for each of them, a mark is on that of whoever got the points.
         let named = decided.is_some();
         for (number, turn) in story.turns.iter().enumerate() {
@@ -549,6 +554,7 @@ impl Brush<'_> {
             }
             let along = (number + 1) as f32 / story.turns.len() as f32;
             let up = height(number, yours > 0);
+            let middle = Vec2::new(along * WIDE, (1.0 - up) * HIGH);
             page.spawn((
                 Reached(along),
                 Visibility::Hidden,
@@ -557,7 +563,7 @@ impl Brush<'_> {
                     justify_content: JustifyContent::Center,
                     width: px(0),
                     height: px(0),
-                    ..spot(LEFT + along * WIDE, TOP + (1.0 - up) * HIGH)
+                    ..spot(LEFT + middle.x, TOP + middle.y)
                 },
                 Pickable::IGNORE,
             ))
@@ -609,6 +615,7 @@ impl Brush<'_> {
                         } else {
                             format!("+{points}")
                         };
+                        let up = clear_of(&mut labels, middle, up, words.len());
                         mark.spawn((
                             Node {
                                 position_type: PositionType::Absolute,
@@ -622,6 +629,20 @@ impl Brush<'_> {
                 }
             });
         }
+    }
+}
+
+/// How far up or down from the middle of its mark a label with this many letters
+/// goes to be clear of those before it: this far, or else further out.
+fn clear_of(before: &mut Vec<Rect>, middle: Vec2, mut up: f32, letters: usize) -> f32 {
+    let size = Vec2::new(letters as f32 * 9.0 + 6.0, 20.0);
+    loop {
+        let place = Rect::from_center_size(middle + Vec2::new(0.0, up), size);
+        if before.iter().all(|it| it.intersect(place).is_empty()) {
+            before.push(place);
+            return up;
+        }
+        up += up.signum() * 4.0;
     }
 }
 
@@ -669,6 +690,18 @@ mod tests {
         assert_eq!(apart([10.0, 90.0]), [10.0, 90.0]);
         assert_eq!(apart([50.0, 50.0]), [36.0, 64.0]);
         assert_eq!(apart([60.0, 50.0]), [69.0, 41.0]);
+    }
+
+    #[test]
+    fn labels_of_agendas_stolen_close_together_never_overlap() {
+        let mut before = Vec::new();
+        let alone = clear_of(&mut before, Vec2::new(100.0, 50.0), -46.0, 6);
+        assert_eq!(alone, -46.0);
+        // The next turn is close by, and the one after is not.
+        let close = clear_of(&mut before, Vec2::new(130.0, 50.0), -46.0, 6);
+        assert!(close <= -66.0);
+        let far = clear_of(&mut before, Vec2::new(300.0, 50.0), -46.0, 6);
+        assert_eq!(far, -46.0);
     }
 
     #[test]

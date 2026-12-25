@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 
 use icebreach_play::{Decklist, Level, Matchup, Players, Saved, Session};
 
-use crate::game::Table;
+use crate::game::{Go, Pick, Table};
+use crate::hud::{Letters, Redrawn, SOFT, Size};
+use crate::menu::{page, spot};
 
 /// Where the game is kept, if it is.
 #[derive(Resource)]
@@ -36,11 +38,7 @@ impl Shelf {
 
     fn put(&self, players: &Players, level: Level, saved: &Saved) -> Result<()> {
         let Some(file) = &self.0 else { return Ok(()) };
-        let decks = [&players.runner, &players.corp].map(|list| list.written());
-        write_whole(
-            file,
-            &json!({ "decks": decks, "level": level.word(), "game": saved }).to_string(),
-        )
+        write_whole(file, &written(players, level, saved))
     }
 
     fn clear(&self) -> Result<()> {
@@ -60,6 +58,59 @@ pub fn write_whole(file: &Path, text: &str) -> Result<()> {
     let new = file.with_extension("new");
     std::fs::write(&new, text)?;
     std::fs::rename(new, file)
+}
+
+/// What became of keeping a game.
+#[derive(Component)]
+pub struct Kept;
+
+/// Writes the game that is over to a file of its own, and says where that is.
+pub fn keep_game(
+    mut commands: Commands,
+    mut picks: MessageReader<Pick>,
+    table: Res<Table>,
+    shelf: Res<Shelf>,
+    letters: Res<Letters>,
+    old: Query<Entity, With<Kept>>,
+) {
+    if !picks
+        .read()
+        .any(|pick| matches!(pick, Pick::Go(Go::KeepGame)))
+    {
+        return;
+    }
+    let (Some(session), Some(folder)) =
+        (table.session(), shelf.0.as_ref().and_then(|it| it.parent()))
+    else {
+        return;
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let name = format!("game-{}.json", now.map_or(0, |now| now.as_secs()));
+    let file = folder.join("games").join(name);
+    let text = written(&table.players, table.level, &session.save());
+    let said = match write_whole(&file, &text) {
+        Ok(()) => format!("Saved to {}", file.display()),
+        Err(error) => format!("It could not be saved: {error}"),
+    };
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    commands
+        .spawn((Redrawn, Kept, page(Vec2::new(1300.0, 1080.0), 8)))
+        .with_children(|page| {
+            page.spawn((spot(112.0, 966.0), Pickable::IGNORE))
+                .with_child(letters.text(&said, Size::Small, SOFT));
+        });
+}
+
+/// The game in such a file.
+pub fn open_game(file: &Path) -> Result<Table> {
+    read(&std::fs::read_to_string(file)?)
+}
+
+fn written(players: &Players, level: Level, saved: &Saved) -> String {
+    let decks = [&players.runner, &players.corp].map(|list| list.written());
+    json!({ "decks": decks, "level": level.word(), "game": saved }).to_string()
 }
 
 /// The decks of a game that was kept.

@@ -114,7 +114,7 @@ pub fn each_of(count: Count) -> String {
 }
 
 /// What a counter is called.
-const fn counter(kind: Counter) -> &'static str {
+pub const fn counter(kind: Counter) -> &'static str {
     match kind {
         Counter::Credit => "credit",
         Counter::Virus => "virus counter",

@@ -11,7 +11,8 @@
 //! as the game does when none of these ask for anything else, and `--screen decks`
 //! shows all the decks. `--folder somewhere`
 //! keeps the game that is being played there: a script leaves the player's own
-//! alone. `--script` takes steps separated by `;` and quits after the last:
+//! alone. `--game some.json` shows how a game went that was saved to a file.
+//! `--script` takes steps separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
 //! - `?` lists the options
@@ -25,6 +26,7 @@
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
 //! - `type gamble` types that, and `scroll -3` turns the wheel
+//! - `log` opens or closes the log
 //! - `ctrl` holds that key down until `ctrl up`, so `ctrl;type v;ctrl up` pastes
 //! - `copy deck.txt` puts what is in that file on the clipboard
 //! - `hold` presses the button there and `release` lets go, to drag a card
@@ -66,6 +68,8 @@ pub struct Check {
     /// The decks were asked for.
     decks: bool,
     folder: Option<PathBuf>,
+    /// A finished game to show.
+    pub game: Option<PathBuf>,
     script: Option<VecDeque<String>>,
     wait: f32,
     /// Where every frame is being kept, and how many there are.
@@ -85,6 +89,7 @@ impl Check {
             screen: None,
             decks: false,
             folder: None,
+            game: None,
             script: None,
             wait: 0.0,
             film: None,
@@ -113,6 +118,7 @@ impl Check {
                 }
                 "--side" if value == "corp" => check.side = Side::Corp,
                 "--backgrounds" => check.backgrounds = Backgrounds::named(&value),
+                "--game" => check.game = Some(value.into()),
                 "--folder" => check.folder = Some(value.into()),
                 "--seed" => check.seed = value.parse().ok(),
                 "--played" => check.played = value.parse().unwrap_or(0),
@@ -269,6 +275,16 @@ pub fn drive(
                 window: *window,
             });
         }
+        check.wait = 0.2;
+    } else if step == "log" {
+        commands.write_message(KeyboardInput {
+            key_code: KeyCode::KeyL,
+            logical_key: Key::Character("l".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: *window,
+        });
         check.wait = 0.2;
     } else if step == "ctrl" || step == "ctrl up" {
         let state = if step == "ctrl" {

@@ -6,7 +6,8 @@ use icebreach_play::show::{BeatKind, Name};
 
 use crate::cards::{Card, CardArt};
 use crate::game::{Happened, Table};
-use crate::layout::{CARD, ICE, Layout, Zone};
+use crate::layout::{CARD, ICE, Lane, Layout, Zone};
+use crate::log::{EDGE, Opened};
 use crate::mesh::Shape;
 use crate::table::{Furniture, HALF_TURN, Soft, at, ease, glow, seen, shine};
 use crate::theme::Theme;
@@ -78,6 +79,8 @@ pub enum Line {
 /// The hologram over a piece of ice.
 #[derive(Component)]
 pub struct Hologram {
+    /// Where it belongs, from left to right.
+    x: f32,
     ice: Name,
     /// How far it has opened, from 0 to 1.
     open: f32,
@@ -236,11 +239,12 @@ pub fn project(
     table: Res<Table>,
     art: Res<RunArt>,
     cards: Res<CardArt>,
+    log: Res<Opened>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut open: Query<(Entity, &mut Hologram)>,
     bars: Query<(&Bar, &ChildOf)>,
 ) {
-    if !table.is_changed() {
+    if !table.is_changed() && !log.is_changed() {
         return;
     }
     let run = table.scene.run.as_ref().filter(|run| run.at_ice);
@@ -256,9 +260,18 @@ pub fn project(
     let (Some(run), Some(ice)) = (run, ice) else {
         return;
     };
+    let layout = table.layout();
+    let Some(lane) = layout.lane_of(&table.scene.board, &run.server) else {
+        return;
+    };
+    let (last, y) = layout.hologram;
+    let x = stands(lane, last, log.0) / NEARER;
     let colour = cards.glow_of(ice.name);
     let unbroken = (0..ice.subroutines.len()).filter(|&at| run.broken.get(at) != Some(&true));
     if let Some(hologram) = standing {
+        if let Ok((_, mut hologram)) = open.get_mut(hologram) {
+            hologram.x = x;
+        }
         // Ice may gain subroutines while it is being faced.
         let stands = |number| {
             bars.iter()
@@ -269,22 +282,26 @@ pub fn project(
         }
         return;
     }
-    let layout = table.layout();
-    let Some(lane) = layout.lane_of(&table.scene.board, &run.server) else {
-        return;
-    };
-    // Beside the ice and clear of it, with room to the right for its words.
-    let aside = lane.width / 2.0 + 0.1 + WIDTH * NEARER / 2.0;
-    let (last, y) = layout.hologram;
-    let x = if lane.x < last {
-        lane.x + aside
-    } else {
-        lane.x - aside - WORDS
-    };
-    let spot = Vec2::new(x / NEARER, y);
+    let spot = Vec2::new(x, y);
     let hologram = raise(&mut commands, &art, &cards, &mut materials, ice.name, spot);
     for number in unbroken {
         commands.spawn(bar(hologram, number, colour));
+    }
+}
+
+/// Where ice is thrown up, from left to right: beside its lane and clear of it,
+/// with room to the right for its words, and clear of the log if that is open.
+fn stands(lane: Lane, last: f32, log: bool) -> f32 {
+    let half = WIDTH * NEARER / 2.0;
+    let aside = lane.width / 2.0 + 0.1 + half;
+    let (right, left) = (lane.x + aside, lane.x - aside - WORDS);
+    let least = if log { EDGE + 0.1 + half } else { f32::MIN };
+    // There is no room to the left of the first servers beside the log.
+    let covers = least + half + WORDS > lane.x + lane.width / 2.0;
+    if lane.x < last || covers {
+        right.max(least)
+    } else {
+        left.max(least)
     }
 }
 
@@ -314,6 +331,7 @@ fn raise(
     let root = commands
         .spawn((
             Hologram {
+                x: spot.x,
                 ice,
                 open: 0.0,
                 closing: false,
@@ -364,6 +382,8 @@ pub fn unfold(
         let down = ((hologram.open - 0.3) / 0.7).clamp(0.01, 1.0);
         let ease = |t: f32| 1.0 - (1.0 - t).powi(3);
         place.scale = Vec3::new(ease(across), 1.0, ease(down));
+        place.translation.x +=
+            (hologram.x - place.translation.x) * (time.delta_secs() * 9.0).min(1.0);
         place.translation.y = FLOAT + (time.elapsed_secs() * 1.4).sin() * 0.04;
     }
 }

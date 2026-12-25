@@ -75,7 +75,7 @@ impl Size {
 
 #[derive(Resource)]
 pub struct Letters {
-    normal: Handle<Font>,
+    pub normal: Handle<Font>,
     bold: Handle<Font>,
     pub credit: Handle<Image>,
     pub click: Handle<Image>,
@@ -813,6 +813,18 @@ enum Kind {
     Note,
     /// Why clicking the card did nothing.
     Refusal,
+}
+
+impl More {
+    /// Something to know about it.
+    pub fn note(says: String) -> Self {
+        Self {
+            says,
+            costs: Vec::new(),
+            detail: String::new(),
+            kind: Kind::Note,
+        }
+    }
 }
 
 /// What the Corp can do with one of its cards, and what the Runner knows of it.

@@ -23,6 +23,7 @@ mod grid;
 mod hud;
 mod layout;
 mod library;
+mod log;
 mod menu;
 mod mesh;
 mod netrunnerdb;
@@ -70,7 +71,16 @@ fn main() -> AppExit {
     let mut bench = decks::Bench::default();
     bench.look_through(Screen::Home, picked);
     let players = picked.players(&library);
+    let kept = check.game.as_ref().and_then(|file| {
+        let kept = saves::open_game(file);
+        kept.inspect_err(|error| eprintln!("{} makes no sense: {error}", file.display()))
+            .ok()
+    });
     let mut table = match check.begins() {
+        _ if let Some(mut kept) = kept => {
+            kept.sum_up();
+            kept
+        }
         Screen::Game if check.punishing => {
             let session = Session::punishing(check.matchup, seed);
             Table::playing(check.matchup.players(), picked.level, session)
@@ -126,6 +136,8 @@ fn main() -> AppExit {
     .init_resource::<grid::Grid>()
     .init_resource::<grid::Carried>()
     .init_resource::<settings::Open>()
+    .init_resource::<log::Opened>()
+    .init_resource::<log::Pointed>()
     .insert_resource(left)
     .insert_resource(shelf)
     .insert_resource(table)
@@ -166,7 +178,13 @@ fn main() -> AppExit {
                 drag::raise,
             )
                 .chain(),
-            (settings::keep, settings::heed, settings::draw, saves::keep),
+            (
+                settings::keep,
+                settings::heed,
+                settings::draw,
+                saves::keep,
+                saves::keep_game,
+            ),
             (theme::choose, cards::fetch, cards::find_glows),
             (table::clear, scene::build, counters::build, run::set_up)
                 .chain()
@@ -218,6 +236,7 @@ fn main() -> AppExit {
                     result::go_on,
                 )
                     .chain(),
+                (log::draw, log::scroll, log::tell).chain(),
                 choices::aim,
                 choices::light_up,
                 choices::light_subroutines,
@@ -309,6 +328,7 @@ fn keys(
     mut window: Single<&mut Window>,
     mut picks: MessageWriter<Pick>,
     mut settings: ResMut<settings::Open>,
+    mut log: ResMut<log::Opened>,
     dragging: Res<drag::Dragging>,
     mut bench: ResMut<decks::Bench>,
 ) {
@@ -326,8 +346,15 @@ fn keys(
     if keys.just_pressed(KeyCode::KeyU) && !typing {
         picks.write(Pick::Undo);
     }
+    if keys.just_pressed(KeyCode::KeyL) && table.on == Screen::Game {
+        log.0 = !log.0;
+    }
     if keys.just_pressed(KeyCode::Escape) {
         // It closes what is open, or opens the settings if nothing is.
+        if log.0 && table.on == Screen::Game && !settings.0 {
+            log.0 = false;
+            return;
+        }
         let nothing = table.menu.is_none() && dragging.0.is_none();
         let decks = matches!(table.on, Screen::Decks | Screen::Editor);
         if decks && !settings.0 {

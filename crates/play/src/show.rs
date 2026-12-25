@@ -14,6 +14,7 @@ use icebreach_engine::{
 };
 use serde::Serialize;
 
+use crate::log::Log;
 use crate::text;
 
 /// Cards are named by their id in the card list. The table holds their fronts and
@@ -468,6 +469,9 @@ pub struct Beat {
     pub from_hand: bool,
     /// The player's maximum hand size, which cards and core damage change.
     pub maximum_hand_size: i32,
+    /// Everything that had happened by then.
+    #[serde(skip)]
+    pub log: Log,
 }
 
 /// What the Corp sees of its own hand, and of the Runner's cards that are not
@@ -631,6 +635,12 @@ fn known_ice(view: &View, card: Card, strength: Option<u32>) -> IceShown {
 /// The subroutines printed on ice that is not in play, for this reader.
 pub fn printed(reader: Side, def: &CardDef) -> Vec<(String, String)> {
     told(reader, def.subroutines())
+}
+
+/// What one subroutine of ice that is in play does, for whoever is looking.
+pub(crate) fn subroutine(view: &View, ice: Card, index: usize) -> Option<(String, String)> {
+    let effects = *subroutines(view, ice).get(index)?;
+    told(reader(view), [effects]).pop()
 }
 
 /// What subroutines do, in words for this reader.

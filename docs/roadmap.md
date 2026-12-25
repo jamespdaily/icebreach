@@ -93,7 +93,9 @@ All of it is in the game.
 - **Result** says who won and how, with a rematch one click away. A line shows
   how likely the Runner was to win after every turn, by the network the Corp goes
   by, and which turn decided it. Another tab shows both players' credits, and
-  which cards yours came from. Game review can begin from there.
+  which cards yours came from. A third has the whole log, with the cards that were
+  hidden at the time, and the game can be saved to a file. Game review can begin
+  from there.
 - No pop-ups, going back loses nothing, and a new player can ignore decks.
 
 To decide:

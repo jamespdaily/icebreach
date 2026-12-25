@@ -16,6 +16,7 @@ use icebreach_play::show::Name;
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, places, seats};
+use crate::log::Pointed;
 use crate::mesh::Shape;
 use crate::scene::Layer;
 use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, part, picture, seen};
@@ -966,6 +967,7 @@ pub fn outline(
     art: Res<CardArt>,
     raised: Res<Raised>,
     dragging: Res<Dragging>,
+    logged: Res<Pointed>,
     cards: Query<(&Card, &Hovered, &Parts)>,
     mut outlines: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
@@ -989,8 +991,13 @@ pub fn outline(
                 (usable, pointed)
             }
         };
-        visible.set_if_neq(seen(usable));
-        let colour = if pointed { &art.pointed } else { &art.ready };
+        let named = card.place.name.is_some_and(|name| logged.names(name));
+        visible.set_if_neq(seen(usable || named));
+        let colour = if pointed || named {
+            &art.pointed
+        } else {
+            &art.ready
+        };
         if material.0 != *colour {
             material.0 = colour.clone();
         }
