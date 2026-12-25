@@ -194,6 +194,11 @@ fn played(plan: &Plan, number: u64) -> Kept {
     let effort = Effort {
         games: 1,
         rounds: 1,
+        turns: match plan.net {
+            // Which is as far as a network does best with.
+            Some(_) => Effort::at_the_table().turns,
+            None => Effort::default().turns,
+        },
         ..Effort::default()
     };
     let thinker = |thinker: Thinker| -> Box<dyn Player> {

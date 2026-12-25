@@ -1376,6 +1376,15 @@ impl State {
         }
     }
 
+    /// Takes a card out of the rig with everything on it, to see what would be
+    /// left. Nothing hears of it.
+    pub fn leave_out(&mut self, id: ObjectId) {
+        self.rig.retain(|card| card.card.id != id);
+        while let Some(stranded) = self.stranded_card() {
+            self.rig.retain(|card| card.card.id != stranded);
+        }
+    }
+
     /// An installed card whose host is gone [1.13.13].
     fn stranded_card(&self) -> Option<ObjectId> {
         let gone = |host| self.find_installed(host).is_none();
