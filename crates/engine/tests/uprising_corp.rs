@@ -3,16 +3,14 @@
 mod common;
 
 use common::{
-    advance, choose, credits, facing, hand_size, install, installed, kind, meet, offers, paid,
-    play, quietly, ready_to_act, rez, run, run_through, runner_deck, score, table, through,
+    FIRST, NEW, advance, choose, clicks, credits, facing, hand_size, install, installed, kind,
+    meet, offers, paid, play, quietly, ready_to_act, rez, run, run_through, runner_deck, score,
+    table, through,
 };
 use icebreach_engine::{
     Choice, Cost, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId, ServerId,
     Side,
 };
-
-const NEW: Destination = Destination::NewRemote;
-const FIRST: ServerId = ServerId::Remote(1);
 
 /// What each side ended up with in every trace.
 fn traces(events: &[Event]) -> Vec<(u32, u32)> {
@@ -324,10 +322,6 @@ fn a_turn_later(game: &mut Game) {
     quietly(game, Side::Corp);
 }
 
-fn clicks(game: &Game) -> u32 {
-    game.view(Side::Corp).own.clicks
-}
-
 fn points(game: &Game, side: Side) -> u32 {
     game.view(side).own.points
 }
@@ -370,7 +364,7 @@ fn tyr_takes_clicks_that_the_corp_gets_back() {
     assert_eq!(credits(&game, Side::Corp), before + 3);
     assert_eq!(game.view(Side::Runner).own.clicks, 1);
     quietly(&mut game, Side::Corp);
-    assert_eq!(clicks(&game), 5);
+    assert_eq!(clicks(&game, Side::Corp), 5);
 }
 
 #[test]
@@ -513,7 +507,7 @@ fn kakurenbo_hides_archives_and_brings_a_card_back_advanced() {
     assert_eq!(common::on_card(&game, agenda, Counter::Advancement), 2);
     let removed = game.view(Side::Corp).own.removed;
     assert_eq!(removed[0].def.id, "kakurenbo");
-    assert_eq!(clicks(&game), 0);
+    assert_eq!(clicks(&game, Side::Corp), 0);
 }
 
 #[test]

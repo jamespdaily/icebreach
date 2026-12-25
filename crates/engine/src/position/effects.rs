@@ -12,7 +12,7 @@ use crate::past::Span;
 use crate::place::Place;
 use crate::refusal::{Often, Refusal, ensure};
 use crate::run::Promise;
-use crate::server::Installed;
+use crate::server::{Installed, Server};
 use crate::state::{Looking, State};
 use crate::{
     Card, CardDef, CardType, Cards, Choice, Cost, DamageKind, DecisionKind, Destination, Effect,
@@ -274,7 +274,7 @@ impl Position {
                 let card = card.and_then(|id| self.state.find_installed(id));
                 if let Some(card) = card.filter(|card| !card.is_faceup()) {
                     let card = card.card;
-                    if matches!(card.def.card_type, CardType::Agenda { .. }) {
+                    if card.def.is_agenda() {
                         self.reveal_in_place(side, card.id, events);
                     } else {
                         self.rez(card.id, events);
@@ -1540,7 +1540,7 @@ impl Position {
     fn nameable(&self, whose: Side, like: &Filter) -> Vec<Choice> {
         let identity = self.state.players[whose].identity;
         let possible = |def: &&'static CardDef| {
-            let is_agenda = matches!(def.card_type, CardType::Agenda { .. });
+            let is_agenda = def.is_agenda();
             let own = def.faction == identity.def.faction || def.faction.is_neutral();
             let own = own || identity.def.faction.is_neutral();
             let card = Card { def, ..identity };
@@ -1656,14 +1656,7 @@ impl Position {
         chosen: Vec<ObjectId>,
         events: &mut Vec<Event>,
     ) {
-        // Nobody else sees a deck that is being searched.
-        if searches(&pick.from) {
-            self.state.looking = Some(Looking {
-                by: context.side,
-                deck: context.side,
-                cards: self.state.players[context.side].deck.len(),
-            });
-        }
+        self.look_through(&pick.from, context.side);
         let exactly = pick.exactly.map(|count| Amount::Each(1, count));
         let exactly = exactly.map(|amount| self.cards(amount, context));
         let at_least = exactly.unwrap_or(pick.at_least);
@@ -1852,11 +1845,7 @@ impl Position {
                     }
                 }
                 Zone::ReplaceableWhereRun => {
-                    let attacked = state.run.as_ref().map(|run| run.server);
-                    let mut servers = state.servers.iter();
-                    let server = servers.find(|server| Some(server.id) == attacked);
-                    let there = server.into_iter();
-                    let there = there.flat_map(|server| server.ice.iter().chain(&server.root));
+                    let there = state.attacked().into_iter().flat_map(Server::cards);
                     let there = there.map(|installed| installed.card);
                     cards.extend(there.filter(|old| {
                         let mut hand = player.hand.iter();
@@ -2161,6 +2150,18 @@ impl Position {
         }
     }
 
+    /// Shows a player their own deck if they are searching it. Nobody else sees
+    /// it.
+    fn look_through(&mut self, from: &[Zone], side: Side) {
+        if searches(from) {
+            self.state.looking = Some(Looking {
+                by: side,
+                deck: side,
+                cards: self.state.players[side].deck.len(),
+            });
+        }
+    }
+
     /// Asks for one more card to install, if the player wants to and can.
     pub(super) fn install_from_step(
         &mut self,
@@ -2174,13 +2175,7 @@ impl Position {
             return;
         }
         let mut options = self.installs(install, context);
-        if searches(&install.from) {
-            self.state.looking = Some(Looking {
-                by: context.side,
-                deck: context.side,
-                cards: self.state.players[context.side].deck.len(),
-            });
-        }
+        self.look_through(&install.from, context.side);
         if options.is_empty() {
             self.stop_searching(install, context.side, events);
             return;

@@ -7,8 +7,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
-use icebreach_engine::Side;
-use icebreach_play::show::{Prompt, RunShown, Shown};
+use icebreach_engine::{DecisionKind, Side};
+use icebreach_play::show::{Prompt, RunShown, Shown, Standing};
 
 use crate::cards::{Card, Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
@@ -559,11 +559,11 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     }
     let (going_on, lines): (Vec<_>, Vec<_>) = options
         // Servers are picked on the table, and ending the turn has its own key.
-        .filter(|(_, option)| option.server.is_none() || prompt.kind == "Detour")
-        .filter(|(_, option)| option.group != "turn")
+        .filter(|(_, option)| option.server.is_none() || prompt.kind == DecisionKind::Detour)
+        .filter(|(_, option)| option.standing != Some(Standing::EndTurn))
         .partition(|(_, option)| option.goes_on);
     if table.picked_in_place() {
-        if prompt.kind != "Action" && prompt.kind != "EndTurn" {
+        if !matches!(prompt.kind, DecisionKind::Action | DecisionKind::EndTurn) {
             across_the_middle(commands, layout.net, prompt, pen);
         }
         keys(commands, table, None, &going_on, pen);
@@ -617,8 +617,10 @@ const BESIDE_CARD: Vec3 = at(1.75, 1.75, 0.0);
 
 /// Asks about the cards on the table.
 fn across_the_middle(commands: &mut Commands, y: f32, prompt: &Prompt, pen: &Pen) {
-    let detail = match prompt.kind.as_str() {
-        "Server" | "NameServer" => format!("{} Pick one that is lit up.", prompt.detail),
+    let detail = match prompt.kind {
+        DecisionKind::Server | DecisionKind::NameServer => {
+            format!("{} Pick one that is lit up.", prompt.detail)
+        }
         _ => prompt.detail.clone(),
     };
     let stops = [(0.0, 0.0), (0.85, 28.0), (0.85, 72.0), (0.0, 100.0)];
@@ -707,7 +709,7 @@ fn keys(
                     (false, Side::Corp, None) => ("Runner\u{2019}s turn", Look::Dark),
                 };
                 ending = Some(pen.key(column, words, &[], look, number.map(Pick::Option)));
-                if let Some(number) = table.options().iter().position(|it| it.group == "purge") {
+                if let Some(number) = table.standing(Standing::Purge) {
                     let costs = &table.options()[number].costs;
                     let pick = Some(Pick::Option(number));
                     pen.key(column, "Purge viruses", costs, Look::Other, pick);
@@ -724,7 +726,10 @@ fn keys(
 
 /// Whether the player has to answer something before they can go on.
 fn asks_for_something(table: &Table) -> bool {
-    !matches!(table.asking(), "" | "Action" | "EndTurn")
+    !matches!(
+        table.asking(),
+        None | Some(DecisionKind::Action | DecisionKind::EndTurn)
+    )
 }
 
 /// What words stand beside, on the ice being faced.

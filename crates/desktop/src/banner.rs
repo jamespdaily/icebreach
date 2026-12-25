@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use icebreach_engine::Side;
-use icebreach_play::show::title;
+use icebreach_play::show::{BeatKind, title};
 
 use crate::game::{Happened, Table};
 use crate::hud::{Letters, PANEL, SOFT, Size};
@@ -29,7 +29,7 @@ pub fn announce(
 ) {
     let Some(runner) = happened
         .read()
-        .filter(|Happened(beat)| beat.kind == "turn")
+        .filter(|Happened(beat)| beat.kind == BeatKind::Turn)
         .last()
         .map(|Happened(beat)| beat.runner)
     else {

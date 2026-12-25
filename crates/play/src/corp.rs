@@ -1655,5 +1655,5 @@ fn empties_hand(def: &CardDef) -> bool {
 }
 
 const fn is_agenda(def: &CardDef) -> bool {
-    matches!(def.card_type, CardType::Agenda { .. })
+    def.is_agenda()
 }

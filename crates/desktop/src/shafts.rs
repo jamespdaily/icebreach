@@ -7,6 +7,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
+use icebreach_engine::DecisionKind;
+
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::drag::Dragging;
 use crate::game::{Pick, Playback, Table};
@@ -157,7 +159,10 @@ pub fn light(
     let choosing = !playback.busy() && dragging.0.is_none();
     let open = |name: &str| choosing && table.about_server(name).is_some();
     // A card that makes a run has just been played, so nothing else can be done.
-    let asked = matches!(table.asking(), "Server" | "NameServer");
+    let asked = matches!(
+        table.asking(),
+        Some(DecisionKind::Server | DecisionKind::NameServer)
+    );
     let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.5).sin();
     let part = ease(&time, 12.0);
     let run = table.scene.run.as_ref();

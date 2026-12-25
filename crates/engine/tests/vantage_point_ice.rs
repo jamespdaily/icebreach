@@ -3,38 +3,13 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, choose, credits, damage, go_on, hand_size, in_hand, install, installed, kind,
-    next_action, next_turn, offers, on_card, paid, play, ready_to_act, run, run_through, table,
-    through, until,
+    HQ, RD, RIG, act, against, choose, clicks, credits, damage, go_on, hand_size, hit, ice_on,
+    in_hand, install, installed, kind, next_action, next_turn, offers, on_card, paid, play,
+    ready_to_act, run, run_through, succeeded, table, tags, through, until,
 };
 use icebreach_engine::{
-    Choice, Cost, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId, ServerId,
-    Side,
+    Choice, Cost, Counter, DamageKind, DecisionKind, Destination, Event, ServerId, Side,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-
-/// This ice on HQ and rezzed, as the Runner has begun a run against it with
-/// this many credits more than the ice asks of the Corp.
-fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
-    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
-    play(&mut game, "hedge_fund");
-    play(&mut game, "hedge_fund");
-    let ice = install(&mut game, ice, HQ);
-    next_action(&mut game, Side::Runner);
-    (game, ice)
-}
-
-/// Runs HQ, has the ice rezzed and makes these choices.
-fn hit(game: &mut Game, ice: ObjectId, choices: &[Choice]) -> Vec<Event> {
-    let wanted = [&[Choice::Rez(ice)], choices].concat();
-    run_through(game, ServerId::Hq, &wanted)
-}
-
-fn succeeded(events: &[Event]) -> bool {
-    let success = |event: &Event| matches!(event, Event::RunSucceeded { .. });
-    events.iter().any(success)
-}
 
 fn net_damage(events: &[Event]) -> u32 {
     let net = |event: &Event| match event {
@@ -46,22 +21,6 @@ fn net_damage(events: &[Event]) -> u32 {
         _ => 0,
     };
     events.iter().map(net).sum()
-}
-
-fn tags(game: &Game) -> u32 {
-    game.view(Side::Corp).tags
-}
-
-fn clicks(game: &Game, side: Side) -> u32 {
-    game.view(side).own.clicks
-}
-
-/// The ice on a server, outermost last.
-fn ice_on(game: &Game, server: ServerId) -> Vec<ObjectId> {
-    let view = game.view(Side::Corp);
-    let found = view.servers.iter().find(|it| it.id == server);
-    let ice = &found.expect("there").ice;
-    ice.iter().map(|ice| ice.card.id).collect()
 }
 
 #[test]

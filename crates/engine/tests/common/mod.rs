@@ -1,7 +1,7 @@
 #![allow(dead_code, reason = "each test file uses some of these")]
 
 use icebreach_engine::{
-    Choice, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, InstalledView,
+    Card, Choice, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, InstalledView,
     ObjectId, ServerId, Setup, Side,
 };
 
@@ -337,6 +337,13 @@ pub fn score(game: &mut Game, agenda: ObjectId) -> Vec<Event> {
 
 pub const HQ: Destination = Destination::Server(ServerId::Hq);
 pub const RIG: Destination = Destination::Rig;
+pub const ARCHIVES: Destination = Destination::Server(ServerId::Archives);
+pub const CENTRALS: [ServerId; 3] = [ServerId::Hq, ServerId::Rd, ServerId::Archives];
+pub const FIRST: ServerId = ServerId::Remote(1);
+pub const NEW: Destination = Destination::NewRemote;
+pub const NO: Choice = Choice::Option(1);
+pub const RD: Destination = Destination::Server(ServerId::Rd);
+pub const YES: Choice = Choice::Option(0);
 
 pub fn credits(game: &Game, side: Side) -> u32 {
     game.view(side).own.credits
@@ -441,5 +448,171 @@ pub fn through(game: &mut Game, choices: &[Choice]) -> Vec<Event> {
 pub fn run_through(game: &mut Game, server: ServerId, choices: &[Choice]) -> Vec<Event> {
     let mut events = run(game, server);
     events.extend(through(game, choices));
+    events
+}
+
+pub fn accessed(events: &[Event]) -> usize {
+    let seen = |event: &&Event| matches!(event, Event::Accessed { .. });
+    events.iter().filter(seen).count()
+}
+
+pub fn advancements(game: &Game, card: ObjectId) -> u32 {
+    on_card(game, card, Counter::Advancement)
+}
+
+/// This ice on HQ and rezzed, as the Runner has begun a run against it with
+/// this many credits more than the ice asks of the Corp.
+pub fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
+    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
+    play(&mut game, "hedge_fund");
+    play(&mut game, "hedge_fund");
+    let ice = install(&mut game, ice, HQ);
+    next_action(&mut game, Side::Runner);
+    (game, ice)
+}
+
+/// The Runner's first turn, with this ice on HQ and a rich Corp.
+pub fn quietly_against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
+    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
+    play(&mut game, "hedge_fund");
+    play(&mut game, "hedge_fund");
+    let ice = install(&mut game, ice, HQ);
+    quietly(&mut game, Side::Runner);
+    (game, ice)
+}
+
+/// The Runner's first turn against a Corp with nothing installed.
+pub fn against_an_open_corp(runner: Deck, needed: &[&str]) -> Game {
+    let mut game = started_with(corp_deck("hedge_fund", 40), runner, needed);
+    next_action(&mut game, Side::Runner);
+    game
+}
+
+/// Breaks everything it can with this ability, a subroutine at a time.
+pub fn break_all(game: &mut Game, card: ObjectId, ability: usize) -> usize {
+    let mut events = use_paid(game, card, ability);
+    while kind(game) == Some(DecisionKind::Break) {
+        let next = game.decision().expect("breaking").options[0];
+        events.extend(choose(game, next));
+    }
+    broken(&events)
+}
+
+pub fn broken(events: &[Event]) -> usize {
+    let broken = |event: &&Event| matches!(event, Event::SubroutineBroken { .. });
+    events.iter().filter(broken).count()
+}
+
+pub fn can_use(game: &Game, card: ObjectId, ability: usize) -> bool {
+    offers(game, Choice::UsePaid { card, ability })
+}
+
+pub fn clicks(game: &Game, side: Side) -> u32 {
+    game.view(side).own.clicks
+}
+
+/// The Corp's first turn.
+pub fn corp_turn(corp: Deck, needed: &[&str]) -> Game {
+    started_with(corp, runner_deck("sure_gamble", 40), needed)
+}
+
+pub fn economy_game() -> Game {
+    started(corp_deck("hedge_fund", 30), runner_deck("sure_gamble", 30))
+}
+
+pub fn faceup(game: &Game, card: ObjectId) -> bool {
+    installed(game, card).expect("installed").faceup
+}
+
+pub fn hand(game: &Game) -> Vec<&'static str> {
+    ids(&game.view(Side::Corp).own.hand)
+}
+
+pub fn heap(game: &Game) -> Vec<&'static str> {
+    ids(&game.view(Side::Runner).own.discard)
+}
+
+/// Runs HQ, has the ice rezzed and makes these choices.
+pub fn hit(game: &mut Game, ice: ObjectId, choices: &[Choice]) -> Vec<Event> {
+    let wanted = [&[Choice::Rez(ice)], choices].concat();
+    run_through(game, ServerId::Hq, &wanted)
+}
+
+/// Every hit, in order.
+pub fn hits(events: &[Event]) -> Vec<(DamageKind, u32)> {
+    let hits = events.iter().filter_map(|event| match event {
+        Event::Damaged { kind, amount, .. } => Some((*kind, *amount)),
+        _ => None,
+    });
+    hits.collect()
+}
+
+/// The ice on a server, outermost last.
+pub fn ice_on(game: &Game, server: ServerId) -> Vec<ObjectId> {
+    let view = game.view(Side::Corp);
+    let found = view.servers.iter().find(|it| it.id == server);
+    let ice = &found.expect("there").ice;
+    ice.iter().map(|ice| ice.card.id).collect()
+}
+
+/// What a card in the heap, or removed from the game, is.
+pub fn ids(cards: &[Card]) -> Vec<&'static str> {
+    cards.iter().map(|card| card.def.id).collect()
+}
+
+/// Draws until the Runner holds this card, and stops at an action.
+pub fn in_hand_or_draw(game: &mut Game, card: &str) -> ObjectId {
+    loop {
+        ready_to_act(game);
+        if game.view(Side::Runner).active == Side::Runner && clicks(game, Side::Runner) > 0 {
+            let hand = game.view(Side::Runner).own.hand;
+            if let Some(found) = hand.iter().find(|held| held.def.id == card) {
+                return found.id;
+            }
+            choose(game, Choice::Draw);
+        } else {
+            quietly(game, Side::Runner);
+        }
+    }
+}
+
+pub fn resolved(events: &[Event]) -> usize {
+    let resolved = |event: &&Event| matches!(event, Event::SubroutineResolved { .. });
+    events.iter().filter(resolved).count()
+}
+
+/// The Runner's first turn, with these cards in both hands.
+pub fn runner_turn(corp: &[&str], runner: &[&str]) -> Game {
+    let mut game = table(corp, runner);
+    quietly(&mut game, Side::Runner);
+    game
+}
+
+pub fn strength(game: &Game, card: ObjectId) -> Option<u32> {
+    installed(game, card).expect("installed").strength
+}
+
+pub fn succeeded(events: &[Event]) -> bool {
+    let success = |event: &Event| matches!(event, Event::RunSucceeded { .. });
+    events.iter().any(success)
+}
+
+pub fn tags(game: &Game) -> u32 {
+    game.view(Side::Corp).tags
+}
+
+/// Uses a card's nth ability, counting everything it does.
+pub fn use_paid(game: &mut Game, card: ObjectId, ability: usize) -> Vec<Event> {
+    choose(game, Choice::UsePaid { card, ability })
+}
+
+/// Takes the first option until this is offered, and takes it.
+pub fn wait_for(game: &mut Game, choice: Choice) -> Vec<Event> {
+    let mut events = Vec::new();
+    while !offers(game, choice) {
+        let least = game.decision().expect("the game goes on").options[0];
+        events.extend(choose(game, least));
+    }
+    events.extend(choose(game, choice));
     events
 }

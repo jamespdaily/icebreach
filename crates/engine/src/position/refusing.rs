@@ -158,7 +158,7 @@ impl Position {
             let advance = [Choice::Advance(card.id)];
             refusals.extend(self.not_taking(side, &advance, || self.check_advance(card)));
         }
-        if matches!(card.def.card_type, CardType::Agenda { .. }) {
+        if card.def.is_agenda() {
             if self.state.active == side && !self.offers(&[Choice::Score(card.id)]) {
                 refusals.push(self.check_score(installed).err().unwrap_or(Refusal::NotNow));
             }

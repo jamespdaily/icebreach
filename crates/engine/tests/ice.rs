@@ -3,15 +3,13 @@
 mod common;
 
 use common::{
-    can_be_undone, choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play,
-    ready_to_act, run, runner_deck, started, started_with, until,
+    HQ, can_be_undone, choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play,
+    ready_to_act, resolved, run, runner_deck, started, started_with, strength, until,
 };
 use icebreach_engine::Choice::{Break, Continue, Done, JackOut, Pass};
 use icebreach_engine::{
     Ability, Choice, Cost, DecisionKind, Destination, Effect, Event, Game, ObjectId, ServerId, Side,
 };
-
-const HQ: Destination = Destination::Server(ServerId::Hq);
 
 /// A paid ability of this card: its first that breaks, or its first that does
 /// not.
@@ -26,10 +24,6 @@ fn paid(game: &Game, card: ObjectId, breaks: bool) -> Choice {
         card,
         ability: ability.expect("the card has one"),
     }
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
 }
 
 fn runner_credits(game: &Game) -> u32 {
@@ -47,11 +41,6 @@ fn ended_unsuccessfully(events: &[Event]) -> bool {
         )
     };
     events.iter().any(ended)
-}
-
-fn resolved(events: &[Event]) -> usize {
-    let resolved = |e: &&Event| matches!(e, Event::SubroutineResolved { .. });
-    events.iter().filter(resolved).count()
 }
 
 /// Rezzes the ice being approached, which must be offered.

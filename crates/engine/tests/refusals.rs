@@ -3,12 +3,10 @@
 mod common;
 
 use common::{
-    advance, choose, corp_deck, face, facing, in_hand, install, offers, pass_to, ready_to_act,
+    NEW, advance, choose, corp_deck, face, facing, in_hand, install, offers, pass_to, ready_to_act,
     runner_deck, started_with,
 };
 use icebreach_engine::{Choice, Destination, IceKind, Refusal, ServerId, Side};
-
-const NEW: Destination = Destination::NewRemote;
 
 #[test]
 fn an_action_waits_for_its_players_turn() {

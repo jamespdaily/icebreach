@@ -2,7 +2,7 @@
 //! server's shaft, and the ice it meets is thrown up large with what it does.
 
 use bevy::prelude::*;
-use icebreach_play::show::{IceShown, Name};
+use icebreach_play::show::{BeatKind, IceShown, Name};
 
 use crate::cards::{Card, CardArt};
 use crate::game::{Happened, Table};
@@ -371,13 +371,13 @@ pub fn strike(
     for Happened(beat) in happened.read() {
         let hit = bars.iter_mut().find(|(_, bar, _)| bar.number == beat.index);
         match (beat.kind, hit) {
-            ("subroutine_broken", Some((entity, bar, place))) => {
+            (BeatKind::SubroutineBroken, Some((entity, bar, place))) => {
                 let shard = materials.add(glow(bar.colour.mix(&LinearRgba::WHITE, 0.25), 1.6));
                 let words = place.translation() + Vec3::X * (WORDS / 3.0);
                 scatter(&mut commands, &art, &shard, words, WORDS * 0.66, 60);
                 commands.entity(entity).despawn();
             }
-            ("subroutine_fired", Some((_, mut bar, _))) => bar.flash = 1.0,
+            (BeatKind::SubroutineFired, Some((_, mut bar, _))) => bar.flash = 1.0,
             _ => {}
         }
     }

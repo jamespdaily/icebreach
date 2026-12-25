@@ -3,46 +3,19 @@
 mod common;
 
 use common::{
-    HQ, RIG, RUNNER, act, advance, choose, credits, damage, hand_size, in_hand, install, installed,
-    kind, next_action, next_turn, offers, on_card, on_other, paid, play, ready_to_act, rez, run,
-    run_through, score, score_one, table, table_for, through, until,
+    HQ, NEW, RD, RIG, RUNNER, accessed, act, advance, choose, clicks, credits, damage, hand,
+    hand_size, ids, in_hand, install, installed, kind, next_action, next_turn, offers, on_card,
+    on_other, paid, play, ready_to_act, rez, run, run_through, score, score_one, succeeded, table,
+    table_for, tags, through, until,
 };
 use icebreach_engine::{
-    Card, Choice, Counter, DamageKind, DecisionKind, Destination, Event, Game, ServerId, Side,
+    Choice, Counter, DamageKind, DecisionKind, Destination, Event, Game, ServerId, Side,
 };
 
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
 const REMOTE: ServerId = ServerId::Remote(1);
-
-fn clicks(game: &Game, side: Side) -> u32 {
-    game.view(side).own.clicks
-}
 
 fn bad_publicity(game: &Game) -> u32 {
     game.view(Side::Corp).bad_publicity
-}
-
-fn tags(game: &Game) -> u32 {
-    game.view(Side::Corp).tags
-}
-
-fn ids(cards: &[Card]) -> Vec<&'static str> {
-    cards.iter().map(|card| card.def.id).collect()
-}
-
-fn hand(game: &Game) -> Vec<&'static str> {
-    ids(&game.view(Side::Corp).own.hand)
-}
-
-fn accessed(events: &[Event]) -> usize {
-    let seen = |event: &&Event| matches!(event, Event::Accessed { .. });
-    events.iter().filter(seen).count()
-}
-
-fn succeeded(events: &[Event]) -> bool {
-    let success = |event: &Event| matches!(event, Event::RunSucceeded { .. });
-    events.iter().any(success)
 }
 
 #[test]

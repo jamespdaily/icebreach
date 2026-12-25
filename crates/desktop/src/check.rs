@@ -332,7 +332,7 @@ pub fn drive(
         } else {
             let labels = options.iter().map(|option| option.label.as_str());
             let labels: Vec<&str> = labels.collect();
-            warn!("{step:?} is not in {}: {labels:?}", table.asking());
+            warn!("{step:?} is not in {:?}: {labels:?}", table.asking());
         }
     }
 }

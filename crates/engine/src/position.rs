@@ -1015,8 +1015,8 @@ impl Position {
         }
         let identity = self.state.players[card.def.side].identity;
         let mut identity = self.state.constants_of(identity);
-        let faceup = matches!(card.def.card_type, CardType::Agenda { .. })
-            && identity.any(|constant| *constant == Constant::FaceupAgendas);
+        let faceup =
+            card.def.is_agenda() && identity.any(|constant| *constant == Constant::FaceupAgendas);
         let always = card.def.installs_faceup();
         let at = self.destinations(card, price);
         let card = card.id;
@@ -1317,7 +1317,7 @@ impl Position {
         let may_score = kind == WindowKind::RezAndScore;
         for installed in self.state.installed(side) {
             let Card { id, def } = installed.card;
-            if matches!(def.card_type, CardType::Agenda { .. }) {
+            if def.is_agenda() {
                 if may_score && self.can_score(installed) {
                     options.push(Choice::Score(id));
                 }

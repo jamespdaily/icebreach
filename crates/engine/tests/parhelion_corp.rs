@@ -3,77 +3,16 @@
 mod common;
 
 use common::{
-    HQ, RIG, RUNNER, advance, choose, credits, damage, hand_size, in_hand, install, installed,
-    kind, next_action, next_turn, offers, on_card, on_other, paid, play, quietly, ready_to_act,
-    rez, run, run_through, score, score_one, table, table_for, take_trigger, through,
+    FIRST, HQ, NEW, NO, RD, RIG, RUNNER, YES, advance, advancements, against, choose, clicks,
+    credits, damage, faceup, hand, hand_size, hits, ids, in_hand, install, installed, kind,
+    next_action, next_turn, offers, on_card, on_other, paid, play, quietly, ready_to_act, rez, run,
+    run_through, score, score_one, succeeded, table, table_for, tags, take_trigger, through,
+    wait_for,
 };
 use icebreach_engine::{
-    Candidate, Card, Choice, Counter, DamageKind, DecisionKind, Deck, DeckProblem, Destination,
+    Candidate, Choice, Counter, DamageKind, DecisionKind, Deck, DeckProblem, Destination,
     EncounterView, Event, Game, ObjectId, ServerId, Side, WinReason,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
-const FIRST: ServerId = ServerId::Remote(1);
-const YES: Choice = Choice::Option(0);
-const NO: Choice = Choice::Option(1);
-
-fn clicks(game: &Game, side: Side) -> u32 {
-    game.view(side).own.clicks
-}
-
-fn tags(game: &Game) -> u32 {
-    game.view(Side::Corp).tags
-}
-
-fn ids(cards: &[Card]) -> Vec<&'static str> {
-    cards.iter().map(|card| card.def.id).collect()
-}
-
-fn hand(game: &Game) -> Vec<&'static str> {
-    ids(&game.view(Side::Corp).own.hand)
-}
-
-fn faceup(game: &Game, card: ObjectId) -> bool {
-    installed(game, card).expect("installed").faceup
-}
-
-fn advancements(game: &Game, card: ObjectId) -> u32 {
-    on_card(game, card, Counter::Advancement)
-}
-
-fn succeeded(events: &[Event]) -> bool {
-    let success = |event: &Event| matches!(event, Event::RunSucceeded { .. });
-    events.iter().any(success)
-}
-
-/// Every hit, in order.
-fn hits(events: &[Event]) -> Vec<(DamageKind, u32)> {
-    let hits = events.iter().filter_map(|event| match event {
-        Event::Damaged { kind, amount, .. } => Some((*kind, *amount)),
-        _ => None,
-    });
-    hits.collect()
-}
-
-/// Takes the first option until this is offered, and takes it.
-fn wait_for(game: &mut Game, choice: Choice) -> Vec<Event> {
-    while !offers(game, choice) {
-        let least = game.decision().expect("the game goes on").options[0];
-        choose(game, least);
-    }
-    choose(game, choice)
-}
-
-/// This ice on HQ, a rich Corp, and a Runner about to act.
-fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
-    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
-    play(&mut game, "hedge_fund");
-    play(&mut game, "hedge_fund");
-    let ice = install(&mut game, ice, HQ);
-    next_action(&mut game, Side::Runner);
-    (game, ice)
-}
 
 /// Has the Corp save up this many credits, and stops at its action.
 fn save_up(game: &mut Game, wanted: u32) {

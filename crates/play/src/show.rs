@@ -9,8 +9,8 @@
 
 use icebreach_engine::ability::Constant;
 use icebreach_engine::{
-    Ability, Card, CardDef, Cards, Counter, DamageKind, Effect, Event, InstalledView, ObjectId,
-    OpponentView, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
+    Ability, Card, CardDef, Cards, Counter, DamageKind, DecisionKind, Effect, Event, InstalledView,
+    ObjectId, OpponentView, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
 };
 use serde::Serialize;
 
@@ -245,8 +245,7 @@ pub struct RunShown {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Prompt {
-    /// The kind of decision, by its name in the engine.
-    pub kind: String,
+    pub kind: DecisionKind,
     pub title: String,
     pub detail: String,
     pub options: Vec<Shown>,
@@ -261,6 +260,18 @@ pub struct Spot {
     pub ice: bool,
 }
 
+/// Something a player can do most turns, which has a place of its own on the
+/// table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Standing {
+    GainCredit,
+    Draw,
+    RemoveTag,
+    /// Purging virus counters, while there are any.
+    Purge,
+    EndTurn,
+}
+
 /// One thing the player can pick.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Shown {
@@ -268,8 +279,8 @@ pub struct Shown {
     pub detail: String,
     /// What it costs, and the unit.
     pub costs: Vec<(u32, &'static str)>,
-    /// Where it belongs on the table.
-    pub group: &'static str,
+    /// What it is, if the table has a place of its own for it.
+    pub standing: Option<Standing>,
     /// The card it is about, if the table shows that card.
     pub card: Option<String>,
     /// The piece of ice that card would go on.
@@ -353,10 +364,87 @@ pub fn score_area(view: &View) -> ScoreArea {
     }
 }
 
+/// What a beat shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum BeatKind {
+    CreditsGained,
+    ClicksGained,
+    Used,
+    Mulliganed,
+    Archives,
+    CreditsSpent,
+    ClicksSpent,
+    Turn,
+    Drew,
+    Played,
+    Installed,
+    Rezzed,
+    Advanced,
+    Scored,
+    RunBegan,
+    IceApproached,
+    IceEncountered,
+    StrengthGained,
+    StrengthLost,
+    VirusPlaced,
+    VirusSpent,
+    CountersPlaced,
+    CountersSpent,
+    Purged,
+    Found,
+    SubroutineBroken,
+    SubroutineFired,
+    IcePassed,
+    JackedOut,
+    ServerApproached,
+    RunSucceeded,
+    Accessed,
+    Stolen,
+    Trashed,
+    Forfeited,
+    Loaded,
+    Attached,
+    Flipped,
+    TrashedFromDeck,
+    PutOnBottom,
+    Arranged,
+    Bids,
+    Trace,
+    Traced,
+    TakenBack,
+    MadeAgenda,
+    BadPublicityTaken,
+    BadPublicityRemoved,
+    LookedAtRd,
+    SubroutineGained,
+    PutOnTop,
+    ShuffledIn,
+    Removed,
+    Revealed,
+    Named,
+    Marked,
+    ServerChosen,
+    CardChosen,
+    HostedTurned,
+    #[default]
+    Moved,
+    SwappedIn,
+    Hosted,
+    RunMoved,
+    Discarded,
+    TagsTaken,
+    TagsRemoved,
+    RunEnded,
+    Recovered,
+    LookedUp,
+    Damage,
+    CoreDamage,
+}
+
 /// Something that happened, for the table to animate.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Beat {
-    pub kind: &'static str,
+    pub kind: BeatKind,
     pub runner: bool,
     pub amount: u32,
     pub index: usize,
@@ -786,10 +874,10 @@ pub fn count_back(beats: &mut [Beat]) {
             board.clicks = (board.clicks + fewer_clicks).saturating_sub(more_clicks);
         }
         match beat.kind {
-            "credits_gained" if !beat.runner => gained += beat.amount,
-            "credits_spent" if !beat.runner => spent += beat.amount,
-            "clicks_gained" if !beat.runner => more_clicks += beat.amount,
-            "clicks_spent" if !beat.runner => fewer_clicks += beat.amount,
+            BeatKind::CreditsGained if !beat.runner => gained += beat.amount,
+            BeatKind::CreditsSpent if !beat.runner => spent += beat.amount,
+            BeatKind::ClicksGained if !beat.runner => more_clicks += beat.amount,
+            BeatKind::ClicksSpent if !beat.runner => fewer_clicks += beat.amount,
             _ => {}
         }
     }
@@ -836,7 +924,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 *side,
                 format!("gained {}", text::count(*amount as usize, "credit")),
             ),
-            ..plain("credits_gained", *side, *amount)
+            ..plain(BeatKind::CreditsGained, *side, *amount)
         },
         Event::CreditsTaken { side, card, amount } => Beat {
             cards: vec![card.def.id],
@@ -844,35 +932,35 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 let credits = text::count(*amount as usize, "credit");
                 of_other(*side, format!("took {credits} from {}", card.def.title))
             },
-            ..plain("credits_gained", *side, *amount)
+            ..plain(BeatKind::CreditsGained, *side, *amount)
         },
-        Event::ClicksGained { side, amount } => plain("clicks_gained", *side, *amount),
+        Event::ClicksGained { side, amount } => plain(BeatKind::ClicksGained, *side, *amount),
         Event::AbilityUsed {
             side: Side::Corp,
             card,
         } => Beat {
             cards: vec![card.def.id],
             say: format!("The Corp used {}", card.def.title),
-            ..plain("used", Side::Corp, 0)
+            ..plain(BeatKind::Used, Side::Corp, 0)
         },
         Event::Mulliganed { side, .. } => Beat {
             say: format!("{} took a mulligan", who(*side)),
-            ..plain("mulliganed", *side, 0)
+            ..plain(BeatKind::Mulliganed, *side, 0)
         },
         Event::ArchivesTurnedUp { cards } if !cards.is_empty() => Beat {
             cards: names(cards),
             say: format!("You accessed {} in Archives", list(&titles(cards))),
-            ..plain("archives", Side::Runner, 0)
+            ..plain(BeatKind::Archives, Side::Runner, 0)
         },
-        Event::CreditsSpent { side, amount, .. } => plain("credits_spent", *side, *amount),
-        Event::CreditsLost { side, amount } => plain("credits_spent", *side, *amount),
-        Event::ClicksSpent { side, amount } => plain("clicks_spent", *side, *amount),
+        Event::CreditsSpent { side, amount, .. } => plain(BeatKind::CreditsSpent, *side, *amount),
+        Event::CreditsLost { side, amount } => plain(BeatKind::CreditsSpent, *side, *amount),
+        Event::ClicksSpent { side, amount } => plain(BeatKind::ClicksSpent, *side, *amount),
         Event::ClicksLost { side, amount } => Beat {
             say: of_other(
                 *side,
                 format!("lost {}", text::count(*amount as usize, "click")),
             ),
-            ..plain("clicks_spent", *side, *amount)
+            ..plain(BeatKind::ClicksSpent, *side, *amount)
         },
         Event::TurnBegan { side, .. } => Beat {
             say: if *side == Side::Corp {
@@ -880,7 +968,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             } else {
                 "Your turn".to_owned()
             },
-            ..plain("turn", *side, 0)
+            ..plain(BeatKind::Turn, *side, 0)
         },
         Event::Drew { side, cards } => Beat {
             cards: names_of(cards),
@@ -888,12 +976,12 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 *side,
                 format!("drew {}", text::count(amount_of(cards), "card")),
             ),
-            ..plain("drew", *side, u32::try_from(amount_of(cards)).ok()?)
+            ..plain(BeatKind::Drew, *side, u32::try_from(amount_of(cards)).ok()?)
         },
         Event::Played { side, card } => Beat {
             cards: vec![card.def.id],
             say: format!("{} played {}", who(*side), card.def.title),
-            ..plain("played", *side, 0)
+            ..plain(BeatKind::Played, *side, 0)
         },
         Event::Installed {
             side,
@@ -914,7 +1002,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     (None, false) => format!("The Corp installed a card in {place}"),
                 },
                 server: place,
-                ..plain("installed", *side, u32::from(*ice))
+                ..plain(BeatKind::Installed, *side, u32::from(*ice))
             }
         }
         Event::Rezzed { card } => Beat {
@@ -925,7 +1013,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             cards: vec![card.def.id],
             say: format!("The Corp rezzed {}", card.def.title),
             server: holding(view, card.id).unwrap_or_default(),
-            ..plain("rezzed", Side::Corp, 0)
+            ..plain(BeatKind::Rezzed, Side::Corp, 0)
         },
         Event::Advanced { card }
         | Event::CountersPlaced {
@@ -943,13 +1031,13 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             Beat {
                 say: format!("The Corp advanced {what} {place}"),
                 server: place,
-                ..plain("advanced", Side::Corp, 1)
+                ..plain(BeatKind::Advanced, Side::Corp, 1)
             }
         }
         Event::Scored { card, .. } => Beat {
             cards: vec![card.def.id],
             say: format!("The Corp scored {}", card.def.title),
-            ..plain("scored", Side::Corp, 0)
+            ..plain(BeatKind::Scored, Side::Corp, 0)
         },
         Event::RunBegan { server, .. } => Beat {
             server: named(*server),
@@ -957,29 +1045,29 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 Side::Corp => format!("You run on {}", named(*server)),
                 Side::Runner => format!("Running {}", named(*server)),
             },
-            ..plain("run_began", Side::Runner, 0)
+            ..plain(BeatKind::RunBegan, Side::Runner, 0)
         },
         Event::IceApproached { card } => Beat {
             ice: view
                 .in_servers()
                 .find(|installed| installed.card.id == *card)
                 .and_then(|installed| ice(view, installed)),
-            ..plain("ice_approached", Side::Runner, 0)
+            ..plain(BeatKind::IceApproached, Side::Runner, 0)
         },
         Event::IceEncountered { card } => Beat {
             ice: Some(known_ice(view, *card, strength(view, *card))),
-            ..plain("ice_encountered", Side::Runner, 0)
+            ..plain(BeatKind::IceEncountered, Side::Runner, 0)
         },
         Event::StrengthGained { card, amount } => Beat {
             cards: in_rig(view, *card),
-            ..plain("strength_gained", Side::Runner, *amount)
+            ..plain(BeatKind::StrengthGained, Side::Runner, *amount)
         },
         Event::StrengthLost { card, amount } => Beat {
             ice: view
                 .in_servers()
                 .find(|installed| installed.card.id == *card)
                 .and_then(|installed| ice(view, installed)),
-            ..plain("strength_lost", Side::Runner, *amount)
+            ..plain(BeatKind::StrengthLost, Side::Runner, *amount)
         },
         Event::CountersPlaced {
             card,
@@ -987,7 +1075,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             amount,
         } => Beat {
             cards: in_rig(view, *card),
-            ..plain("virus_placed", Side::Runner, *amount)
+            ..plain(BeatKind::VirusPlaced, Side::Runner, *amount)
         },
         Event::CountersSpent {
             card,
@@ -995,26 +1083,26 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             amount,
         } => Beat {
             cards: in_rig(view, *card),
-            ..plain("virus_spent", Side::Runner, *amount)
+            ..plain(BeatKind::VirusSpent, Side::Runner, *amount)
         },
         // These only change the numbers on the table.
         Event::CountersPlaced {
             counter: Counter::Agenda | Counter::Power,
             amount,
             ..
-        } => plain("counters_placed", Side::Corp, *amount),
+        } => plain(BeatKind::CountersPlaced, Side::Corp, *amount),
         Event::CountersSpent {
             counter: Counter::Agenda | Counter::Power,
             amount,
             ..
-        } => plain("counters_spent", Side::Corp, *amount),
+        } => plain(BeatKind::CountersSpent, Side::Corp, *amount),
         Event::Purged { amount } => Beat {
             say: match amount {
                 0 => "The Corp spent 3 clicks on a purge".to_owned(),
                 1 => "The Corp purged your virus counter".to_owned(),
                 _ => format!("The Corp purged your {amount} virus counters"),
             },
-            ..plain("purged", Side::Corp, *amount)
+            ..plain(BeatKind::Purged, Side::Corp, *amount)
         },
         Event::Found { side, card } => Beat {
             cards: vec![card.def.id],
@@ -1028,11 +1116,11 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     card.def.title
                 ),
             },
-            ..plain("found", *side, 0)
+            ..plain(BeatKind::Found, *side, 0)
         },
         Event::SubroutineBroken { index, .. } => Beat {
             index: *index,
-            ..plain("subroutine_broken", Side::Runner, 0)
+            ..plain(BeatKind::SubroutineBroken, Side::Runner, 0)
         },
         Event::SubroutineResolved { card, index } => Beat {
             index: *index,
@@ -1040,7 +1128,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 .get(*index)
                 .map(|effects| text::subroutine(effects).0)
                 .unwrap_or_default(),
-            ..plain("subroutine_fired", Side::Corp, 0)
+            ..plain(BeatKind::SubroutineFired, Side::Corp, 0)
         },
         Event::IcePassed { rezzed } => Beat {
             say: if *rezzed || reader == Side::Corp {
@@ -1048,32 +1136,32 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             } else {
                 "The Corp didn't rez it".to_owned()
             },
-            ..plain("ice_passed", Side::Runner, u32::from(*rezzed))
+            ..plain(BeatKind::IcePassed, Side::Runner, u32::from(*rezzed))
         },
         Event::JackedOut => Beat {
             say: "You jacked out".to_owned(),
-            ..plain("jacked_out", Side::Runner, 0)
+            ..plain(BeatKind::JackedOut, Side::Runner, 0)
         },
         Event::ServerApproached { server } => Beat {
             server: named(*server),
-            ..plain("server_approached", Side::Runner, 0)
+            ..plain(BeatKind::ServerApproached, Side::Runner, 0)
         },
         Event::RunSucceeded { server } => Beat {
             server: named(*server),
             say: "Run successful".to_owned(),
-            ..plain("run_succeeded", Side::Runner, 0)
+            ..plain(BeatKind::RunSucceeded, Side::Runner, 0)
         },
         Event::Accessed { card, .. } => Beat {
             cards: name(card).into_iter().collect(),
             say: card.known.map_or_else(String::new, |card| {
                 of_other(Side::Runner, format!("accessed {}", card.def.title))
             }),
-            ..plain("accessed", Side::Runner, 0)
+            ..plain(BeatKind::Accessed, Side::Runner, 0)
         },
         Event::Stolen { card, .. } => Beat {
             cards: vec![card.def.id],
             say: format!("You stole {}", card.def.title),
-            ..plain("stolen", Side::Runner, 0)
+            ..plain(BeatKind::Stolen, Side::Runner, 0)
         },
         Event::Trashed { side, card, .. } => Beat {
             cards: name(card).into_iter().collect(),
@@ -1081,12 +1169,12 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 Some(card) if *side == Side::Runner => format!("{} was trashed", card.def.title),
                 _ => String::new(),
             },
-            ..plain("trashed", *side, 0)
+            ..plain(BeatKind::Trashed, *side, 0)
         },
         Event::Forfeited { side, card } => Beat {
             cards: vec![card.def.id],
             say: format!("{} forfeited {}", who(*side), card.def.title),
-            ..plain("forfeited", *side, 0)
+            ..plain(BeatKind::Forfeited, *side, 0)
         },
         Event::Hosted {
             side: Side::Runner,
@@ -1101,7 +1189,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 _ => String::new(),
             },
             from_hand: *from == Origin::Hand && reader == Side::Runner,
-            ..plain("loaded", Side::Runner, 0)
+            ..plain(BeatKind::Loaded, Side::Runner, 0)
         },
         Event::Attached { card, on } => Beat {
             cards: in_rig(view, *card),
@@ -1109,7 +1197,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 ([card], [host]) => format!("{} is on {}", title(card), title(host)),
                 _ => String::new(),
             },
-            ..plain("attached", Side::Runner, 0)
+            ..plain(BeatKind::Attached, Side::Runner, 0)
         },
         Event::Flipped { side, card } => Beat {
             cards: vec![card.def.id],
@@ -1117,7 +1205,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 Some((name, epithet)) => format!("{name} is now {epithet}"),
                 None => format!("{} flipped", card.def.title),
             },
-            ..plain("flipped", *side, 0)
+            ..plain(BeatKind::Flipped, *side, 0)
         },
         Event::TrashedFromDeck { side, cards } => {
             let count = u32::try_from(amount_of(cards)).ok()?;
@@ -1133,7 +1221,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                         "your stack"
                     },
                 ),
-                ..plain("trashed_from_deck", *side, count)
+                ..plain(BeatKind::TrashedFromDeck, *side, count)
             }
         }
         Event::PutOnBottom { side, card, .. } => Beat {
@@ -1148,7 +1236,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 }
                 (Side::Runner, None) => String::new(),
             },
-            ..plain("put_on_bottom", *side, 0)
+            ..plain(BeatKind::PutOnBottom, *side, 0)
         },
         Event::Arranged {
             side: side @ Side::Corp,
@@ -1166,15 +1254,15 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 text::count(*cards, "card"),
                 text::deck_of(*deck)
             ),
-            ..plain("arranged", *side, u32::try_from(*cards).ok()?)
+            ..plain(BeatKind::Arranged, *side, u32::try_from(*cards).ok()?)
         },
         Event::BidsRevealed { corp, runner } => Beat {
             say: format!("The Corp bid {corp} and you bid {runner}"),
-            ..plain("bids", Side::Corp, *corp)
+            ..plain(BeatKind::Bids, Side::Corp, *corp)
         },
         Event::TraceSet { strength } => Beat {
             say: format!("The trace strength is {strength}"),
-            ..plain("trace", Side::Corp, *strength)
+            ..plain(BeatKind::Trace, Side::Corp, *strength)
         },
         Event::Traced { strength, link } => Beat {
             say: if strength > link {
@@ -1182,7 +1270,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             } else {
                 format!("You beat the trace with a link of {link}")
             },
-            ..plain("traced", Side::Runner, *link)
+            ..plain(BeatKind::Traced, Side::Runner, *link)
         },
         Event::TakenBack { side, card, to, .. } => Beat {
             cards: name(card).into_iter().collect(),
@@ -1198,7 +1286,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 }
                 (None, ..) => String::new(),
             },
-            ..plain("taken_back", *side, u32::from(*to == Pile::Deck))
+            ..plain(BeatKind::TakenBack, *side, u32::from(*to == Pile::Deck))
         },
         Event::MadeAgenda {
             side, card, points, ..
@@ -1213,15 +1301,15 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     "your"
                 },
             ),
-            ..plain("made_agenda", *side, 0)
+            ..plain(BeatKind::MadeAgenda, *side, 0)
         },
         Event::BadPublicityTaken { amount } => Beat {
             say: format!("The Corp took {amount} bad publicity"),
-            ..plain("bad_publicity_taken", Side::Corp, *amount)
+            ..plain(BeatKind::BadPublicityTaken, Side::Corp, *amount)
         },
         Event::BadPublicityRemoved { amount } => Beat {
             say: format!("The Corp removed {amount} bad publicity"),
-            ..plain("bad_publicity_removed", Side::Corp, *amount)
+            ..plain(BeatKind::BadPublicityRemoved, Side::Corp, *amount)
         },
         Event::LookedAt {
             side: Side::Runner,
@@ -1230,7 +1318,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         } if !cards.is_empty() => Beat {
             cards: names(cards),
             say: format!("You looked at {} on top of R&D", list(&titles(cards))),
-            ..plain("looked_at_rd", Side::Runner, 0)
+            ..plain(BeatKind::LookedAtRd, Side::Runner, 0)
         },
         Event::SubroutineGained { card, effects, .. } => Beat {
             ice: Some(known_ice(view, *card, strength(view, *card))),
@@ -1239,7 +1327,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 card.def.title,
                 text::subroutine(effects).0
             ),
-            ..plain("subroutine_gained", Side::Corp, 0)
+            ..plain(BeatKind::SubroutineGained, Side::Corp, 0)
         },
         Event::PutOnTop { side, card } => Beat {
             cards: name(card).into_iter().collect(),
@@ -1253,7 +1341,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 }
                 (Side::Runner, None) => String::new(),
             },
-            ..plain("put_on_top", *side, 0)
+            ..plain(BeatKind::PutOnTop, *side, 0)
         },
         Event::Returned {
             side: Side::Runner,
@@ -1265,7 +1353,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             say: card.known.map_or_else(String::new, |card| {
                 format!("{} was shuffled into your stack", card.def.title)
             }),
-            ..plain("shuffled_in", Side::Runner, 0)
+            ..plain(BeatKind::ShuffledIn, Side::Runner, 0)
         },
         // Only a card from the stack was unseen where it was.
         Event::Returned {
@@ -1274,7 +1362,11 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             faceup,
             to_deck: false,
         } => {
-            let kind = if *faceup { "recovered" } else { "looked_up" };
+            let kind = if *faceup {
+                BeatKind::Recovered
+            } else {
+                BeatKind::LookedUp
+            };
             Beat {
                 cards: name(card).into_iter().collect(),
                 say: card.known.map_or_else(String::new, |card| {
@@ -1286,7 +1378,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         Event::Removed { side, card } => Beat {
             cards: vec![card.def.id],
             say: format!("{} was removed from the game", card.def.title),
-            ..plain("removed", *side, 0)
+            ..plain(BeatKind::Removed, *side, 0)
         },
         Event::Returned {
             side: Side::Corp,
@@ -1298,7 +1390,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         } => Beat {
             cards: vec![card.def.id],
             say: format!("{} was shuffled into R&D", card.def.title),
-            ..plain("shuffled_in", Side::Corp, 0)
+            ..plain(BeatKind::ShuffledIn, Side::Corp, 0)
         },
         Event::Revealed { side, cards } if !cards.is_empty() => Beat {
             cards: names(cards),
@@ -1307,26 +1399,26 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 list(&titles(cards)),
                 if cards.len() == 1 { "was" } else { "were" }
             ),
-            ..plain("revealed", *side, u32::try_from(cards.len()).ok()?)
+            ..plain(BeatKind::Revealed, *side, u32::try_from(cards.len()).ok()?)
         },
         Event::Named { side, name } => {
             let named = icebreach_engine::cards::find(name.id())?;
             Beat {
                 cards: vec![named.id],
                 say: format!("{} named {}", who(*side), named.title),
-                ..plain("named", *side, 0)
+                ..plain(BeatKind::Named, *side, 0)
             }
         }
         Event::Marked { server } => Beat {
             say: format!("Your mark is {}", named(*server)),
             server: named(*server),
-            ..plain("marked", Side::Runner, 0)
+            ..plain(BeatKind::Marked, Side::Runner, 0)
         },
         Event::ServerChosen { card, server } => Beat {
             cards: vec![card.def.id],
             say: format!("You chose {} for {}", named(*server), card.def.title),
             server: named(*server),
-            ..plain("server_chosen", Side::Runner, 0)
+            ..plain(BeatKind::ServerChosen, Side::Runner, 0)
         },
         Event::CardChosen { by, card } => {
             let installed = view
@@ -1341,7 +1433,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             Beat {
                 cards: vec![card.id],
                 say: format!("{} protects {}", by.title, card.title),
-                ..plain("card_chosen", Side::Corp, 0)
+                ..plain(BeatKind::CardChosen, Side::Corp, 0)
             }
         }
         Event::HostedTurned { down, .. } => Beat {
@@ -1351,13 +1443,13 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 "Your copies are ready again"
             }
             .to_owned(),
-            ..plain("hosted_turned", Side::Runner, 0)
+            ..plain(BeatKind::HostedTurned, Side::Runner, 0)
         },
         Event::Moved { card, server } => Beat {
             cards: vec![card.def.id],
             say: format!("{} moved to {}", card.def.title, named(*server)),
             server: named(*server),
-            ..plain("moved", Side::Corp, 0)
+            ..plain(BeatKind::Moved, Side::Corp, 0)
         },
         Event::SwappedIn {
             card, to_archives, ..
@@ -1371,7 +1463,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     }
                     None => format!("The Corp swapped in a card from {from}"),
                 },
-                ..plain("swapped_in", Side::Corp, 0)
+                ..plain(BeatKind::SwappedIn, Side::Corp, 0)
             }
         }
         Event::Hosted { card, on, .. } => Beat {
@@ -1382,16 +1474,16 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 }
                 _ => String::new(),
             },
-            ..plain("hosted", Side::Runner, 0)
+            ..plain(BeatKind::Hosted, Side::Runner, 0)
         },
         Event::IceBypassed { .. } => Beat {
             say: "You bypassed the ice".to_owned(),
-            ..plain("ice_passed", Side::Runner, 1)
+            ..plain(BeatKind::IcePassed, Side::Runner, 1)
         },
         Event::RunMoved { server } => Beat {
             server: named(*server),
             say: format!("Now you are running {}", named(*server)),
-            ..plain("run_moved", Side::Runner, 0)
+            ..plain(BeatKind::RunMoved, Side::Runner, 0)
         },
         Event::TrashedFromHand { side, cards, .. } => Beat {
             cards: names_of(cards),
@@ -1402,7 +1494,11 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     format!("{} trashed {cards} from HQ", who(*side))
                 }
             },
-            ..plain("discarded", *side, u32::try_from(amount_of(cards)).ok()?)
+            ..plain(
+                BeatKind::Discarded,
+                *side,
+                u32::try_from(amount_of(cards)).ok()?,
+            )
         },
         Event::Damaged {
             kind,
@@ -1410,9 +1506,9 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             cards,
         } => {
             let (kind, word) = match kind {
-                DamageKind::Net => ("damage", "net"),
-                DamageKind::Meat => ("damage", "meat"),
-                DamageKind::Core => ("core_damage", "core"),
+                DamageKind::Net => (BeatKind::Damage, "net"),
+                DamageKind::Meat => (BeatKind::Damage, "meat"),
+                DamageKind::Core => (BeatKind::CoreDamage, "core"),
             };
             Beat {
                 cards: names(cards),
@@ -1422,13 +1518,17 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         }
         Event::TagsTaken { amount } => Beat {
             say: format!("You took {}", text::count(*amount as usize, "tag")),
-            ..plain("tags_taken", Side::Runner, *amount)
+            ..plain(BeatKind::TagsTaken, Side::Runner, *amount)
         },
-        Event::TagsRemoved { amount } => plain("tags_removed", Side::Runner, *amount),
+        Event::TagsRemoved { amount } => plain(BeatKind::TagsRemoved, Side::Runner, *amount),
         Event::Discarded { side, cards } => Beat {
             cards: names_of(cards),
             say: format!("{} discarded down to hand size", who(*side)),
-            ..plain("discarded", *side, u32::try_from(amount_of(cards)).ok()?)
+            ..plain(
+                BeatKind::Discarded,
+                *side,
+                u32::try_from(amount_of(cards)).ok()?,
+            )
         },
         Event::RunEnded { successful, .. } => Beat {
             say: if *successful {
@@ -1436,7 +1536,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             } else {
                 "Run unsuccessful".to_owned()
             },
-            ..plain("run_ended", Side::Runner, u32::from(*successful))
+            ..plain(BeatKind::RunEnded, Side::Runner, u32::from(*successful))
         },
         _ => return None,
     };

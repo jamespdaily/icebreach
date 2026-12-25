@@ -1,8 +1,8 @@
 use icebreach_engine::ability::{Do, Filter, Pick, Price, Which, Zone};
 use icebreach_engine::{
-    Ability, Card, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
-    DecisionKind, Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError,
-    RunCost, SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
+    Ability, Card, CardDef, Choice, Condition, Cost, Counter, DamageKind, Decision, DecisionKind,
+    Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError, RunCost,
+    SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
 };
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,10 @@ use crate::plan::{self, Plan};
 use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
-use crate::show::{self, Beat, CardShown, Ending, Prompt, RunShown, Scene, Shown, Spot, TollShown};
+use crate::show::{
+    self, Beat, BeatKind, CardShown, Ending, Prompt, RunShown, Scene, Shown, Spot, Standing,
+    TollShown,
+};
 use crate::story::Story;
 use crate::text::{self, count};
 use crate::thinker::{Effort, Thinker};
@@ -375,7 +378,7 @@ impl Session {
             board: show::board(&view),
             run: show::run(&view).map(|run| past_ice(&self.game, &view, run)),
             prompt: self.game.decision().map(|decision| Prompt {
-                kind: format!("{:?}", decision.kind),
+                kind: decision.kind,
                 title,
                 detail,
                 options: self.options.iter().map(|o| o.shown.clone()).collect(),
@@ -778,7 +781,7 @@ impl<'a> Step<'a> {
         // Some cards change places without a word, such as one taken from Archives.
         if beats.is_empty() && !events.is_empty() {
             beats.push(Beat {
-                kind: "moved",
+                kind: BeatKind::Moved,
                 maximum_hand_size: view.own.maximum_hand_size,
                 board: Some(show::board(&view)),
                 rig: Some(show::rig(&view)),
@@ -1051,7 +1054,6 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
                 .trim()
                 .to_owned(),
             costs,
-            group: "break",
             goes_on: plan.using.is_empty(),
             // Not the ice itself, which some can be paid to let the Runner by.
             with: plan
@@ -1249,12 +1251,18 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
         .collect()
 }
 
-fn plain(group: &'static str, label: &str, detail: &str) -> Shown {
+fn plain(label: &str, detail: &str) -> Shown {
     Shown {
-        group,
         label: label.to_owned(),
         detail: detail.to_owned(),
         ..Shown::default()
+    }
+}
+
+fn standing(standing: Standing, label: &str) -> Shown {
+    Shown {
+        standing: Some(standing),
+        ..plain(label, "")
     }
 }
 
@@ -1294,39 +1302,38 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         let title = def(card).map_or("a hidden card", |def| def.title);
         title.split(':').next().unwrap_or(title)
     };
-    let about = |group, card: ObjectId, label: String| Shown {
-        group,
+    let about = |card: ObjectId, label: String| Shown {
         label,
         card: Some(show::id(card)),
         ..Shown::default()
     };
     match choice {
-        Choice::Keep => plain("step", "Keep hand", ""),
+        Choice::Keep => plain("Keep hand", ""),
         Choice::Mulligan => plain(
-            "step",
             "Mulligan",
             "Shuffle your grip into your stack and draw 5 new cards. You must keep them.",
         ),
-        Choice::EndTurn => plain("turn", "End turn", ""),
-        Choice::GainCredit => plain("basic", "Gain 1 credit", ""),
-        Choice::Draw => plain("basic", "Draw a card", ""),
-        Choice::RemoveTag => plain("tag", "Remove 1 tag", ""),
-        Choice::Play(card) => about("hand", card, format!("Play {}", title(card))),
+        Choice::EndTurn => standing(Standing::EndTurn, "End turn"),
+        Choice::GainCredit => standing(Standing::GainCredit, "Gain 1 credit"),
+        Choice::Draw => standing(Standing::Draw, "Draw a card"),
+        Choice::RemoveTag => standing(Standing::RemoveTag, "Remove 1 tag"),
+        Choice::Play(card) => about(card, format!("Play {}", title(card))),
         Choice::Install {
             card,
             at: Destination::On(ice),
         } => Shown {
             onto: Some(show::id(ice)),
-            detail: ice_place(view, ice),
-            ..about("hand", card, format!("Install {}", title(card)))
+            detail: ice_place(view, ice)
+                .map_or_else(String::new, |(ice, place)| format!("On {ice}, {place}")),
+            ..about(card, format!("Install {}", title(card)))
         },
-        Choice::Install { card, .. } => about("hand", card, format!("Install {}", title(card))),
+        Choice::Install { card, .. } => about(card, format!("Install {}", title(card))),
         Choice::Use { card, .. } if def(card).is_some_and(holds_cards) => {
-            about("rig", card, format!("Host programs on {}", title(card)))
+            about(card, format!("Host programs on {}", title(card)))
         }
         Choice::Use { card, ability } => Shown {
             detail: def(card).map_or_else(String::new, |def| one_of_two(def, ability)),
-            ..about("rig", card, format!("Use {}", own(card)))
+            ..about(card, format!("Use {}", own(card)))
         },
         Choice::Prevent(card) => {
             let what = match kind {
@@ -1338,114 +1345,91 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 }
                 _ => "Prevent it".to_owned(),
             };
-            about("step", card, format!("{what} with {}", title(card)))
+            about(card, format!("{what} with {}", title(card)))
         }
         Choice::UsePaid { card, .. } if def(card).is_some_and(holds_cards) => Shown {
             detail: "You pay its install cost.".to_owned(),
-            ..about(
-                "rig",
-                card,
-                format!("Install a program from {}", title(card)),
-            )
+            ..about(card, format!("Install a program from {}", title(card)))
         },
-        Choice::UsePaid { card, .. } => about("rig", card, format!("Use {}", title(card))),
+        Choice::UsePaid { card, .. } => about(card, format!("Use {}", title(card))),
         Choice::Run(server) if kind == DecisionKind::Detour => Shown {
             server: Some(text::server(server)),
-            ..plain(
-                "step",
-                &format!("Breach {} instead", text::server(server)),
-                "",
-            )
+            ..plain(&format!("Breach {} instead", text::server(server)), "")
         },
         Choice::Run(server) => Shown {
             server: Some(text::server(server)),
             detail: defences(view, server),
             costs: run_cost(view, server),
-            ..plain("run", &format!("Run {}", text::server(server)), "")
+            ..plain(&format!("Run {}", text::server(server)), "")
         },
         Choice::Continue => match view.run.as_ref() {
-            Some(run) if run.encounter.is_some() => plain("step", "Stay in the encounter", ""),
+            Some(run) if run.encounter.is_some() => plain("Stay in the encounter", ""),
             Some(run) if run.ice_ahead > 0 => plain(
-                "step",
                 "Continue",
                 &format!(
                     "Approach the next ice. {} left.",
                     text::pieces(run.ice_ahead)
                 ),
             ),
-            _ => plain("step", "Continue", "Approach the server and breach it."),
+            _ => plain("Continue", "Approach the server and breach it."),
         },
-        Choice::JackOut => plain(
-            "step",
-            "Jack out",
-            "End the run now, before the next danger.",
-        ),
+        Choice::JackOut => plain("Jack out", "End the run now, before the next danger."),
         Choice::Pay(cost @ Cost::Suffer(_, damage)) if damage as usize > view.own.hand.len() => {
             let pay = text::sentence(&text::cost(cost));
-            plain("step", &pay, "It would flatline you.")
+            plain(&pay, "It would flatline you.")
         }
-        Choice::Pay(cost) => plain("step", &text::sentence(&text::cost(cost)), ""),
+        Choice::Pay(cost) => plain(&text::sentence(&text::cost(cost)), ""),
         Choice::Access(candidate) => match candidate {
             icebreach_engine::Candidate::Card(card) if def(card).is_none() => Shown {
                 detail: advanced(view, card),
-                ..about("step", card, "Access an unrezzed card".to_owned())
+                ..about(card, "Access an unrezzed card".to_owned())
             },
             icebreach_engine::Candidate::Card(card) => {
-                about("step", card, format!("Access {}", title(card)))
+                about(card, format!("Access {}", title(card)))
             }
             icebreach_engine::Candidate::FromHand => {
-                plain("step", "Access a card in HQ", "Chosen at random.")
+                plain("Access a card in HQ", "Chosen at random.")
             }
-            icebreach_engine::Candidate::FromDeck => {
-                plain("step", "Access the next card of R&D", "")
-            }
+            icebreach_engine::Candidate::FromDeck => plain("Access the next card of R&D", ""),
         },
         Choice::HostInstead { card, on } => Shown {
             detail: "You don't access it.".to_owned(),
-            ..about(
-                "step",
-                card,
-                format!("Host {} on {}", title(card), title(on)),
-            )
+            ..about(card, format!("Host {} on {}", title(card), title(on)))
         },
-        Choice::Bid(0) => plain("step", "Bid nothing", ""),
+        Choice::Bid(0) => plain("Bid nothing", ""),
         Choice::Bid(credits) => {
             let credits = count(credits as usize, "credit");
-            plain("step", &format!("Bid {credits}"), "")
+            plain(&format!("Bid {credits}"), "")
         }
-        Choice::TrashAccessed => plain("step", "Trash it", ""),
-        Choice::Steal => plain("step", "Steal it", ""),
+        Choice::TrashAccessed => plain("Trash it", ""),
+        Choice::Steal => plain("Steal it", ""),
         Choice::TrashAccessedWith(card) => plain(
-            "step",
             &format!("Trash it with {}", title(card)),
             &price_of_trashing(def(card)),
         ),
         Choice::Discard(card) if kind == DecisionKind::TrashFromHand => {
-            about("hand", card, format!("Trash {}", title(card)))
+            about(card, format!("Trash {}", title(card)))
         }
-        Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
+        Choice::Discard(card) => about(card, format!("Discard {}", title(card))),
         Choice::Option(index) => match decision.asked_by.map(|asked| asked.effect) {
-            Some(Effect::OneOf { options, .. }) => plain(
-                "step",
-                &text::option(&options[index].effects, decision.side),
-                "",
-            ),
-            _ => plain("step", CARRY_ON, ""),
+            Some(Effect::OneOf { options, .. }) => {
+                plain(&text::option(&options[index].effects, decision.side), "")
+            }
+            _ => plain(CARRY_ON, ""),
         },
         Choice::Server(server) if kind == DecisionKind::NameServer => Shown {
             server: Some(text::server(server)),
-            ..plain("step", &text::server(server), "")
+            ..plain(&text::server(server), "")
         },
-        Choice::Pass if kind == DecisionKind::NameServer => plain("step", "Choose no server", ""),
+        Choice::Pass if kind == DecisionKind::NameServer => plain("Choose no server", ""),
         Choice::Target(card) if is_ice(view, card) => {
-            let place = ice_place(view, card);
-            let place = place.strip_prefix("On ").unwrap_or(&place);
-            about("step", card, text::sentence(place))
+            let (ice, place) = ice_place(view, card).unwrap_or_default();
+            about(card, text::sentence(&format!("{ice}, {place}")))
         }
         Choice::Trigger(card) if decision.options.contains(&Choice::Pass) => {
-            about("step", card, format!("Use {}", own(card)))
+            about(card, format!("Use {}", own(card)))
         }
-        Choice::Trigger(card) => about("step", card, own(card).to_owned()),
+        Choice::Trigger(card) => about(card, own(card).to_owned()),
         Choice::Target(card) if def(card).is_none() => {
             let mut servers = view.servers.iter();
             let holds = |server: &&ServerView| server.root.iter().any(|it| it.card.id == card);
@@ -1453,7 +1437,6 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             Shown {
                 detail: advanced(view, card),
                 ..about(
-                    "step",
                     card,
                     place.map_or("An unrezzed card".to_owned(), |place| {
                         format!("The unrezzed card in {place}")
@@ -1461,54 +1444,49 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 )
             }
         }
-        Choice::Target(card) | Choice::Trash(card) => about("step", card, title(card)),
+        Choice::Target(card) | Choice::Trash(card) => about(card, title(card)),
         Choice::Pass if kind == DecisionKind::Access => plain(
-            "step",
             "Access nothing more",
             "What is left was installed during this breach.",
         ),
         Choice::Pass if kind == DecisionKind::TrashAccessed && accessing_agenda(view) => {
-            plain("step", "Steal it", "")
+            plain("Steal it", "")
         }
         Choice::Pass if kind == DecisionKind::TrashAccessed => {
-            plain("step", "Don't trash it", "It stays where it is.")
+            plain("Don't trash it", "It stays where it is.")
         }
         Choice::Pass if kind == DecisionKind::Pay => {
             let otherwise = otherwise(decision);
-            plain(
-                "step",
-                "Don't pay",
-                &format!("{}.", text::sentence(&otherwise)),
-            )
+            plain("Don't pay", &format!("{}.", text::sentence(&otherwise)))
         }
         Choice::Pass if kind == DecisionKind::Steal => {
-            plain("step", "Don't steal it", "It stays where it is.")
+            plain("Don't steal it", "It stays where it is.")
         }
         Choice::Pass if kind == DecisionKind::Detour => {
             let server = view.run.as_ref().map(|run| text::server(run.server));
             let server = server.unwrap_or_default();
-            plain("step", &format!("Carry on to {server}"), "")
+            plain(&format!("Carry on to {server}"), "")
         }
         Choice::Pass if matches!(kind, DecisionKind::PreventDamage(..)) => {
-            plain("step", "Take the damage", "")
+            plain("Take the damage", "")
         }
-        Choice::Pass if kind == DecisionKind::PreventAbility => plain("step", "Let it happen", ""),
-        Choice::Pass if kind == DecisionKind::Server => plain("step", "Don't run", ""),
-        Choice::Pass if kind == DecisionKind::Play => plain("step", "Don't play one", ""),
-        Choice::Pass if kind == DecisionKind::Window => plain("step", "Not now", ""),
-        Choice::Pass if attaches(decision).is_some() => plain("step", "Leave it where it is", ""),
-        Choice::Pass if kind == DecisionKind::Target => plain("step", "None of them", ""),
+        Choice::Pass if kind == DecisionKind::PreventAbility => plain("Let it happen", ""),
+        Choice::Pass if kind == DecisionKind::Server => plain("Don't run", ""),
+        Choice::Pass if kind == DecisionKind::Play => plain("Don't play one", ""),
+        Choice::Pass if kind == DecisionKind::Window => plain("Not now", ""),
+        Choice::Pass if attaches(decision).is_some() => plain("Leave it where it is", ""),
+        Choice::Pass if kind == DecisionKind::Target => plain("None of them", ""),
         Choice::Name(name) => {
             let named = icebreach_engine::cards::find(name.id());
-            plain("step", named.map_or("", |def| def.title), "")
+            plain(named.map_or("", |def| def.title), "")
         }
-        Choice::Done if saves_cards(decision) => plain("step", "Save no more", ""),
-        Choice::Done if kind == DecisionKind::Target => plain("step", "That's all", ""),
-        Choice::Pass if kind == DecisionKind::Trigger => plain("step", "Don't use it", ""),
-        Choice::Pass if kind == DecisionKind::Install => plain("step", "Don't install", ""),
-        Choice::Pass if looks_at_top(decision) => plain("step", "Leave it there", ""),
-        Choice::Pass if kind == DecisionKind::Search => plain("step", "Find nothing", ""),
-        _ => plain("step", CARRY_ON, ""),
+        Choice::Done if saves_cards(decision) => plain("Save no more", ""),
+        Choice::Done if kind == DecisionKind::Target => plain("That's all", ""),
+        Choice::Pass if kind == DecisionKind::Trigger => plain("Don't use it", ""),
+        Choice::Pass if kind == DecisionKind::Install => plain("Don't install", ""),
+        Choice::Pass if looks_at_top(decision) => plain("Leave it there", ""),
+        Choice::Pass if kind == DecisionKind::Search => plain("Find nothing", ""),
+        _ => plain(CARRY_ON, ""),
     }
 }
 
@@ -1616,19 +1594,16 @@ fn looks_at_top(decision: &Decision) -> bool {
 
 fn accessing_agenda(view: &View) -> bool {
     let known = view.accessing.and_then(|card| card.known);
-    known.is_some_and(|card| matches!(card.def.card_type, CardType::Agenda { .. }))
+    known.is_some_and(|card| card.def.is_agenda())
 }
 
-/// Which piece of ice this is, such as "On Palisade, outermost on HQ".
-fn ice_place(view: &View, id: ObjectId) -> String {
+/// Which piece of ice this is, such as "Palisade" and "outermost on HQ".
+fn ice_place(view: &View, id: ObjectId) -> Option<(&'static str, String)> {
     let mut servers = view.servers.iter();
-    let place = servers.find_map(|server| {
+    let (server, position) = servers.find_map(|server| {
         let position = server.ice.iter().position(|ice| ice.card.id == id)?;
         Some((server, position))
-    });
-    let Some((server, position)) = place else {
-        return String::new();
-    };
+    })?;
     let known = server.ice[position].card.known;
     let name = known.map_or("unrezzed ice", |card| card.def.title);
     let which = match (position, server.ice.len()) {
@@ -1637,7 +1612,7 @@ fn ice_place(view: &View, id: ObjectId) -> String {
         (last, ice) if last + 1 == ice => "outermost on",
         _ => "between others on",
     };
-    format!("On {name}, {which} {}", text::server(server.id))
+    Some((name, format!("{which} {}", text::server(server.id))))
 }
 
 /// What stands in front of a server, as far as the Runner can tell.
@@ -2107,6 +2082,10 @@ mod tests {
     use std::collections::BTreeMap;
     use std::thread;
 
+    use icebreach_engine::CardType;
+
+    use crate::show::Name;
+
     use super::*;
     use crate::scenario;
     use icebreach_engine::ability::Constant;
@@ -2305,7 +2284,7 @@ mod tests {
 
     /// Plays a game with random picks and returns what each beat was about:
     /// its kind and first card, and what it said.
-    fn random_game(matchup: Matchup, seed: u64) -> Vec<(String, String)> {
+    fn random_game(matchup: Matchup, seed: u64) -> Vec<(BeatKind, Name, String)> {
         let mut session = Session::between(matchup, seed);
         let mut random = seed * 7_919;
         let mut log = Vec::new();
@@ -2314,7 +2293,7 @@ mod tests {
             let option = usize::try_from((random >> 33) % session.options.len() as u64);
             for beat in session.choose(option.expect("small")) {
                 let card = beat.cards.first().unwrap_or(&"");
-                log.push((format!("{} {card}", beat.kind), beat.say));
+                log.push((beat.kind, *card, beat.say));
             }
         }
         log
@@ -2347,24 +2326,22 @@ mod tests {
         });
         for (matchup, log) in logs {
             for def in matchup.cards() {
-                let kinds: &[&str] = match def.card_type {
+                let wanted = match def.card_type {
                     CardType::Identity { .. } => continue,
                     // It does its work face down.
                     _ if reading::is_trap(def) => continue,
                     // Nobody gets into all three central servers in one turn
                     // by picking at random.
                     _ if needs_every_central(def) => continue,
-                    CardType::Agenda { .. } => &["scored"],
+                    CardType::Agenda { .. } => BeatKind::Scored,
                     CardType::Asset { .. } | CardType::Upgrade { .. } | CardType::Ice { .. } => {
-                        &["rezzed"]
+                        BeatKind::Rezzed
                     }
-                    CardType::Event | CardType::Operation { .. } => &["played"],
-                    _ => &["installed"],
+                    CardType::Event | CardType::Operation { .. } => BeatKind::Played,
+                    _ => BeatKind::Installed,
                 };
-                let used = |(kind, _): &&(String, String)| {
-                    kinds
-                        .iter()
-                        .any(|wanted| *kind == format!("{wanted} {}", def.id))
+                let used = |(kind, card, _): &&(BeatKind, Name, String)| {
+                    *kind == wanted && *card == def.id
                 };
                 let times = log.iter().filter(used).count();
                 println!("{matchup} {} {times}", def.id);
@@ -2385,21 +2362,24 @@ mod tests {
             .chain(games(Matchup::SHAPER_AGAINST_HAAS_BIOROID))
             .collect();
         for wanted in [
-            "found hedge_fund",
-            "purged ",
-            "virus_placed botulus",
-            "virus_spent botulus",
-            "virus_placed fermenter",
-            "virus_placed leech",
-            "virus_spent leech",
-            "virus_placed conduit",
-            "virus_placed tranquilizer",
-            "strength_lost ",
+            (BeatKind::Found, "hedge_fund"),
+            (BeatKind::Purged, ""),
+            (BeatKind::VirusPlaced, "botulus"),
+            (BeatKind::VirusSpent, "botulus"),
+            (BeatKind::VirusPlaced, "fermenter"),
+            (BeatKind::VirusPlaced, "leech"),
+            (BeatKind::VirusSpent, "leech"),
+            (BeatKind::VirusPlaced, "conduit"),
+            (BeatKind::VirusPlaced, "tranquilizer"),
+            (BeatKind::StrengthLost, ""),
         ] {
-            let times = log.iter().filter(|(kind, _)| kind == wanted).count();
+            let times = log
+                .iter()
+                .filter(|(kind, card, _)| (*kind, *card) == wanted);
+            let times = times.count();
             assert!(times > 0, "{wanted:?} never happened");
         }
-        assert!(log.iter().any(|(_, say)| say.contains("meat damage")));
+        assert!(log.iter().any(|(_, _, say)| say.contains("meat damage")));
     }
 
     #[test]
@@ -2482,7 +2462,11 @@ mod tests {
         assert_eq!(session.options.len(), 1);
         assert!(session.scene().yours() && session.scene().can_undo);
         let beats = pick(&mut session, "End turn");
-        assert!(beats.iter().any(|beat| beat.kind == "turn" && !beat.runner));
+        assert!(
+            beats
+                .iter()
+                .any(|beat| beat.kind == BeatKind::Turn && !beat.runner)
+        );
         assert!(!session.scene().can_undo);
     }
 
@@ -2502,10 +2486,10 @@ mod tests {
                 let beats = session.choose(option);
                 let at = |wanted: &dyn Fn(&Beat) -> bool| beats.iter().position(wanted);
                 let nico = |beat: &Beat| beat.cards == ["nico_campaign"];
-                let rezzed = at(&|beat| beat.kind == "rezzed" && nico(beat));
+                let rezzed = at(&|beat| beat.kind == BeatKind::Rezzed && nico(beat));
                 if let Some(rezzed) = rezzed {
-                    let turn = at(&|beat| beat.kind == "turn" && !beat.runner);
-                    let paid = at(&|beat| beat.kind == "credits_gained" && nico(beat));
+                    let turn = at(&|beat| beat.kind == BeatKind::Turn && !beat.runner);
+                    let paid = at(&|beat| beat.kind == BeatKind::CreditsGained && nico(beat));
                     return Some((rezzed, turn, paid));
                 }
             }
@@ -2772,7 +2756,7 @@ mod tests {
                     anywhere += 1;
                     // One that makes a run asks for the server on the table.
                     let asked = after.scene().prompt;
-                    if let Some(asked) = asked.filter(|asked| asked.kind == "Server") {
+                    if let Some(asked) = asked.filter(|asked| asked.kind == DecisionKind::Server) {
                         runs += 1;
                         let servers = asked.options.iter().filter(|o| o.server.is_some());
                         assert!(servers.count() > 0, "{} runs nowhere", landing.does);

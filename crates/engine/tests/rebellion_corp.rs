@@ -3,38 +3,15 @@
 mod common;
 
 use common::{
-    HQ, RIG, RUNNER, act, advance, can_act, choose, corp_deck, credits, face, go_on, hand_size,
-    in_hand, install, installed, kind, next_action, next_turn, offers, on_card, on_other, paid,
-    play, quietly, ready_to_act, rez, run, run_through, runner_deck, score, score_one, skip_to,
-    started_with, table, table_for, take_trigger, through,
+    HQ, NEW, RD, RIG, RUNNER, act, advance, can_act, choose, clicks, corp_deck, credits, face,
+    faceup, go_on, hand, hand_size, ids, in_hand, install, installed, kind, next_action, next_turn,
+    offers, on_card, on_other, paid, play, quietly, ready_to_act, rez, run, run_through,
+    runner_deck, score, score_one, skip_to, started_with, strength, table, table_for, take_trigger,
+    through,
 };
 use icebreach_engine::{
-    Card, Choice, Cost, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId,
-    ServerId, Side,
+    Choice, Cost, Counter, DamageKind, DecisionKind, Event, Game, ObjectId, ServerId, Side,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
-
-fn clicks(game: &Game, side: Side) -> u32 {
-    game.view(side).own.clicks
-}
-
-fn ids(cards: &[Card]) -> Vec<&'static str> {
-    cards.iter().map(|card| card.def.id).collect()
-}
-
-fn hand(game: &Game) -> Vec<&'static str> {
-    ids(&game.view(Side::Corp).own.hand)
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
-
-fn faceup(game: &Game, card: ObjectId) -> bool {
-    installed(game, card).expect("installed").faceup
-}
 
 fn deck_size(game: &Game, side: Side) -> usize {
     game.view(side).own.deck_size

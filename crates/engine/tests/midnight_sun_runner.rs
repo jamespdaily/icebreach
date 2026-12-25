@@ -3,54 +3,16 @@
 mod common;
 
 use common::{
-    CORP, HQ, RIG, act, advance, choose, corp_deck, credits, damage, face, hand_size, in_hand,
-    install, installed, kind, next_action, offers, on_card, play, quietly, ready_to_act, rez, run,
-    run_through, score, started_with, table, table_for, through,
+    CENTRALS, CORP, FIRST, HQ, NEW, RD, RIG, accessed, act, advance, break_all, broken, can_use,
+    choose, clicks, corp_deck, credits, damage, face, hand_size, in_hand, in_hand_or_draw, install,
+    installed, kind, next_action, offers, on_card, play, quietly, quietly_against, ready_to_act,
+    rez, run, run_through, runner_turn, score, started_with, strength, table, table_for, through,
+    use_paid, wait_for,
 };
 use icebreach_engine::{
     Choice, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId,
     Side,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
-const FIRST: ServerId = ServerId::Remote(1);
-const CENTRALS: [ServerId; 3] = [ServerId::Hq, ServerId::Rd, ServerId::Archives];
-
-fn clicks(game: &Game) -> u32 {
-    game.view(Side::Runner).own.clicks
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
-
-fn accessed(events: &[Event]) -> usize {
-    let seen = |event: &&Event| matches!(event, Event::Accessed { .. });
-    events.iter().filter(seen).count()
-}
-
-fn broken(events: &[Event]) -> usize {
-    let broken = |event: &&Event| matches!(event, Event::SubroutineBroken { .. });
-    events.iter().filter(broken).count()
-}
-
-/// The Runner's first turn, with these cards in both hands.
-fn runner_turn(corp: &[&str], runner: &[&str]) -> Game {
-    let mut game = table(corp, runner);
-    quietly(&mut game, Side::Runner);
-    game
-}
-
-/// The Runner's first turn, with this ice on HQ and a rich Corp.
-fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
-    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
-    play(&mut game, "hedge_fund");
-    play(&mut game, "hedge_fund");
-    let ice = install(&mut game, ice, HQ);
-    quietly(&mut game, Side::Runner);
-    (game, ice)
-}
 
 /// Gives the Runner another turn's credits, with nothing optional done.
 fn earn(game: &mut Game) {
@@ -64,36 +26,6 @@ fn save_up(game: &mut Game, wanted: u32) {
         earn(game);
     }
     ready_to_act(game);
-}
-
-/// Takes the first option until this is offered, and takes it.
-fn wait_for(game: &mut Game, choice: Choice) -> Vec<Event> {
-    let mut events = Vec::new();
-    while !offers(game, choice) {
-        let least = game.decision().expect("the game goes on").options[0];
-        events.extend(choose(game, least));
-    }
-    events.extend(choose(game, choice));
-    events
-}
-
-/// Uses a card's nth ability, counting everything it does.
-fn use_paid(game: &mut Game, card: ObjectId, ability: usize) -> Vec<Event> {
-    choose(game, Choice::UsePaid { card, ability })
-}
-
-fn can_use(game: &Game, card: ObjectId, ability: usize) -> bool {
-    offers(game, Choice::UsePaid { card, ability })
-}
-
-/// Breaks everything it can with this ability, a subroutine at a time.
-fn break_all(game: &mut Game, card: ObjectId, ability: usize) -> usize {
-    let mut events = use_paid(game, card, ability);
-    while kind(game) == Some(DecisionKind::Break) {
-        let next = game.decision().expect("breaking").options[0];
-        events.extend(choose(game, next));
-    }
-    broken(&events)
 }
 
 /// Whatever happens, as little as possible of it, until the Runner may use
@@ -154,7 +86,7 @@ fn avgustina_sabotages_for_the_first_virus_each_turn() {
 
 #[test]
 fn begemot_grows_with_core_damage() {
-    let (mut game, ice) = against("bran_1_0", &["begemot", "running_hot"]);
+    let (mut game, ice) = quietly_against("bran_1_0", &["begemot", "running_hot"]);
     save_up(&mut game, 7);
     let breaker = install(&mut game, "begemot", RIG);
     through(&mut game, &[]);
@@ -165,7 +97,7 @@ fn begemot_grows_with_core_damage() {
 
 #[test]
 fn begemot_breaks_a_whole_barrier_for_1() {
-    let (mut game, ice) = against("maskirovka", &["begemot"]);
+    let (mut game, ice) = quietly_against("maskirovka", &["begemot"]);
     save_up(&mut game, 6);
     let breaker = install(&mut game, "begemot", RIG);
     through(&mut game, &[]);
@@ -197,7 +129,7 @@ fn esa_turns_core_damage_into_sabotage_once_a_turn() {
         through(&mut game, &[Choice::Trigger(identity)]);
         assert_eq!(archives(&game), before + total);
     }
-    assert_eq!(clicks(&game), 4 - 2 + 6);
+    assert_eq!(clicks(&game, Side::Runner), 4 - 2 + 6);
 }
 
 /// A card that would remove itself is another by then [7.1.7].
@@ -329,7 +261,7 @@ fn the_twinning_saves_up_accesses() {
 
 #[test]
 fn backstitching_bypasses_ice_on_the_mark() {
-    let (mut game, ice) = against("palisade", &["backstitching"]);
+    let (mut game, ice) = quietly_against("palisade", &["backstitching"]);
     let thread = install(&mut game, "backstitching", RIG);
     mark(&mut game, ServerId::Hq, 0);
     let wanted = [Choice::Rez(ice), Choice::Option(0)];
@@ -359,7 +291,7 @@ fn carpe_diem_pays_4_and_runs_the_mark() {
             },
         );
         through(&mut game, &[]);
-        assert_eq!(clicks(&game), 3);
+        assert_eq!(clicks(&game, Side::Runner), 3);
     }
 }
 
@@ -466,11 +398,11 @@ fn nyusha_gains_a_click_on_the_mark() {
     let mark = game.view(Side::Runner).mark.expect("they have a mark");
     let other = CENTRALS.into_iter().find(|server| *server != mark);
     run_through(&mut game, other.expect("there are others"), &[]);
-    assert_eq!(clicks(&game), 3);
+    assert_eq!(clicks(&game, Side::Runner), 3);
     run_through(&mut game, mark, &[]);
-    assert_eq!(clicks(&game), 3);
+    assert_eq!(clicks(&game, Side::Runner), 3);
     run_through(&mut game, mark, &[]);
-    assert_eq!(clicks(&game), 2);
+    assert_eq!(clicks(&game, Side::Runner), 2);
 }
 
 #[test]
@@ -526,7 +458,7 @@ fn pinhole_threading_reaches_another_root() {
 
 #[test]
 fn revolver_fires_6_times_or_goes_for_good() {
-    let (mut game, ice) = against("anemone", &["revolver"]);
+    let (mut game, ice) = quietly_against("anemone", &["revolver"]);
     let gun = install(&mut game, "revolver", RIG);
     save_up(&mut game, 5);
     face(&mut game, ServerId::Hq, ice);
@@ -598,7 +530,7 @@ fn deep_dive_accesses_2_of_8_and_shuffles_them_back() {
     let mut game = runner_turn(&["regenesis"], &["deep_dive"]);
     let card = in_hand(&game, Side::Runner, "deep_dive");
     run_every_central(&mut game);
-    if clicks(&game) == 0 || !offers(&game, Choice::Play(card)) {
+    if clicks(&game, Side::Runner) == 0 || !offers(&game, Choice::Play(card)) {
         panic!("it can be played after three runs");
     }
     let deck = game.view(Side::Corp).own.deck_size;
@@ -644,9 +576,9 @@ fn deep_dive_takes_another_for_a_click() {
     let mut events = play(&mut game, "deep_dive");
     let first = game.decision().expect("a pick").options[0];
     events.extend(choose(&mut game, first));
-    let left = clicks(&game);
+    let left = clicks(&game, Side::Runner);
     events.extend(wait_for(&mut game, Choice::Option(0)));
-    assert_eq!(clicks(&game), left - 1);
+    assert_eq!(clicks(&game, Side::Runner), left - 1);
     assert!(!offers(&game, first), "it was accessed already");
     let second = game.decision().expect("a pick").options[0];
     events.extend(choose(&mut game, second));
@@ -656,7 +588,7 @@ fn deep_dive_takes_another_for_a_click() {
 
 #[test]
 fn endurance_breaks_anything_for_2_counters() {
-    let (mut game, ice) = against("maskirovka", &["endurance"]);
+    let (mut game, ice) = quietly_against("maskirovka", &["endurance"]);
     save_up(&mut game, 8);
     let ship = install(&mut game, "endurance", RIG);
     assert_eq!(on_card(&game, ship, Counter::Power), 3);
@@ -665,7 +597,7 @@ fn endurance_breaks_anything_for_2_counters() {
     run_through(&mut game, ServerId::Rd, &[]);
     assert_eq!(on_card(&game, ship, Counter::Power), 4);
     ready_to_act(&mut game);
-    if clicks(&game) == 0 {
+    if clicks(&game, Side::Runner) == 0 {
         earn(&mut game);
     }
     face(&mut game, ServerId::Hq, ice);
@@ -700,22 +632,6 @@ fn environmental_testing_pays_9_for_the_fourth_install() {
         assert_eq!(installed(&game, test).is_some(), left > 0);
         if left == 0 {
             assert_eq!(credits(&game, Side::Runner), pool - 1 + 9);
-        }
-    }
-}
-
-/// Draws until the Runner holds this card, and stops at an action.
-fn in_hand_or_draw(game: &mut Game, card: &str) -> ObjectId {
-    loop {
-        ready_to_act(game);
-        if game.view(Side::Runner).active == Side::Runner && clicks(game) > 0 {
-            let hand = game.view(Side::Runner).own.hand;
-            if let Some(found) = hand.iter().find(|held| held.def.id == card) {
-                return found.id;
-            }
-            choose(game, Choice::Draw);
-        } else {
-            quietly(game, Side::Runner);
         }
     }
 }
@@ -765,7 +681,7 @@ fn into_the_depths_resolves_one_thing_for_each_ice() {
 
 #[test]
 fn propeller_spends_counters_on_strength() {
-    let (mut game, ice) = against("maskirovka", &["propeller"]);
+    let (mut game, ice) = quietly_against("maskirovka", &["propeller"]);
     let breaker = install(&mut game, "propeller", RIG);
     save_up(&mut game, 4);
     face(&mut game, ServerId::Hq, ice);

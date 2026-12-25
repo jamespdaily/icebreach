@@ -3,17 +3,13 @@
 mod common;
 
 use common::{
-    HQ, RIG, advance, choose, corp_deck, credits, damage, facing, go_on, hand_size, in_hand,
-    install, installed, kind, next_action, offers, on_card, on_other, paid, play, ready_to_act,
-    rez, run, runner_deck, score, score_one, skip_to, started_with, take_trigger, until,
+    HQ, RIG, advance, choose, corp_deck, corp_turn, credits, damage, facing, go_on, hand_size,
+    in_hand, install, installed, kind, next_action, offers, on_card, on_other, paid, play,
+    ready_to_act, rez, run, runner_deck, score, score_one, skip_to, take_trigger, until,
 };
 use icebreach_engine::{
     Choice, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, ServerId, Side,
 };
-
-fn corp_turn(corp: Deck, needed: &[&str]) -> Game {
-    started_with(corp, runner_deck("sure_gamble", 40), needed)
-}
 
 fn grip(game: &Game) -> usize {
     hand_size(game, Side::Runner)

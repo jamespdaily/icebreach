@@ -4,22 +4,9 @@ mod common;
 
 use common::{
     CORP, RIG, choose, credits, hand_size, install, installed, on_card, paid, play, quietly, rez,
-    run, run_through, table, table_for, through,
+    run, run_through, runner_turn, strength, table, table_for, through,
 };
-use icebreach_engine::{
-    Choice, Counter, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side,
-};
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
-
-/// The Runner's first turn, with these cards in both hands.
-fn runner_turn(corp: &[&str], runner: &[&str]) -> Game {
-    let mut game = table(corp, runner);
-    quietly(&mut game, Side::Runner);
-    game
-}
+use icebreach_engine::{Choice, Counter, DecisionKind, Destination, Event, Game, ServerId, Side};
 
 /// The Runner's next turn, with nothing optional done on the way.
 fn a_turn_later(game: &mut Game) {

@@ -7,9 +7,11 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_engine::{Side, cards};
+use icebreach_engine::{DecisionKind, Side, cards};
 use icebreach_play::scoreboard::play_and_tell;
-use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
+use icebreach_play::show::{
+    Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
+};
 use icebreach_play::{Decklist, Landing, Level, Players, Runner, Scripted, Session, Story};
 
 use crate::decks::Act;
@@ -342,8 +344,9 @@ impl Table {
             .map_or(&[], |prompt| &prompt.options)
     }
 
-    pub fn asking(&self) -> &str {
-        self.scene.prompt.as_ref().map_or("", |prompt| &prompt.kind)
+    /// The kind of decision the player is asked for, if any.
+    pub fn asking(&self) -> Option<DecisionKind> {
+        self.scene.prompt.as_ref().map(|prompt| prompt.kind)
     }
 
     /// The numbers of the options about a card. While the player is choosing
@@ -402,9 +405,9 @@ impl Table {
     }
 
     /// The number of the only option of its kind, such as ending the turn.
-    pub fn only(&self, group: &str, label: &str) -> Option<usize> {
+    pub fn standing(&self, standing: Standing) -> Option<usize> {
         let mut options = self.options().iter();
-        options.position(|option| option.group == group && option.label == label)
+        options.position(|option| option.standing == Some(standing))
     }
 
     /// What it would take to break everything on the way into a server.
@@ -424,7 +427,14 @@ impl Table {
     pub fn picked_in_place(&self) -> bool {
         matches!(
             self.asking(),
-            "Action" | "EndTurn" | "Discard" | "Server" | "NameServer" | "TrashFromHand"
+            Some(
+                DecisionKind::Action
+                    | DecisionKind::EndTurn
+                    | DecisionKind::Discard
+                    | DecisionKind::Server
+                    | DecisionKind::NameServer
+                    | DecisionKind::TrashFromHand
+            )
         )
     }
 
@@ -470,97 +480,101 @@ impl Table {
         let first = beat.cards.first().copied();
         let scene = &mut self.scene;
         match (beat.kind, beat.runner) {
-            ("credits_gained", true) => {
+            (BeatKind::CreditsGained, true) => {
                 scene.credits += beat.amount;
                 0.25
             }
-            ("credits_gained", false) => {
+            (BeatKind::CreditsGained, false) => {
                 if beat.board.is_none() {
                     scene.board.credits += beat.amount;
                 }
                 0.2
             }
-            ("credits_spent", true) => {
+            (BeatKind::CreditsSpent, true) => {
                 scene.credits = scene.credits.saturating_sub(beat.amount);
                 0.14
             }
-            ("credits_spent", false) => {
+            (BeatKind::CreditsSpent, false) => {
                 scene.board.credits = scene.board.credits.saturating_sub(beat.amount);
                 0.06
             }
-            ("clicks_gained", true) => {
+            (BeatKind::ClicksGained, true) => {
                 scene.clicks += beat.amount;
                 0.0
             }
-            ("clicks_spent", true) => {
+            (BeatKind::ClicksSpent, true) => {
                 scene.clicks = scene.clicks.saturating_sub(beat.amount);
                 0.08
             }
-            ("clicks_gained", false) => {
+            (BeatKind::ClicksGained, false) => {
                 scene.board.clicks += beat.amount;
                 0.0
             }
-            ("clicks_spent", false) => {
+            (BeatKind::ClicksSpent, false) => {
                 scene.board.clicks = scene.board.clicks.saturating_sub(beat.amount);
                 // Whatever it did before is over.
                 self.show = None;
                 0.0
             }
-            ("used", _) => {
+            (BeatKind::Used, _) => {
                 self.show = first;
                 1.2
             }
-            ("mulliganed", true) => {
+            (BeatKind::Mulliganed, true) => {
                 scene.hand.clear();
                 0.7
             }
-            ("played", runner) => {
+            (BeatKind::Played, runner) => {
                 if runner && beat.from_hand {
                     self.leave_hand(first);
                 }
                 self.show = first;
                 if mine { 0.95 } else { 1.7 }
             }
-            ("installed", true) => {
+            (BeatKind::Installed, true) => {
                 if beat.from_hand {
                     self.leave_hand(first);
                 }
                 self.show = first;
                 if mine { 0.75 } else { 1.5 }
             }
-            ("installed", false) if first.is_some() => {
+            (BeatKind::Installed, false) if first.is_some() => {
                 self.show = first;
                 if mine { 0.75 } else { 1.5 }
             }
-            ("installed", false) => 1.05,
-            ("advanced", _) if mine => 0.3,
-            ("advanced", _) => 0.95,
-            ("drew", true) => {
+            (BeatKind::Installed, false) => 1.05,
+            (BeatKind::Advanced, _) if mine => 0.3,
+            (BeatKind::Advanced, _) => 0.95,
+            (BeatKind::Drew, true) => {
                 self.leave_stack(&beat.cards);
                 0.5
             }
-            ("drew", false) if mine => 0.5,
-            ("drew", false) => 0.2,
-            ("discarded" | "damage" | "core_damage", true) => {
+            (BeatKind::Drew, false) if mine => 0.5,
+            (BeatKind::Drew, false) => 0.2,
+            (BeatKind::Discarded | BeatKind::Damage | BeatKind::CoreDamage, true) => {
                 for &name in &beat.cards {
                     self.leave_hand(Some(name));
                     self.scene.heap.push(name);
                 }
-                if beat.kind == "core_damage" {
+                if beat.kind == BeatKind::CoreDamage {
                     self.scene.core_damage += beat.amount;
                 }
-                if beat.kind == "discarded" { 0.5 } else { 1.5 }
+                if beat.kind == BeatKind::Discarded {
+                    0.5
+                } else {
+                    1.5
+                }
             }
-            ("tags_taken", _) => {
+            (BeatKind::TagsTaken, _) => {
                 scene.tags += beat.amount;
                 1.2
             }
-            ("tags_removed", _) => {
+            (BeatKind::TagsRemoved, _) => {
                 scene.tags = scene.tags.saturating_sub(beat.amount);
                 0.4
             }
-            ("discarded", false) => 0.7,
-            ("run_began", _) => {
+            (BeatKind::Discarded, false) => 0.7,
+            (BeatKind::RunBegan, _) => {
                 let servers = &scene.board.servers;
                 let ahead = servers
                     .iter()
@@ -579,7 +593,7 @@ impl Table {
                 self.show = None;
                 1.0
             }
-            ("ice_approached", _) => {
+            (BeatKind::IceApproached, _) => {
                 if let Some(run) = &mut scene.run {
                     run.ahead = run.ahead.saturating_sub(1);
                     run.at_ice = true;
@@ -593,7 +607,7 @@ impl Table {
                 }
                 0.7
             }
-            ("rezzed", _) => match (&mut scene.run, &beat.ice) {
+            (BeatKind::Rezzed, _) => match (&mut scene.run, &beat.ice) {
                 (Some(run), Some(ice)) if run.at_ice => {
                     run.ice = Some(ice.clone());
                     run.faceup = true;
@@ -604,7 +618,7 @@ impl Table {
                     1.6
                 }
             },
-            ("ice_encountered", _) => {
+            (BeatKind::IceEncountered, _) => {
                 if let Some(run) = &mut scene.run {
                     run.ice.clone_from(&beat.ice);
                     run.faceup = true;
@@ -612,8 +626,8 @@ impl Table {
                 }
                 0.0
             }
-            ("strength_gained", _) => 0.2,
-            ("strength_lost", _) => {
+            (BeatKind::StrengthGained, _) => 0.2,
+            (BeatKind::StrengthLost, _) => {
                 if let Some(run) = &mut scene.run
                     && beat.ice.is_some()
                 {
@@ -621,7 +635,7 @@ impl Table {
                 }
                 0.3
             }
-            ("loaded", _) => {
+            (BeatKind::Loaded, _) => {
                 if beat.from_hand {
                     self.leave_hand(first);
                 } else {
@@ -630,36 +644,36 @@ impl Table {
                 self.show = first;
                 0.9
             }
-            ("attached", _) => 0.6,
-            ("flipped", true) => {
+            (BeatKind::Attached, _) => 0.6,
+            (BeatKind::Flipped, true) => {
                 scene.identity = first.unwrap_or(scene.identity);
                 self.show = first;
                 1.4
             }
             // The Corp's side came along with the beat.
-            ("flipped", false) => {
+            (BeatKind::Flipped, false) => {
                 self.show = first;
                 1.4
             }
-            ("revealed" | "named", _) => {
+            (BeatKind::Revealed | BeatKind::Named, _) => {
                 self.show = first;
                 (1.0 + 0.5 * beat.amount as f32).min(3.0)
             }
-            ("removed", _) => 0.8,
-            ("shuffled_in", false) => {
+            (BeatKind::Removed, _) => 0.8,
+            (BeatKind::ShuffledIn, false) => {
                 self.show = first;
                 1.2
             }
-            ("shuffled_in", true) => {
+            (BeatKind::ShuffledIn, true) => {
                 scene.deck += 1;
                 self.leave_hand(first);
                 0.8
             }
-            ("looked_up", _) => {
+            (BeatKind::LookedUp, _) => {
                 self.leave_stack(&beat.cards);
                 0.8
             }
-            ("recovered", _) => {
+            (BeatKind::Recovered, _) => {
                 let heap = &mut self.scene.heap;
                 if let Some(at) = heap.iter().position(|card| Some(*card) == first) {
                     heap.remove(at);
@@ -667,13 +681,13 @@ impl Table {
                 self.join_hand(&beat.cards);
                 0.8
             }
-            ("put_on_top", runner) => {
+            (BeatKind::PutOnTop, runner) => {
                 if runner {
                     scene.deck += 1;
                 }
                 0.8
             }
-            ("taken_back", true) => {
+            (BeatKind::TakenBack, true) => {
                 if beat.amount == 0 {
                     self.join_hand(&beat.cards);
                 } else {
@@ -681,47 +695,47 @@ impl Table {
                 }
                 1.0
             }
-            ("taken_back", false) => 1.0,
-            ("made_agenda", _) => {
+            (BeatKind::TakenBack, false) => 1.0,
+            (BeatKind::MadeAgenda, _) => {
                 self.show = first;
                 1.8
             }
-            ("bad_publicity_taken" | "bad_publicity_removed", _) => 1.0,
-            ("arranged", _) => 0.9,
-            ("bids", _) => 1.8,
-            ("looked_at_rd", _) => {
+            (BeatKind::BadPublicityTaken | BeatKind::BadPublicityRemoved, _) => 1.0,
+            (BeatKind::Arranged, _) => 0.9,
+            (BeatKind::Bids, _) => 1.8,
+            (BeatKind::LookedAtRd, _) => {
                 self.show = first;
                 1.6
             }
-            ("subroutine_gained", _) => {
+            (BeatKind::SubroutineGained, _) => {
                 if let Some(run) = &mut scene.run {
                     run.ice.clone_from(&beat.ice);
                 }
                 1.2
             }
-            ("moved" | "swapped_in", _) => {
+            (BeatKind::Moved | BeatKind::SwappedIn, _) => {
                 self.show = first;
                 1.2
             }
-            ("trashed_from_deck", _) => 1.2,
-            ("put_on_bottom", true) => {
+            (BeatKind::TrashedFromDeck, _) => 1.2,
+            (BeatKind::PutOnBottom, true) => {
                 scene.deck += 1;
                 0.8
             }
-            ("virus_placed" | "counters_placed", _) => 0.3,
-            ("virus_spent" | "counters_spent", _) => 0.1,
-            ("purged", _) => {
+            (BeatKind::VirusPlaced | BeatKind::CountersPlaced, _) => 0.3,
+            (BeatKind::VirusSpent | BeatKind::CountersSpent, _) => 0.1,
+            (BeatKind::Purged, _) => {
                 self.show = None;
                 1.3
             }
-            ("found", runner) => {
+            (BeatKind::Found, runner) => {
                 if runner {
                     self.leave_stack(&beat.cards);
                 }
                 self.show = first;
                 1.7
             }
-            ("subroutine_broken", _) => {
+            (BeatKind::SubroutineBroken, _) => {
                 if let Some(run) = &mut scene.run {
                     let broken = beat.index + 1;
                     if run.broken.len() < broken {
@@ -731,8 +745,8 @@ impl Table {
                 }
                 0.38
             }
-            ("subroutine_fired", _) => 1.0,
-            ("ice_passed", _) => {
+            (BeatKind::SubroutineFired, _) => 1.0,
+            (BeatKind::IcePassed, _) => {
                 if let Some(run) = &mut scene.run {
                     run.at_ice = false;
                     run.encountering = false;
@@ -740,29 +754,29 @@ impl Table {
                 }
                 if beat.amount == 0 { 0.9 } else { 0.35 }
             }
-            ("server_approached", _) => {
+            (BeatKind::ServerApproached, _) => {
                 if let Some(run) = &mut scene.run {
                     run.at_ice = false;
                     run.ahead = 0;
                 }
                 0.7
             }
-            ("run_succeeded", _) => {
+            (BeatKind::RunSucceeded, _) => {
                 if let Some(run) = &mut scene.run {
                     run.successful = true;
                 }
                 1.1
             }
-            ("archives", _) => 1.1,
-            ("accessed", _) => {
+            (BeatKind::Archives, _) => 1.1,
+            (BeatKind::Accessed, _) => {
                 self.show = first;
                 1.3
             }
-            ("stolen", _) => {
+            (BeatKind::Stolen, _) => {
                 self.show = None;
                 1.6
             }
-            ("run_moved", _) => {
+            (BeatKind::RunMoved, _) => {
                 if let Some(run) = &mut scene.run {
                     run.server.clone_from(&beat.server);
                     run.at_ice = false;
@@ -770,30 +784,45 @@ impl Table {
                 }
                 1.2
             }
-            ("forfeited" | "hosted", _) => {
+            (BeatKind::Forfeited | BeatKind::Hosted, _) => {
                 self.show = first;
                 1.5
             }
-            ("jacked_out", _) => 0.6,
-            ("run_ended", _) => {
+            (BeatKind::JackedOut, _) => 0.6,
+            (BeatKind::RunEnded, _) => {
                 scene.run = None;
                 self.show = None;
                 0.9
             }
-            ("trashed", _) => {
+            (BeatKind::Trashed, _) => {
                 self.show = None;
                 0.5
             }
-            ("turn", runner) => {
+            (BeatKind::Turn, runner) => {
                 scene.runners_turn = runner;
                 self.show = None;
                 1.0
             }
-            ("scored", _) => {
+            (BeatKind::Scored, _) => {
                 self.show = None;
                 2.0
             }
-            _ => 0.0,
+            (
+                BeatKind::Mulliganed
+                | BeatKind::PutOnBottom
+                | BeatKind::Damage
+                | BeatKind::CoreDamage,
+                false,
+            )
+            | (
+                BeatKind::Trace
+                | BeatKind::Traced
+                | BeatKind::Marked
+                | BeatKind::ServerChosen
+                | BeatKind::CardChosen
+                | BeatKind::HostedTurned,
+                _,
+            ) => 0.0,
         }
     }
 
@@ -834,7 +863,10 @@ impl Table {
         if let Some(session) = &self.session {
             self.scene = session.scene();
         }
-        let looking = matches!(self.asking(), "Access" | "TrashAccessed");
+        let looking = matches!(
+            self.asking(),
+            Some(DecisionKind::Access | DecisionKind::TrashAccessed)
+        );
         if !looking {
             self.show = None;
         }
@@ -847,9 +879,9 @@ fn time_to_read(beat: &Beat, scene: &Scene) -> f32 {
     let mine = beat.runner == (scene.you == Side::Runner);
     let theirs = !mine || !scene.yours();
     match beat.kind {
-        "turn" if mine => 1.2,
-        "turn" => 2.0,
-        "drew" if theirs => 1.2,
+        BeatKind::Turn if mine => 1.2,
+        BeatKind::Turn => 2.0,
+        BeatKind::Drew if theirs => 1.2,
         _ if theirs && !beat.say.is_empty() => 1.7,
         _ => 0.0,
     }
@@ -1059,22 +1091,22 @@ mod tests {
                 let mut since: Option<(bool, f32)> = None;
                 for beat in &beats {
                     let time = table.play(beat);
-                    let spent = beat.kind == "clicks_spent" && !beat.runner;
+                    let spent = beat.kind == BeatKind::ClicksSpent && !beat.runner;
                     if spent && since == Some((false, 0.0)) {
                         // One action that takes several clicks.
                         continue;
                     }
-                    let over = spent || beat.kind == "turn";
+                    let over = spent || beat.kind == BeatKind::Turn;
                     if over && let Some((said, seen)) = since.take() {
                         assert!(
                             said,
-                            "nothing said before {}: {:?}",
+                            "nothing said before {:?}: {:?}",
                             beat.kind,
                             kinds(&beats)
                         );
                         assert!(
                             seen >= 1.2,
-                            "{seen} s before {}: {:?}",
+                            "{seen} s before {:?}: {:?}",
                             beat.kind,
                             kinds(&beats)
                         );
@@ -1146,7 +1178,7 @@ mod tests {
                 if real
                     .prompt
                     .as_ref()
-                    .is_none_or(|prompt| prompt.kind != "MakeRoom")
+                    .is_none_or(|prompt| prompt.kind != DecisionKind::MakeRoom)
                 {
                     assert_eq!(names(shown), names(&real), "grip, {about}");
                 }
@@ -1154,7 +1186,7 @@ mod tests {
                 // A card held up as it is installed joins the rig at the end.
                 if !beats
                     .iter()
-                    .any(|beat| beat.runner && beat.kind == "installed")
+                    .any(|beat| beat.runner && beat.kind == BeatKind::Installed)
                 {
                     let rig = |scene: &Scene| -> Vec<_> {
                         let cards = scene.rig.iter();

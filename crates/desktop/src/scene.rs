@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use icebreach_engine::Side;
+use icebreach_play::show::BeatKind;
 
 use crate::game::{Happened, Table};
 use crate::layout::Layout;
@@ -359,10 +360,12 @@ pub fn stir(
             Some(lane.x)
         });
         let (colour, power) = match beat.kind {
-            "turn" => (mine, 1.5),
-            "damage" | "core_damage" => (LinearRgba::rgb(1.0, 0.03, 0.05), 1.6),
-            "run_began" | "run_succeeded" | "run_ended" => (runner.accent, 1.2),
-            "stolen" | "scored" => (LinearRgba::rgb(1.0, 0.6, 0.1), 2.0),
+            BeatKind::Turn => (mine, 1.5),
+            BeatKind::Damage | BeatKind::CoreDamage => (LinearRgba::rgb(1.0, 0.03, 0.05), 1.6),
+            BeatKind::RunBegan | BeatKind::RunSucceeded | BeatKind::RunEnded => {
+                (runner.accent, 1.2)
+            }
+            BeatKind::Stolen | BeatKind::Scored => (LinearRgba::rgb(1.0, 0.6, 0.1), 2.0),
             _ => continue,
         };
         *wave = Some((colour.to_vec3() * power, 0.0, on.unwrap_or(0.0)));

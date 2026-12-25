@@ -13,7 +13,7 @@ use super::{
 };
 use crate::plan;
 use crate::reading;
-use crate::show::{self, Ending, Shown, Spot};
+use crate::show::{self, Ending, Shown, Spot, Standing};
 use crate::text::{self, count};
 
 const YOU: Side = Side::Corp;
@@ -156,7 +156,6 @@ pub fn offers(game: &Game, begun: u32) -> Vec<Offer> {
             shown: Shown {
                 goes_on: true,
                 ..plain(
-                    "step",
                     "No more stops this run",
                     "Nothing else of yours is used until the run ends.",
                 )
@@ -172,10 +171,10 @@ pub fn offers(game: &Game, begun: u32) -> Vec<Offer> {
 /// Using nothing at one of these moments.
 fn letting_go(moment: Moment) -> Shown {
     match moment {
-        Moment::BeforeTurn => plain("step", "Begin your turn", ""),
-        Moment::AtIce(_) => plain("step", "Let them pass", "The ice stays unrezzed."),
-        Moment::AtServer(_) => plain("step", "Let them in", ""),
-        Moment::Other => plain("step", "Not now", ""),
+        Moment::BeforeTurn => plain("Begin your turn", ""),
+        Moment::AtIce(_) => plain("Let them pass", "The ice stays unrezzed."),
+        Moment::AtServer(_) => plain("Let them in", ""),
+        Moment::Other => plain("Not now", ""),
     }
 }
 
@@ -188,15 +187,14 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             .map_or("a hidden card", |def| def.title)
             .to_owned()
     };
-    let about = |group, card: ObjectId, label: String| Shown {
+    let about = |card: ObjectId, label: String| Shown {
         card: Some(show::id(card)),
-        ..plain(group, &label, "")
+        ..plain(&label, "")
     };
     match choice {
         // These are written to whoever picks them.
         Choice::Option(_) => super::describe(view, decision, choice),
         Choice::Mulligan => plain(
-            "step",
             "Mulligan",
             "Shuffle HQ into R&D and draw 5 new cards. You must keep them.",
         ),
@@ -204,27 +202,30 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::InstallFaceup { card, at } => install(view, card, at, true),
         // Only worth pointing out while there are any.
         Choice::Purge => match viruses(view) {
-            0 => plain("basic", PURGE, "There are none."),
-            viruses => plain("purge", PURGE, &format!("There are {viruses}.")),
+            0 => plain(PURGE, "There are none."),
+            viruses => Shown {
+                standing: Some(Standing::Purge),
+                ..plain(PURGE, &format!("There are {viruses}."))
+            },
         },
         Choice::Advance(card) => Shown {
             detail: progress(view, card),
-            ..about("rig", card, format!("Advance {}", title(card)))
+            ..about(card, format!("Advance {}", title(card)))
         },
-        Choice::TrashResource(card) => about("rig", card, format!("Trash {}", title(card))),
+        Choice::TrashResource(card) => about(card, format!("Trash {}", title(card))),
         Choice::Rez(card) => Shown {
             detail: where_it_is(view, card),
-            ..about("rig", card, format!("Rez {}", title(card)))
+            ..about(card, format!("Rez {}", title(card)))
         },
         Choice::RezWith { card, cost } => Shown {
             detail: format!("You also {}.", text::cost(cost)),
-            ..about("rig", card, format!("Rez {}", title(card)))
+            ..about(card, format!("Rez {}", title(card)))
         },
         Choice::Score(card) => Shown {
             detail: worth(find(view, card)),
-            ..about("rig", card, format!("Score {}", title(card)))
+            ..about(card, format!("Score {}", title(card)))
         },
-        Choice::Forfeit(card) => about("step", card, format!("Forfeit {}", title(card))),
+        Choice::Forfeit(card) => about(card, format!("Forfeit {}", title(card))),
         Choice::Resolve { card, subroutine } => {
             let subroutines = installed(view, card)
                 .and_then(|installed| show::ice(view, installed))
@@ -238,47 +239,41 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                     .filter(|part| !part.is_empty())
                     .collect::<Vec<_>>()
                     .join(": "),
-                ..about("step", card, main)
+                ..about(card, main)
             }
         }
-        Choice::RemoveTags(tags) => plain(
-            "step",
-            &format!("Remove {}", count(tags as usize, "tag")),
-            "",
-        ),
-        Choice::Bid(0) => plain("step", spending(kind, "nothing").trim(), ""),
+        Choice::RemoveTags(tags) => plain(&format!("Remove {}", count(tags as usize, "tag")), ""),
+        Choice::Bid(0) => plain(spending(kind, "nothing").trim(), ""),
         Choice::Bid(credits) => {
             let credits = count(credits as usize, "credit");
-            plain("step", &spending(kind, &credits), "")
+            plain(&spending(kind, &credits), "")
         }
-        Choice::Pay(cost) => plain("step", &text::sentence(&text::cost(cost)), ""),
+        Choice::Pay(cost) => plain(&text::sentence(&text::cost(cost)), ""),
         Choice::Server(server) => Shown {
             server: Some(text::server(server)),
             detail: defences(view, server),
-            ..plain("step", &text::server(server), "")
+            ..plain(&text::server(server), "")
         },
         Choice::Target(card) if installed(view, card).is_some() && !is_ice(view, card) => Shown {
             detail: where_it_is(view, card),
-            ..about("step", card, title(card))
+            ..about(card, title(card))
         },
         Choice::Trash(card) => Shown {
             detail: where_it_is(view, card),
-            ..about("step", card, format!("Trash {}", title(card)))
+            ..about(card, format!("Trash {}", title(card)))
         },
-        Choice::Done if kind == DecisionKind::MakeRoom => plain("step", "Trash nothing more", ""),
+        Choice::Done if kind == DecisionKind::MakeRoom => plain("Trash nothing more", ""),
         Choice::Pass if matches!(kind, DecisionKind::PreventDamage(..)) => {
-            plain("step", "Let it happen", "")
+            plain("Let it happen", "")
         }
-        Choice::Pass if kind == DecisionKind::Pay => plain("step", "Don't pay", ""),
-        Choice::Pass if kind == DecisionKind::Rez => plain("step", "Don't rez it", ""),
-        Choice::Pass if kind == DecisionKind::Score => plain("step", "Don't score it", ""),
-        Choice::Pass if kind == DecisionKind::Subroutine => {
-            plain("step", "Resolve none of them", "")
-        }
+        Choice::Pass if kind == DecisionKind::Pay => plain("Don't pay", ""),
+        Choice::Pass if kind == DecisionKind::Rez => plain("Don't rez it", ""),
+        Choice::Pass if kind == DecisionKind::Score => plain("Don't score it", ""),
+        Choice::Pass if kind == DecisionKind::Subroutine => plain("Resolve none of them", ""),
         Choice::Pass => {
             let shown = super::describe(view, decision, choice);
             if shown.label == CARRY_ON {
-                plain("step", "None of them", "")
+                plain("None of them", "")
             } else {
                 shown
             }
@@ -328,7 +323,6 @@ fn install(view: &View, card: ObjectId, at: Destination, faceup: bool) -> Shown 
         card: Some(show::id(card)),
         at: Some(Spot { server, ice }),
         ..plain(
-            "hand",
             &format!("Install {title} {faceup}{place}"),
             &replaced.map_or_else(String::new, |old| {
                 format!("{} there is trashed.", old.title)
@@ -340,16 +334,12 @@ fn install(view: &View, card: ObjectId, at: Destination, faceup: bool) -> Shown 
 /// The card this one takes the place of in the root of a server, if there can
 /// only be one of them [8.5.6].
 fn replaced(view: &View, server: ServerId, new: &CardDef) -> Option<&'static CardDef> {
-    let alone = |def: &CardDef| {
-        matches!(
-            def.card_type,
-            CardType::Agenda { .. } | CardType::Asset { .. }
-        )
-    };
     let server = view.servers.iter().find(|it| it.id == server)?;
     let known = server.root.iter().filter_map(|card| card.card.known);
-    let mut others = known.map(|card| card.def).filter(|def| alone(def));
-    others.next().filter(|_| alone(new))
+    let mut others = known
+        .map(|card| card.def)
+        .filter(|def| def.fills_a_remote());
+    others.next().filter(|_| new.fills_a_remote())
 }
 
 /// How far a card has been advanced, and how far it has to be.
@@ -390,10 +380,8 @@ fn where_it_is(view: &View, id: ObjectId) -> String {
     if at_ice {
         return "The Runner is approaching it.".to_owned();
     }
-    if is_ice(view, id) {
-        let place = ice_place(view, id);
-        let place = place.split_once(", ").map_or("", |(_, place)| place);
-        return format!("{}.", text::sentence(place));
+    if let Some((_, place)) = ice_place(view, id) {
+        return format!("{}.", text::sentence(&place));
     }
     show::holding(view, id).map_or_else(String::new, |server| format!("In {server}."))
 }

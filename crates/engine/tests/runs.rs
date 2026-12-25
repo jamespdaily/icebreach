@@ -4,15 +4,14 @@
 mod common;
 
 use common::{
-    act, can_be_undone, choose, corp_deck, go_on, install, installed, kind, offers, pass_to, play,
-    run, runner_deck, started, started_with, until,
+    HQ, act, can_be_undone, choose, corp_deck, go_on, install, installed, kind, offers, pass_to,
+    play, run, runner_deck, started, started_with, until,
 };
 use icebreach_engine::Choice::{Access, Continue, JackOut, Pass, PayFromCard, TrashAccessed};
 use icebreach_engine::{
     Candidate, Choice, Counter, DecisionKind, Destination, Event, Game, ServerId, Side, WinReason,
 };
 
-const HQ: Destination = Destination::Server(ServerId::Hq);
 const REMOTE: ServerId = ServerId::Remote(1);
 
 /// The Runner's first turn against a Corp with only this card in its deck.

@@ -3,38 +3,17 @@
 mod common;
 
 use common::{
-    CORP, HQ, RIG, act, can_act, choose, corp_deck, credits, facing, go_on, hand_size, in_hand,
-    install, installed, kind, meet, next_action, offers, on_card, paid, play, run, run_through,
-    runner_deck, started, table, table_for, through, until,
+    CENTRALS, CORP, HQ, NEW, RD, RIG, accessed, act, can_act, choose, clicks, corp_deck, credits,
+    facing, go_on, hand_size, ids, in_hand, install, installed, kind, meet, next_action, offers,
+    on_card, paid, play, run, run_through, runner_deck, started, strength, table, table_for, tags,
+    through, until,
 };
 use icebreach_engine::{
-    Card, Cards, Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId,
-    Side, WinReason,
+    Cards, Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ServerId, Side, WinReason,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
-const CENTRALS: [ServerId; 3] = [ServerId::Hq, ServerId::Rd, ServerId::Archives];
-
-fn clicks(game: &Game) -> u32 {
-    game.view(Side::Runner).own.clicks
-}
-
-fn tags(game: &Game) -> u32 {
-    game.view(Side::Runner).tags
-}
-
-fn ids(cards: &[Card]) -> Vec<&'static str> {
-    cards.iter().map(|card| card.def.id).collect()
-}
 
 fn grip(game: &Game) -> Vec<&'static str> {
     ids(&game.view(Side::Runner).own.hand)
-}
-
-fn accessed(events: &[Event]) -> usize {
-    let seen = |event: &&Event| matches!(event, Event::Accessed { .. });
-    events.iter().filter(seen).count()
 }
 
 /// The Runner's first turn, with these cards in both hands.
@@ -48,10 +27,6 @@ fn runner_turn(corp: &[&str], runner: &[&str]) -> Game {
 fn another_turn(game: &mut Game) {
     next_action(game, Side::Corp);
     next_action(game, Side::Runner);
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
 }
 
 /// Has the Runner take a tag, with Eye for an Eye in hand.
@@ -349,7 +324,7 @@ fn alarm_clock_starts_the_day_with_a_run() {
     );
     assert_eq!(accessed(&events), 1);
     next_action(&mut game, Side::Runner);
-    assert_eq!(clicks(&game), 2);
+    assert_eq!(clicks(&game, Side::Runner), 2);
 }
 
 #[test]
@@ -383,14 +358,14 @@ fn cupellation_takes_a_card_and_burns_it_for_more() {
     let mut game = runner_turn(&["nico_campaign"], &["cupellation"]);
     let cup = install(&mut game, "cupellation", RIG);
     while game.view(Side::Runner).hosted.is_empty() {
-        if clicks(&game) == 0 {
+        if clicks(&game, Side::Runner) == 0 {
             another_turn(&mut game);
         }
         run_through(&mut game, ServerId::Rd, &[Choice::TrashAccessedWith(cup)]);
     }
     let hosted = game.view(Side::Corp).hosted;
     assert_eq!((hosted.len(), hosted[0].on), (1, cup));
-    if clicks(&game) == 0 {
+    if clicks(&game, Side::Runner) == 0 {
         another_turn(&mut game);
     }
     let events = run_through(&mut game, ServerId::Hq, &[Choice::Trigger(cup)]);
@@ -464,10 +439,10 @@ fn juli_repays_the_first_click_spent_on_a_resource() {
     let mut game = runner_turn(&[], &["juli_moreira_lee", "friend_of_a_friend"]);
     let juli = install(&mut game, "juli_moreira_lee", RIG);
     let friend = install(&mut game, "friend_of_a_friend", RIG);
-    assert_eq!(clicks(&game), 2);
+    assert_eq!(clicks(&game, Side::Runner), 2);
     act(&mut game, friend);
     go_on(&mut game, &[Choice::Option(1)]);
-    assert_eq!(clicks(&game), 2);
+    assert_eq!(clicks(&game, Side::Runner), 2);
     assert_eq!(on_card(&game, juli, Counter::Power), 3);
 }
 

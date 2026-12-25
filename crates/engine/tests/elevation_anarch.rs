@@ -3,25 +3,14 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, can_act, choose, corp_deck, credits, facing, go_on, in_hand, install, installed,
-    kind, meet, next_action, offers, paid, play, ready_to_act, remote, run, runner_deck,
-    started_with, until,
+    HQ, RIG, act, against_an_open_corp, can_act, choose, corp_deck, credits, facing, go_on,
+    in_hand, install, installed, kind, meet, next_action, offers, on_card, paid, play,
+    ready_to_act, remote, run, runner_deck, started_with, until,
 };
 use icebreach_engine::{
     Cards, Choice, Cost, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, Outcome,
     ServerId, Side, WinReason,
 };
-
-/// The Runner's first turn against a Corp with nothing installed.
-fn against_an_open_corp(runner: Deck, needed: &[&str]) -> Game {
-    let mut game = started_with(corp_deck("hedge_fund", 40), runner, needed);
-    next_action(&mut game, Side::Runner);
-    game
-}
-
-fn counters(game: &Game, card: ObjectId, counter: Counter) -> u32 {
-    installed(game, card).expect("installed").counters[counter]
-}
 
 fn hand(game: &Game, side: Side) -> usize {
     game.view(side).own.hand.len()
@@ -381,7 +370,7 @@ fn gourmand_eats_what_is_accessed_unless_it_is_an_agenda() {
 fn hantu_spends_virus_counters_for_strength() {
     let (mut game, ice) = facing("ansel_1_0", HQ, runner_deck("hantu", 40), &[]);
     let hantu = install(&mut game, "hantu", RIG);
-    assert_eq!(counters(&game, hantu, Counter::Virus), 2);
+    assert_eq!(on_card(&game, hantu, Counter::Virus), 2);
     run(&mut game, ServerId::Hq);
     if !offers(&game, Choice::Rez(ice)) {
         until(&mut game, DecisionKind::Window);
@@ -392,7 +381,7 @@ fn hantu_spends_virus_counters_for_strength() {
     let boost = paid(&game, hantu).expect("a counter to spend");
     choose(&mut game, boost);
     assert_eq!(strength(&game), Some(4));
-    assert_eq!(counters(&game, hantu, Counter::Virus), 1);
+    assert_eq!(on_card(&game, hantu, Counter::Virus), 1);
     choose(&mut game, boost);
     assert!(!offers(&game, boost), "none are left");
     let (sentry, _) = (paid(&game, hantu).expect("it can break"), ());
@@ -434,7 +423,7 @@ fn cacophony_sabotages_with_two_counters() {
             choose(&mut game, Choice::TrashAccessed);
         }
         assert_eq!(
-            counters(&game, cacophony, Counter::Power),
+            on_card(&game, cacophony, Counter::Power),
             turn,
             "one a turn"
         );

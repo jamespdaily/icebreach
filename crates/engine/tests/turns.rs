@@ -3,13 +3,10 @@
 mod common;
 
 use common::{
-    can_be_undone, choose, corp_deck, mixed_setup, offers, pass_to, runner_deck, started,
+    can_be_undone, choose, corp_deck, economy_game, mixed_setup, offers, pass_to, runner_deck,
+    started,
 };
 use icebreach_engine::{Choice, DecisionKind, Event, Game, Outcome, Side, WinReason};
-
-fn economy_game() -> Game {
-    started(corp_deck("hedge_fund", 30), runner_deck("sure_gamble", 30))
-}
 
 #[test]
 fn players_start_with_5_credits_and_5_cards() {

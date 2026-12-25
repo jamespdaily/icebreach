@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use bevy::math::Vec2;
-use icebreach_engine::Side;
+use icebreach_engine::{DecisionKind, Side};
 use icebreach_play::Landing;
 use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, Spot};
 
@@ -578,10 +578,10 @@ pub enum Grip {
 
 impl Grip {
     pub fn of(scene: &Scene) -> Self {
-        let asked = scene.prompt.as_ref().map(|prompt| prompt.kind.as_str());
+        let asked = scene.prompt.as_ref().map(|prompt| prompt.kind);
         match asked {
-            Some("Mulligan") => Self::Laid,
-            Some("TrashFromHand") => Self::Fan,
+            Some(DecisionKind::Mulligan) => Self::Laid,
+            Some(DecisionKind::TrashFromHand) => Self::Fan,
             _ if scene.run.is_some() => Self::Low,
             _ => Self::Fan,
         }

@@ -3,62 +3,15 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, can_act, choose, credits, damage, face, hand_size, in_hand, install, installed,
-    kind, next_action, offers, on_card, paid, play, quietly, ready_to_act, run, run_through, table,
-    through,
+    CENTRALS, FIRST, HQ, NEW, RD, RIG, accessed, act, break_all, broken, can_act, can_use, choose,
+    clicks, credits, damage, face, hand_size, heap, ids, in_hand, in_hand_or_draw, install,
+    installed, kind, next_action, offers, on_card, paid, play, quietly, quietly_against,
+    ready_to_act, run, run_through, runner_turn, strength, table, through, use_paid, wait_for,
 };
 use icebreach_engine::{
-    Card, Choice, Counter, DamageKind, DecisionKind, Deck, DeckProblem, Destination, Event, Game,
-    ObjectId, ServerId, Side,
+    Choice, Counter, DamageKind, DecisionKind, Deck, DeckProblem, Destination, Event, Game,
+    ServerId, Side,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
-const FIRST: ServerId = ServerId::Remote(1);
-const CENTRALS: [ServerId; 3] = [ServerId::Hq, ServerId::Rd, ServerId::Archives];
-
-fn ids(cards: &[Card]) -> Vec<&'static str> {
-    cards.iter().map(|card| card.def.id).collect()
-}
-
-fn heap(game: &Game) -> Vec<&'static str> {
-    ids(&game.view(Side::Runner).own.discard)
-}
-
-fn clicks(game: &Game) -> u32 {
-    game.view(Side::Runner).own.clicks
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
-
-fn accessed(events: &[Event]) -> usize {
-    let seen = |event: &&Event| matches!(event, Event::Accessed { .. });
-    events.iter().filter(seen).count()
-}
-
-fn broken(events: &[Event]) -> usize {
-    let broken = |event: &&Event| matches!(event, Event::SubroutineBroken { .. });
-    events.iter().filter(broken).count()
-}
-
-/// The Runner's first turn, with these cards in both hands.
-fn runner_turn(corp: &[&str], runner: &[&str]) -> Game {
-    let mut game = table(corp, runner);
-    quietly(&mut game, Side::Runner);
-    game
-}
-
-/// The Runner's first turn, with this ice on HQ and a rich Corp.
-fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
-    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
-    play(&mut game, "hedge_fund");
-    play(&mut game, "hedge_fund");
-    let ice = install(&mut game, ice, HQ);
-    quietly(&mut game, Side::Runner);
-    (game, ice)
-}
 
 /// Gives the Runner another turn's credits, with nothing optional done.
 fn earn(game: &mut Game) {
@@ -74,39 +27,9 @@ fn save_up(game: &mut Game, wanted: u32) {
     ready_to_act(game);
 }
 
-/// Takes the first option until this is offered, and takes it.
-fn wait_for(game: &mut Game, choice: Choice) -> Vec<Event> {
-    let mut events = Vec::new();
-    while !offers(game, choice) {
-        let least = game.decision().expect("the game goes on").options[0];
-        events.extend(choose(game, least));
-    }
-    events.extend(choose(game, choice));
-    events
-}
-
-/// Uses a card's nth ability, counting everything it does.
-fn use_paid(game: &mut Game, card: ObjectId, ability: usize) -> Vec<Event> {
-    choose(game, Choice::UsePaid { card, ability })
-}
-
-fn can_use(game: &Game, card: ObjectId, ability: usize) -> bool {
-    offers(game, Choice::UsePaid { card, ability })
-}
-
-/// Breaks everything it can with this ability, a subroutine at a time.
-fn break_all(game: &mut Game, card: ObjectId, ability: usize) -> usize {
-    let mut events = use_paid(game, card, ability);
-    while kind(game) == Some(DecisionKind::Break) {
-        let next = game.decision().expect("breaking").options[0];
-        events.extend(choose(game, next));
-    }
-    broken(&events)
-}
-
 #[test]
 fn abaasy_swaps_a_card_for_another_when_it_breaks_everything() {
-    let (mut game, ice) = against("whitespace", &["abaasy", "sure_gamble"]);
+    let (mut game, ice) = quietly_against("whitespace", &["abaasy", "sure_gamble"]);
     play(&mut game, "sure_gamble");
     let decoder = install(&mut game, "abaasy", RIG);
     face(&mut game, ServerId::Hq, ice);
@@ -173,7 +96,7 @@ fn basilar_synthgland_costs_2_core_damage_for_a_click_each_turn() {
     assert_eq!(damage(&events), Some((DamageKind::Core, 2)));
     assert_eq!(game.view(Side::Runner).own.maximum_hand_size, 3);
     earn(&mut game);
-    assert_eq!(clicks(&game), 5);
+    assert_eq!(clicks(&game, Side::Runner), 5);
 }
 
 #[test]
@@ -219,7 +142,7 @@ fn finality_costs_core_damage_and_sees_4_cards() {
 #[test]
 fn flux_capacitor_charges_a_card_once_each_encounter() {
     let runner = ["flux_capacitor", "dr_nuka_vrolyck", "tunnel_vision"];
-    let (mut game, ice) = against("palisade", &runner);
+    let (mut game, ice) = quietly_against("palisade", &runner);
     install(&mut game, "flux_capacitor", Destination::On(ice));
     let doctor = install(&mut game, "dr_nuka_vrolyck", RIG);
     let breaker = install(&mut game, "tunnel_vision", RIG);
@@ -251,7 +174,7 @@ fn hippocampic_mechanocytes_make_room_for_2_more_cards() {
 #[test]
 fn hush_silences_ice_but_not_its_printed_subroutines() {
     // Funhouse ends the run when it is encountered, unless they take a tag.
-    let (mut game, ice) = against("funhouse", &["hush"]);
+    let (mut game, ice) = quietly_against("funhouse", &["hush"]);
     let hush = install(&mut game, "hush", Destination::On(ice));
     assert!(installed(&game, ice).expect("installed").blank);
     let events = run_through(&mut game, ServerId::Hq, &[Choice::Rez(ice)]);
@@ -340,7 +263,7 @@ fn katorga_breakout_brings_a_card_back() {
 #[test]
 fn matryoshka_turns_its_copies_down_and_up_again() {
     let doll = "matryoshka";
-    let (mut game, ice) = against("palisade", &[doll, doll]);
+    let (mut game, ice) = quietly_against("palisade", &[doll, doll]);
     let outer = install(&mut game, doll, RIG);
     act(&mut game, outer);
     if kind(&game) == Some(DecisionKind::Target) {
@@ -381,7 +304,7 @@ fn nanuq_leaves_the_game_with_an_agenda() {
 
 #[test]
 fn nanuq_leaves_the_game_when_trashed() {
-    let (mut game, _) = against("bloop", &["nanuq"]);
+    let (mut game, _) = quietly_against("bloop", &["nanuq"]);
     let bear = install(&mut game, "nanuq", RIG);
     save_up(&mut game, 5);
     // Installing over it is the simplest way to trash it.
@@ -395,22 +318,6 @@ fn nanuq_leaves_the_game_when_trashed() {
     );
     wait_for(&mut game, Choice::Trash(bear));
     assert_eq!(ids(&game.view(Side::Runner).own.removed), ["nanuq"]);
-}
-
-/// Draws until the Runner holds this card, and stops at an action.
-fn in_hand_or_draw(game: &mut Game, card: &str) -> ObjectId {
-    loop {
-        ready_to_act(game);
-        if game.view(Side::Runner).active == Side::Runner && clicks(game) > 0 {
-            let hand = game.view(Side::Runner).own.hand;
-            if let Some(found) = hand.iter().find(|held| held.def.id == card) {
-                return found.id;
-            }
-            choose(game, Choice::Draw);
-        } else {
-            quietly(game, Side::Runner);
-        }
-    }
 }
 
 #[test]
@@ -440,7 +347,7 @@ fn nova_plays_one_of_everything() {
 
 #[test]
 fn num_breaks_sentries_one_at_a_time() {
-    let (mut game, ice) = against("karuna", &["num"]);
+    let (mut game, ice) = quietly_against("karuna", &["num"]);
     let killer = install(&mut game, "num", RIG);
     save_up(&mut game, 6);
     face(&mut game, ServerId::Hq, ice);
@@ -449,7 +356,7 @@ fn num_breaks_sentries_one_at_a_time() {
 
 #[test]
 fn orca_breaks_any_number_and_charges() {
-    let (mut game, ice) = against("karuna", &["orca", "dr_nuka_vrolyck"]);
+    let (mut game, ice) = quietly_against("karuna", &["orca", "dr_nuka_vrolyck"]);
     let doctor = install(&mut game, "dr_nuka_vrolyck", RIG);
     save_up(&mut game, 14);
     let killer = install(&mut game, "orca", RIG);
@@ -465,7 +372,7 @@ fn orca_breaks_any_number_and_charges() {
 
 #[test]
 fn poison_vial_needs_something_broken_first() {
-    let (mut game, ice) = against("karuna", &["num", "poison_vial"]);
+    let (mut game, ice) = quietly_against("karuna", &["num", "poison_vial"]);
     let killer = install(&mut game, "num", RIG);
     save_up(&mut game, 4);
     let vial = install(&mut game, "poison_vial", RIG);
@@ -481,7 +388,7 @@ fn poison_vial_needs_something_broken_first() {
 
 #[test]
 fn raindrops_make_the_best_of_subroutines() {
-    let (mut game, ice) = against("palisade", &["raindrops_cut_stone"]);
+    let (mut game, ice) = quietly_against("palisade", &["raindrops_cut_stone"]);
     let cards = hand_size(&game, Side::Runner);
     let pool = credits(&game, Side::Runner);
     play(&mut game, "raindrops_cut_stone");
@@ -548,7 +455,7 @@ fn time_bomb_goes_off_on_its_third_turn() {
 #[test]
 fn tremolo_is_cheaper_with_cybernetics() {
     let runner = ["tremolo", "zenit_chip_jz_2mj"];
-    let (mut game, ice) = against("palisade", &runner);
+    let (mut game, ice) = quietly_against("palisade", &runner);
     let fracter = install(&mut game, "tremolo", RIG);
     install(&mut game, "zenit_chip_jz_2mj", RIG);
     save_up(&mut game, 6);
@@ -563,7 +470,7 @@ fn tremolo_is_cheaper_with_cybernetics() {
 
 #[test]
 fn tsakhia_softens_the_first_encounter_at_a_server() {
-    let (mut game, ice) = against("palisade", &["tsakhia_bankhar_gantulga"]);
+    let (mut game, ice) = quietly_against("palisade", &["tsakhia_bankhar_gantulga"]);
     let tsakhia = install(&mut game, "tsakhia_bankhar_gantulga", RIG);
     quietly(&mut game, Side::Corp);
     wait_for(&mut game, Choice::Server(ServerId::Hq));

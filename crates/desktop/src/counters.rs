@@ -3,6 +3,7 @@
 
 use bevy::prelude::*;
 use icebreach_engine::Side;
+use icebreach_play::show::{BeatKind, Standing};
 
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::game::{Happened, Pick, Playback, Screen, Table};
@@ -32,11 +33,11 @@ impl Control {
     /// The number of the option that clicking it picks now.
     pub fn option(self, table: &Table) -> Option<usize> {
         match self {
-            Self::Credits => table.only("basic", "Gain 1 credit"),
-            Self::EndTurn => table.only("turn", "End turn"),
-            Self::Tag => table.only("tag", "Remove 1 tag"),
-            Self::Stack if table.you() == Side::Runner => table.only("basic", "Draw a card"),
-            Self::Rd if table.you() == Side::Corp => table.only("basic", "Draw a card"),
+            Self::Credits => table.standing(Standing::GainCredit),
+            Self::EndTurn => table.standing(Standing::EndTurn),
+            Self::Tag => table.standing(Standing::RemoveTag),
+            Self::Stack if table.you() == Side::Runner => table.standing(Standing::Draw),
+            Self::Rd if table.you() == Side::Corp => table.standing(Standing::Draw),
             Self::Stack
             | Self::Rd
             | Self::Points
@@ -212,8 +213,8 @@ pub fn throw_coins(
     let layout = table.layout();
     for Happened(beat) in happened.read() {
         let gained = match beat.kind {
-            "credits_gained" => true,
-            "credits_spent" => false,
+            BeatKind::CreditsGained => true,
+            BeatKind::CreditsSpent => false,
             _ => continue,
         };
         let (side, coin) = if beat.runner {

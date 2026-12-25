@@ -4,14 +4,12 @@
 mod common;
 
 use common::{
-    can_be_undone, choose, corp_deck, go_on, install, next_action, offers, play, run, runner_deck,
-    started_with, until,
+    RD, can_be_undone, choose, corp_deck, go_on, install, next_action, offers, play, run,
+    runner_deck, started_with, until,
 };
 use icebreach_engine::{
     Choice, DamageKind, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side, WinReason,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
 
 /// The Runner's first turn, with this ice in front of R&D.
 fn against(ice: &str, runner: &str) -> (Game, ObjectId) {

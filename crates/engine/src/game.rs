@@ -52,7 +52,7 @@ pub struct Instruction {
 }
 
 /// The kinds of decision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum DecisionKind {
     /// Keep the starting hand or draw another.
     Mulligan,

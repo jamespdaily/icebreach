@@ -539,8 +539,7 @@ impl CardDef {
     /// Whether the Corp can pay to advance the card.
     #[must_use]
     pub fn is_advanceable(&self) -> bool {
-        matches!(self.card_type, CardType::Agenda { .. })
-            || self.constants().any(|c| *c == Constant::Advanceable)
+        self.is_agenda() || self.constants().any(|c| *c == Constant::Advanceable)
     }
 
     /// Whether this agenda goes in face up and works from then on.
@@ -557,8 +556,15 @@ impl CardDef {
         )
     }
 
+    /// Whether the card is an agenda.
+    #[must_use]
+    pub const fn is_agenda(&self) -> bool {
+        matches!(self.card_type, CardType::Agenda { .. })
+    }
+
     /// Whether the card shares a remote's one agenda or asset slot [3.3.1].
-    pub(crate) const fn fills_a_remote(&self) -> bool {
+    #[must_use]
+    pub const fn fills_a_remote(&self) -> bool {
         matches!(
             self.card_type,
             CardType::Agenda { .. } | CardType::Asset { .. }

@@ -3,14 +3,10 @@
 mod common;
 
 use common::{
-    can_be_undone, choose, corp_deck, install, installed, pass_to, play, runner_deck, started,
+    can_be_undone, choose, corp_deck, economy_game, install, installed, pass_to, play, runner_deck,
     started_with,
 };
 use icebreach_engine::{Cards, Choice, Counter, Destination, Event, Game, ServerId, Side};
-
-fn economy_game() -> Game {
-    started(corp_deck("hedge_fund", 30), runner_deck("sure_gamble", 30))
-}
 
 #[test]
 fn only_the_player_who_draws_sees_the_card() {

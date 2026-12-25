@@ -3,29 +3,17 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, can_act, choose, credits, go_on, hand_size, in_hand, install, installed, kind,
-    meet, next_action, next_turn, offers, on_card, paid, play, ready_to_act, run, run_through,
-    table, table_for, through, until,
+    HQ, NEW, RD, RIG, act, can_act, choose, clicks, credits, go_on, hand_size, ids, in_hand,
+    install, installed, kind, meet, next_action, next_turn, offers, on_card, paid, play,
+    ready_to_act, run, run_through, table, table_for, through, until,
 };
 use icebreach_engine::{
-    Card, Cards, Choice, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId,
-    ServerId, Side,
+    Cards, Choice, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId, ServerId,
+    Side,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
-
-fn clicks(game: &Game, side: Side) -> u32 {
-    game.view(side).own.clicks
-}
 
 fn bad_publicity(game: &Game) -> u32 {
     game.view(Side::Runner).bad_publicity
-}
-
-/// What a card in the heap, or removed from the game, is.
-fn ids(cards: &[Card]) -> Vec<&'static str> {
-    cards.iter().map(|card| card.def.id).collect()
 }
 
 fn use_paid(game: &mut Game, card: ObjectId) -> Vec<Event> {

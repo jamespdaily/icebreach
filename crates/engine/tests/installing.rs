@@ -3,12 +3,10 @@
 mod common;
 
 use common::{
-    choose, corp_deck, in_hand, install, installed, kind, offers, pass_to, remote, runner_deck,
+    HQ, choose, corp_deck, in_hand, install, installed, kind, offers, pass_to, remote, runner_deck,
     started, started_with,
 };
 use icebreach_engine::{Choice, DecisionKind, Deck, Destination, Event, Game, ServerId, Side};
-
-const HQ: Destination = Destination::Server(ServerId::Hq);
 
 fn corp_game(corp: Deck, needed: &[&str]) -> Game {
     started_with(corp, runner_deck("sure_gamble", 30), needed)

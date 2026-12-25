@@ -783,10 +783,8 @@ impl State {
             constants.any(|constant| *constant == Constant::WorksWhenStolen)
         };
         let stolen = stolen.iter().copied().filter(still_works);
-        let waits = |card: &Card| {
-            matches!(card.def.card_type, CardType::Agenda { .. }) && !card.def.installs_faceup()
-        };
-        let is_agenda = |card: &Card| matches!(card.def.card_type, CardType::Agenda { .. });
+        let waits = |card: &Card| card.def.is_agenda() && !card.def.installs_faceup();
+        let is_agenda = |card: &Card| card.def.is_agenda();
         let wanted = move |card: &Card| prints(card.def);
         let works = |card: &Card| !self.is_blank(card.id);
         let installed = self.installed(side).filter(|card| card.is_faceup());
@@ -866,6 +864,12 @@ impl State {
             .iter()
             .find(|server| server.id == id)
             .expect("cards are installed only in servers that exist")
+    }
+
+    /// The server being run on, if there is a run.
+    pub fn attacked(&self) -> Option<&Server> {
+        let run = self.run.as_ref()?;
+        self.servers.iter().find(|server| server.id == run.server)
     }
 
     /// Cards a player is looking at from the top of a deck, topmost first.
@@ -974,12 +978,6 @@ impl State {
     /// Whether a card of the Corp's could be exactly where an installed one is
     /// [8.8.2].
     pub fn could_replace(&self, card: Card, old: ObjectId) -> bool {
-        let is_main = |def: &CardDef| {
-            matches!(
-                def.card_type,
-                CardType::Agenda { .. } | CardType::Asset { .. }
-            )
-        };
         self.servers.iter().any(|server| {
             let mut others = server.root.iter().filter(|other| other.card.id != old);
             if others.clone().count() == server.root.len() {
@@ -988,8 +986,8 @@ impl State {
             }
             let fits = match card.def.card_type {
                 CardType::Upgrade { .. } => true,
-                _ if is_main(card.def) => {
-                    server.id.is_remote() && !others.any(|other| is_main(other.card.def))
+                _ if card.def.fills_a_remote() => {
+                    server.id.is_remote() && !others.any(|other| other.card.def.fills_a_remote())
                 }
                 _ => false,
             };
@@ -1295,10 +1293,10 @@ impl State {
 
     pub fn uninstall(&mut self, id: ObjectId) -> Installed {
         let server = self.whereabouts(id);
+        let position = self
+            .attacked()
+            .and_then(|server| server.ice.iter().position(|ice| ice.card.id == id));
         if let Some(run) = &mut self.run {
-            let attacked = self.servers.iter().find(|server| server.id == run.server);
-            let position =
-                attacked.and_then(|server| server.ice.iter().position(|ice| ice.card.id == id));
             if run.ice == Some(id) {
                 run.ice = None;
             } else if position.is_some_and(|position| position < run.inward) {

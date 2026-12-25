@@ -2,9 +2,7 @@ use crate::ongoing::Spending;
 use crate::run::{Accessed, RunCost};
 use crate::server::{Installed, Kinds};
 use crate::state::State;
-use crate::{
-    Card, CardType, Counters, Destination, Effect, ObjectId, PlayedCard, SeenCard, ServerId, Side,
-};
+use crate::{Card, Counters, Destination, Effect, ObjectId, PlayedCard, SeenCard, ServerId, Side};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -378,7 +376,7 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
             let can_be_rezzed = visible
                 && card.def.side == Side::Corp
                 && !installed.is_faceup()
-                && !matches!(card.def.card_type, CardType::Agenda { .. });
+                && !card.def.is_agenda();
             InstalledView {
                 card: seen(installed.card, visible),
                 faceup: installed.is_faceup(),

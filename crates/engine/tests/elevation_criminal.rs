@@ -3,20 +3,13 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, can_act, choose, corp_deck, credits, facing, go_on, in_hand, install, installed,
-    kind, meet, next_action, offers, paid, play, ready_to_act, run, runner_deck, started_with,
-    until,
+    HQ, RIG, act, against_an_open_corp, can_act, choose, corp_deck, credits, facing, go_on,
+    in_hand, install, installed, kind, meet, next_action, offers, on_card, paid, play,
+    ready_to_act, run, runner_deck, started_with, until,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Side,
 };
-
-/// The Runner's first turn against a Corp with nothing installed.
-fn against_an_open_corp(runner: Deck, needed: &[&str]) -> Game {
-    let mut game = started_with(corp_deck("hedge_fund", 40), runner, needed);
-    next_action(&mut game, Side::Runner);
-    game
-}
 
 /// Takes the ability on offer.
 fn take_trigger(game: &mut Game) -> Vec<Event> {
@@ -25,10 +18,6 @@ fn take_trigger(game: &mut Game) -> Vec<Event> {
     let trigger = decision.options[0];
     assert_ne!(trigger, Choice::Pass);
     choose(game, trigger)
-}
-
-fn counters(game: &Game, card: ObjectId, counter: Counter) -> u32 {
-    installed(game, card).expect("installed").counters[counter]
 }
 
 #[test]
@@ -385,7 +374,7 @@ fn open_market_pays_for_connections_and_jobs_only() {
         .with("detente", 15);
     let mut game = against_an_open_corp(deck, &["open_market", "side_hustle", "detente"]);
     let market = install(&mut game, "open_market", RIG);
-    assert_eq!(counters(&game, market, Counter::Credit), 6);
+    assert_eq!(on_card(&game, market, Counter::Credit), 6);
 
     let card = in_hand(&game, Side::Runner, "side_hustle");
     ready_to_act(&mut game);
@@ -396,7 +385,7 @@ fn open_market_pays_for_connections_and_jobs_only() {
         credits: 2,
     };
     choose(&mut game, all);
-    assert_eq!(counters(&game, market, Counter::Credit), 4);
+    assert_eq!(on_card(&game, market, Counter::Credit), 4);
     assert_eq!(credits(&game, Side::Runner), 3);
 
     install(&mut game, "detente", RIG);
@@ -405,11 +394,11 @@ fn open_market_pays_for_connections_and_jobs_only() {
         0,
         "it does not pay for hardware"
     );
-    assert_eq!(counters(&game, market, Counter::Credit), 4);
+    assert_eq!(on_card(&game, market, Counter::Credit), 4);
 
     next_action(&mut game, Side::Corp);
     next_action(&mut game, Side::Runner);
-    assert_eq!(counters(&game, market, Counter::Credit), 3);
+    assert_eq!(on_card(&game, market, Counter::Credit), 3);
 }
 
 #[test]
@@ -441,11 +430,11 @@ fn side_hustle_pays_out_on_its_sixth_credit() {
     let deck = runner_deck("side_hustle", 40);
     let mut game = against_an_open_corp(deck, &[]);
     let card = install(&mut game, "side_hustle", RIG);
-    assert_eq!(counters(&game, card, Counter::Credit), 1);
+    assert_eq!(on_card(&game, card, Counter::Credit), 1);
     for runs in 2..=5 {
         next_action(&mut game, Side::Runner);
         run(&mut game, ServerId::Archives);
-        assert_eq!(counters(&game, card, Counter::Credit), runs);
+        assert_eq!(on_card(&game, card, Counter::Credit), runs);
         go_on(&mut game, &[Choice::Continue, Choice::Pass]);
     }
     next_action(&mut game, Side::Runner);

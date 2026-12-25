@@ -3,25 +3,14 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, can_be_undone, choose, corp_deck, credits, facing, go_on, in_hand, install,
-    installed, kind, meet, next_action, offers, paid, play, ready_to_act, run, runner_deck,
-    started_with, until,
+    HQ, RIG, act, against_an_open_corp, can_be_undone, choose, corp_deck, credits, facing, go_on,
+    in_hand, install, installed, kind, meet, next_action, offers, paid, play, ready_to_act, run,
+    runner_deck, strength, until,
 };
 use icebreach_engine::{
-    Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Setup,
-    SetupError, Side,
+    Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ServerId, Setup, SetupError,
+    Side,
 };
-
-/// The Runner's first turn against a Corp with nothing installed.
-fn against_an_open_corp(runner: Deck, needed: &[&str]) -> Game {
-    let mut game = started_with(corp_deck("hedge_fund", 40), runner, needed);
-    next_action(&mut game, Side::Runner);
-    game
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
 
 fn grip(game: &Game) -> usize {
     game.view(Side::Runner).own.hand.len()

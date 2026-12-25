@@ -3,44 +3,20 @@
 mod common;
 
 use common::{
-    CORP, HQ, RIG, act, choose, credits, hand_size, in_hand, install, installed, kind, offers,
-    on_card, play, quietly, ready_to_act, run, run_through, table, table_for, through,
+    CORP, HQ, RD, RIG, accessed, act, break_all, can_use, choose, clicks, credits, hand_size, heap,
+    in_hand, install, installed, kind, offers, on_card, play, quietly, quietly_against,
+    ready_to_act, run, run_through, runner_turn, strength, table, table_for, through, use_paid,
 };
 use icebreach_engine::{
-    Choice, Counter, DecisionKind, Destination, Event, Game, ObjectId, Refusal, ServerId, Side,
+    Choice, Counter, DecisionKind, Event, Game, ObjectId, Refusal, ServerId, Side,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-
-fn clicks(game: &Game) -> u32 {
-    game.view(Side::Runner).own.clicks
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
 
 fn count(events: &[Event], wanted: impl Fn(&Event) -> bool) -> usize {
     events.iter().filter(|event| wanted(event)).count()
 }
 
-fn accessed(events: &[Event]) -> usize {
-    count(events, |event| matches!(event, Event::Accessed { .. }))
-}
-
-fn broken(events: &[Event]) -> usize {
-    count(events, |event| {
-        matches!(event, Event::SubroutineBroken { .. })
-    })
-}
-
 fn bypassed(events: &[Event]) -> usize {
     count(events, |event| matches!(event, Event::IceBypassed { .. }))
-}
-
-fn heap(game: &Game) -> Vec<&'static str> {
-    let view = game.view(Side::Runner);
-    view.own.discard.iter().map(|card| card.def.id).collect()
 }
 
 fn removed(game: &Game) -> Vec<&'static str> {
@@ -52,45 +28,10 @@ fn deck_size(game: &Game) -> usize {
     game.view(Side::Runner).own.deck_size
 }
 
-/// The Runner's first turn, with these cards in both hands.
-fn runner_turn(corp: &[&str], runner: &[&str]) -> Game {
-    let mut game = table(corp, runner);
-    quietly(&mut game, Side::Runner);
-    game
-}
-
-/// The Runner's first turn, with this ice on HQ and a rich Corp.
-fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
-    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
-    play(&mut game, "hedge_fund");
-    play(&mut game, "hedge_fund");
-    let ice = install(&mut game, ice, HQ);
-    quietly(&mut game, Side::Runner);
-    (game, ice)
-}
-
 /// The Runner's next turn, with nothing optional done on the way.
 fn a_turn_later(game: &mut Game) {
     quietly(game, Side::Corp);
     quietly(game, Side::Runner);
-}
-
-fn use_paid(game: &mut Game, card: ObjectId, ability: usize) -> Vec<Event> {
-    choose(game, Choice::UsePaid { card, ability })
-}
-
-fn can_use(game: &Game, card: ObjectId, ability: usize) -> bool {
-    offers(game, Choice::UsePaid { card, ability })
-}
-
-/// Breaks everything it can with this ability, a subroutine at a time.
-fn break_all(game: &mut Game, card: ObjectId, ability: usize) -> usize {
-    let mut events = use_paid(game, card, ability);
-    while kind(game) == Some(DecisionKind::Break) {
-        let next = game.decision().expect("breaking").options[0];
-        events.extend(choose(game, next));
-    }
-    broken(&events)
 }
 
 /// Runs into this ice on HQ and stops at the first window of the encounter.
@@ -129,7 +70,7 @@ fn take_first(game: &mut Game) -> Vec<Event> {
 
 #[test]
 fn afterimage_bypasses_a_sentry_for_2_stealth_credits() {
-    let (mut game, ice) = against("tithe", &["afterimage", "mantle", "mantle"]);
+    let (mut game, ice) = quietly_against("tithe", &["afterimage", "mantle", "mantle"]);
     install(&mut game, "mantle", RIG);
     install(&mut game, "mantle", RIG);
     a_turn_later(&mut game);
@@ -146,7 +87,7 @@ fn afterimage_bypasses_a_sentry_for_2_stealth_credits() {
 
 #[test]
 fn afterimage_breaks_two_and_grows_only_with_stealth_credits() {
-    let (mut game, ice) = against("tithe", &["afterimage", "mantle"]);
+    let (mut game, ice) = quietly_against("tithe", &["afterimage", "mantle"]);
     install(&mut game, "mantle", RIG);
     let breaker = install(&mut game, "afterimage", RIG);
     a_turn_later(&mut game);
@@ -182,7 +123,7 @@ fn throw(game: &mut Game, ice: ObjectId) -> ObjectId {
 
 #[test]
 fn boomerang_works_once_on_the_ice_it_was_thrown_at_and_comes_back() {
-    let (mut game, ice) = against("tithe", &["boomerang"]);
+    let (mut game, ice) = quietly_against("tithe", &["boomerang"]);
     let boomerang = throw(&mut game, ice);
     encounter(&mut game, ice);
     assert_eq!(break_all(&mut game, boomerang, 1), 2);
@@ -216,7 +157,7 @@ fn boomerang_does_nothing_to_other_ice() {
 
 #[test]
 fn bravado_pays_for_every_ice_passed() {
-    let (mut game, _) = against("tithe", &["bravado"]);
+    let (mut game, _) = quietly_against("tithe", &["bravado"]);
     let before = credits(&game, Side::Runner);
     play(&mut game, "bravado");
     // Only HQ has ice.
@@ -314,7 +255,7 @@ fn daily_casts_pays_2_a_turn_until_it_is_empty() {
 
 #[test]
 fn devil_charm_weakens_ice_for_the_rest_of_the_run() {
-    let (mut game, ice) = against("engram_flush", &["devil_charm"]);
+    let (mut game, ice) = quietly_against("engram_flush", &["devil_charm"]);
     let charm = install(&mut game, "devil_charm", RIG);
     run(&mut game, ServerId::Hq);
     while !offers(&game, Choice::Trigger(charm)) {
@@ -343,7 +284,7 @@ fn dreamnet_draws_and_pays_a_digital_runner() {
 
 #[test]
 fn euler_breaks_for_nothing_the_turn_it_is_installed() {
-    let (mut game, ice) = against("whitespace", &["euler"]);
+    let (mut game, ice) = quietly_against("whitespace", &["euler"]);
     let euler = install(&mut game, "euler", RIG);
     let before = credits(&game, Side::Runner);
     encounter(&mut game, ice);
@@ -467,7 +408,7 @@ fn keiko_pays_once_a_turn_for_companions() {
 
 #[test]
 fn makler_gains_a_credit_for_the_first_barrier_it_beats() {
-    let (mut game, ice) = against("palisade", &["makler"]);
+    let (mut game, ice) = quietly_against("palisade", &["makler"]);
     let makler = install(&mut game, "makler", RIG);
     a_turn_later(&mut game);
     a_turn_later(&mut game);
@@ -482,7 +423,7 @@ fn makler_gains_a_credit_for_the_first_barrier_it_beats() {
 
 #[test]
 fn mantle_pays_for_using_programs_and_not_for_installing_them() {
-    let (mut game, ice) = against("whitespace", &["mantle", "euler"]);
+    let (mut game, ice) = quietly_against("whitespace", &["mantle", "euler"]);
     let mantle = install(&mut game, "mantle", RIG);
     let before = credits(&game, Side::Runner);
     let euler = install(&mut game, "euler", RIG);
@@ -627,7 +568,8 @@ fn put(game: &mut Game, card: &str) -> ObjectId {
 #[test]
 fn odore_breaks_for_nothing_beside_three_virtual_resources() {
     let virtuals = ["cybertrooper_talut", "cookbook", "paladin_poemu"];
-    let (mut game, ice) = against("tithe", &["odore", virtuals[0], virtuals[1], virtuals[2]]);
+    let (mut game, ice) =
+        quietly_against("tithe", &["odore", virtuals[0], virtuals[1], virtuals[2]]);
     let odore = put(&mut game, "odore");
     a_turn_later(&mut game);
     a_turn_later(&mut game);
@@ -690,7 +632,7 @@ fn through_installing(game: &mut Game) {
 
 #[test]
 fn penrose_breaks_barriers_only_the_turn_it_is_installed() {
-    let (mut game, ice) = against("palisade", &["penrose"]);
+    let (mut game, ice) = quietly_against("palisade", &["penrose"]);
     let penrose = install(&mut game, "penrose", RIG);
     encounter(&mut game, ice);
     assert_eq!(break_all(&mut game, penrose, 0), 1);
@@ -707,7 +649,7 @@ fn penrose_breaks_barriers_only_the_turn_it_is_installed() {
 
 #[test]
 fn penumbral_toolkit_is_free_after_a_run_on_hq_and_pays_in_runs() {
-    let (mut game, ice) = against("whitespace", &["penumbral_toolkit", "euler"]);
+    let (mut game, ice) = quietly_against("whitespace", &["penumbral_toolkit", "euler"]);
     let euler = install(&mut game, "euler", RIG);
     encounter(&mut game, ice);
     break_all(&mut game, euler, 0);
@@ -830,19 +772,19 @@ fn simulchip_says_what_keeps_the_way_to_use_it_now() {
 
 #[test]
 fn swift_gives_a_click_back_for_the_first_run_event() {
-    let (mut game, _) = against("tithe", &["swift", "bravado", "bravado"]);
+    let (mut game, _) = quietly_against("tithe", &["swift", "bravado", "bravado"]);
     install(&mut game, "swift", RIG);
     a_turn_later(&mut game);
     for left in [4, 3] {
         play(&mut game, "bravado");
         through(&mut game, &[Choice::Run(ServerId::Hq)]);
-        assert_eq!(clicks(&game), left);
+        assert_eq!(clicks(&game, Side::Runner), left);
     }
 }
 
 #[test]
 fn the_back_counts_hardware_used_in_runs_and_shuffles_it_back() {
-    let (mut game, ice) = against("tithe", &["the_back", "boomerang", "simulchip"]);
+    let (mut game, ice) = quietly_against("tithe", &["the_back", "boomerang", "simulchip"]);
     let back = install(&mut game, "the_back", RIG);
     let boomerang = throw(&mut game, ice);
     encounter(&mut game, ice);

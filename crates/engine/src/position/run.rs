@@ -9,8 +9,8 @@ use crate::past::Span;
 use crate::refusal::{Refusal, ensure};
 use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
-    Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
-    RunCost, ServerId, Side,
+    Ability, Candidate, Card, Choice, Cost, DecisionKind, Effect, Event, ObjectId, RunCost,
+    ServerId, Side,
 };
 
 /// The steps of a run. Paid ability windows where the Corp cannot rez and
@@ -635,7 +635,7 @@ impl Position {
             AccessStep::Steal => {
                 let costs = self.state.stealing_costs(accessed.card, accessed.server);
                 let context = Context::new(Side::Runner, accessed.card);
-                let next = if matches!(def.card_type, CardType::Agenda { .. })
+                let next = if def.is_agenda()
                     && self.state.may_take(accessed.card)
                     && self.can_pay_all(&costs, context)
                 {

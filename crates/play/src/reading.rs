@@ -188,7 +188,7 @@ pub fn fits(filter: &Filter, def: &CardDef) -> bool {
         Filter::PointsAtMost(most) => {
             matches!(def.card_type, CardType::Agenda { points, .. } if points <= *most)
         }
-        Filter::Agenda => matches!(def.card_type, CardType::Agenda { .. }),
+        Filter::Agenda => def.is_agenda(),
         Filter::Asset => matches!(def.card_type, CardType::Asset { .. }),
         Filter::Upgrade => matches!(def.card_type, CardType::Upgrade { .. }),
         Filter::Unique => def.unique,

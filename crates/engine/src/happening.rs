@@ -654,7 +654,7 @@ impl Filter {
     pub(crate) fn fits(&self, card: Card, installed: Option<&Installed>, turn: u32) -> bool {
         match self {
             Self::Any => true,
-            Self::Agenda => matches!(card.def.card_type, CardType::Agenda { .. }),
+            Self::Agenda => card.def.is_agenda(),
             Self::Asset => matches!(card.def.card_type, CardType::Asset { .. }),
             Self::Operation => matches!(card.def.card_type, CardType::Operation { .. }),
             Self::Event => card.def.card_type == CardType::Event,

@@ -3,55 +3,14 @@
 mod common;
 
 use common::{
-    HQ, RIG, act, choose, credits, damage, face, go_on, hand_size, in_hand, install, installed,
-    kind, next_action, offers, on_card, paid, play, run, run_through, skip_to, table, take_trigger,
-    through,
+    HQ, RD, RIG, act, against, choose, credits, damage, face, go_on, hand_size, hit, ice_on,
+    in_hand, install, installed, kind, next_action, offers, on_card, paid, play, run, run_through,
+    skip_to, strength, succeeded, table, tags, take_trigger, through,
 };
-use icebreach_engine::{
-    Choice, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side,
-};
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-
-/// This ice on HQ, a rich Corp, and a Runner about to act.
-fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
-    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
-    play(&mut game, "hedge_fund");
-    play(&mut game, "hedge_fund");
-    let ice = install(&mut game, ice, HQ);
-    next_action(&mut game, Side::Runner);
-    (game, ice)
-}
-
-/// Runs HQ, has the ice rezzed and makes these choices.
-fn hit(game: &mut Game, ice: ObjectId, choices: &[Choice]) -> Vec<Event> {
-    let wanted = [&[Choice::Rez(ice)], choices].concat();
-    run_through(game, ServerId::Hq, &wanted)
-}
-
-fn succeeded(events: &[Event]) -> bool {
-    let success = |event: &Event| matches!(event, Event::RunSucceeded { .. });
-    events.iter().any(success)
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
+use icebreach_engine::{Choice, Counter, DamageKind, DecisionKind, Event, Game, ServerId, Side};
 
 fn rig(game: &Game) -> usize {
     game.view(Side::Runner).rig.len()
-}
-
-fn tags(game: &Game) -> u32 {
-    game.view(Side::Corp).tags
-}
-
-/// The ice on a server, outermost last.
-fn ice_on(game: &Game, server: ServerId) -> Vec<ObjectId> {
-    let view = game.view(Side::Corp);
-    let found = view.servers.iter().find(|it| it.id == server);
-    let ice = &found.expect("there").ice;
-    ice.iter().map(|ice| ice.card.id).collect()
 }
 
 #[test]

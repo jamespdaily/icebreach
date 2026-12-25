@@ -3,42 +3,14 @@
 mod common;
 
 use common::{
-    CORP, HQ, RIG, act, action_on, can_act, choose, credits, face, hand_size, in_hand, install,
-    installed, kind, next_action, offers, on_card, paid, play, ready_to_act, run, run_through,
-    score_one, table, table_for, through, until,
+    CORP, HQ, NEW, RD, RIG, YES, accessed, act, action_on, against, can_act, choose, clicks,
+    credits, face, hand_size, heap, ids, in_hand, install, installed, kind, next_action, offers,
+    on_card, paid, play, ready_to_act, run, run_through, score_one, strength, table, table_for,
+    tags, through, until,
 };
 use icebreach_engine::{
-    Card, Choice, Counter, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side,
+    Choice, Counter, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side,
 };
-
-const RD: Destination = Destination::Server(ServerId::Rd);
-const NEW: Destination = Destination::NewRemote;
-const YES: Choice = Choice::Option(0);
-
-fn clicks(game: &Game) -> u32 {
-    game.view(Side::Runner).own.clicks
-}
-
-fn tags(game: &Game) -> u32 {
-    game.view(Side::Runner).tags
-}
-
-fn ids(cards: &[Card]) -> Vec<&'static str> {
-    cards.iter().map(|card| card.def.id).collect()
-}
-
-fn heap(game: &Game) -> Vec<&'static str> {
-    ids(&game.view(Side::Runner).own.discard)
-}
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
-
-fn accessed(events: &[Event]) -> usize {
-    let seen = |event: &&Event| matches!(event, Event::Accessed { .. });
-    events.iter().filter(seen).count()
-}
 
 fn breached(events: &[Event]) -> Option<ServerId> {
     events.iter().find_map(|event| match event {
@@ -62,16 +34,6 @@ fn runner_turn(corp: &[&str], runner: &[&str]) -> Game {
     let mut game = table(corp, runner);
     next_action(&mut game, Side::Runner);
     game
-}
-
-/// The Runner's first turn, with this ice on HQ and a rich Corp.
-fn against(ice: &str, runner: &[&str]) -> (Game, ObjectId) {
-    let mut game = table(&[ice, "hedge_fund", "hedge_fund"], runner);
-    play(&mut game, "hedge_fund");
-    play(&mut game, "hedge_fund");
-    let ice = install(&mut game, ice, HQ);
-    next_action(&mut game, Side::Runner);
-    (game, ice)
 }
 
 /// Gives the Runner another turn's credits, and stops at the turn after it.
@@ -334,7 +296,7 @@ fn beatriz_goes_through_hq_to_rd() {
     let mut game = runner_turn(&[], &["beatriz_friere_gonzalez"]);
     let friend = install(&mut game, "beatriz_friere_gonzalez", RIG);
     act(&mut game, friend);
-    assert_eq!(clicks(&game), 1);
+    assert_eq!(clicks(&game, Side::Runner), 1);
     let run = game.view(Side::Runner).run.expect("running");
     assert_eq!((run.server, run.bound_for), (ServerId::Hq, ServerId::Rd));
     let events = through(&mut game, &[]);
@@ -370,7 +332,7 @@ fn chrysopoeian_skimming_asks_for_an_agenda() {
     assert_eq!(game.decision().expect("asked").side, Side::Corp);
     let events = through(&mut game, &[Choice::Target(agenda)]);
     assert!(drew(&events, Side::Runner));
-    assert_eq!(clicks(&game), 4);
+    assert_eq!(clicks(&game, Side::Runner), 4);
     play(&mut game, "chrysopoeian_skimming");
     let events = through(&mut game, &[]);
     eprintln!("{events:?}");
@@ -379,7 +341,7 @@ fn chrysopoeian_skimming_asks_for_an_agenda() {
         _ => None,
     });
     assert_eq!(looked, Some((Side::Runner, Side::Corp)));
-    assert_eq!(clicks(&game), 3);
+    assert_eq!(clicks(&game, Side::Runner), 3);
 }
 
 #[test]
@@ -387,7 +349,7 @@ fn curupira_learns_to_pass_barriers() {
     let (mut game, ice) = against("palisade", &["curupira"]);
     let curupira = install(&mut game, "curupira", RIG);
     for learned in 1..=3 {
-        while clicks(&game) == 0 || credits(&game, Side::Runner) < 4 {
+        while clicks(&game, Side::Runner) == 0 || credits(&game, Side::Runner) < 4 {
             let choice = game.decision().expect("the game goes on").options[0];
             choose(&mut game, choice);
             ready_to_act(&mut game);
@@ -476,12 +438,12 @@ fn hannah_runs_remotes_for_free_and_can_leave() {
     let ride = action_on(&game, hannah);
     act(&mut game, hannah);
     through(&mut game, &[]);
-    assert_eq!((clicks(&game), tags(&game)), (3, 0));
+    assert_eq!((clicks(&game, Side::Runner), tags(&game)), (3, 0));
     ready_to_act(&mut game);
     let leave = action_on(&game, hannah);
     assert_ne!(leave, ride, "the ride is only once each turn");
     act(&mut game, hannah);
-    assert_eq!(clicks(&game), 4);
+    assert_eq!(clicks(&game, Side::Runner), 4);
     assert_eq!(heap(&game), ["hannah_wheels_pilintra"]);
 }
 
@@ -667,10 +629,10 @@ fn pichacao_gives_a_click_and_comes_back_the_second_time() {
     let tag = plant(&mut game, "pichacao", ice);
     // The Corp leaves the ice face down, so the Runner just walks past it.
     run_through(&mut game, ServerId::Hq, &[Choice::Trigger(tag)]);
-    assert_eq!(clicks(&game), 3);
+    assert_eq!(clicks(&game, Side::Runner), 3);
     assert!(installed(&game, tag).is_some());
     run_through(&mut game, ServerId::Hq, &[Choice::Trigger(tag)]);
-    assert_eq!(clicks(&game), 3);
+    assert_eq!(clicks(&game, Side::Runner), 3);
     assert!(installed(&game, tag).is_none());
 }
 
@@ -710,7 +672,7 @@ fn s_dobrado_passes_the_second_for_a_click_under_threat() {
         next_action(&mut game, Side::Corp);
     }
     next_action(&mut game, Side::Runner);
-    let before = clicks(&game);
+    let before = clicks(&game, Side::Runner);
     play(&mut game, "s_dobrado");
     let choices = [
         Choice::Run(ServerId::Hq),
@@ -720,7 +682,7 @@ fn s_dobrado_passes_the_second_for_a_click_under_threat() {
     ];
     let events = through(&mut game, &choices);
     assert_eq!(bypassed(&events), 2);
-    assert_eq!(clicks(&game), before - 2);
+    assert_eq!(clicks(&game, Side::Runner), before - 2);
 }
 
 #[test]

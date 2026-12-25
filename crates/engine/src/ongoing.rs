@@ -473,10 +473,9 @@ impl State {
         let blanks = |constant: &Constant| *constant == Constant::HostIsBlank;
         let mut on_it = self.rig.iter().filter(|card| card.host == Some(id));
         let run = self.run.as_ref().filter(|run| run.blanks_root);
-        let burns = |run: &Run| {
-            let mut servers = self.servers.iter();
-            let attacked = servers.find(|server| server.id == run.server);
-            attacked.is_some_and(|server| server.root.iter().any(|card| card.card.id == id))
+        let burns = |_: &Run| {
+            self.attacked()
+                .is_some_and(|server| server.root.iter().any(|card| card.card.id == id))
         };
         let is_identity = [Side::Corp, Side::Runner]
             .iter()
@@ -1020,10 +1019,7 @@ impl State {
 
     /// Rezzed cards with this subtype in or protecting the attacked server.
     pub fn rezzed_where_attacked(&self, subtype: Subtype) -> Vec<Card> {
-        let attacked = self.run.as_ref().map(|run| run.server);
-        let mut servers = self.servers.iter();
-        let server = servers.find(|server| Some(server.id) == attacked);
-        let cards = server.into_iter().flat_map(Server::cards);
+        let cards = self.attacked().into_iter().flat_map(Server::cards);
         cards
             .filter(|installed| installed.is_faceup() && installed.card.def.is(subtype))
             .map(|installed| installed.card)
@@ -1064,7 +1060,7 @@ impl State {
     /// Whether the Runner may steal or trash this card, as far as other cards
     /// allow.
     pub fn may_take(&self, card: Card) -> bool {
-        let is_agenda = matches!(card.def.card_type, CardType::Agenda { .. });
+        let is_agenda = card.def.is_agenda();
         let spared = |accessed: Accessed| accessed.spares_agendas && accessed.card == card;
         !self.is_forbidden(Forbidden::StealingAndTrashing)
             && !self.protected.contains(&card.def.id)

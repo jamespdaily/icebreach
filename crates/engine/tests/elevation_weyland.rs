@@ -3,9 +3,9 @@
 mod common;
 
 use common::{
-    HQ, RIG, advance, choose, corp_deck, credits, damage, facing, go_on, in_hand, install,
-    installed, kind, meet, next_action, next_turn, offers, on_card, on_other, play, ready_to_act,
-    remote, rez, run, runner_deck, score, started_with, take_trigger, until,
+    HQ, RIG, advance, choose, corp_deck, corp_turn, credits, damage, facing, go_on, in_hand,
+    install, installed, kind, meet, next_action, next_turn, offers, on_card, on_other, play,
+    ready_to_act, remote, rez, run, runner_deck, score, started_with, take_trigger, until,
 };
 use icebreach_engine::{
     Choice, Cost, Counter, DamageKind, DecisionKind, Deck, Destination, Event, Game, ObjectId,
@@ -14,11 +14,6 @@ use icebreach_engine::{
 
 const BANGUN: &str = "bangun_when_disaster_strikes";
 const ZWICKY: &str = "the_zwicky_group_invisible_hands";
-
-/// The Corp's first turn.
-fn corp_turn(corp: Deck, needed: &[&str]) -> Game {
-    started_with(corp, runner_deck("sure_gamble", 40), needed)
-}
 
 /// Bangun's Runner accessing an agenda in a remote server.
 fn accessing_for_bangun(faceup: bool) -> (Game, Vec<Event>) {

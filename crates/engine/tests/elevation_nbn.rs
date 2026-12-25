@@ -3,17 +3,13 @@
 mod common;
 
 use common::{
-    HQ, act, advance, can_act, choose, corp_deck, credits, facing, go_on, hand_size, in_hand,
-    install, installed, kind, next_action, offers, on_card, on_other, paid, play, ready_to_act,
-    rez, run, runner_deck, score_one, skip_to, started_with, take_trigger, until,
+    HQ, act, advance, can_act, choose, corp_deck, corp_turn, credits, facing, go_on, hand_size,
+    in_hand, install, installed, kind, next_action, offers, on_card, on_other, paid, play,
+    ready_to_act, rez, run, runner_deck, score_one, skip_to, take_trigger, until,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ServerId, Side,
 };
-
-fn corp_turn(corp: Deck, needed: &[&str]) -> Game {
-    started_with(corp, runner_deck("sure_gamble", 40), needed)
-}
 
 fn identity(game: &Game) -> &'static str {
     game.view(Side::Runner).opponent.identity.def.id

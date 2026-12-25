@@ -2,8 +2,8 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_engine::Side;
-use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, title};
+use icebreach_engine::{DecisionKind, Side};
+use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::count;
 
 use crate::cards::{Card, CardArt, Hovered};
@@ -719,7 +719,7 @@ pub fn pop(
 ) {
     if happened
         .read()
-        .any(|Happened(beat)| beat.kind == "core_damage")
+        .any(|Happened(beat)| beat.kind == BeatKind::CoreDamage)
     {
         *left = 1.0;
     }
@@ -1168,11 +1168,13 @@ fn explained(control: Control, table: &Table) -> Explained {
             count(scene.tags as usize, "tag"),
             "While the Runner is tagged, you can trash their resources".to_owned(),
         ),
-        Control::Tag if scene.yours() && table.asking() == "Action" => Explained {
-            title: "Remove 1 tag".to_owned(),
-            costs: vec![(1, "click", false), (2, "credit", true)],
-            note: format!("You have {}", count(scene.credits as usize, "credit")),
-        },
+        Control::Tag if scene.yours() && table.asking() == Some(DecisionKind::Action) => {
+            Explained {
+                title: "Remove 1 tag".to_owned(),
+                costs: vec![(1, "click", false), (2, "credit", true)],
+                note: format!("You have {}", count(scene.credits as usize, "credit")),
+            }
+        }
         Control::Tag => plain(
             count(scene.tags as usize, "tag"),
             "While you are tagged, the Corp can trash your resources".to_owned(),
@@ -1360,10 +1362,9 @@ pub fn hurt(
     mut edge: Single<&mut BorderColor, With<Hurt>>,
     mut left: Local<f32>,
 ) {
-    if happened
-        .read()
-        .any(|Happened(beat)| matches!(beat.kind, "damage" | "core_damage") && beat.amount > 0)
-    {
+    if happened.read().any(|Happened(beat)| {
+        matches!(beat.kind, BeatKind::Damage | BeatKind::CoreDamage) && beat.amount > 0
+    }) {
         *left = 1.0;
     }
     if *left > 0.0 {

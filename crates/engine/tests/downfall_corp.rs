@@ -3,19 +3,12 @@
 mod common;
 
 use common::{
-    HQ, RIG, advance, choose, credits, facing, hand_size, install, installed, on_card, play,
-    quietly, rez, run, run_through, runner_deck, score, table, through,
+    FIRST, HQ, NEW, RIG, advance, choose, credits, facing, hand_size, install, installed, on_card,
+    play, quietly, rez, run, run_through, runner_deck, score, strength, table, through,
 };
 use icebreach_engine::{
     Choice, Cost, Counter, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side,
 };
-
-const NEW: Destination = Destination::NewRemote;
-const FIRST: ServerId = ServerId::Remote(1);
-
-fn strength(game: &Game, card: ObjectId) -> Option<u32> {
-    installed(game, card).expect("installed").strength
-}
 
 #[test]
 fn sandstone_crumbles_each_time_it_is_met() {

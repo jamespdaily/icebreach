@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use bevy::picking::pointer::{PointerId, PointerLocation};
 use bevy::prelude::*;
-use icebreach_engine::Side;
+use icebreach_engine::{DecisionKind, Side};
 use icebreach_play::Landing;
 
 use crate::cards::Card;
@@ -341,7 +341,10 @@ pub fn light_area(
     let held = dragging.0.as_ref().filter(|held| !held.dropped);
     let can = held.is_some_and(|held| held.landings.iter().any(is_anywhere));
     let will = held.and_then(Held::landing).is_some_and(is_anywhere);
-    let discarding = matches!(table.asking(), "Discard" | "TrashFromHand");
+    let discarding = matches!(
+        table.asking(),
+        Some(DecisionKind::Discard | DecisionKind::TrashFromHand)
+    );
     let wanted = if discarding {
         Area::Discards
     } else {
