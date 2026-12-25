@@ -17,6 +17,8 @@
 //! - `?` lists the options
 //! - `~1.5` waits that many seconds
 //! - `@out.png` takes a picture
+//! - `film folder` takes one of every frame from then on, 80 ms apart, until
+//!   `cut`
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
 //! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
@@ -66,6 +68,8 @@ pub struct Check {
     folder: Option<PathBuf>,
     script: Option<VecDeque<String>>,
     wait: f32,
+    /// Where every frame is being kept, and how many there are.
+    film: Option<(PathBuf, usize)>,
 }
 
 impl Check {
@@ -83,6 +87,7 @@ impl Check {
             folder: None,
             script: None,
             wait: 0.0,
+            film: None,
         };
         while let Some(name) = args.next() {
             if name == "--punishing" {
@@ -171,6 +176,18 @@ impl Check {
 /// How long pictures and shaders may take to load.
 const LOADING: Duration = Duration::from_secs(14);
 
+/// Takes a picture of this frame, while filming.
+pub fn film(mut commands: Commands, mut check: ResMut<Check>) {
+    let Some((folder, taken)) = &mut check.film else {
+        return;
+    };
+    let path = folder.join(format!("{taken:04}.png"));
+    *taken += 1;
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path));
+}
+
 pub fn drive(
     mut commands: Commands,
     time: Res<Time>,
@@ -191,14 +208,21 @@ pub fn drive(
     }
     let started = started.get_or_insert_with(std::time::Instant::now);
     check.wait -= time.delta_secs();
-    if started.elapsed() < LOADING || check.wait > 0.0 || !taking.is_empty() {
+    if started.elapsed() < LOADING || check.wait > 0.0 {
+        return;
+    }
+    if check.film.is_none() && !taking.is_empty() {
         return;
     }
     let Some(step) = check.script.as_mut().and_then(VecDeque::pop_front) else {
         exit.write(AppExit::Success);
         return;
     };
-    if let Some(path) = step.strip_prefix('@') {
+    if let Some(folder) = step.strip_prefix("film ") {
+        check.film = Some((PathBuf::from(folder), 0));
+    } else if step == "cut" {
+        check.film = None;
+    } else if let Some(path) = step.strip_prefix('@') {
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(PathBuf::from(path)));

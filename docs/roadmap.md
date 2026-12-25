@@ -124,10 +124,13 @@ What we know, from looking in December 2026:
 - Reading published decks needs no account. Anything of a player's own does:
   `/api/v3/private` answers 401 and wants an OAuth2 token. The
   [older documentation](https://netrunnerdb.com/api/2.0/doc) has the game itself
-  registered for that, but the site's people told us not to: every player would
-  then come under one account. Each player has to give access to their own. Still
-  to ask them: how does a player do that, and can they make a key of their own on
-  the site?
+  registered for that. The site's people first told us not to, as every player
+  would then come under one account; each player has to give access to their own.
+  Access to the private API is being requested now.
+- Requested for that: a public client with PKCE, since a game that anyone can
+  download keeps no secret, and the redirect URI
+  `http://127.0.0.1:27182/netrunnerdb`, where the game itself listens while a
+  player signs in. Older servers want that address exactly, so the port is fixed.
 - Neither documentation names a limit on requests. The older one asks for proper
   HTTP caching, and the newer API sends an `ETag` to do that with.
 - The site's `robots.txt` says no to training AI on it. The site's own people

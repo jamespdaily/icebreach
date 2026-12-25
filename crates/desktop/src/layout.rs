@@ -23,6 +23,8 @@ pub const WIDEST: f32 = 1.6;
 pub const HELD: f32 = 0.4;
 /// Where a card is held up for everyone to see.
 const SHOW: Vec2 = Vec2::new(0.0, -0.1);
+/// How far from the middle that is while the words of a piece of ice are there.
+const CLEAR_OF_ICE: f32 = 1.3;
 
 /// Where one side's identity and numbers are.
 pub struct Corner {
@@ -513,12 +515,23 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
         hidden: false,
         side: side_of(name),
         zone: Zone::Show,
-        at: SHOW,
+        at: held_up(scene, layout),
         height: 4.4,
         width: 1.95,
         turn: 0.0,
     }));
     places
+}
+
+/// Where a card is held up: in the middle, or over the Runner's half while the
+/// Corp's has the words of the ice being faced.
+fn held_up(scene: &Scene, layout: &Layout) -> Vec2 {
+    let at_ice = scene.run.as_ref().is_some_and(|run| run.at_ice);
+    if at_ice {
+        Vec2::new(SHOW.x, -CLEAR_OF_ICE * layout.inwards)
+    } else {
+        SHOW
+    }
 }
 
 /// Whose card this is.

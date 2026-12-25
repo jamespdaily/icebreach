@@ -153,7 +153,7 @@ fn main() -> AppExit {
                 cards::shrink_copies,
                 keys,
                 decks::type_in,
-                check::drive,
+                (check::film, check::drive).chain(),
                 hud::fit,
             ),
             (

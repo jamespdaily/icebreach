@@ -1,7 +1,39 @@
 # icebreach
 
-A single-player card game with full rules enforcement. You play the Runner
-against a Corp that thinks ahead. In early development.
+A single-player version of Netrunner with its rules enforced. Play the Runner or
+the Corp against an opponent that thinks ahead.
+
+> **This is a personal project for now.** It is one person's hobby, still being
+> built, and not released. It is unofficial, free and non-commercial, and is not
+> made or endorsed by Null Signal Games.
+
+![A run on a remote server: the Corp rezzes Pharos, the Runner breaks its subroutines and steals an agenda](docs/pictures/run.webp)
+
+Everything here is recorded from the game itself.
+
+| | |
+|---|---|
+| ![NBN's side of the table against a Criminal](docs/pictures/corp.webp) | ![A Shaper's side of the table against Haas-Bioroid](docs/pictures/shaper.webp) |
+| Playing the Corp: NBN against a Criminal | Playing the Runner: a Shaper against Haas-Bioroid |
+| ![Choosing the decks and the difficulty](docs/pictures/matchup.webp) | ![The deck shelf](docs/pictures/decks.webp) |
+| Choosing both decks and the difficulty | The deck shelf |
+
+What works today:
+
+- Both sides, with three levels of difficulty. No account or connection needed.
+- An engine that enforces the rules, and says why a card cannot be played.
+- Undo, until something hidden is seen or something random happens.
+- A deck editor that knows the deckbuilding rules.
+- Published decks from [NetrunnerDB](https://netrunnerdb.com), to browse, keep
+  and play, each with its author and a link to its page.
+- Saving a game and picking it up again.
+
+What may come next is in [`docs/roadmap.md`](docs/roadmap.md).
+
+The cards and their art are by [Null Signal Games](https://nullsignal.games) and
+its artists, who are named in [`CREDITS.md`](CREDITS.md).
+
+## The code
 
 - `crates/engine`: the rules engine. No graphics, no input, no clock.
 - `crates/play`: a game as a player sees it, with the Corp that thinks
