@@ -225,6 +225,9 @@ impl Position {
             RunStep::Begin => (RunStep::Enter, Some(window(WindowKind::Rez))),
             RunStep::Enter if self.state.move_inward() => (RunStep::Approach, None),
             RunStep::Enter => (RunStep::JackOut, None),
+            // It was uninstalled on the way, so there is nothing to approach or
+            // to pass, and the movement phase is next [6.2.7e, 6.4.4].
+            RunStep::Approach if self.state.run_mut().ice.is_none() => (RunStep::JackOut, None),
             RunStep::Approach => {
                 let card = self.state.run_mut().ice.expect("there is ice here");
                 events.push(Event::IceApproached { card });

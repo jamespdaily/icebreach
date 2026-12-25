@@ -1123,20 +1123,23 @@ impl Position {
             return true;
         }
         let mut state = self.state.clone();
-        state
-            .rig
-            .retain(|installed| Some(installed.card.id) != trashed);
+        if let Some(trashed) = trashed {
+            state.leave_out(trashed);
+        }
         while state.memory_used() + card.def.memory() > state.memory_limit() {
             let programs = state.rig.iter().map(|installed| installed.card);
             let least_missed = programs
                 .filter(|program| program.def.memory() > 0)
-                .min_by_key(|program| (program.def.is_icebreaker(), Reverse(program.def.memory())));
+                .min_by_key(|program| {
+                    let mut without = state.clone();
+                    without.leave_out(program.id);
+                    let breakers = without.rig.iter().filter(|c| c.card.def.is_icebreaker());
+                    (Reverse(breakers.count()), without.memory_used())
+                });
             let Some(least_missed) = least_missed else {
                 return false;
             };
-            state
-                .rig
-                .retain(|installed| installed.card.id != least_missed.id);
+            state.leave_out(least_missed.id);
         }
         let funds = state.funds(Side::Runner, Spending::Installing(card));
         self.rig_price(&state, card, price, at) <= funds

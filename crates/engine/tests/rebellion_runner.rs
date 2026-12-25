@@ -630,6 +630,38 @@ fn muse_brings_a_program_with_her() {
     assert_eq!(credits(&game, Side::Runner), before - 4);
 }
 
+/// Trashing Muse takes the icebreaker on her too, and Principia costs less for
+/// each icebreaker.
+#[test]
+fn what_is_on_a_trashed_program_no_longer_makes_others_cheaper() {
+    let needed = ["muse", "marjanah", "marjanah", "echelon", "principia"];
+    let mut game = runner_turn(&[], &needed);
+    let muse = install(&mut game, "muse", RIG);
+    let is_guest = |choice: &&Choice| {
+        matches!(choice, Choice::Install { card, at } if *at == Destination::On(muse)
+            && in_hand(&game, Side::Runner, "marjanah") == *card)
+    };
+    let guest = game.decision().expect("one more").options.iter();
+    let guest = *guest.clone().find(is_guest).expect("offered");
+    choose(&mut game, guest);
+    go_on(&mut game, &[Choice::Done]);
+    install(&mut game, "marjanah", RIG);
+    go_on(&mut game, &[Choice::Done]);
+    install(&mut game, "echelon", RIG);
+    go_on(&mut game, &[Choice::Done]);
+    assert_eq!(credits(&game, Side::Runner), 0);
+    choose(&mut game, Choice::GainCredit);
+    another_turn(&mut game);
+    // Any other program would do, but every one costs an icebreaker.
+    let card = in_hand(&game, Side::Runner, "principia");
+    let principia = Choice::Install { card, at: RIG };
+    assert!(!offers(&game, principia), "for 1 credit");
+    choose(&mut game, Choice::GainCredit);
+    choose(&mut game, principia);
+    choose(&mut game, Choice::Trash(muse));
+    assert_eq!(credits(&game, Side::Runner), 0);
+}
+
 #[test]
 fn pretty_mary_adds_to_a_deep_dig() {
     let runner = [

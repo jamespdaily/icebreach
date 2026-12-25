@@ -799,6 +799,36 @@ fn m_i_c_takes_clicks_or_blows_up() {
     assert!(installed(&game, ice).is_none());
 }
 
+/// The Runner has moved to its position, but does not approach it yet [6.2.7e].
+#[test]
+fn ice_that_blows_up_just_before_it_is_approached_is_not_there_any_more() {
+    let mut game = table(&["m_i_c", "palisade"], &[]);
+    let ice = install(&mut game, "m_i_c", HQ);
+    install(&mut game, "palisade", HQ);
+    save_up(&mut game, 6);
+    next_action(&mut game, Side::Runner);
+    run_through(&mut game, ServerId::Hq, &[Choice::Rez(ice)]);
+    assert!(faceup(&game, ice));
+    next_turn(&mut game);
+    next_action(&mut game, Side::Runner);
+
+    run(&mut game, ServerId::Hq);
+    while !offers(&game, Choice::Continue) {
+        choose(&mut game, Choice::Pass);
+    }
+    choose(&mut game, Choice::Continue);
+    let blow_up = paid(&game, ice).expect("the Corp may do something first");
+    choose(&mut game, blow_up);
+    let click = game.decision().expect("the Runner is asked").options[0];
+    let mut events = choose(&mut game, click);
+    events.extend(through(&mut game, &[]));
+    assert!(succeeded(&events), "nothing is left to stop them");
+    let at_ice =
+        |event: &Event| matches!(event, Event::IceApproached { .. } | Event::IcePassed { .. });
+    assert!(!events.iter().any(at_ice));
+    assert_eq!(clicks(&game, Side::Runner), 2);
+}
+
 #[test]
 fn phoneutria_minds_a_full_grip() {
     let (mut game, ice) = against("phoneutria", &["laser_pointer"]);

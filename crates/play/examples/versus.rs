@@ -12,7 +12,8 @@
 //! can go on from there. The word `corp` leaves out the network as the Runner. With `none` for a network the rules of
 //! thumb take its place, which shows what looking less far does by itself. A
 //! `.json` file from `tools/pick_decks.py`, anywhere among these, has the decks
-//! to use instead of the game's own.
+//! to use instead of the game's own. A second `.bin` file takes the place of the
+//! rules of thumb everywhere, which shows whether a new network beats an old one.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,6 +33,17 @@ fn main() {
     let (only_corp, args): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|arg| arg == "corp");
     let only_corp = !only_corp.is_empty();
+    let (nets, args): (Vec<String>, Vec<String>) = args
+        .into_iter()
+        .partition(|arg| arg.ends_with(".bin") || arg == "none");
+    let read = |file: &String| {
+        (file != "none").then(|| {
+            let file = fs::read(file).expect("it can be read");
+            Arc::new(Net::read(&file).expect("it is a network"))
+        })
+    };
+    let net = read(nets.first().expect("a network"));
+    let old = nets.get(1).and_then(read);
     let decks = match decks.first() {
         Some(file) => {
             let file = fs::read_to_string(file).expect("the decks can be read");
@@ -43,37 +55,32 @@ fn main() {
         let given = args.get(at).map(|n| n.parse().expect("a number"));
         given.unwrap_or(usual)
     };
-    let net = match args.first().expect("a network").as_str() {
-        "none" => None,
-        file => {
-            let file = fs::read(file).expect("it can be read");
-            Some(Arc::new(Net::read(&file).expect("it is a network")))
-        }
-    };
-    let deals = u64::from(number(1, 400));
+    let deals = u64::from(number(0, 400));
     let effort = Effort {
-        games: number(2, 1).into(),
-        rounds: number(3, 1),
+        games: number(1, 1).into(),
+        rounds: number(2, 1),
         ..Effort::default()
     };
+    let usual = effort.turns;
     let effort_of_net = Effort {
-        turns: number(4, effort.turns),
+        turns: number(3, usual),
         ..effort
     };
-    let first = number(5, 0).into();
+    let first = number(4, 0).into();
     let next = AtomicU64::new(first);
     let some = || {
         let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
         let numbers = numbers.take_while(|number| *number < first + deals);
         let plays = |number| {
-            let corp = Thinker::corp(effort);
-            let runner = Thinker::runner(effort);
-            let trained = |thinker: Thinker| match &net {
+            let trained = |thinker: Thinker, net: &Option<Arc<Net>>| match net {
                 Some(net) => thinker.trained(Arc::clone(net)),
                 None => thinker,
             };
-            let net_corp = trained(Thinker::corp(effort_of_net));
-            let net_runner = trained(Thinker::runner(effort_of_net));
+            let effort_of_old = if old.is_some() { effort_of_net } else { effort };
+            let corp = trained(Thinker::corp(effort_of_old), &old);
+            let runner = trained(Thinker::runner(effort_of_old), &old);
+            let net_corp = trained(Thinker::corp(effort_of_net), &net);
+            let net_runner = trained(Thinker::runner(effort_of_net), &net);
             let play = |mut corp: Thinker, mut runner: Thinker| {
                 play_and_tell(deal(&decks, number), &mut corp, &mut runner, |_, _| {})
             };
@@ -81,7 +88,7 @@ fn main() {
             let games = [
                 neither,
                 play(net_corp, runner),
-                // Played as if by the rules of thumb, so it gains nothing.
+                // Played as if by the other, so it gains nothing.
                 if only_corp {
                     neither
                 } else {
@@ -108,7 +115,12 @@ fn main() {
     let [neither, corp, runner] = [0, 1, 2].map(|at| Series {
         games: played.iter().map(|(_, games)| games[at]).collect(),
     });
-    println!("Rules of thumb on both sides\n{neither}");
+    let other = if old.is_some() {
+        "The old network"
+    } else {
+        "Rules of thumb"
+    };
+    println!("{other} on both sides\n{neither}");
     println!("The network as the Corp\n{corp}");
     let gain = corp.better_than(&neither);
     println!("As the Corp it wins {gain} more games");
