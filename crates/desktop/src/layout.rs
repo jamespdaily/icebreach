@@ -155,7 +155,7 @@ static RUNNERS: Layout = Layout {
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
     saying: 8.0,
     words: 57.0,
-    hologram: (0.9, 1.12),
+    hologram: (-0.8, 1.12),
 };
 
 static CORPS: Layout = Layout {
