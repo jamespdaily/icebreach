@@ -17,6 +17,7 @@ use crate::hud::{INK, LIME, Letters, Size, pinned_at, plate};
 use crate::layout::{CARD, Grip, HELD, ICE, Place, Slot, Zone};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_WAY_UP, TEAL, at, ease, fade, glow, shine};
+use crate::why_not::Refused;
 
 /// How many pixels the pointer has to go before it is no longer a click.
 const SLACK: f32 = 8.0;
@@ -147,6 +148,7 @@ pub fn pick_up(
     playback: Res<Playback>,
     camera: Single<(&Camera, &GlobalTransform)>,
     mut dragging: ResMut<Dragging>,
+    mut refused: ResMut<Refused>,
 ) {
     if drag.button != PointerButton::Primary || playback.busy() {
         return;
@@ -167,6 +169,9 @@ pub fn pick_up(
             return;
         }
         let landings = table.landings(&card.place.key);
+        if landings.is_empty() {
+            refused.card(&table, &card.place.key);
+        }
         let board = &table.scene.board;
         let slots = landings.iter().map(|landing| {
             let spot = landing.at.as_ref()?;

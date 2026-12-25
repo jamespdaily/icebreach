@@ -21,6 +21,7 @@ use crate::scene::Layer;
 use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, picture, seen};
 use crate::theme::Theme;
 use crate::turn::Turn;
+use crate::why_not::Refused;
 
 /// How thick a card is for a width of 1.
 const THICK: f32 = 0.004;
@@ -760,7 +761,9 @@ fn use_card(
     cards: Query<&Card>,
     table: Res<Table>,
     dragging: Res<Dragging>,
+    playback: Res<Playback>,
     mut picks: MessageWriter<Pick>,
+    mut refused: ResMut<Refused>,
 ) {
     // Letting go of a card where it was picked up is no click.
     if dragging.0.is_some() {
@@ -773,6 +776,8 @@ fn use_card(
         [] => {
             if let Some(number) = table.breaks_with(&card.place.key) {
                 picks.write(Pick::Option(number));
+            } else if !playback.busy() {
+                refused.card(&table, &card.place.key);
             }
         }
         [only] => {
@@ -796,6 +801,7 @@ pub fn glide(
     playback: Res<Playback>,
     raised: Res<Raised>,
     dragging: Res<Dragging>,
+    refused: Res<Refused>,
     mut cards: Query<(&Card, &Hovered, &mut Glide, &mut Transform)>,
 ) {
     // A slow frame must not make a card jump.
@@ -851,6 +857,10 @@ pub fn glide(
             to.translation.z = -y;
         } else if hovered.0 && !playback.busy() && table.usable(&card.place.key) {
             to.translation.y += 0.14;
+        }
+        if let Some(aside) = refused.shake(&card.place.key) {
+            to.translation.x += aside;
+            speed = 34.0;
         }
         let ease = fast(step, speed);
         glide.now.translation = glide.now.translation.lerp(to.translation, ease);

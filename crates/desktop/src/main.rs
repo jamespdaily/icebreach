@@ -36,6 +36,7 @@ mod shafts;
 mod table;
 mod theme;
 mod turn;
+mod why_not;
 mod words;
 
 use bevy::camera::Hdr;
@@ -135,6 +136,7 @@ fn main() -> AppExit {
     .init_resource::<turn::Turn>()
     .init_resource::<drag::Dragging>()
     .init_resource::<drag::Raised>()
+    .init_resource::<why_not::Refused>()
     .init_resource::<table::Soft>()
     .init_resource::<cards::CardArt>()
     .init_resource::<cards::Shrinking>()
@@ -160,6 +162,7 @@ fn main() -> AppExit {
                 (menu::go, decks::act).chain(),
                 game::play,
                 drag::forget,
+                why_not::forget,
                 drag::raise,
             )
                 .chain(),
@@ -222,6 +225,8 @@ fn main() -> AppExit {
                 hud::explain,
                 hud::look_closer,
                 hud::say_landing,
+                hud::cover,
+                why_not::tell,
                 hud::hurt,
                 banner::announce,
                 banner::unfold,

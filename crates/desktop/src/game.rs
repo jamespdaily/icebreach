@@ -384,6 +384,16 @@ impl Table {
         session.map_or_else(Vec::new, |session| session.landings(card))
     }
 
+    /// Why nothing can be done with a card now, if nothing can.
+    pub fn why_not(&self, card: &str) -> Option<String> {
+        self.session.as_ref()?.why_not(card)
+    }
+
+    /// Why a server can't be run on now, if it can't.
+    pub fn why_no_run(&self, server: &str) -> Option<String> {
+        self.session.as_ref()?.why_no_run(server)
+    }
+
     /// The number of the option to pick a server.
     pub fn about_server(&self, name: &str) -> Option<usize> {
         self.options()

@@ -47,8 +47,10 @@ need no graphics card or connection for it.
    the opponent is the Runner that thinks ahead. The game stops on the Runner's
    turn when there is something worth rezzing or using, and a setting makes it
    stop wherever anything could be used.
-6. **Sound, and bigger moments for steals and scores.** *Idea.*
-7. **Boards for the other factions, a web version.** *Ideas.*
+6. **Why not?** Built: trying something the rules do not allow says why, next
+   to the card or the server.
+7. **Sound, and bigger moments for steals and scores.** *Idea.*
+8. **Boards for the other factions, a web version.** *Ideas.*
 
 ## Features to come
 
@@ -65,7 +67,6 @@ first four are any good.
 - **Game review.** Step back through a game and see the turns that decided it.
 - **Advice.** Ask what the network would do and how much better it is. It only
   goes by what the player can see, and can be turned off.
-- **Why not?** Trying something that is not allowed says why, next to the card.
 - **Tutorial.** A few short guided games. Wanted before a public release.
 - **Deck statistics.** How often each deck wins, against what, and with which
   cards.

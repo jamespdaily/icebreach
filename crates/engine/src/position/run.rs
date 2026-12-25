@@ -1,11 +1,13 @@
 //! How a run goes, step by step [6.9], and what cards do during one.
 
 use super::effects::Context;
+use super::refusing::within;
 use super::{Frame, Owed, Pending, Position, WindowKind};
 use crate::ability::{Change, Constant, Do, Filter, Scope, Timing, Zone};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
 use crate::past::Span;
+use crate::refusal::Refusal;
 use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
@@ -794,36 +796,55 @@ impl Position {
         self.pay_more_to_trash(events);
     }
 
-    /// Whether a paid ability of `card` can be used now, as far as when goes.
-    pub(super) fn is_time_for(&self, timing: Timing, card: Card, side: Side) -> bool {
-        let ice = || self.state.encountered().filter(|_| side == Side::Runner);
-        match timing {
-            Timing::Anytime => card.def.side == side,
-            Timing::Encounter => ice().is_some(),
-            Timing::Interface => {
-                ice().is_some_and(|ice| self.state.strength(card.id) >= self.state.strength(ice.id))
+    /// Whether a paid ability of `card` with these effects can be used now, as
+    /// far as when goes.
+    pub(super) fn check_time(
+        &self,
+        timing: Timing,
+        card: Card,
+        side: Side,
+        effects: &[Effect],
+    ) -> Result<(), Refusal> {
+        if timing == Timing::Anytime {
+            return Ok(());
+        }
+        let ice = self.state.encountered().filter(|_| side == Side::Runner);
+        let ice = ice.ok_or(Refusal::NoEncounter)?;
+        for effect in effects {
+            if let Effect::Break {
+                kind: Some(kind), ..
+            } = effect
+                && !self.state.is_kind(ice, *kind)
+            {
+                return Err(Refusal::WrongIce(*kind));
             }
         }
+        let (has, needs) = (self.state.strength(card.id), self.state.strength(ice.id));
+        if timing == Timing::Interface && has < needs {
+            let [needs, has] = [needs, has].map(Option::unwrap_or_default);
+            return Err(Refusal::Weak { needs, has });
+        }
+        Ok(())
     }
 
     /// Whether there is anything an effect could be about: subroutines to
     /// break, cards to install or put on this one, or a server to run.
-    pub(super) fn has_target(&self, effect: &Effect, context: Context) -> bool {
+    pub(super) fn check_target(&self, effect: &Effect, context: Context) -> Result<(), Refusal> {
         let state = &self.state;
         let card = context.source;
+        let some = |there_is: bool| there_is.then_some(()).ok_or(Refusal::NothingToDo);
         let on = match effect {
             Effect::Break { kind, each, .. } => {
-                if *each > state.funds(context.side, Spending::Using(card)) {
-                    return false;
-                }
+                let has = state.funds(context.side, Spending::Using(card));
+                within(*each, has, |needs, has| Refusal::Credits { needs, has })?;
                 *kind
             }
             Effect::BreakOnHost => None,
-            Effect::MoveRunner(server) => return state.can_move_runner(*server),
+            Effect::MoveRunner(server) => return some(state.can_move_runner(*server)),
             // The click for the action is still to be spent.
-            Effect::Run(plan) => return !state.affordable_runs(plan.servers, 1).is_empty(),
-            Effect::Pay { costs, .. } => return self.can_pay_all(costs, context),
-            Effect::Install(install) => return !self.installs(install, context).is_empty(),
+            Effect::Run(plan) => return some(!state.affordable_runs(plan.servers, 1).is_empty()),
+            Effect::Pay { costs, .. } => return self.check_costs(costs, context),
+            Effect::Install(install) => return some(!self.installs(install, context).is_empty()),
             Effect::Pick(pick)
                 if pick.from.contains(&Zone::RootHere)
                     || matches!(
@@ -837,7 +858,7 @@ impl Position {
                             | Do::Access { .. }
                     ) =>
             {
-                return !self.to_pick_from(pick, context).is_empty();
+                return some(!self.to_pick_from(pick, context).is_empty());
             }
             Effect::Change(
                 _,
@@ -846,22 +867,26 @@ impl Position {
                     ..
                 },
             ) => {
-                let ice = state.encountered();
-                return ice.is_some_and(|ice| state.is_kind(ice, *kind));
+                let ice = state.encountered().ok_or(Refusal::NoEncounter)?;
+                let fits = state.is_kind(ice, *kind);
+                return fits.then_some(()).ok_or(Refusal::WrongIce(*kind));
             }
-            _ => return true,
+            _ => return Ok(()),
         };
-        let Some(ice) = state.encountered() else {
-            return false;
-        };
+        let ice = state.encountered().ok_or(Refusal::NoEncounter)?;
         let only_by = state.constants_of(ice).find_map(|constant| match constant {
             Constant::OnlyBrokenBy(subtype) => Some(*subtype),
             _ => None,
         });
-        !state.unbroken(card).is_empty()
-            && only_by.is_none_or(|subtype| card.def.is(subtype))
-            && on.is_none_or(|only| state.is_kind(ice, only))
-            && (*effect != Effect::BreakOnHost || state.host_of(card.id) == Some(ice.id))
+        if let Some(kind) = on.filter(|kind| !state.is_kind(ice, *kind)) {
+            return Err(Refusal::WrongIce(kind));
+        }
+        let host = state.host_of(card.id);
+        some(
+            !state.unbroken(card).is_empty()
+                && only_by.is_none_or(|subtype| card.def.is(subtype))
+                && (*effect != Effect::BreakOnHost || host == Some(ice.id)),
+        )
     }
 
     /// Lets a player split a cost between their pool and cards with credits for

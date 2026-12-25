@@ -1,15 +1,17 @@
 //! How instructions on cards are carried out, and how abilities are paid for.
 
+use super::refusing::only;
 use super::run::{AccessStep, RunStep};
 use super::{Frame, Pending, Position, Threat, TurnStep};
 use crate::ability::{
     Ability, Alternative, Amount, Condition, Constant, Counter, Do, Duration, Filter, Forbidden,
-    Install, Limit, Pick, Preventable, Price, Stat, Trigger, Where, Which, Zone,
+    Install, Limit, Pick, Preventable, Price, Stat, Timing, Trigger, Where, Which, Zone,
 };
 use crate::happening::Happening;
 use crate::ongoing::{Spending, is_gear};
 use crate::past::Span;
 use crate::place::Place;
+use crate::refusal::{Often, Refusal};
 use crate::run::Promise;
 use crate::server::Installed;
 use crate::state::{Looking, State};
@@ -2288,11 +2290,7 @@ impl Position {
     }
 
     pub(super) fn can_pay_all(&self, costs: &[Cost], context: Context) -> bool {
-        let can_pay = |cost: &Cost| self.state.can_pay(context.side, *cost, context.source.id);
-        // Several of them may take cards from the same hand.
-        let cards = costs.iter().map(Cost::cards_from_hand);
-        costs.iter().all(can_pay)
-            && cards.sum::<usize>() <= self.state.players[context.side].hand.len()
+        self.check_costs(costs, context).is_ok()
     }
 
     pub(super) fn pay_all(&mut self, costs: &[Cost], context: Context, events: &mut Vec<Event>) {
@@ -2516,48 +2514,70 @@ impl Position {
         };
         let cards = state.active_cards(side).chain(ice).chain(played);
         for card in cards.filter(|card| !barred(card)) {
-            for (index, ability) in card.def.abilities.iter().enumerate() {
-                if let Ability::Paid {
-                    costs,
-                    cheaper,
-                    timing,
-                    only_if,
-                    limit,
-                    effects,
-                } = ability
-                    && self.is_time_for(*timing, card, side)
-                    && only_if
-                        .as_ref()
-                        .is_none_or(|condition| state.holds(condition, card.id))
-                    && match limit {
-                        Limit::OncePerTurn => !state.used.contains(&(card.id, index)),
-                        Limit::OncePerRun => !state.used_this_run.contains(&(card.id, index)),
-                        Limit::OncePerEncounter => {
-                            !state.used_this_encounter.contains(&(card.id, index))
-                        }
-                        Limit::None | Limit::FirstEachTurn | Limit::FirstEachRun => true,
-                    }
-                    && (effects.is_empty()
-                        || costs.contains(&Cost::TrashProgram)
-                        || !self.comes_to_nothing(effects, Context::new(side, card)))
-                    && effects.iter().all(|effect| {
-                        // The program trashed to pay may be the one to install.
-                        costs.contains(&Cost::TrashProgram)
-                            || self.has_target(effect, Context::new(side, card))
-                    })
-                    && self.can_pay_all(
-                        &state.discounted(costs, cheaper.as_ref(), card.id),
-                        Context::new(side, card),
-                    )
-                {
-                    options.push(Choice::UsePaid {
-                        card: card.id,
-                        ability: index,
-                    });
+            for ability in 0..card.def.abilities.len() {
+                if self.check_paid(card, side, ability) == Some(Ok(())) {
+                    let card = card.id;
+                    options.push(Choice::UsePaid { card, ability });
                 }
             }
         }
         options
+    }
+
+    /// Whether a player can use this ability of a card now. Nothing if it is no
+    /// paid ability of theirs.
+    pub(super) fn check_paid(
+        &self,
+        card: Card,
+        side: Side,
+        index: usize,
+    ) -> Option<Result<(), Refusal>> {
+        let Ability::Paid {
+            costs,
+            cheaper,
+            timing,
+            only_if,
+            limit,
+            effects,
+        } = &card.def.abilities[index]
+        else {
+            return None;
+        };
+        if *timing == Timing::Anytime && card.def.side != side {
+            return None;
+        }
+        let state = &self.state;
+        let context = Context::new(side, card);
+        let check = || {
+            self.check_time(*timing, card, side, effects)?;
+            if let Some(condition) = only_if {
+                only(state.holds(condition, card.id), condition)?;
+            }
+            let key = (card.id, index);
+            let used = match limit {
+                Limit::OncePerTurn => (state.used.contains(&key), Often::OncePerTurn),
+                Limit::OncePerRun => (state.used_this_run.contains(&key), Often::OncePerRun),
+                Limit::OncePerEncounter => (
+                    state.used_this_encounter.contains(&key),
+                    Often::OncePerEncounter,
+                ),
+                Limit::None | Limit::FirstEachTurn | Limit::FirstEachRun => {
+                    (false, Often::OncePerTurn)
+                }
+            };
+            if let (true, often) = used {
+                return Err(Refusal::Used(often));
+            }
+            // The program trashed to pay may be the one to install.
+            let trades = costs.contains(&Cost::TrashProgram);
+            if !effects.is_empty() && !trades && self.comes_to_nothing(effects, context) {
+                return Err(Refusal::NothingToDo);
+            }
+            self.check_costs(&state.discounted(costs, cheaper.as_ref(), card.id), context)?;
+            let mut effects = effects.iter().filter(|_| !trades);
+            effects.try_for_each(|effect| self.check_target(effect, context))
+        };
+        Some(check())
     }
 
     pub(super) fn use_paid(

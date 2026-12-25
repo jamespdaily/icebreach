@@ -6,7 +6,7 @@ use thiserror::Error;
 use crate::position::Position;
 use crate::{
     Candidate, Card, CardName, Cost, DamageKind, Destination, Effect, Event, ObjectId, Outcome,
-    RULES_VERSION, ServerId, Setup, SetupError, Side, View,
+    RULES_VERSION, Refusal, ServerId, Setup, SetupError, Side, View,
 };
 
 /// A game in progress or finished.
@@ -424,6 +424,21 @@ impl Game {
     #[must_use]
     pub fn view(&self, side: Side) -> View {
         View::new(&self.position.state, side)
+    }
+
+    /// Why `side` cannot use a card they can see, for each thing they might have
+    /// wanted to do with it, with the most telling first. What they can do is
+    /// left out, and nothing is left for a card that only works by itself.
+    #[must_use]
+    pub fn refusals(&self, side: Side, card: ObjectId) -> Vec<Refusal> {
+        self.position.refusals(side, card)
+    }
+
+    /// Why the Runner cannot take an action to run this server now, if they
+    /// cannot.
+    #[must_use]
+    pub fn no_run_on(&self, server: ServerId) -> Option<Refusal> {
+        self.position.no_run_on(server)
     }
 
     /// Answers the current decision and plays on to the next one. An illegal
