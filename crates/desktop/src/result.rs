@@ -11,10 +11,10 @@ use icebreach_play::money::largest;
 
 use crate::choices::{Face, Look, Pen};
 use crate::game::{Chart, Go, Pick, Screen, Table};
-use crate::hud::{INK, Letters, PANEL, PINK, Pin, Redrawn, SOFT, Size, light};
+use crate::hud::{INK, Letters, PANEL, PINK, Redrawn, SOFT, Size, light};
 use crate::layout::{Layout, seats};
-use crate::menu::{Hexagon, centred, spot};
-use crate::table::{VIEW, at, seen};
+use crate::menu::{Hexagon, centred, page, spot};
+use crate::table::{at, seen};
 use crate::theme::Theme;
 
 pub fn plugin(app: &mut App) {
@@ -132,17 +132,7 @@ pub fn draw(
     ));
     let how = table.story.as_ref().and_then(|story| story.how.as_ref());
     commands
-        .spawn((
-            Redrawn,
-            Pin(at(-VIEW.x / 2.0, VIEW.y / 2.0, 0.0)),
-            Node {
-                width: px(1300),
-                height: px(1080),
-                ..spot(0.0, 0.0)
-            },
-            GlobalZIndex(8),
-            Pickable::IGNORE,
-        ))
+        .spawn((Redrawn, page(Vec2::new(1300.0, 1080.0), 8)))
         .with_children(|page| {
             let colour = if ending.won { INK } else { PINK };
             page.spawn((spot(108.0, 52.0), Pickable::IGNORE))

@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    BAD_PUBLICITY, RUN_SUCCESSFUL, and_then, both, break_up_to, corp_may, draw, either, gain,
-    install, less, may_install, meat_damage, more, net_damage, not, one_of, pay, pick, pick_up_to,
-    place, plan, ran_every_central, run, tag, this_run, this_turn, trash_from_rig, unless, weaken,
-    when_true,
+    BAD_PUBLICITY, RUN_SUCCESSFUL, advance, and_then, both, break_up_to, corp_may, draw, either,
+    gain, install, less, may_install, meat_damage, more, net_damage, not, one_of, option, pay,
+    pick, pick_up_to, place, plan, ran_every_central, run, tag, this_run, this_turn,
+    trash_from_rig, unless, weaken, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::Barrier;
@@ -144,10 +144,7 @@ fn criminal() -> Vec<CardDef> {
                 only_if: Some(RezzedIceWhereRun),
                 effects: vec![As(Corp, vec![derez])],
             },
-            Alternative {
-                only_if: None,
-                effects: vec![BAD_PUBLICITY],
-            },
+            option(vec![BAD_PUBLICITY]),
         ],
     };
     vec![
@@ -520,12 +517,7 @@ fn nbn() -> Vec<CardDef> {
             .subroutine([unless([Credits(1)], [EndRun])]),
         card("flood_the_market")
             .always(PlayAlsoCosts(Clicks(1)))
-            .on_play([pick(
-                1,
-                Advanceable,
-                [Zone::Installed(Corp)],
-                Do::Place(Advancement, Each(1, Count::GuardedRemotes)),
-            )]),
+            .on_play([advance(Advanceable, Each(1, Count::GuardedRemotes))]),
         card("scapegoat").on_play([one_of(
             Runner,
             [

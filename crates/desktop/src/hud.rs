@@ -514,11 +514,6 @@ fn hides(middle: Vec3, size: Vec2, spot: Vec3) -> bool {
     away.abs().cmplt(reach).all()
 }
 
-/// The look of a small count lying on a card.
-fn chip() -> impl Bundle {
-    BackgroundColor(PANEL.with_alpha(0.86))
-}
-
 /// What is lying on installed cards, over their art so that no printed number
 /// is covered.
 fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
@@ -621,7 +616,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         let corner = place.at + place.width * Vec2::new(across, -down);
         commands
             .spawn(pinned(at(corner.x, corner.y, place.height + 0.05)))
-            .insert((chip(), OnCard))
+            .insert((plate(), OnCard))
             .with_children(|row| {
                 row.spawn(l.text(&cost.to_string(), Size::Words, INK));
                 row.spawn(l.symbol(&l.credit, 17.0, INK));
@@ -644,7 +639,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         );
         commands
             .spawn(pinned(art))
-            .insert((chip(), OnCard))
+            .insert((plate(), OnCard))
             .with_children(|row| {
                 for (count, symbol, colour) in on {
                     if !count.is_empty() {
@@ -698,12 +693,16 @@ pub fn light(colour: LinearRgba) -> Color {
     colour.mix(&LinearRgba::WHITE, 0.22).into()
 }
 
-fn side_by_side(gap: f32) -> Node {
-    Node {
-        align_items: AlignItems::Center,
-        column_gap: px(gap),
-        ..default()
-    }
+/// A node that lays what is in it side by side.
+pub fn side_by_side(gap: f32, node: Node) -> impl Bundle {
+    (
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: px(gap),
+            ..node
+        },
+        Pickable::IGNORE,
+    )
 }
 
 /// The part of the console that counts core damage.
@@ -916,7 +915,7 @@ pub fn say_card(
                 };
                 panel.spawn((row, Pickable::IGNORE)).with_children(|row| {
                     for word in line {
-                        row.spawn((side_by_side(1.0), Pickable::IGNORE))
+                        row.spawn(side_by_side(1.0, Node::default()))
                             .with_children(|whole| {
                                 for piece in word {
                                     l.piece(whole, &piece);
@@ -950,7 +949,7 @@ pub fn say_card(
                         Pickable::IGNORE,
                     ))
                     .with_children(|line| {
-                        line.spawn((side_by_side(7.0), Pickable::IGNORE))
+                        line.spawn(side_by_side(7.0, Node::default()))
                             .with_children(|row| {
                                 row.spawn(l.text(says, Size::Words, INK));
                                 l.costs(row, costs, Size::Words, LIME);
@@ -1082,7 +1081,7 @@ pub fn forecast(
     let (server, lane) = (&servers[number], layout.lane(number, servers.len()));
     let l = &*letters;
     commands
-        .spawn((pinned(at(lane.x, layout.names, 0.0)), Forecast, chip()))
+        .spawn((pinned(at(lane.x, layout.names, 0.0)), Forecast, plate()))
         .with_children(|row| {
             row.spawn(l.text(&format!("Run {}", server.name), Size::Strong, INK));
             row.spawn(l.symbol(&l.click, 21.0, light(theme.runner.clicks)));
@@ -1096,7 +1095,7 @@ pub fn forecast(
         let toll = tolls.iter().find(|toll| toll.id == piece.id);
         let costs = toll.and_then(|toll| toll.costs.as_ref());
         commands
-            .spawn((pinned(spot), Forecast, chip()))
+            .spawn((pinned(spot), Forecast, plate()))
             .with_children(|row| match (&piece.ice, costs) {
                 (None, _) => {
                     row.spawn(l.text("Unrezzed", Size::Small, SOFT));
@@ -1325,7 +1324,7 @@ pub fn explain(
             GlobalZIndex(9),
         ))
         .with_children(|tip| {
-            tip.spawn((side_by_side(7.0), Pickable::IGNORE))
+            tip.spawn(side_by_side(7.0, Node::default()))
                 .with_children(|row| {
                     row.spawn(l.text(&title, Size::Strong, INK));
                     for (count, unit, short) in costs {

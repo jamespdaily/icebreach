@@ -2,9 +2,10 @@
 
 use super::card;
 use super::words::{
-    and_then, both, break_up_to, but_not, charge, core_damage, corp_may, draw, either, gain,
-    install, less, meat_damage, more, net_damage, not, one_of, pay, pick, pick_up_to, place, plan,
-    ran_every_central, revealing, run, runner_may, strengthen, tag, trash_from_rig, when_true,
+    advance, and_then, both, break_up_to, but_not, charge, core_damage, corp_may, draw, either,
+    gain, install, less, meat_damage, more, net_damage, not, one_of, option, pay, pick, pick_up_to,
+    place, plan, ran_every_central, revealing, run, runner_may, strengthen, tag, trash_from_rig,
+    when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -38,8 +39,8 @@ use crate::ability::Trigger::{
     Stolen, TrashedUnplayed, TurnBegan, YouInstalled,
 };
 use crate::ability::{
-    Alternative, Condition, Constant, Cost, Count, Do, Duration, Effect, Filter, Install, Price,
-    Where, Which, Zone,
+    Condition, Constant, Cost, Count, Do, Duration, Effect, Filter, Install, Price, Where, Which,
+    Zone,
 };
 use crate::{DamageKind, RunPlan, ServerId, Servers, Subtype};
 
@@ -60,16 +61,6 @@ pub(super) fn cards() -> Vec<CardDef> {
 
 /// Suffering core damage to do something.
 const CORE_DAMAGE: Cost = Suffer(DamageKind::Core, 1);
-
-/// The Corp places advancement counters on an installed card.
-fn advance(counters: u32, like: Filter) -> Effect {
-    pick(
-        1,
-        like,
-        [Zone::Installed(Corp)],
-        Do::Place(Advancement, counters.into()),
-    )
-}
 
 /// Charge an installed card, if any can be. Unlike [`charge`], this is not
 /// optional.
@@ -234,10 +225,6 @@ fn shaper() -> Vec<CardDef> {
             },
         )
     };
-    let alternative = |effects| Alternative {
-        only_if: None,
-        effects,
-    };
     vec![
         card("captain_padma_isbister_intrepid_explorer")
             .when([RunBegan(Servers::Rd)], [charge()])
@@ -273,12 +260,12 @@ fn shaper() -> Vec<CardDef> {
                 by: Runner,
                 times: Each(1, Count::IcePassed),
                 options: vec![
-                    alternative(vec![gain(4)]),
-                    alternative(vec![Effect::Install(Install {
+                    option(vec![gain(4)]),
+                    option(vec![Effect::Install(Install {
                         optional: true,
                         ..install([Zone::Deck], Program)
                     })]),
-                    alternative(vec![must_charge()]),
+                    option(vec![must_charge()]),
                 ],
             }],
         )]),
@@ -306,7 +293,7 @@ fn haas_bioroid() -> Vec<CardDef> {
     vec![
         card("big_deal")
             .always(RemovedAfterPlay)
-            .on_play([and_then(advance(4, Filter::Any), [MayScore(Which::It)])]),
+            .on_play([and_then(advance(Filter::Any, 4), [MayScore(Which::It)])]),
         card("echo")
             .when(
                 [AnyRezzed(both([Ice, Is(Subtype::Harmonic)]))],
@@ -464,13 +451,13 @@ fn nbn() -> Vec<CardDef> {
             .subroutine([LoseCredits(Runner, 3.into())])
             .subroutine([EndRun]),
         card("pravdivost_consulting_political_solutions")
-            .may_when([RunSucceeded(Servers::Any)], [advance(1, Advanceable)])
+            .may_when([RunSucceeded(Servers::Any)], [advance(Advanceable, 1)])
             .first_each_turn(),
         card("ubiquitous_vig")
             .always(Constant::Advanceable)
             .when([TurnBegan], [gain(Each(1, Count::Counters(Advancement)))]),
         card("vasilisa")
-            .may_when([Encountered], [pay(Credits(1), [advance(1, Advanceable)])])
+            .may_when([Encountered], [pay(Credits(1), [advance(Advanceable, 1)])])
             .subroutine([tag(1)]),
         card("vladisibirsk_city_grid")
             .always(Constant::Advanceable)

@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    and_then, both, break_up_to, but_not, core_damage, corp_may, draw, either, gain, install,
-    last_turn, may_install, may_install_free, more, net_damage, not, one_of, pay, pick, pick_up_to,
-    place, plan, ran_every_central, revealing, run, runner_may, strengthen, tag, this_turn,
-    trash_from_rig, unless, weaken_ice, when_true,
+    advance, and_then, both, break_up_to, but_not, core_damage, corp_may, draw, either, gain,
+    install, last_turn, may_install, may_install_free, more, net_damage, not, one_of, option, pay,
+    pick, pick_up_to, place, plan, ran_every_central, revealing, run, runner_may, strengthen, tag,
+    this_turn, threat, trash_from_rig, unless, weaken_ice, when_true,
 };
 use crate::CardDef;
 use crate::DamageKind::Net;
@@ -68,21 +68,6 @@ pub(super) fn cards() -> Vec<CardDef> {
     .into_iter()
     .flatten()
     .collect()
-}
-
-/// Do this if the threat level is at least this high.
-fn threat(level: u32, effects: impl Into<Vec<Effect>>) -> Effect {
-    when_true(Threat(level), effects)
-}
-
-/// Pick a card of the Corp's like this and place an advancement counter on it.
-fn advance_one(like: Filter) -> Effect {
-    pick(
-        1,
-        like,
-        [Zone::Installed(Corp)],
-        Do::Place(Advancement, 1.into()),
-    )
 }
 
 fn anarch() -> Vec<CardDef> {
@@ -161,10 +146,7 @@ fn anarch() -> Vec<CardDef> {
                 by: Runner,
                 times: 1.into(),
                 options: vec![
-                    Alternative {
-                        only_if: None,
-                        effects: vec![gain(5), RemoveTags(1)],
-                    },
+                    option(vec![gain(5), RemoveTags(1)]),
                     Alternative {
                         only_if: Some(Untagged),
                         effects: vec![gain(9), tag(1)],
@@ -420,10 +402,7 @@ fn neutral_runner() -> Vec<CardDef> {
                                     only_if: Some(Tagged),
                                     effects: vec![RemoveTags(1)],
                                 },
-                                Alternative {
-                                    only_if: None,
-                                    effects: vec![gain(2)],
-                                },
+                                option(vec![gain(2)]),
                             ],
                         }],
                     )],
@@ -601,7 +580,7 @@ fn jinteki() -> Vec<CardDef> {
                     vec![pay(TrashFromHand(1), [gain(2), draw(1)])],
                     vec![and_then(
                         pick(1, Filter::Any, [Zone::FacedownArchives], Do::TurnUp),
-                        [advance_one(Filter::Any)],
+                        [advance(Filter::Any, 1)],
                     )],
                 ],
             )],
@@ -679,13 +658,13 @@ fn nbn() -> Vec<CardDef> {
             ],
         ),
         card("stoke_the_embers")
-            .when([Scored(This)], [gain(3), advance_one(Filter::Any)])
+            .when([Scored(This)], [gain(3), advance(Filter::Any, 1)])
             .may_when(
                 [InstalledFromElsewhere],
                 [
                     Effect::Reveal(Which::This),
                     gain(2),
-                    advance_one(Filter::Any),
+                    advance(Filter::Any, 1),
                 ],
             ),
         card("janaina_jk_dumont_kindelan")

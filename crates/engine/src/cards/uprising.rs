@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    RAN_SUCCESSFULLY_LAST_TURN, RUN_SUCCESSFUL, all_different, and_then, both, break_up_to,
-    but_not, companion, core_damage, corp_may, draw, either, gain, install, last_turn, less,
-    may_install_free, meat_damage, more, net_damage, not, not_true, one_of, pay, pick, pick_up_to,
-    place, plan, strengthen, tag, this_turn, trace, trash_from_rig, unless, when_true,
+    RAN_SUCCESSFULLY_LAST_TURN, RUN_SUCCESSFUL, advance, all_different, and_then, both,
+    break_up_to, but_not, companion, core_damage, corp_may, draw, either, gain, install, last_turn,
+    less, may_install_free, meat_damage, more, net_damage, not, not_true, one_of, pay, pick,
+    pick_up_to, place, plan, strengthen, tag, this_turn, trace, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -656,12 +656,7 @@ fn wall_to_wall(times: u32) -> Effect {
     let options = [
         vec![draw(1)],
         vec![gain(1)],
-        vec![pick(
-            1,
-            Ice,
-            [Zone::Installed(Corp)],
-            Do::Place(Advancement, 1.into()),
-        )],
+        vec![advance(Ice, 1)],
         vec![pay(Cost::AddThisToHand, [])],
         Vec::new(),
     ];
@@ -683,15 +678,7 @@ fn weyland() -> Vec<CardDef> {
             .always(Constant::Advanceable)
             .always(more(Strength, 3).only_if(Condition::Counters(Advancement, 3)))
             .always(BreaksLimitedWhile(Condition::Counters(Advancement, 3)))
-            .subroutine([
-                gain(1),
-                pick(
-                    1,
-                    Filter::Any,
-                    [Zone::Installed(Corp)],
-                    Do::Place(Advancement, 1.into()),
-                ),
-            ])
+            .subroutine([gain(1), advance(Filter::Any, 1)])
             .subroutine([EndRun]),
         lockdown("argus_crackdown").when([RunSucceeded(Servers::ProtectedByIce)], [meat_damage(2)]),
         card("cayambe_grid")

@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    BAD_PUBLICITY, RAN_SUCCESSFULLY_LAST_TURN, RUN_SUCCESSFUL, and_then, both, break_up_to,
-    companion, corp_may, draw, either, gain, install, last_turn, less, more, net_damage, not,
-    not_true, one_of, pay, pick, pick_up_to, place, plan, run, runner_may, strengthen, tag,
-    this_turn, trace, trash_from_rig, unless, when_true,
+    BAD_PUBLICITY, RAN_SUCCESSFULLY_LAST_TURN, RUN_SUCCESSFUL, advance, and_then, both,
+    break_up_to, companion, corp_may, draw, either, gain, install, last_turn, less, more,
+    net_damage, not, not_true, one_of, option, pay, pick, pick_up_to, place, plan, run, runner_may,
+    strengthen, tag, this_turn, trace, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -344,10 +344,6 @@ fn shaper() -> Vec<CardDef> {
 }
 
 fn haas_bioroid() -> Vec<CardDef> {
-    let resolve = |effects| Alternative {
-        only_if: None,
-        effects,
-    };
     vec![
         card("architect_deployment_test").when(
             [Scored(This)],
@@ -406,7 +402,7 @@ fn haas_bioroid() -> Vec<CardDef> {
                 vec![GainClicks(1)],
             ]
             .into_iter()
-            .map(resolve)
+            .map(option)
             .collect(),
         }]),
     ]
@@ -573,15 +569,7 @@ fn nbn() -> Vec<CardDef> {
             ]),
         card("remastered_edition")
             .when([Scored(This)], [place(Agenda, 1)])
-            .anytime(
-                Cost::Counters(Agenda, 1),
-                [pick(
-                    1,
-                    Filter::Any,
-                    [Zone::Installed(Corp)],
-                    Do::Place(Advancement, 1.into()),
-                )],
-            ),
+            .anytime(Cost::Counters(Agenda, 1), [advance(Filter::Any, 1)]),
         card("tiered_subscription")
             .when([RunBegan(Servers::Any)], [gain(1)])
             .first_each_turn(),

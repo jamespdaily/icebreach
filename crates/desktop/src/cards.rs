@@ -18,7 +18,7 @@ use crate::game::{Pick, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, places, seats};
 use crate::mesh::Shape;
 use crate::scene::Layer;
-use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, picture, seen};
+use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, part, picture, seen};
 use crate::theme::Theme;
 use crate::turn::Turn;
 use crate::why_not::Refused;
@@ -789,11 +789,6 @@ fn use_card(
     }
 }
 
-/// How much of the way to go in this time.
-fn fast(step: f32, speed: f32) -> f32 {
-    1.0 - (-step * speed).exp()
-}
-
 /// Moves cards towards their places, hopping over what is between.
 pub fn glide(
     time: Res<Time>,
@@ -831,7 +826,7 @@ pub fn glide(
             };
             let lean = (held.at - glide.now.translation) * 0.45;
             let lean = lean.clamp(Vec3::splat(-0.35), Vec3::splat(0.35));
-            glide.now.translation = glide.now.translation.lerp(held.at, fast(step, 34.0));
+            glide.now.translation = glide.now.translation.lerp(held.at, part(step, 34.0));
             to = Transform::from_translation(glide.now.translation)
                 .with_rotation(
                     Quat::from_euler(EulerRot::XYZ, lean.z, 0.0, -lean.x)
@@ -862,7 +857,7 @@ pub fn glide(
             to.translation.x += aside;
             speed = 34.0;
         }
-        let ease = fast(step, speed);
+        let ease = part(step, speed);
         glide.now.translation = glide.now.translation.lerp(to.translation, ease);
         glide.now.rotation = glide.now.rotation.slerp(to.rotation, ease);
         glide.now.scale = glide.now.scale.lerp(to.scale, ease);

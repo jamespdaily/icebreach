@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    RAN_SUCCESSFULLY_LAST_TURN, both, break_up_to, core_damage, draw, either, gain, install, less,
-    may_install, may_install_free, may_install_it, meat_damage, more, net_damage, not, one_of, pay,
-    pick, pick_any, pick_up_to, place, plan, run, strengthen, tag, this_turn, trash_from_rig,
-    unless, when_true,
+    RAN_SUCCESSFULLY_LAST_TURN, advance, both, break_up_to, core_damage, draw, either, gain,
+    install, less, may_install, may_install_free, may_install_it, meat_damage, more, net_damage,
+    not, one_of, option, pay, pick, pick_any, pick_up_to, place, plan, run, strengthen, tag,
+    this_turn, threat, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::DamageKind::Net;
@@ -401,12 +401,7 @@ fn jinteki() -> Vec<CardDef> {
                 CardsInHqAtMost(3),
                 [pay(
                     [Credits(1)],
-                    [pick(
-                        1,
-                        both([Unrezzed, Filter::Advanceable]),
-                        [Zone::Installed(Corp)],
-                        Do::Place(Advancement, Fixed(1)),
-                    )],
+                    [advance(both([Unrezzed, Filter::Advanceable]), 1)],
                 )],
             )],
         ),
@@ -417,15 +412,7 @@ fn jinteki() -> Vec<CardDef> {
             .when([Scored(This)], [dividends(1)])
             .may_when(
                 [DiscardPhaseEnded],
-                [pay(
-                    [Cost::Counters(Agenda, 1)],
-                    [pick(
-                        1,
-                        Filter::Any,
-                        [Zone::Installed(Corp)],
-                        Do::Place(Advancement, Fixed(2)),
-                    )],
-                )],
+                [pay([Cost::Counters(Agenda, 1)], [advance(Filter::Any, 2)])],
             ),
         card("byte")
             .always(RevealedInRd)
@@ -535,7 +522,7 @@ fn nbn() -> Vec<CardDef> {
         ),
         card("public_access_plaza")
             .when([TurnBegan], [gain(1)])
-            .when([TrashedByRunner], [when_true(Threat(2), [tag(1)])]),
+            .when([TrashedByRunner], [threat(2, [tag(1)])]),
         card("bigger_picture")
             .always(PlayOnlyIf(Tagged))
             .on_play([one_of(
@@ -563,12 +550,7 @@ fn nbn() -> Vec<CardDef> {
             .on_play([when_true(
                 Condition::Installed(Corp, Filter::Advanceable),
                 [
-                    pick(
-                        1,
-                        Filter::Advanceable,
-                        [Zone::Installed(Corp)],
-                        Do::Place(Advancement, Fixed(2)),
-                    ),
+                    advance(Filter::Advanceable, 2),
                     one_of(
                         Corp,
                         [
@@ -583,8 +565,8 @@ fn nbn() -> Vec<CardDef> {
         card("n_pot")
             .encounter(Credits(3), [break_up_to(1, None)])
             .subroutine([EndRun])
-            .subroutine([when_true(Threat(2), [EndRun])])
-            .subroutine([when_true(Threat(4), [EndRun])]),
+            .subroutine([threat(2, [EndRun])])
+            .subroutine([threat(4, [EndRun])]),
         card("doomscroll")
             .subroutine([tag(1)])
             .subroutine([net_damage(1)])
@@ -612,18 +594,10 @@ fn weyland() -> Vec<CardDef> {
             price: Price::Free,
             ..install([Zone::Hand], Ice)
         })],
-        vec![pick(
-            1,
-            Filter::Advanceable,
-            [Zone::Installed(Corp)],
-            Do::Place(Advancement, Fixed(1)),
-        )],
+        vec![advance(Filter::Advanceable, 1)],
         vec![gain(2)],
     ];
-    let indicators = indicators.map(|effects| Alternative {
-        only_if: None,
-        effects,
-    });
+    let indicators = indicators.map(option);
     vec![
         card("bangun_when_disaster_strikes")
             .always(FaceupAgendas)

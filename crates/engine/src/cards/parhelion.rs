@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    BAD_PUBLICITY, all_different, and_then, both, break_up_to, but_not, charge, core_damage,
-    corp_may, draw, either, gain, install, last_turn, less, may_install, meat_damage, more,
-    net_damage, not, one_of, pay, pick, pick_as_many, pick_up_to, place, plan, run, strengthen,
-    tag, this_run, this_turn, trash_from_rig, unless, when_true,
+    BAD_PUBLICITY, advance, all_different, and_then, both, break_up_to, but_not, charge,
+    core_damage, corp_may, draw, either, gain, install, last_turn, less, may_install, meat_damage,
+    more, net_damage, not, one_of, pay, pick, pick_as_many, pick_up_to, place, plan, run,
+    strengthen, tag, this_run, this_turn, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -24,7 +24,7 @@ use crate::ability::Constant::{
 use crate::ability::Cost::{
     Clicks, Credits, DerezOther, Suffer, TrashAnother, TrashFromHand, TrashThis, TurnHostedDown,
 };
-use crate::ability::Counter::{Advancement, BadPublicity, Credit, Power};
+use crate::ability::Counter::{BadPublicity, Credit, Power};
 use crate::ability::Effect::{
     AccessMore, AddToScoreArea, As, Break, ChooseServer, ClicksNextTurn, Dig, EndRun, Forbid,
     IdentifyMark, LimitBreaks, LoseClicks, LoseCredits, RemoveCounters, RemoveThis, ResolveOn,
@@ -412,14 +412,7 @@ fn jinteki() -> Vec<CardDef> {
 
 fn nbn() -> Vec<CardDef> {
     let let_them_have = || As(Runner, vec![gain(2)]);
-    let advance = || {
-        pick(
-            1,
-            Advanceable,
-            [Zone::Installed(Corp)],
-            Do::Place(Advancement, 1.into()),
-        )
-    };
+    let advance = || advance(Advanceable, 1);
     vec![
         card("freedom_of_information").always(less(Requirement, Each(1, Count::Tags))),
         card("gaslight").may_when([TurnBegan], [pay(TrashThis, [Search(Operation)])]),

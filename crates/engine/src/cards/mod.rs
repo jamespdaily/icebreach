@@ -11,6 +11,7 @@ mod uprising;
 mod vantage_point;
 mod words;
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::CardDef;
@@ -28,6 +29,9 @@ static ALL: LazyLock<Vec<CardDef>> = LazyLock::new(|| {
     cards
 });
 
+static BY_ID: LazyLock<HashMap<&str, &CardDef>> =
+    LazyLock::new(|| ALL.iter().map(|card| (card.id, card)).collect());
+
 /// Every card.
 #[must_use]
 pub fn all() -> &'static [CardDef] {
@@ -37,7 +41,7 @@ pub fn all() -> &'static [CardDef] {
 /// Finds a card by its id, such as `"hedge_fund"`.
 #[must_use]
 pub fn find(id: &str) -> Option<&'static CardDef> {
-    all().iter().find(|card| card.id == id)
+    BY_ID.get(id).copied()
 }
 
 /// A card with its printed facts, ready to be told what it does.

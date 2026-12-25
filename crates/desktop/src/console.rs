@@ -11,6 +11,7 @@ use crate::counters::{Control, control_with};
 use crate::game::Table;
 use crate::hud::{
     CoreDamage, INK, LIME, Letters, PANEL, Pin, RED, Redrawn, SOFT, Size, WARNING, light,
+    side_by_side,
 };
 use crate::layout::Grip;
 use crate::table::{TEAL, at};
@@ -53,18 +54,20 @@ fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
                 Cut::ToTheLeft,
                 FAR_CREDITS,
                 |blade, l| {
-                    blade.spawn(row(9.0)).with_children(|row| {
-                        purse(row, scene, side, 32.0, INK, l);
-                    });
+                    blade
+                        .spawn(side_by_side(9.0, Node::default()))
+                        .with_children(|row| {
+                            purse(row, scene, side, 32.0, INK, l);
+                        });
                 },
             );
             let l = pen.letters;
-            let mut line = console.spawn(row(16.0));
+            let mut line = console.spawn(side_by_side(16.0, Node::default()));
             line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
             line.insert(fading_to_the_left());
             line.with_children(|line| stats(line, scene, side, &pen.theme, l));
             if side == Side::Corp && scene.board.bad_publicity > 0 {
-                let mut line = console.spawn(row(0.0));
+                let mut line = console.spawn(side_by_side(0.0, Node::default()));
                 line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
                 line.insert(fading_to_the_left());
                 line.with_children(|line| publicity(line, scene, l));
@@ -103,9 +106,11 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
                             Pickable::IGNORE,
                         ))
                         .with_children(|blade| {
-                            blade.spawn(row(10.0)).with_children(|row| {
-                                purse(row, scene, side, 36.0, LIME, l);
-                            });
+                            blade
+                                .spawn(side_by_side(10.0, Node::default()))
+                                .with_children(|row| {
+                                    purse(row, scene, side, 36.0, LIME, l);
+                                });
                             if usable {
                                 blade.spawn(l.text("+1", Size::Figure, INK));
                             }
@@ -114,7 +119,7 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
             );
 
             let l = pen.letters;
-            let mut line = console.spawn(row(20.0));
+            let mut line = console.spawn(side_by_side(20.0, Node::default()));
             line.insert(line_node(NEAR_CREDITS.x + 60.0, JustifyContent::Start));
             line.insert(fading(PANEL, 0.86));
             line.with_children(|line| {
@@ -267,15 +272,16 @@ fn stat(
     colour: Color,
     l: &Letters,
 ) -> Entity {
-    line.spawn((row(6.0), UiTransform::default()))
+    line.spawn((side_by_side(6.0, Node::default()), UiTransform::default()))
         .with_children(|stat| {
             stat.spawn(l.symbol(symbol, 26.0, colour));
-            stat.spawn(row(1.0)).with_children(|numbers| {
-                numbers.spawn(l.text(&count.to_string(), Size::Figure, INK));
-                if let Some(of) = of {
-                    numbers.spawn(l.text(&format!("/{of}"), Size::Words, SOFT));
-                }
-            });
+            stat.spawn(side_by_side(1.0, Node::default()))
+                .with_children(|numbers| {
+                    numbers.spawn(l.text(&count.to_string(), Size::Figure, INK));
+                    if let Some(of) = of {
+                        numbers.spawn(l.text(&format!("/{of}"), Size::Words, SOFT));
+                    }
+                });
         })
         .id()
 }
@@ -312,15 +318,4 @@ fn fading_to_the_left() -> BackgroundGradient {
     let stops = [(0.0, 0.0), (0.8, 24.0), (0.88, 100.0)];
     let stops = stops.map(|(dark, along)| ColorStop::percent(PANEL.with_alpha(dark), along));
     BackgroundGradient::from(LinearGradient::to_right(stops.into()))
-}
-
-fn row(gap: f32) -> impl Bundle {
-    (
-        Node {
-            align_items: AlignItems::Center,
-            column_gap: px(gap),
-            ..default()
-        },
-        Pickable::IGNORE,
-    )
 }

@@ -18,7 +18,7 @@ use crate::game::{Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light, say_card};
 use crate::layout::CARD;
 use crate::library::DeckId;
-use crate::menu::{Hexagon, Portraits, spot};
+use crate::menu::{Hexagon, Portraits, page, spot};
 use crate::table::{TEAL, VIEW, at, ease};
 
 /// What a cell of the grid stands for.
@@ -400,39 +400,28 @@ pub fn lay_out(
 }
 
 fn window_for(commands: &mut Commands, shape: Shape) {
-    commands
-        .spawn((
-            Pin(at(-VIEW.x / 2.0, VIEW.y / 2.0, 0.0)),
+    commands.spawn((page(SCREEN, 6),)).with_children(|page| {
+        page.spawn((
+            Window,
             Node {
-                width: px(SCREEN.x),
-                height: px(SCREEN.y),
-                ..spot(0.0, 0.0)
+                width: px(PANEL_LEFT),
+                height: px(SCREEN.y - shape.top),
+                overflow: Overflow::clip(),
+                ..spot(0.0, shape.top)
             },
-            GlobalZIndex(6),
             Pickable::IGNORE,
         ))
-        .with_children(|page| {
-            page.spawn((
-                Window,
-                Node {
-                    width: px(PANEL_LEFT),
-                    height: px(SCREEN.y - shape.top),
-                    overflow: Overflow::clip(),
-                    ..spot(0.0, shape.top)
-                },
-                Pickable::IGNORE,
-            ))
-            .with_child((
-                Progress,
-                Node {
-                    width: px(5),
-                    border_radius: BorderRadius::MAX,
-                    ..spot(PANEL_LEFT - 16.0, 12.0)
-                },
-                BackgroundColor(INK.with_alpha(0.55)),
-                Pickable::IGNORE,
-            ));
-        });
+        .with_child((
+            Progress,
+            Node {
+                width: px(5),
+                border_radius: BorderRadius::MAX,
+                ..spot(PANEL_LEFT - 16.0, 12.0)
+            },
+            BackgroundColor(INK.with_alpha(0.55)),
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 /// What is around a card.

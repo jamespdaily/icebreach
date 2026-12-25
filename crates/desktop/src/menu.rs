@@ -614,6 +614,20 @@ pub fn centred(spot: Vec3) -> impl Bundle {
     )
 }
 
+/// A part of the window this big, from its top left corner.
+pub fn page(size: Vec2, over: i32) -> impl Bundle {
+    (
+        Pin(at(-VIEW.x / 2.0, VIEW.y / 2.0, 0.0)),
+        Node {
+            width: px(size.x),
+            height: px(size.y),
+            ..spot(0.0, 0.0)
+        },
+        GlobalZIndex(over),
+        Pickable::IGNORE,
+    )
+}
+
 /// Somewhere on the screen, counted in from a corner of what it is in.
 pub fn spot(left: f32, top: f32) -> Node {
     Node {
@@ -641,17 +655,7 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
         Pickable::IGNORE,
     ));
     commands
-        .spawn((
-            Redrawn,
-            Pin(at(-VIEW.x / 2.0, VIEW.y / 2.0, 0.0)),
-            Node {
-                width: px(960),
-                height: px(1080),
-                ..spot(0.0, 0.0)
-            },
-            GlobalZIndex(8),
-            Pickable::IGNORE,
-        ))
+        .spawn((Redrawn, page(Vec2::new(960.0, 1080.0), 8)))
         .with_children(|page| {
             page.spawn((spot(108.0, 78.0), Pickable::IGNORE))
                 .with_child(l.text("ICEBREACH", Size::Name, INK));

@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    RUN_SUCCESSFUL, and_then, both, break_up_to, core_damage, corp_may, draw, either, gain,
-    install, last_turn, less, may_install, meat_damage, more, net_damage, not, not_true, one_of,
-    pay, pick, pick_up_to, place, plan, run, runner_may, strengthen, tag, this_run, unless,
-    when_true,
+    RUN_SUCCESSFUL, advance, and_then, both, break_up_to, core_damage, corp_may, draw, either,
+    gain, install, last_turn, less, may_install, meat_damage, more, net_damage, not, not_true,
+    one_of, pay, pick, pick_up_to, place, plan, run, runner_may, strengthen, tag, this_run, threat,
+    unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -66,17 +66,6 @@ pub(super) fn cards() -> Vec<CardDef> {
     .into_iter()
     .flatten()
     .collect()
-}
-
-/// Do this if the threat level is at least this high.
-fn threat(level: u32, effects: impl Into<Vec<Effect>>) -> Effect {
-    when_true(Threat(level), effects)
-}
-
-/// Place advancement counters on an installed card of the Corp's like this.
-fn advance(like: Filter, counters: u32) -> Effect {
-    let then = Do::Place(Advancement, counters.into());
-    pick(1, like, [Zone::Installed(Corp)], then)
 }
 
 fn anarch() -> Vec<CardDef> {

@@ -3,9 +3,9 @@
 use super::card;
 use super::words::{
     RAN_SUCCESSFULLY, RAN_SUCCESSFULLY_LAST_TURN, both, break_up_to, draw, either, gain, less,
-    may_install, may_install_it, meat_damage, more, net_damage, not, not_true, one_of, pay, pick,
-    pick_up_to, place, plan, run, strengthen, tag, this_run, this_turn, trash_from_rig, unless,
-    weaken_ice, when_true,
+    may_install, may_install_it, meat_damage, more, net_damage, not, not_true, one_of, option, pay,
+    pick, pick_up_to, place, plan, run, strengthen, tag, this_run, this_turn, trash_from_rig,
+    unless, weaken_ice, when_true,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
@@ -295,14 +295,8 @@ fn corp() -> Vec<CardDef> {
             by: Corp,
             times: 1.into(),
             options: vec![
-                Alternative {
-                    only_if: None,
-                    effects: vec![gain(3)],
-                },
-                Alternative {
-                    only_if: None,
-                    effects: vec![draw(3)],
-                },
+                option(vec![gain(3)]),
+                option(vec![draw(3)]),
                 Alternative {
                     only_if: Some(Tagged),
                     effects: vec![gain(3), draw(3)],

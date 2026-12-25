@@ -148,11 +148,15 @@ pub(super) fn ran_every_central() -> Condition {
     Condition::All(on_each.collect())
 }
 
-pub(super) fn one_of<const N: usize>(by: Side, options: [Vec<Effect>; N]) -> Effect {
-    let option = |effects| Alternative {
+/// One of several things to choose from, whatever the state of the game.
+pub(super) const fn option(effects: Vec<Effect>) -> Alternative {
+    Alternative {
         only_if: None,
         effects,
-    };
+    }
+}
+
+pub(super) fn one_of<const N: usize>(by: Side, options: [Vec<Effect>; N]) -> Effect {
     Effect::OneOf {
         by,
         times: 1.into(),
@@ -318,6 +322,17 @@ pub(super) fn and_then(picking: Effect, after: impl Into<Vec<Effect>>) -> Effect
 /// You trash an installed card of the Runner's.
 pub(super) fn trash_from_rig(like: Filter) -> Effect {
     pick(1, like, [Zone::Installed(Side::Runner)], Do::Trash)
+}
+
+/// Place advancement counters on an installed card of the Corp's like this.
+pub(super) fn advance(like: Filter, counters: impl Into<Amount>) -> Effect {
+    let then = Do::Place(Counter::Advancement, counters.into());
+    pick(1, like, [Zone::Installed(Side::Corp)], then)
+}
+
+/// Do this if the threat level is at least this high.
+pub(super) fn threat(level: u32, effects: impl Into<Vec<Effect>>) -> Effect {
+    when_true(Condition::Threat(level), effects)
 }
 
 /// Install a card like this from one of these places.

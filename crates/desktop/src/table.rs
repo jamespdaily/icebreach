@@ -154,7 +154,12 @@ pub fn fade(
 
 /// How much of the way to go in this time.
 pub fn ease(time: &Time, speed: f32) -> f32 {
-    1.0 - (-time.delta_secs().min(0.05) * speed).exp()
+    part(time.delta_secs().min(0.05), speed)
+}
+
+/// The same, for a step of this many seconds.
+pub fn part(step: f32, speed: f32) -> f32 {
+    1.0 - (-step * speed).exp()
 }
 
 pub fn seen(yes: bool) -> Visibility {

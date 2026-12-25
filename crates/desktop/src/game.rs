@@ -7,12 +7,12 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_engine::{DecisionKind, Side, cards};
+use icebreach_engine::{DecisionKind, Side};
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{
     Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
 };
-use icebreach_play::{Decklist, Landing, Level, Players, Runner, Scripted, Session, Story};
+use icebreach_play::{Landing, Level, Players, Runner, Scripted, Session, Story};
 
 use crate::decks::Act;
 use crate::drag::Dropped;
@@ -199,19 +199,9 @@ impl Table {
 
     /// This game, in which any new opponent will be this good.
     pub fn playing(players: Players, level: Level, session: Session) -> Self {
-        Self {
-            on: Screen::Game,
-            players,
-            level,
-            scene: session.scene(),
-            session: Some(session),
-            story: None,
-            chart: Chart::default(),
-            show: None,
-            caption: String::new(),
-            menu: None,
-            breaking: None,
-        }
+        let mut table = Self::with(Screen::Game, session.scene(), players, level);
+        table.session = Some(session);
+        table
     }
 
     /// How a game went that nobody watched, between the practice Runner and a
@@ -231,18 +221,20 @@ impl Table {
     /// A table without a game on it, only whoever would play. The opponent can
     /// be a surprise.
     pub fn empty(on: Screen, you: Side, players: Players, surprise: bool) -> Self {
-        let identity = |list: &Decklist| {
-            let identity = cards::find(&list.deck.identity);
-            identity.expect("every deck has one").id
-        };
-        let who = |side: Side, list| (!surprise || side == you).then(|| identity(list));
+        let who =
+            |side: Side, list| (!surprise || side == you).then(|| crate::menu::identity(list));
         let runner = who(Side::Runner, &players.runner);
         let corp = who(Side::Corp, &players.corp);
+        let scene = Scene::empty(you, runner, corp);
+        Self::with(on, scene, players, Level::default())
+    }
+
+    fn with(on: Screen, scene: Scene, players: Players, level: Level) -> Self {
         Self {
             on,
-            scene: Scene::empty(you, runner, corp),
+            scene,
             players,
-            level: Level::default(),
+            level,
             session: None,
             story: None,
             chart: Chart::default(),

@@ -22,11 +22,11 @@ use crate::choices::{Face, Look, Pen, picked_by};
 use crate::decklist::{Beside, columns};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::grid::{Carried, Cell, Grid, Item, POOL, PUBLISHED, SHELF, Shape, Under, cut, dot};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light};
+use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
 use crate::library::{DeckId, Library, Shelved, side_of};
-use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, spot};
+use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, spot};
 use crate::netrunnerdb::{Paste, Published, Search, Site, State, begins_word, open_page};
-use crate::table::{TEAL, VIEW, at};
+use crate::table::TEAL;
 use crate::theme::{Theme, accent, colour_of};
 use crate::words::plain_text_of;
 
@@ -965,14 +965,7 @@ pub fn draw(
     commands
         .spawn((
             Page,
-            Pin(at(-VIEW.x / 2.0, VIEW.y / 2.0, 0.0)),
-            Node {
-                width: px(1920),
-                height: px(1080),
-                ..spot(0.0, 0.0)
-            },
-            GlobalZIndex(7),
-            Pickable::IGNORE,
+            page(Vec2::new(1920.0, 1080.0), 7),
         ))
         .with_children(|page| {
             match editing {
@@ -1109,17 +1102,6 @@ fn over(page: &mut ChildSpawnerCommands, high: f32) {
     ));
 }
 
-fn row(gap: f32, node: Node) -> impl Bundle {
-    (
-        Node {
-            align_items: AlignItems::Center,
-            column_gap: px(gap),
-            ..node
-        },
-        Pickable::IGNORE,
-    )
-}
-
 fn over_shelf(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
     over(page, SHELF.top);
     let l = pen.letters;
@@ -1133,7 +1115,7 @@ fn over_shelf(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
     if bench.making {
         return;
     }
-    page.spawn(row(10.0, spot(392.0, 32.0)))
+    page.spawn(side_by_side(10.0, spot(392.0, 32.0)))
         .with_children(|tabs| {
             for (name, tab, wide) in [
                 ("Yours", Tab::Own, 120.0),
@@ -1144,7 +1126,7 @@ fn over_shelf(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
                 pen.choice(tabs, name, chosen, wide, Pick::Deck(Act::Tab(tab)));
             }
         });
-    page.spawn(row(12.0, spot(1052.0, 32.0)))
+    page.spawn(side_by_side(12.0, spot(1052.0, 32.0)))
         .with_children(|sides| {
             for (name, side) in [("Runner", Side::Runner), ("Corp", Side::Corp)] {
                 let pick = Pick::Deck(Act::Side(side));
@@ -1195,7 +1177,7 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
     search_field(page, field, &wanted.words, hint, true, pen.letters);
     if let Some((who, _)) = wanted.alike {
         let who = title(who).split(':').next().unwrap_or_default();
-        page.spawn(row(0.0, spot(478.0, 98.0)))
+        page.spawn(side_by_side(0.0, spot(478.0, 98.0)))
             .with_children(|toggle| {
                 let words = format!("Only {}", cut(who, 32));
                 let wide = 60.0 + 10.0 * words.chars().count() as f32;
@@ -1207,7 +1189,7 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
     }
     let factions = factions_of(bench.side);
     let all = std::iter::once(None).chain(factions.into_iter().map(Some));
-    page.spawn(row(8.0, spot(478.0, 98.0)))
+    page.spawn(side_by_side(8.0, spot(478.0, 98.0)))
         .with_children(|factions| {
             for faction in all {
                 let name = faction.map_or("All", short);
@@ -1221,7 +1203,7 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
 
 /// Leaves out what can't be played yet, or not.
 fn over_whole(page: &mut ChildSpawnerCommands, wanted: &Wanted, pen: &Pen) {
-    page.spawn(row(0.0, spot(1086.0, 98.0)))
+    page.spawn(side_by_side(0.0, spot(1086.0, 98.0)))
         .with_children(|toggle| {
             let there = !wanted.incomplete;
             let colour = pen.theme.runner.clicks;
@@ -1271,7 +1253,7 @@ fn say(
         justify_content: JustifyContent::Center,
         ..spot(0.0, top)
     };
-    page.spawn(row(0.0, node)).with_children(|line| {
+    page.spawn(side_by_side(0.0, node)).with_children(|line| {
         line.spawn((
             Node {
                 align_items: AlignItems::Center,
@@ -1338,7 +1320,7 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, p
     let side = editing.identity().side;
     let factions = factions_of(side);
     let wide = 680.0 / factions.len() as f32 - 10.0;
-    page.spawn(row(10.0, spot(642.0, 26.0)))
+    page.spawn(side_by_side(10.0, spot(642.0, 26.0)))
         .with_children(|toggles| {
             for faction in factions {
                 let there = !editing.hidden.contains(&faction);
@@ -1353,7 +1335,7 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, p
                 );
             }
         });
-    page.spawn(row(10.0, spot(44.0, 92.0)))
+    page.spawn(side_by_side(10.0, spot(44.0, 92.0)))
         .with_children(|kinds| {
             let ours = |kind: &&str| {
                 let mut all = cards::all().iter();
@@ -1367,7 +1349,7 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, p
             }
         });
     let found = count(found, "card");
-    page.spawn(row(0.0, spot(1200.0, 100.0)))
+    page.spawn(side_by_side(0.0, spot(1200.0, 100.0)))
         .with_child(l.text(&found, Size::Words, SOFT));
 }
 
@@ -1439,7 +1421,7 @@ fn who(
                 words.spawn(l.text("This could not be saved", Size::Small, WARNING));
             } else if editing.is_some() {
                 words
-                    .spawn(row(22.0, Node::default()))
+                    .spawn(side_by_side(22.0, Node::default()))
                     .with_children(|line| {
                         line.spawn(l.text("Kept as you go", Size::Small, SOFT));
                         link(line, "Decks like this", Act::Alike, l);
@@ -1499,7 +1481,7 @@ fn about(
             justify_content: JustifyContent::SpaceBetween,
             ..spot(22.0, top)
         };
-        panel.spawn(row(0.0, node)).with_children(|row| {
+        panel.spawn(side_by_side(0.0, node)).with_children(|row| {
             row.spawn(l.text(name, Size::Words, SOFT));
             let colour = if bad { WARNING } else { INK };
             row.spawn(l.text(&said, Size::Words, colour));
@@ -1528,19 +1510,21 @@ fn about(
     let over = limit.is_some_and(|limit| spent > limit);
     let y = line(panel, "Influence", said, over);
     let more = adding.map_or(0, |def| list.influence_of(def));
-    panel.spawn(row(8.0, spot(22.0, y))).with_children(|dots| {
-        let limit = limit.unwrap_or(spent);
-        // More than these would run into the edge.
-        for number in 0..limit.max(spent + more).min(26) {
-            let colour = match number {
-                _ if number >= spent + more => SOFT.with_alpha(0.25),
-                _ if number >= limit => WARNING,
-                _ if number >= spent => LIME,
-                _ => INK,
-            };
-            dots.spawn(dot(12.0, colour));
-        }
-    });
+    panel
+        .spawn(side_by_side(8.0, spot(22.0, y)))
+        .with_children(|dots| {
+            let limit = limit.unwrap_or(spent);
+            // More than these would run into the edge.
+            for number in 0..limit.max(spent + more).min(26) {
+                let colour = match number {
+                    _ if number >= spent + more => SOFT.with_alpha(0.25),
+                    _ if number >= limit => WARNING,
+                    _ if number >= spent => LIME,
+                    _ => INK,
+                };
+                dots.spawn(dot(12.0, colour));
+            }
+        });
 
     let subtypes = |wanted: Subtype| {
         let cards = list.deck.cards.iter();
@@ -1611,7 +1595,7 @@ fn about(
         justify_content: JustifyContent::SpaceBetween,
         ..spot(22.0, top)
     };
-    panel.spawn(row(0.0, node)).with_children(|row| {
+    panel.spawn(side_by_side(0.0, node)).with_children(|row| {
         for (words, colour) in each {
             row.spawn(l.text(&words, Size::Words, colour));
         }
@@ -1711,7 +1695,7 @@ fn play_words(list: &Decklist, you: Side) -> &'static str {
 fn large_key(panel: &mut ChildSpawnerCommands, words: &str, pick: Pick, pen: &mut Pen) {
     let large = Vec2::new(INSIDE, 92.0);
     panel
-        .spawn(row(0.0, spot(22.0, 862.0)))
+        .spawn(side_by_side(0.0, spot(22.0, 862.0)))
         .with_children(|keys| pen.wide_key(keys, words, None, large, pick));
 }
 
@@ -1745,7 +1729,7 @@ fn what_to_do_with(
         justify_content: JustifyContent::SpaceBetween,
         ..spot(22.0, 958.0)
     };
-    panel.spawn(row(0.0, node)).with_children(|keys| {
+    panel.spawn(side_by_side(0.0, node)).with_children(|keys| {
         let small = match copy {
             None => Some(("Keep a copy", Then::Stay)),
             // The large key does that already.
@@ -1788,7 +1772,7 @@ fn what_to_do(
     match (editing, ready) {
         (Some(_), _) => {
             panel
-                .spawn(row(0.0, spot(22.0, 958.0)))
+                .spawn(side_by_side(0.0, spot(22.0, 958.0)))
                 .with_children(|keys| {
                     let (look, pick) = if ready {
                         (Look::Main, Some(Pick::Go(Go::Play(id))))
@@ -1807,7 +1791,7 @@ fn what_to_do(
             large_key(panel, words, pick, pen);
         }
     }
-    panel.spawn(row(0.0, node)).with_children(|keys| {
+    panel.spawn(side_by_side(0.0, node)).with_children(|keys| {
         let mut small = |words, pick| small_key(keys, words, pick, pen);
         match editing {
             Some(editing) => {
