@@ -41,8 +41,8 @@ impl Level {
     pub fn effort(self) -> Effort {
         Effort {
             misjudges: match self {
-                Self::Easy => 4.0,
-                Self::Normal => 1.5,
+                Self::Easy => 0.75,
+                Self::Normal => 0.4,
                 Self::Hard => 0.0,
             },
             ..Effort::at_the_table()

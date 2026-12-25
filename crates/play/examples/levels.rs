@@ -1,7 +1,7 @@
 //! Has weaker and stronger opponents play the usual one, to tell how far apart
 //! they are.
 //!
-//! `cargo run --release -p icebreach-play --example levels -- 100 0:2x4 0:4x4 1.5:4x4`
+//! `cargo run --release -p icebreach-play --example levels -- 60 0:4x4 0.4:4x4 0.75:4x4`
 //!
 //! The first number is how many deals. Each of the others is an opponent: how far
 //! it misjudges, then how many games in the first round, and how many rounds. The
@@ -43,7 +43,7 @@ impl Who {
                 ..Effort::at_the_table()
             })
         });
-        Self::Thinks(parts.expect("something like 1.5:4x4"))
+        Self::Thinks(parts.expect("something like 0.4:4x4"))
     }
 
     fn sits(self, side: Side) -> Box<dyn Player> {
