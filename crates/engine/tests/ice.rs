@@ -167,10 +167,8 @@ fn an_icebreaker_must_be_strong_enough_and_the_right_kind() {
     let before = runner_credits(&game);
     let choice = paid(&game, cleaver, true);
     let events = choose(&mut game, choice);
-    assert!(events.contains(&Event::SubroutineBroken {
-        card: ice,
-        index: 0
-    }));
+    let broken = |event: &Event| matches!(event, Event::SubroutineBroken { card, index: 0, by } if *card == ice && by.id == cleaver);
+    assert!(events.iter().any(broken));
     assert_eq!(runner_credits(&game), before - 1);
     let events = go_on(&mut game, &[Pass]);
     assert_eq!(resolved(&events), 0);

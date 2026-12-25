@@ -114,7 +114,7 @@ pub fn each_of(count: Count) -> String {
 }
 
 /// What a counter is called.
-const fn counter(kind: Counter) -> &'static str {
+pub const fn counter(kind: Counter) -> &'static str {
     match kind {
         Counter::Credit => "credit",
         Counter::Virus => "virus counter",
@@ -332,6 +332,11 @@ pub const fn kind_of_damage(kind: DamageKind) -> &'static str {
         DamageKind::Meat => "meat",
         DamageKind::Core => "core",
     }
+}
+
+/// "3 net damage".
+pub fn damage(kind: DamageKind, amount: u32) -> String {
+    format!("{amount} {} damage", kind_of_damage(kind))
 }
 
 /// What paying something is, such as "pay 2 credits".

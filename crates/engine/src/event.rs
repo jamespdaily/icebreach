@@ -85,6 +85,9 @@ pub enum Event {
         side: Side,
         card: SeenCard,
         faceup: bool,
+        /// Whether it was just played, and goes there because it is done. Those that
+        /// linger in the play area do not.
+        from_play: bool,
     },
     /// A player trashed cards from their hand.
     TrashedFromHand {
@@ -249,9 +252,19 @@ pub enum Event {
         last: bool,
     },
     /// A subroutine was broken. They count from 0.
-    SubroutineBroken { card: ObjectId, index: usize },
+    SubroutineBroken {
+        card: ObjectId,
+        index: usize,
+        /// What broke it: the ice itself, if it was done with clicks.
+        by: Card,
+    },
     /// A subroutine began to resolve.
-    SubroutineResolved { card: Card, index: usize },
+    SubroutineResolved {
+        card: Card,
+        index: usize,
+        /// What it does.
+        effects: &'static [Effect],
+    },
     /// The Runner passed a piece of ice, or where it was.
     IcePassed { rezzed: bool },
     /// The Runner chose to end the run.
@@ -485,10 +498,12 @@ impl Event {
                 side,
                 card,
                 faceup: false,
+                from_play,
             } if *side != viewer => Self::Trashed {
                 side: *side,
                 card: card.hidden(),
                 faceup: false,
+                from_play: *from_play,
             },
             // The Runner alone sees what they access from R&D [7.1.2].
             Self::Accessed {

@@ -715,6 +715,7 @@ impl State {
         events.push(Event::Trashed {
             side,
             card: card.into(),
+            from_play: !card.def.lingers(),
             faceup: true,
         });
     }
@@ -1275,6 +1276,7 @@ impl State {
         events.push(Event::Trashed {
             side,
             card: card.into(),
+            from_play: false,
             faceup,
         });
         card
@@ -1379,6 +1381,7 @@ impl State {
             events.push(Event::Trashed {
                 side,
                 card: card.into(),
+                from_play: false,
                 faceup: true,
             });
         }

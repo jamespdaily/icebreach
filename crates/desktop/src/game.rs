@@ -12,7 +12,7 @@ use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{
     Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
 };
-use icebreach_play::{Landing, Level, Players, Runner, Scripted, Session, Story};
+use icebreach_play::{Landing, Level, Log, Players, Runner, Scripted, Session, Story};
 
 use crate::decks::Act;
 use crate::drag::Dropped;
@@ -41,6 +41,8 @@ pub enum Chart {
     #[default]
     Chance,
     Credits,
+    /// Not a line, but everything that happened.
+    Log,
 }
 
 /// What is on the table right now. While a choice plays out, this is behind
@@ -57,6 +59,8 @@ pub struct Table {
     /// What there is to say about the game, once it is over.
     pub story: Option<Story>,
     pub chart: Chart,
+    /// What the player has seen happen.
+    pub log: Log,
     /// A card held up for everyone to see.
     pub show: Option<Name>,
     /// The line saying what just happened.
@@ -131,6 +135,8 @@ pub enum Go {
     Result,
     /// The same game, told by this line.
     Chart(Chart),
+    /// Writes the game that is over to a file of its own.
+    KeepGame,
     /// On with the game that was left.
     Continue,
     Settings,
@@ -200,6 +206,7 @@ impl Table {
     /// This game, in which any new opponent will be this good.
     pub fn playing(players: Players, level: Level, session: Session) -> Self {
         let mut table = Self::with(Screen::Game, session.scene(), players, level);
+        table.log = session.log().clone();
         table.session = Some(session);
         table
     }
@@ -238,6 +245,7 @@ impl Table {
             session: None,
             story: None,
             chart: Chart::default(),
+            log: Log::default(),
             show: None,
             caption: String::new(),
             menu: None,
@@ -440,6 +448,7 @@ impl Table {
     /// Changes the table to show a beat, and returns how many seconds that
     /// takes to look right.
     fn change(&mut self, beat: &Beat) -> f32 {
+        self.log.clone_from(&beat.log);
         let takes = self.change_most(beat);
         if let Some(held) = &beat.cards_held {
             self.scene.hand.clone_from(&held.hand);
@@ -854,6 +863,7 @@ impl Table {
     fn catch_up(&mut self) {
         if let Some(session) = &self.session {
             self.scene = session.scene();
+            self.log = session.log().clone();
         }
         let looking = matches!(
             self.asking(),

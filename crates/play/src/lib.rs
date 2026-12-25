@@ -4,6 +4,7 @@
 mod corp;
 mod decks;
 mod level;
+mod log;
 pub mod money;
 pub mod net;
 mod plan;
@@ -27,6 +28,7 @@ pub use decks::{
     kind_of, simplified,
 };
 pub use level::Level;
+pub use log::{Line, Log, LogTurn, Word};
 pub use runner::Runner;
 pub use session::{Landing, RestoreError, Saved, Session};
 pub use story::{Story, Turn};

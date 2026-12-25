@@ -271,7 +271,8 @@ pub fn go(
                     (*table, *playback) = (game, shown);
                 }
             }
-            Go::Settings => {}
+            // The shelf sees to it.
+            Go::KeepGame | Go::Settings => {}
             Go::Quit => {
                 exit.write(AppExit::Success);
             }

@@ -1,6 +1,8 @@
 use icebreach_engine::ability::{
     Amount, Do, Duration, Filter, Forbidden, Pick, Price, Which, Zone,
 };
+use std::sync::Arc;
+
 use icebreach_engine::{
     Ability, Card, CardDef, Choice, Condition, Cost, Counter, DamageKind, Decision, DecisionKind,
     Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError, RunCost,
@@ -12,6 +14,7 @@ use thiserror::Error;
 
 use crate::corp;
 use crate::decks::Matchup;
+use crate::log::{Log, Writer};
 use crate::net::Net;
 use crate::plan::{self, Plan};
 use crate::reading;
@@ -46,6 +49,7 @@ pub struct Session {
     /// ends.
     asked_in: u32,
     progress: Progress,
+    log: Writer,
     /// Whether to stop wherever the player could use something.
     every_window: bool,
     /// Positions that may still be returned to, and what the opponent knew then.
@@ -149,6 +153,7 @@ struct Before {
     opponent: Opponent,
     window: Option<Game>,
     progress: Progress,
+    log: Writer,
 }
 
 /// What the player can pick, and the engine choices it stands for.
@@ -225,8 +230,10 @@ impl Session {
     /// Picks up a saved game, unless it was played under other rules.
     #[must_use]
     pub fn resume(replay: Replay) -> Option<Self> {
-        let game = Game::from_replay(replay).ok()?;
-        Some(Self::from_game(game, Side::Runner, Opponent::Corp))
+        let log = Writer::new(Side::Runner);
+        let (game, log) = log.play_back(replay, |_, _| ()).ok()?;
+        let session = Self::unasked(game, Side::Runner, Opponent::Corp);
+        Some(Self { log, ..session }.begun())
     }
 
     /// Everything it takes to go on from here another time. The one thing that is
@@ -249,7 +256,8 @@ impl Session {
         let mut opponent = Opponent::thinking(you, effort);
         let mut window = None;
         let mut progress = Progress::default();
-        let game = Game::from_replay_telling(saved.replay, |game, events| {
+        let log = Writer::new(you);
+        let (game, log) = log.play_back(saved.replay, |game, events| {
             for event in events {
                 opponent.saw(&event.seen_by(you.opponent()));
                 if let Event::TurnBegan { turn, .. } = event {
@@ -264,10 +272,12 @@ impl Session {
             window,
             asked_in: saved.asked_in,
             progress,
+            log,
             ..Self::unasked(game, you, opponent)
         };
         session.ask();
-        if stands(&session.game) != saved.stands || session.options.is_empty() {
+        let stuck = session.options.is_empty() && !session.is_over();
+        if stands(&session.game) != saved.stands || stuck {
             return Err(RestoreError::Changed);
         }
         Ok(session)
@@ -291,6 +301,12 @@ impl Session {
         self.game.replay()
     }
 
+    /// Everything the player has seen happen.
+    #[must_use]
+    pub fn log(&self) -> &Log {
+        self.log.log()
+    }
+
     /// What there is to say about the game, once it is over.
     #[must_use]
     pub fn story(&self) -> Option<Story> {
@@ -309,18 +325,23 @@ impl Session {
             window: None,
             asked_in: 0,
             progress: Progress::default(),
+            log: Writer::new(you),
             every_window: false,
             undo: Vec::new(),
         }
     }
 
     fn from_game(game: Game, you: Side, opponent: Opponent) -> Self {
-        let mut session = Self::unasked(game, you, opponent);
+        Self::unasked(game, you, opponent).begun()
+    }
+
+    /// Plays on to the first thing the player is asked.
+    fn begun(mut self) -> Self {
         let mut unseen = |_| ();
-        let mut step = Step::new(&session.game, you, &mut unseen);
-        session.play_on(&mut step);
-        session.ask();
-        session
+        let mut step = Step::new(&self.game, self.you, &mut unseen);
+        self.play_on(&mut step);
+        self.ask();
+        self
     }
 
     /// What it would take to break everything on the way into a server now.
@@ -433,6 +454,7 @@ impl Session {
             opponent: self.opponent.clone(),
             window: self.window.take(),
             progress: self.progress,
+            log: self.log.clone(),
         };
         if let Some(window) = before.window.as_ref().filter(|_| offer.in_window) {
             self.game = window.clone();
@@ -598,7 +620,7 @@ impl Session {
 
     /// Makes a choice and returns whether nothing happened.
     fn take(&mut self, step: &mut Step, choice: Choice) -> bool {
-        let events = step.take(&mut self.game, choice);
+        let events = step.take(&mut self.game, &mut self.log, choice);
         for event in &events {
             self.opponent.saw(&event.seen_by(self.you.opponent()));
             match event {
@@ -651,6 +673,7 @@ impl Session {
         self.opponent = before.opponent;
         self.window = before.window;
         self.progress = before.progress;
+        self.log = before.log;
         self.ask();
         true
     }
@@ -738,15 +761,17 @@ impl<'a> Step<'a> {
         }
     }
 
-    fn take(&mut self, game: &mut Game, choice: Choice) -> Vec<Event> {
+    fn take(&mut self, game: &mut Game, log: &mut Writer, choice: Choice) -> Vec<Event> {
         let Ok(events) = game.choose(choice) else {
             unreachable!("only choices on offer are taken")
         };
-        let view = game.view(self.you);
+        let view = Arc::new(game.view(self.you));
         self.settled |= events.iter().any(Event::prevents_undo);
         let hand: Vec<_> = view.own.hand.iter().copied().map(show::card).collect();
         let mut beats = Vec::new();
+        log.begin(vec![Arc::clone(&view)], choice);
         for event in &events {
+            log.take(event);
             if let Some(mut beat) = show::beat(&event.seen_by(self.you), &view) {
                 if let Event::Played { card, .. }
                 | Event::Installed {
@@ -764,6 +789,7 @@ impl<'a> Step<'a> {
                     left.map(|at| self.held.remove(at));
                 }
                 beat.maximum_hand_size = view.own.maximum_hand_size;
+                beat.log = log.log().clone();
                 // Nothing says where every card of the Corp's comes from or goes.
                 if self.you == Side::Corp {
                     beat.cards_held = Some(show::cards_held(&view));
@@ -792,6 +818,7 @@ impl<'a> Step<'a> {
         }
         if let Some(last) = beats.last_mut() {
             last.cards_held = Some(show::cards_held(&view));
+            last.log = log.log().clone();
         }
         for card in hand {
             if self.held.iter().all(|held| held.id != card.id) {

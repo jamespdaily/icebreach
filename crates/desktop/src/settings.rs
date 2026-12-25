@@ -9,7 +9,7 @@ use icebreach_play::Level;
 use crate::check::Check;
 use crate::choices::picked_by;
 use crate::game::{Go, Pick, Screen, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, light};
+use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light};
 use crate::menu::Picked;
 use crate::saves::write_whole;
 use crate::table::TEAL;
@@ -282,35 +282,10 @@ fn choice<'a>(
 /// Opens and closes the settings during a game.
 fn button(commands: &mut Commands, colour: Color) {
     commands
-        .spawn((
-            Drawn,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(18),
-                top: px(18),
-                width: px(46),
-                height: px(46),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: px(5),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(PANEL.with_alpha(0.62)),
-            GlobalZIndex(12),
-        ))
+        .spawn(corner_key(Drawn, 18.0, PANEL.with_alpha(0.62)))
         .with_children(|button| {
             for _ in 0..3 {
-                button.spawn((
-                    Node {
-                        width: px(22),
-                        height: px(3),
-                        ..default()
-                    },
-                    BackgroundColor(colour),
-                    Pickable::IGNORE,
-                ));
+                button.spawn(key_bar(22.0, colour));
             }
         })
         .observe(|_: On<PointerClick>, mut open: ResMut<Open>| open.0 = !open.0);

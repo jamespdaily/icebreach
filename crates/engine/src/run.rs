@@ -647,7 +647,7 @@ impl State {
         let encounter = encounter.expect("ice is being encountered");
         encounter.broken[index] = true;
         encounter.breaks.push((index, by));
-        events.push(Event::SubroutineBroken { card, index });
+        events.push(Event::SubroutineBroken { card, index, by });
     }
 
     /// The next unbroken subroutine to resolve, which then has had its turn.
@@ -662,7 +662,11 @@ impl State {
         encounter.next = index + 1;
         let effects = encounter.subroutines[index];
         let effects = self.softened().unwrap_or(effects);
-        events.push(Event::SubroutineResolved { card: ice, index });
+        events.push(Event::SubroutineResolved {
+            card: ice,
+            index,
+            effects,
+        });
         self.note_subroutine(events);
         Some((ice, effects))
     }
@@ -963,6 +967,7 @@ impl State {
         events.push(Event::Trashed {
             side: Side::Corp,
             card: card.into(),
+            from_play: false,
             faceup: true,
         });
     }
