@@ -12,7 +12,7 @@ use crate::console;
 use crate::counters::Control;
 use crate::drag::Dragging;
 use crate::game::{Happened, Playback, Screen, Table};
-use crate::layout::{CARD, Grip, ICE, Place, Zone, places};
+use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
 use crate::result;
 use crate::shafts::ServerPad;
 use crate::table::{TEAL, VIEW, at};
@@ -305,10 +305,13 @@ pub fn pin(
     }
 }
 
-/// A row of things centred on a point of the table.
 fn pinned(spot: Vec3) -> impl Bundle {
+    (Redrawn, pinned_at(spot))
+}
+
+/// A row of things centred on a point of the table.
+pub fn pinned_at(spot: Vec3) -> impl Bundle {
     (
-        Redrawn,
         Pin(spot),
         Node {
             position_type: PositionType::Absolute,
@@ -362,7 +365,7 @@ pub fn draw(
             Caption,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(caption_at(&table)),
+                top: px(table.layout().saying),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
                 ..default()
@@ -379,11 +382,7 @@ pub fn draw(
                 Caption,
                 Node {
                     position_type: PositionType::Absolute,
-                    // Under the clicks and the keys.
-                    top: percent(match scene.you {
-                        Side::Runner => 57,
-                        Side::Corp => 41,
-                    }),
+                    top: percent(table.layout().words),
                     right: px(24),
                     ..default()
                 },
@@ -411,15 +410,6 @@ pub fn draw(
     }
     if scene.ending.is_some() && !busy {
         result::way_back(&mut commands, &mut pen);
-    }
-}
-
-/// How far down the line saying what just happened is: clear of the backs of the
-/// Runner's cards if those are up there.
-fn caption_at(table: &Table) -> f32 {
-    match table.you() {
-        Side::Runner => 8.0,
-        Side::Corp => 92.0,
     }
 }
 
@@ -659,7 +649,7 @@ fn piles(commands: &mut Commands, table: &Table, l: &Letters) {
     }
     if scene.you == Side::Corp {
         commands
-            .spawn((pinned(at(0.0, 3.50, 0.0)), plate()))
+            .spawn((pinned(at(0.0, GRIP_COUNT_Y, 0.0)), plate()))
             .with_children(|row| l.pile(row, None, "Grip", Some(scene.grip)));
     }
 }
@@ -971,7 +961,7 @@ pub fn say_landing(
             Saying,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(caption_at(&table) + 4.0),
+                top: px(table.layout().saying + 4.0),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
                 ..default()
@@ -1247,10 +1237,9 @@ pub fn explain(
             (at(layout.stack.x, layout.stack.y + away, 0.0), LIME)
         }
         Control::Rd => {
-            let servers = &table.scene.board.servers;
-            let number = servers.iter().position(|server| server.name == "R&D");
-            let lane = layout.lane(number.unwrap_or(0), servers.len());
-            (at(lane.x, layout.root_y + 0.95, 0.0), LIME)
+            let lane = layout.lane_of(&table.scene.board, "R&D");
+            let x = lane.map_or(0.0, |lane| lane.x);
+            (at(x, layout.root_y + 0.95, 0.0), LIME)
         }
         Control::Credits => (by_console(&table, table.you()), LIME),
         Control::Tag => (runners, WARNING),

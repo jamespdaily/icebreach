@@ -399,6 +399,12 @@ pub fn breaks_limited_to_one_except(def: &CardDef) -> Option<Subtype> {
     })
 }
 
+/// Whether a card has credits on it that come back every turn.
+pub fn refills(def: &CardDef) -> bool {
+    let recurring = |constant: &Constant| matches!(constant, Constant::Recurring(_));
+    def.constants().any(recurring)
+}
+
 /// Whether its owner wins the game once nothing is left on this.
 pub fn wins_when_empty(def: &CardDef) -> bool {
     let wins = |ability: &Ability| {

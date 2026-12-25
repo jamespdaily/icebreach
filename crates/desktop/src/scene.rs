@@ -354,12 +354,9 @@ pub fn stir(
             corp.accent
         };
         // It starts at the server a run is on, or in the middle.
-        let servers = &table.scene.board.servers;
         let on = table.scene.run.as_ref().and_then(|run| {
-            let number = servers
-                .iter()
-                .position(|server| server.name == run.server)?;
-            Some(table.layout().lane(number, servers.len()).x)
+            let lane = table.layout().lane_of(&table.scene.board, &run.server)?;
+            Some(lane.x)
         });
         let (colour, power) = match beat.kind {
             "turn" => (mine, 1.5),

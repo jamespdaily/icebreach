@@ -602,10 +602,7 @@ pub fn pieces(ice: usize) -> String {
 /// What picking one of the options a card gives this player does, in words for
 /// them.
 pub fn option(effects: &[Effect], by: Side) -> String {
-    let deck = match by {
-        Side::Corp => "R&D",
-        Side::Runner => "your stack",
-    };
+    let deck = deck_of(by);
     let all = effects.iter().map(|effect| match effect {
         Effect::GainClicks(clicks) => format!("gain {}", count(*clicks as usize, "click")),
         Effect::Run(plan) => format!("run {}", servers(plan.servers)),
@@ -732,12 +729,17 @@ fn first_pick(effects: &[Effect]) -> Option<&Pick> {
         })
 }
 
-/// "card of R&D", "3 cards of your stack".
-fn top_of(cards: Amount, deck: Side) -> String {
-    let deck = match deck {
+/// What this side draws from, as the Runner would say it.
+pub const fn deck_of(side: Side) -> &'static str {
+    match side {
         Side::Corp => "R&D",
         Side::Runner => "your stack",
-    };
+    }
+}
+
+/// "card of R&D", "3 cards of your stack".
+fn top_of(cards: Amount, deck: Side) -> String {
+    let deck = deck_of(deck);
     match cards {
         Amount::Fixed(1) => format!("card of {deck}"),
         cards => format!("{} of {deck}", number(cards, "card")),
@@ -1395,7 +1397,7 @@ fn when(condition: &Condition) -> String {
                 kinds(*cards, like)
             )
         }
-        Condition::TypeNamed(kind) => format!("if the Corp chose {}s", type_of_card(*kind)),
+        Condition::TypeNamed(kind) => format!("if the Corp chose {}", types_of_card(*kind)),
         Condition::ActionPhaseOf(side) => {
             format!("during {} action phase", whose(*side))
         }

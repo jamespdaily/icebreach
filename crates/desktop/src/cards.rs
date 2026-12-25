@@ -9,17 +9,16 @@ use std::thread;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use icebreach_engine::{CardType, Side};
 use icebreach_play::Players;
 use icebreach_play::show::Name;
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
-use crate::layout::{CARD, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, places, seats};
+use crate::layout::{CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, places, seats};
 use crate::mesh::Shape;
 use crate::scene::Layer;
-use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, seen};
+use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, picture, seen};
 use crate::theme::Theme;
 use crate::turn::Turn;
 
@@ -141,17 +140,7 @@ fn folded() -> Image {
             pixels.extend(on.map(|part| part as u8));
         }
     }
-    Image::new(
-        Extent3d {
-            width: wide as u32,
-            height: tall as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
+    picture(wide as u32, tall as u32, pixels)
 }
 
 /// What is printed is shown just as it is, whatever is behind it.
@@ -518,12 +507,10 @@ fn resting(place: &Place) -> Transform {
 
 /// Where a card that has just turned up comes from.
 fn origin(place: &Place, table: &Table) -> Transform {
-    let servers = &table.scene.board.servers;
     let layout = table.layout();
-    let strips = layout.lanes(servers.len());
     let lane = |name: &str| {
-        let number = servers.iter().position(|server| server.name == name);
-        number.map_or(0.0, |number| strips[number].x)
+        let lane = layout.lane_of(&table.scene.board, name);
+        lane.map_or(0.0, |lane| lane.x)
     };
     let (x, y) = match place.zone {
         Zone::Hand | Zone::Grip if place.side == Side::Runner => (layout.stack.x, layout.stack.y),
@@ -533,7 +520,7 @@ fn origin(place: &Place, table: &Table) -> Transform {
         Zone::Show => match &table.scene.run {
             Some(run) => (lane(&run.server), layout.root_y),
             // Out of the grip on the other side of the table.
-            None if place.side == Side::Runner && table.you() == Side::Corp => (0.0, 4.22),
+            None if place.side == Side::Runner && table.you() == Side::Corp => (0.0, GRIP_Y),
             None => (lane("HQ"), layout.root_y),
         },
         // From where they sat while decks were picked.
@@ -937,12 +924,8 @@ pub fn dim(
         shade.base_color.set_alpha(0.52 * dark);
     }
     let layout = table.layout();
-    let strips = layout.lanes(table.scene.board.servers.len());
-    let running = table.scene.run.as_ref().and_then(|run| {
-        let mut servers = table.scene.board.servers.iter();
-        let number = servers.position(|server| server.name == run.server)?;
-        Some(strips[number])
-    });
+    let running = table.scene.run.as_ref();
+    let running = running.and_then(|run| layout.lane_of(&table.scene.board, &run.server));
     for (card, parts) in &cards {
         let place = &card.place;
         let aside = match place.zone {

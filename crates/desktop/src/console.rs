@@ -54,13 +54,7 @@ fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
                 FAR_CREDITS,
                 |blade, l| {
                     blade.spawn(row(9.0)).with_children(|row| {
-                        row.spawn(l.symbol(&l.credit, 32.0, INK));
-                        let credits = credits(scene, side).to_string();
-                        row.spawn(l.text(&credits, Size::Purse, INK));
-                        if side == Side::Runner && scene.run_credits > 0 {
-                            let more = format!("+{}", scene.run_credits);
-                            row.spawn(l.text(&more, Size::Figure, INK));
-                        }
+                        purse(row, scene, side, 32.0, INK, l);
                     });
                 },
             );
@@ -110,13 +104,7 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
                         ))
                         .with_children(|blade| {
                             blade.spawn(row(10.0)).with_children(|row| {
-                                row.spawn(l.symbol(&l.credit, 36.0, INK));
-                                let credits = credits(scene, side).to_string();
-                                row.spawn(l.text(&credits, Size::Purse, INK));
-                                if side == Side::Runner && scene.run_credits > 0 {
-                                    let more = format!("+{}", scene.run_credits);
-                                    row.spawn(l.text(&more, Size::Figure, LIME));
-                                }
+                                purse(row, scene, side, 36.0, LIME, l);
                             });
                             if usable {
                                 blade.spawn(l.text("+1", Size::Figure, INK));
@@ -136,6 +124,23 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
                 }
             });
         });
+}
+
+/// The credits of a side, and in this colour what the Runner has only for the run.
+fn purse(
+    row: &mut ChildSpawnerCommands,
+    scene: &Scene,
+    side: Side,
+    symbol: f32,
+    more: Color,
+    l: &Letters,
+) {
+    row.spawn(l.symbol(&l.credit, symbol, INK));
+    row.spawn(l.text(&credits(scene, side).to_string(), Size::Purse, INK));
+    if side == Side::Runner && scene.run_credits > 0 {
+        let extra = format!("+{}", scene.run_credits);
+        row.spawn(l.text(&extra, Size::Figure, more));
+    }
 }
 
 pub fn credits(scene: &Scene, side: Side) -> u32 {

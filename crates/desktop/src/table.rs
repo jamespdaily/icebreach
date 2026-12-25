@@ -114,13 +114,17 @@ fn paint(light: impl Fn(f32, f32) -> f32) -> Image {
     let data = (0..SIDE * SIDE)
         .flat_map(|n| [(light(part(n % SIDE), part(n / SIDE)) * 255.0) as u8; 4])
         .collect();
-    let size = Extent3d {
-        width: SIDE,
-        height: SIDE,
-        depth_or_array_layers: 1,
-    };
+    picture(SIDE, SIDE, data)
+}
+
+/// An image out of its pixels, 4 bytes each.
+pub fn picture(width: u32, height: u32, data: Vec<u8>) -> Image {
     Image::new(
-        size,
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8Unorm,
@@ -238,10 +242,8 @@ pub fn draw_piles(
         return;
     }
     let board = &table.scene.board;
-    let servers = &board.servers;
-    let rd = servers.iter().position(|server| server.name == "R&D");
     let layout = table.layout();
-    let rd = rd.map_or(0.0, |number| layout.lane(number, servers.len()).x);
+    let rd = layout.lane_of(board, "R&D").map_or(0.0, |lane| lane.x);
     for (_, pile, mut place, mut visible) in &mut piles {
         let (count, spot, width) = match pile {
             Pile::Stack => (table.scene.deck, layout.stack, layout.pile),

@@ -1,13 +1,17 @@
 //! What the player is offered and asked when they play the Corp, and where they
 //! are asked at all.
 
-use icebreach_engine::ability::{Constant, Do, Effect, Price, Trigger};
+use icebreach_engine::ability::{Do, Effect, Price, Trigger};
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Condition, Counter, Decision, DecisionKind, Destination,
-    Game, InstalledView, ObjectId, ServerId, Side, View, WinReason,
+    Ability, Card, CardDef, CardType, Choice, Condition, Counter, Decision, DecisionKind,
+    Destination, Game, InstalledView, ObjectId, ServerId, Side, View, WinReason,
 };
 
-use super::{Offer, costs, defences, find, goes_on, ice_place, is_between, is_ice, picks_to};
+use super::{
+    CARRY_ON, Offer, Progress, costs, defences, find, from_asker, goes_on, ice_place, is_between,
+    is_ice, picks_to,
+};
+use crate::corp;
 use crate::plan;
 use crate::reading;
 use crate::show::{self, Ending, Shown, Spot};
@@ -21,7 +25,7 @@ enum Moment {
     /// Before the Corp's turn formally begins, while cards can still be rezzed in
     /// time for it [5.6.1b].
     BeforeTurn,
-    /// The Runner approaches ice that is not rezzed.
+    /// The Runner approaches ice that can be rezzed now.
     AtIce(ObjectId),
     /// The Runner is past all the ice and gets into this server next.
     AtServer(ServerId),
@@ -35,6 +39,10 @@ impl Moment {
             return None;
         }
         let view = game.view(YOU);
+        let can_rez = |card| {
+            let mut options = game.decision().into_iter().flat_map(|it| &it.options);
+            options.any(|choice| rezzed(*choice) == Some(card))
+        };
         let Some(run) = &view.run else {
             let before = view.active == YOU && begun < view.turn;
             return Some(if before {
@@ -45,10 +53,8 @@ impl Moment {
         };
         Some(match run.ice {
             _ if run.encounter.is_some() => Self::Other,
-            Some(ice) => match installed(&view, ice) {
-                Some(ice) if !ice.faceup => Self::AtIce(ice.card.id),
-                _ => Self::Other,
-            },
+            Some(ice) if can_rez(ice) => Self::AtIce(ice),
+            Some(_) => Self::Other,
             None if run.ice_ahead == 0 && !run.successful => Self::AtServer(run.server),
             None => Self::Other,
         })
@@ -57,8 +63,8 @@ impl Moment {
 
 /// Whether to ask the player what to use here. They are left alone unless there
 /// is something they may well want to do now, and could not do later.
-pub fn stops_at(game: &Game, begun: u32, let_in: bool) -> bool {
-    let (Some(moment), Some(decision)) = (Moment::of(game, begun), game.decision()) else {
+pub fn stops_at(game: &Game, progress: Progress) -> bool {
+    let (Some(moment), Some(decision)) = (Moment::of(game, progress.begun), game.decision()) else {
         return false;
     };
     let view = game.view(YOU);
@@ -67,7 +73,7 @@ pub fn stops_at(game: &Game, begun: u32, let_in: bool) -> bool {
             .and_then(|card| find(&view, card))
             .is_some_and(works_from_the_start),
         (Moment::AtIce(ice), choice) => rezzed(choice) == Some(ice),
-        (Moment::AtServer(server), choice) if !let_in => match choice {
+        (Moment::AtServer(server), choice) if !progress.let_in => match choice {
             Choice::UsePaid { card, ability } => {
                 let ability = find(&view, card).and_then(|def| def.abilities.get(ability));
                 ability.is_some_and(is_about_runs)
@@ -94,9 +100,7 @@ const fn rezzed(choice: Choice) -> Option<ObjectId> {
 
 /// Whether a card has to be rezzed before a turn begins to be of use in it.
 fn works_from_the_start(def: &CardDef) -> bool {
-    let recurring = |constant: &Constant| matches!(constant, Constant::Recurring(_));
-    reading::triggers(def).any(|trigger| *trigger == Trigger::TurnBegan)
-        || def.constants().any(recurring)
+    reading::triggers(def).any(|trigger| *trigger == Trigger::TurnBegan) || reading::refills(def)
 }
 
 /// Whether an ability is for stopping or redirecting a run.
@@ -116,18 +120,13 @@ fn is_about_runs(ability: &Ability) -> bool {
 }
 
 fn installed(view: &View, id: ObjectId) -> Option<&InstalledView> {
-    let servers = view.servers.iter();
-    let mut cards = servers.flat_map(|server| server.ice.iter().chain(&server.root));
-    cards.find(|installed| installed.card.id == id)
+    show::installed_cards(view).find(|installed| installed.card.id == id)
 }
 
 /// Whether a card is in or in front of a server.
 fn is_at(view: &View, server: ServerId, card: ObjectId) -> bool {
     let mut servers = view.servers.iter().filter(|it| it.id == server);
-    servers.any(|server| {
-        let mut cards = server.ice.iter().chain(&server.root);
-        cards.any(|installed| installed.card.id == card)
-    })
+    servers.any(|server| corp::holds(server, card))
 }
 
 pub fn offers(game: &Game, begun: u32) -> Vec<Offer> {
@@ -213,7 +212,11 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         ),
         Choice::Install { card, at } => install(view, card, at, false),
         Choice::InstallFaceup { card, at } => install(view, card, at, true),
-        Choice::Purge => plain("basic", "Purge virus counters", &viruses(view)),
+        // Only worth pointing out while there are any.
+        Choice::Purge => match viruses(view) {
+            0 => plain("basic", PURGE, "There are none."),
+            viruses => plain("purge", PURGE, &format!("There are {viruses}.")),
+        },
         Choice::Advance(card) => Shown {
             detail: progress(view, card),
             ..about("rig", card, format!("Advance {}", title(card)))
@@ -284,7 +287,7 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         }
         Choice::Pass => {
             let shown = super::describe(view, decision, choice);
-            if shown.label == "Carry on" {
+            if shown.label == CARRY_ON {
                 plain("step", "None of them", "")
             } else {
                 shown
@@ -383,16 +386,12 @@ fn worth(def: Option<&CardDef>) -> String {
     }
 }
 
-fn viruses(view: &View) -> String {
-    let servers = view.servers.iter();
-    let theirs = servers.flat_map(|server| server.ice.iter().chain(&server.root));
-    let all = theirs
-        .chain(&view.rig)
-        .map(|card| card.counters[Counter::Virus]);
-    match all.sum::<u32>() {
-        0 => "There are none.".to_owned(),
-        viruses => format!("There are {viruses}."),
-    }
+const PURGE: &str = "Purge virus counters";
+
+/// How many virus counters purging would remove.
+fn viruses(view: &View) -> u32 {
+    let all = show::installed_cards(view).chain(&view.rig);
+    all.map(|card| card.counters[Counter::Virus]).sum()
 }
 
 /// Which server a card is in or in front of.
@@ -406,11 +405,7 @@ fn where_it_is(view: &View, id: ObjectId) -> String {
         let place = place.split_once(", ").map_or("", |(_, place)| place);
         return format!("{}.", text::sentence(place));
     }
-    let mut servers = view.servers.iter();
-    let server = servers.find(|server| server.root.iter().any(|card| card.card.id == id));
-    server.map_or_else(String::new, |server| {
-        format!("In {}.", text::server(server.id))
-    })
+    show::holding(view, id).map_or_else(String::new, |server| format!("In {server}."))
 }
 
 /// What the player is asked, and more about it. `begun` is the last turn that has
@@ -420,13 +415,7 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
         return Default::default();
     };
     let ask = |title: &str, detail: String| (title.to_owned(), detail);
-    let from_asker = || {
-        let title = decision.asked_by.map_or("", |asked| asked.card.def.title);
-        match title.split(':').next().unwrap_or(title) {
-            "" => String::new(),
-            card => format!("{}.", card.trim_end_matches(['!', '.'])),
-        }
-    };
+    let from_asker = || from_asker(decision);
     let effect = decision.asked_by.map(|asked| asked.effect);
     if let Some(moment) = Moment::of(game, begun) {
         return match moment {
@@ -599,10 +588,7 @@ pub fn ending(game: &Game) -> Option<Ending> {
     let outcome = game.outcome()?;
     let won = outcome.winner == YOU;
     let view = game.view(YOU);
-    let taken = |cards: &[icebreach_engine::Card]| {
-        let titles: Vec<_> = cards.iter().map(|card| card.def.title).collect();
-        show::list(&titles)
-    };
+    let taken = |cards: &[Card]| show::list(&show::titles(cards));
     let (title, detail) = match (won, outcome.reason) {
         (true, WinReason::Flatlined) => (
             "Runner flatlined",

@@ -2,7 +2,6 @@
 //! server's shaft, and the ice it meets is thrown up large with what it does.
 
 use bevy::prelude::*;
-use icebreach_engine::Side;
 use icebreach_play::show::{IceShown, Name};
 
 use crate::cards::{Card, CardArt};
@@ -256,17 +255,13 @@ pub fn project(
     let (Some(run), Some(ice), false) = (run, ice, standing) else {
         return;
     };
-    let servers = &table.scene.board.servers;
-    let number = servers.iter().position(|server| server.name == run.server);
     let layout = table.layout();
-    let lane = layout.lane(number.unwrap_or(0), servers.len());
+    let Some(lane) = layout.lane_of(&table.scene.board, &run.server) else {
+        return;
+    };
     // Beside the ice and clear of it, with room to the right for its words.
     let aside = lane.width / 2.0 + 0.1 + WIDTH * NEARER / 2.0;
-    // The Corp's keys are close to its central servers, so those have it at the left.
-    let (last, y) = match table.you() {
-        Side::Runner => (0.9, 1.12),
-        Side::Corp => (-0.9, -0.32),
-    };
+    let (last, y) = layout.hologram;
     let x = if lane.x < last {
         lane.x + aside
     } else {

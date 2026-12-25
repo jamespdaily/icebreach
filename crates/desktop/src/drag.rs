@@ -13,7 +13,7 @@ use icebreach_play::Landing;
 
 use crate::cards::Card;
 use crate::game::{Pick, Playback, Table};
-use crate::hud::{INK, LIME, Letters, Pin, Size, plate};
+use crate::hud::{INK, LIME, Letters, Size, pinned_at, plate};
 use crate::layout::{CARD, Grip, HELD, ICE, Place, Slot, Zone};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_WAY_UP, TEAL, at, ease, fade, glow, shine};
@@ -430,19 +430,9 @@ pub fn draw_slots(
 fn label<'a>(commands: &'a mut Commands, spot: Vec2) -> EntityCommands<'a> {
     commands.spawn((
         Free,
-        Pin(at(spot.x, spot.y, 0.0)),
-        Node {
-            position_type: PositionType::Absolute,
-            align_items: AlignItems::Center,
-            column_gap: px(5),
-            padding: UiRect::axes(px(9), px(3)),
-            border_radius: BorderRadius::all(px(7)),
-            ..default()
-        },
+        pinned_at(at(spot.x, spot.y, 0.0)),
         plate(),
-        UiTransform::from_translation(Val2::percent(-50.0, -50.0)),
         GlobalZIndex(6),
-        Pickable::IGNORE,
     ))
 }
 

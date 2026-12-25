@@ -2,7 +2,9 @@ use crate::ongoing::Spending;
 use crate::run::{Accessed, RunCost};
 use crate::server::{Installed, Kinds};
 use crate::state::State;
-use crate::{Card, Counters, Destination, Effect, ObjectId, PlayedCard, SeenCard, ServerId, Side};
+use crate::{
+    Card, CardType, Counters, Destination, Effect, ObjectId, PlayedCard, SeenCard, ServerId, Side,
+};
 
 /// The game as one player is allowed to see it.
 #[derive(Clone, Debug)]
@@ -123,6 +125,8 @@ pub struct InstalledView {
     /// How many advancement counters it takes to score it now, if it is a
     /// known agenda.
     pub requirement: Option<u32>,
+    /// What it costs to rez now, if it is a known card that can be.
+    pub rez_cost: Option<u32>,
     /// How many subroutines it has before its printed ones, and after them, if
     /// it is known ice.
     pub extra_subroutines: (usize, usize),
@@ -344,6 +348,11 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
             let id = installed.card.id;
             let accessed = breach.is_some_and(|breach| breach.has_accessed(id));
             let visible = installed.is_faceup() || installed.card.def.side == viewer || accessed;
+            let card = installed.card;
+            let can_be_rezzed = visible
+                && card.def.side == Side::Corp
+                && !installed.is_faceup()
+                && !matches!(card.def.card_type, CardType::Agenda { .. });
             InstalledView {
                 card: seen(installed.card, visible),
                 faceup: installed.is_faceup(),
@@ -357,6 +366,7 @@ fn installed(state: &State, cards: &[Installed], viewer: Side) -> Vec<InstalledV
                 } else {
                     None
                 },
+                rez_cost: can_be_rezzed.then(|| state.rez_cost(card)),
                 extra_subroutines: if visible && installed.card.def.is_ice() {
                     let (all, printed) = state.subroutines(installed.card);
                     (printed.start, all.len() - printed.end)

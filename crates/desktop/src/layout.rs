@@ -88,7 +88,21 @@ pub struct Layout {
     /// The part of the table where a card goes that has no one place there: the
     /// middle and the size.
     pub open: (Vec2, Vec2),
+    /// The line saying what just happened, in pixels from the top: clear of the
+    /// backs of the Runner's cards if those are up there.
+    pub saying: f32,
+    /// What a card held up says, in percent from the top: under the clicks and the
+    /// keys.
+    pub words: f32,
+    /// Ice that is being faced stands to the right of lanes this far to the left,
+    /// and to the left of the others, and this high.
+    pub hologram: (f32, f32),
 }
+
+/// How high the middle of the Runner's grip is for the Corp, and the number of
+/// cards in it.
+pub const GRIP_Y: f32 = 4.22;
+pub const GRIP_COUNT_Y: f32 = 3.50;
 
 /// The corner that is the player's.
 const NEAR: Corner = Corner {
@@ -137,6 +151,9 @@ static RUNNERS: Layout = Layout {
     lines: Vec2::new(1.9, -0.5),
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
+    saying: 8.0,
+    words: 57.0,
+    hologram: (0.9, 1.12),
 };
 
 static CORPS: Layout = Layout {
@@ -171,6 +188,9 @@ static CORPS: Layout = Layout {
     lines: Vec2::new(1.9, 0.62),
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
+    saying: 92.0,
+    words: 41.0,
+    hologram: (-0.9, -0.32),
 };
 
 /// The part of the table a card is on.
@@ -270,6 +290,13 @@ impl Layout {
             .collect()
     }
 
+    /// The strip of a server by its name, if there is one.
+    pub fn lane_of(&self, board: &Board, name: &str) -> Option<Lane> {
+        let servers = &board.servers;
+        let number = servers.iter().position(|server| server.name == name)?;
+        Some(self.lane(number, servers.len()))
+    }
+
     /// Where a piece of ice lies. The innermost is number 0.
     pub fn ice_y(&self, lane: Lane, number: usize, of: usize) -> f32 {
         let (first, last) = self.ice;
@@ -311,10 +338,8 @@ impl Layout {
         let (at, wide) = match self.you {
             Side::Runner => (self.heap, self.pile),
             Side::Corp => {
-                let mut servers = board.servers.iter();
-                let number = servers.position(|server| server.name == "Archives");
-                let lane = self.lane(number.unwrap_or(0), board.servers.len());
-                (Vec2::new(lane.x, self.root_y), self.root)
+                let x = self.lane_of(board, "Archives").map_or(0.0, |lane| lane.x);
+                (Vec2::new(x, self.root_y), self.root)
             }
         };
         (at, Vec2::new(wide, wide * CARD))
@@ -513,7 +538,7 @@ fn grip(count: usize) -> Vec<Place> {
                 hidden: false,
                 side: Side::Runner,
                 zone: Zone::Grip,
-                at: Vec2::new(off * step, 4.22 + 0.02 * off.abs()),
+                at: Vec2::new(off * step, GRIP_Y + 0.02 * off.abs()),
                 height: 0.3 + 0.008 * i as f32,
                 width: 0.78,
                 turn: 0.05 * off * (step / 0.32),

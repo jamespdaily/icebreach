@@ -683,7 +683,7 @@ fn keys(
                     (false, Side::Corp, None) => ("Runner\u{2019}s turn", Look::Dark),
                 };
                 ending = Some(pen.key(column, words, &[], look, number.map(Pick::Option)));
-                if let Some(number) = purging(table) {
+                if let Some(number) = table.options().iter().position(|it| it.group == "purge") {
                     let costs = &table.options()[number].costs;
                     let pick = Some(Pick::Option(number));
                     pen.key(column, "Purge viruses", costs, Look::Other, pick);
@@ -696,20 +696,6 @@ fn keys(
     if let Some(key) = ending {
         commands.entity(key).insert(Control::EndTurn);
     }
-}
-
-/// The number of the option to purge virus counters, if there are any.
-fn purging(table: &Table) -> Option<usize> {
-    let scene = &table.scene;
-    let servers = scene.board.servers.iter();
-    let on_the_corps = servers.flat_map(|server| {
-        let ice = server.ice.iter().map(|ice| ice.virus);
-        ice.chain(server.root.iter().map(|card| card.virus))
-    });
-    let any = on_the_corps
-        .chain(scene.rig.iter().map(|card| card.virus))
-        .any(|count| count > 0);
-    table.only("basic", "Purge virus counters").filter(|_| any)
 }
 
 /// Whether the player has to answer something before they can go on.

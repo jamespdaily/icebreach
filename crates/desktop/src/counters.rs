@@ -182,10 +182,8 @@ pub fn light(
             Control::Stack => place.translation.y = pile_height(table.scene.deck) + 0.004,
             Control::Rd => {
                 let board = &table.scene.board;
-                let mut servers = board.servers.iter();
-                if let Some(number) = servers.position(|server| server.name == "R&D") {
-                    let layout = table.layout();
-                    let lane = layout.lane(number, board.servers.len());
+                let layout = table.layout();
+                if let Some(lane) = layout.lane_of(board, "R&D") {
                     let tall = pile_height(board.deck) + 0.004;
                     place.translation = at(lane.x, layout.root_y, tall);
                 }

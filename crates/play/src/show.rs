@@ -495,11 +495,10 @@ pub fn ice(view: &View, installed: &InstalledView) -> Option<IceShown> {
     Some(known_ice(view, card, installed.strength))
 }
 
-/// What a card of the player's costs to rez, if it is not rezzed.
+/// What a card of the player's costs to rez now, if it is not rezzed.
 fn rez_cost(view: &View, installed: &InstalledView) -> Option<u32> {
-    let yours = reader(view) == Side::Corp && !installed.faceup;
-    let def = installed.card.known.filter(|_| yours)?.def;
-    (!matches!(def.card_type, CardType::Agenda { .. })).then_some(def.cost)
+    let yours = reader(view) == Side::Corp;
+    installed.rez_cost.filter(|_| yours)
 }
 
 /// The subroutines on ice, with any it has gained for the encounter.
@@ -542,20 +541,21 @@ fn known_ice(view: &View, card: Card, strength: Option<u32>) -> IceShown {
         kind: text::kind(card.def),
         strength: strength.or(card.def.strength()).unwrap_or(0),
         place: text::place(card.def),
-        subroutines: subroutines(view, card)
-            .into_iter()
-            .map(|effects| {
-                let (main, more) = text::subroutine(effects);
-                let told = |text: &str| text::told_to(reader(view), text);
-                (told(&main), told(&more))
-            })
-            .collect(),
+        subroutines: told(reader(view), subroutines(view, card)),
     }
 }
 
 /// The subroutines printed on ice that is not in play, for this reader.
 pub fn printed(reader: Side, def: &CardDef) -> Vec<(String, String)> {
-    let subroutines = def.subroutines().map(|effects| {
+    told(reader, def.subroutines())
+}
+
+/// What subroutines do, in words for this reader.
+fn told<'a>(
+    reader: Side,
+    subroutines: impl IntoIterator<Item = &'a [Effect]>,
+) -> Vec<(String, String)> {
+    let subroutines = subroutines.into_iter().map(|effects| {
         let (main, more) = text::subroutine(effects);
         (text::told_to(reader, &main), text::told_to(reader, &more))
     });
@@ -1168,10 +1168,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 "{} arranged the top {} of {}",
                 who(*side),
                 text::count(*cards, "card"),
-                match deck {
-                    Side::Corp => "R&D",
-                    Side::Runner => "your stack",
-                }
+                text::deck_of(*deck)
             ),
             ..plain("arranged", *side, u32::try_from(*cards).ok()?)
         },
@@ -1463,13 +1460,13 @@ fn in_rig(view: &View, card: ObjectId) -> Vec<Name> {
 }
 
 /// The Corp's installed cards.
-fn installed_cards(view: &View) -> impl Iterator<Item = &InstalledView> {
+pub fn installed_cards(view: &View) -> impl Iterator<Item = &InstalledView> {
     let servers = view.servers.iter();
     servers.flat_map(|server| server.ice.iter().chain(&server.root))
 }
 
 /// The server a card is installed in or in front of.
-fn holding(view: &View, card: ObjectId) -> Option<String> {
+pub fn holding(view: &View, card: ObjectId) -> Option<String> {
     let mut servers = view.servers.iter();
     let holds = |server: &&icebreach_engine::ServerView| {
         let mut cards = server.ice.iter().chain(&server.root);
@@ -1488,7 +1485,7 @@ pub fn names(cards: &[Card]) -> Vec<Name> {
     cards.iter().map(|card| card.def.id).collect()
 }
 
-fn titles(cards: &[Card]) -> Vec<&'static str> {
+pub fn titles(cards: &[Card]) -> Vec<&'static str> {
     cards.iter().map(|card| card.def.title).collect()
 }
 

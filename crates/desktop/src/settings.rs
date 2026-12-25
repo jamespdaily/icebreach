@@ -101,12 +101,12 @@ impl Remembered {
         };
         let usual = Self::default();
         let backgrounds = value("backgrounds").and_then(Backgrounds::named);
-        let stops = Stops::ALL.into_iter();
-        let mut stops = stops.filter(|stops| value("stops") == Some(stops.word()));
+        let mut stops = Stops::ALL.into_iter();
+        let stops = stops.find(|stops| value("stops") == Some(stops.word()));
         let decks = value("decks").and_then(Picked::named);
         Self {
             backgrounds: backgrounds.unwrap_or(usual.backgrounds),
-            stops: stops.next().unwrap_or(usual.stops),
+            stops: stops.unwrap_or(usual.stops),
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
                 you: match value("side") {
