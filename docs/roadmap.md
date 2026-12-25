@@ -18,7 +18,7 @@ and not agreed on.
    Corp that thinks as hard, it wins about 1 game in 3 (83 of 239). Thinking 4
    times as hard, as it does at the table, it won 86 of 200, too few games to be
    sure that is better. Neither a safer grip nor learning from games where both
-   sides think harder won it more. It runs itself out of credits: in the 10
+   sides think harder, nor looking a round further, clearly won it more. It runs itself out of credits: in the 10
    flatlines by Measured Response looked at, it had 7 or fewer and needed 8.
 4. **Self-play.** The network also suggests moves, and learns from what the
    search makes of them, against a pool of its older versions. The Corp comes
