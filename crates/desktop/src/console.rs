@@ -3,6 +3,8 @@
 //! The clicks that are left are over the key that ends the turn.
 
 use bevy::prelude::*;
+use icebreach_engine::Side;
+use icebreach_play::show::Scene;
 
 use crate::choices::{Cut, Look, Pen, fading};
 use crate::counters::{Control, control_with};
@@ -10,11 +12,12 @@ use crate::game::Table;
 use crate::hud::{
     CoreDamage, INK, LIME, Letters, PANEL, Pin, RED, Redrawn, SOFT, Size, WARNING, light,
 };
-use crate::layout::{CLICKS, CONSOLE, CORP_CONSOLE, Grip, TAGGED};
+use crate::layout::Grip;
 use crate::table::{TEAL, at};
+use crate::theme::Theme;
 
-const CREDITS: Vec2 = Vec2::new(272.0, 60.0);
-const CORP_CREDITS: Vec2 = Vec2::new(172.0, 54.0);
+const NEAR_CREDITS: Vec2 = Vec2::new(272.0, 60.0);
+const FAR_CREDITS: Vec2 = Vec2::new(172.0, 54.0);
 const TAGS: Vec2 = Vec2::new(188.0, 40.0);
 const CLICK: Vec2 = Vec2::new(48.0, 42.0);
 /// How many clicks a turn has. Those that were spent are still shown, dark.
@@ -22,8 +25,9 @@ const RUNNER_CLICKS: u32 = 4;
 const CORP_CLICKS: u32 = 3;
 
 pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
-    corp(commands, table, pen);
-    runner(commands, table, busy, pen);
+    let you = table.you();
+    far(commands, table, you.opponent(), pen);
+    near(commands, table, you, busy, pen);
     if table.scene.tags > 0 {
         tagged(commands, table, busy, pen);
     }
@@ -32,11 +36,12 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     }
 }
 
-fn corp(commands: &mut Commands, table: &Table, pen: &mut Pen) {
-    let board = &table.scene.board;
-    let accent = pen.theme.corp.accent;
+/// What the opponent has, which is only there to be read.
+fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
+    let scene = &table.scene;
+    let accent = pen.theme.accent_of(side);
     commands
-        .spawn(beside(CORP_CONSOLE, AlignItems::End))
+        .spawn(beside(table.layout().corner(side).console, AlignItems::End))
         .insert(UiTransform::from_translation(Val2::percent(-100.0, 0.0)))
         .with_children(|console| {
             // Dark enough for white to be read on any faction's colour.
@@ -46,44 +51,42 @@ fn corp(commands: &mut Commands, table: &Table, pen: &mut Pen) {
                 None,
                 look,
                 Cut::ToTheLeft,
-                CORP_CREDITS,
+                FAR_CREDITS,
                 |blade, l| {
                     blade.spawn(row(9.0)).with_children(|row| {
                         row.spawn(l.symbol(&l.credit, 32.0, INK));
-                        row.spawn(l.text(&board.credits.to_string(), Size::Purse, INK));
+                        let credits = credits(scene, side).to_string();
+                        row.spawn(l.text(&credits, Size::Purse, INK));
+                        if side == Side::Runner && scene.run_credits > 0 {
+                            let more = format!("+{}", scene.run_credits);
+                            row.spawn(l.text(&more, Size::Figure, INK));
+                        }
                     });
                 },
             );
             let l = pen.letters;
-            let mut line = console.spawn(row(0.0));
-            line.insert(line_node(CORP_CREDITS.x, JustifyContent::End));
+            let mut line = console.spawn(row(16.0));
+            line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
             line.insert(fading_to_the_left());
-            line.with_children(|line| {
-                let of = Some(board.points_to_win);
-                let points = stat(line, &l.agenda, board.points, of, light(accent), l);
-                control_with(line.commands_mut(), points, Control::CorpPoints);
-            });
-            // The game has no symbol for this.
-            if board.bad_publicity > 0 {
+            line.with_children(|line| stats(line, scene, side, &pen.theme, l));
+            if side == Side::Corp && scene.board.bad_publicity > 0 {
                 let mut line = console.spawn(row(0.0));
-                line.insert(line_node(CORP_CREDITS.x, JustifyContent::End));
+                line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
                 line.insert(fading_to_the_left());
-                line.with_children(|line| {
-                    let publicity = format!("{} bad publicity", board.bad_publicity);
-                    line.spawn((
-                        l.text(&publicity, Size::Small, WARNING),
-                        TextLayout::no_wrap(),
-                    ));
-                });
+                line.with_children(|line| publicity(line, scene, l));
             }
         });
 }
 
-fn runner(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
+/// What the player has. Clicking the credits gains another.
+fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mut Pen) {
     let scene = &table.scene;
     let usable = !busy && Control::Credits.option(table).is_some();
     commands
-        .spawn(beside(CONSOLE, AlignItems::Start))
+        .spawn(beside(
+            table.layout().corner(side).console,
+            AlignItems::Start,
+        ))
         .with_children(|console| {
             let look = if usable { Look::Other } else { Look::Dark };
             let control = Some(Control::Credits);
@@ -92,7 +95,7 @@ fn runner(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
                 control,
                 look,
                 Cut::ToTheRight,
-                CREDITS,
+                NEAR_CREDITS,
                 |blade, l| {
                     blade
                         .spawn((
@@ -108,8 +111,9 @@ fn runner(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
                         .with_children(|blade| {
                             blade.spawn(row(10.0)).with_children(|row| {
                                 row.spawn(l.symbol(&l.credit, 36.0, INK));
-                                row.spawn(l.text(&scene.credits.to_string(), Size::Purse, INK));
-                                if scene.run_credits > 0 {
+                                let credits = credits(scene, side).to_string();
+                                row.spawn(l.text(&credits, Size::Purse, INK));
+                                if side == Side::Runner && scene.run_credits > 0 {
                                     let more = format!("+{}", scene.run_credits);
                                     row.spawn(l.text(&more, Size::Figure, LIME));
                                 }
@@ -123,33 +127,64 @@ fn runner(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
 
             let l = pen.letters;
             let mut line = console.spawn(row(20.0));
-            line.insert(line_node(CREDITS.x + 60.0, JustifyContent::Start));
+            line.insert(line_node(NEAR_CREDITS.x + 60.0, JustifyContent::Start));
             line.insert(fading(PANEL, 0.86));
             line.with_children(|line| {
-                let colour = light(pen.theme.runner.clicks);
-                let of = Some(scene.points_to_win);
-                let points = stat(line, &l.agenda, scene.points, of, colour, l);
-                control_with(line.commands_mut(), points, Control::Points);
-                let (used, limit) = scene.memory;
-                let memory = stat(line, &l.memory, used, Some(limit), light(TEAL), l);
-                control_with(line.commands_mut(), memory, Control::Memory);
-                if scene.core_damage > 0 {
-                    let core = stat(line, &l.core, scene.core_damage, None, RED, l);
-                    line.commands_mut().entity(core).insert(CoreDamage);
-                    control_with(line.commands_mut(), core, Control::CoreDamage);
+                stats(line, scene, side, &pen.theme, l);
+                if side == Side::Corp && scene.board.bad_publicity > 0 {
+                    publicity(line, scene, l);
                 }
             });
         });
 }
 
+pub fn credits(scene: &Scene, side: Side) -> u32 {
+    match side {
+        Side::Runner => scene.credits,
+        Side::Corp => scene.board.credits,
+    }
+}
+
+/// How close a side is to winning, and whatever else is counted of it.
+fn stats(line: &mut ChildSpawnerCommands, scene: &Scene, side: Side, theme: &Theme, l: &Letters) {
+    if side == Side::Corp {
+        let board = &scene.board;
+        let (of, colour) = (Some(board.points_to_win), light(theme.corp.accent));
+        let points = stat(line, &l.agenda, board.points, of, colour, l);
+        control_with(line.commands_mut(), points, Control::CorpPoints);
+        return;
+    }
+    let (of, colour) = (Some(scene.points_to_win), light(theme.runner.clicks));
+    let points = stat(line, &l.agenda, scene.points, of, colour, l);
+    control_with(line.commands_mut(), points, Control::Points);
+    let (used, limit) = scene.memory;
+    let memory = stat(line, &l.memory, used, Some(limit), light(TEAL), l);
+    control_with(line.commands_mut(), memory, Control::Memory);
+    if scene.core_damage > 0 {
+        let core = stat(line, &l.core, scene.core_damage, None, RED, l);
+        line.commands_mut().entity(core).insert(CoreDamage);
+        control_with(line.commands_mut(), core, Control::CoreDamage);
+    }
+}
+
+/// The game has no symbol for this.
+fn publicity(line: &mut ChildSpawnerCommands, scene: &Scene, l: &Letters) {
+    let publicity = format!("{} bad publicity", scene.board.bad_publicity);
+    line.spawn((
+        l.text(&publicity, Size::Small, WARNING),
+        TextLayout::no_wrap(),
+    ));
+}
+
 /// A strip across the Runner's portrait: the Corp knows who they are.
 fn tagged(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
+    let spot = table.layout().tagged;
     let usable = !busy && Control::Tag.option(table).is_some();
     let look = if usable { Look::Warning } else { Look::Warned };
     commands
         .spawn((
             Redrawn,
-            Pin(at(TAGGED.x, TAGGED.y, 0.0)),
+            Pin(at(spot.x, spot.y, 0.0)),
             Node {
                 position_type: PositionType::Absolute,
                 ..default()
@@ -186,6 +221,7 @@ fn tagged(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
 /// The clicks of whoever's turn it is.
 fn clicks(commands: &mut Commands, table: &Table, pen: &mut Pen) {
     let scene = &table.scene;
+    let spot = table.layout().clicks;
     let (left, usual, colour) = if scene.runners_turn {
         (scene.clicks, RUNNER_CLICKS, pen.theme.runner.clicks)
     } else {
@@ -194,7 +230,7 @@ fn clicks(commands: &mut Commands, table: &Table, pen: &mut Pen) {
     commands
         .spawn((
             Redrawn,
-            Pin(at(CLICKS.x, CLICKS.y, 0.0)),
+            Pin(at(spot.x, spot.y, 0.0)),
             Node {
                 position_type: PositionType::Absolute,
                 column_gap: px(2),

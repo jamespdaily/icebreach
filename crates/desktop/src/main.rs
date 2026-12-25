@@ -56,6 +56,7 @@ fn main() -> AppExit {
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
     let settings::Remembered {
         backgrounds,
+        stops,
         mut picked,
     } = if check.scripted() {
         settings::Remembered::default()
@@ -119,6 +120,7 @@ fn main() -> AppExit {
     .insert_resource(GlobalAmbientLight::NONE)
     .insert_resource(theme::Theme::new(&table, backgrounds))
     .insert_resource(backgrounds)
+    .insert_resource(stops)
     .insert_resource(picked)
     .insert_resource(library)
     .insert_resource(bench)
@@ -164,7 +166,7 @@ fn main() -> AppExit {
                 drag::raise,
             )
                 .chain(),
-            (settings::keep, settings::draw, saves::keep),
+            (settings::keep, settings::heed, settings::draw, saves::keep),
             (theme::choose, cards::fetch, cards::find_glows),
             (table::clear, scene::build, counters::build, run::set_up)
                 .chain()
@@ -178,6 +180,7 @@ fn main() -> AppExit {
                 table::draw_piles,
                 counters::hide_heap,
                 drag::light_area,
+                drag::draw_slots,
             ),
             cards::frame
                 .run_if(resource_changed::<theme::Theme>.or_else(resource_changed::<game::Table>)),

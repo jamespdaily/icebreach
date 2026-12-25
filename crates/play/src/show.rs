@@ -69,14 +69,14 @@ impl Scene {
         self.runners_turn == (self.you == Side::Runner)
     }
 
-    /// A table with nothing on it but the two identities. The Corp's can be one
-    /// that nobody knows yet.
+    /// A table with nothing on it but the two identities. Either can be one that
+    /// nobody knows yet.
     #[must_use]
-    pub fn empty(you: Side, runner: Name, corp: Option<Name>) -> Self {
+    pub fn empty(you: Side, runner: Option<Name>, corp: Option<Name>) -> Self {
         Self {
             you,
             runners_turn: you == Side::Runner,
-            identity: runner,
+            identity: runner.unwrap_or_default(),
             identity_id: String::new(),
             credits: 0,
             clicks: 0,

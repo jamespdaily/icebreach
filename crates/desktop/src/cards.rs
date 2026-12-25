@@ -9,15 +9,14 @@ use std::thread;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use icebreach_engine::CardType;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use icebreach_engine::{CardType, Side};
 use icebreach_play::Players;
 use icebreach_play::show::Name;
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
-use crate::layout::{
-    CARD, CORP_SEAT, ICE, Place, ROOT_Y, RUNNER_SEAT, SEAT, STACK, Zone, places, seats,
-};
+use crate::layout::{CARD, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, places, seats};
 use crate::mesh::Shape;
 use crate::scene::Layer;
 use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, seen};
@@ -47,6 +46,8 @@ pub struct CardArt {
     pub shadow: Handle<StandardMaterial>,
     /// Lies on cards that have no part in a run.
     shade: Handle<StandardMaterial>,
+    /// Lies on cards that only the player knows: blue, with a corner folded over.
+    veil: Handle<StandardMaterial>,
     /// Around each side's identity.
     runner_frame: Handle<StandardMaterial>,
     corp_frame: Handle<StandardMaterial>,
@@ -72,6 +73,7 @@ impl FromWorld for CardArt {
         let assets = world.resource::<AssetServer>().clone();
         let picture = |file: String| -> Handle<Image> { assets.load(format!("backs/{file}.jpg")) };
         let soft = world.resource::<Soft>().card.clone();
+        let veil = world.resource_mut::<Assets<Image>>().add(folded());
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
         let mut printed = |image| materials.add(printed(image));
         let mut art = Self {
@@ -87,6 +89,11 @@ impl FromWorld for CardArt {
             shadow_mesh: Handle::default(),
             shadow: materials.add(flat(Color::srgba(0.0, 0.0, 0.03, 0.62), Some(soft))),
             shade: materials.add(flat(Color::srgba(0.0, 0.01, 0.04, 0.0), None)),
+            veil: materials.add(StandardMaterial {
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..flat(Color::WHITE, Some(veil))
+            }),
             runner_frame: materials.add(glow(LinearRgba::WHITE, 1.0)),
             corp_frame: materials.add(glow(LinearRgba::WHITE, 1.0)),
         };
@@ -107,6 +114,44 @@ impl FromWorld for CardArt {
         art.shadow_mesh = meshes.add(shadow.build());
         art
     }
+}
+
+/// What lies on a card that is face down for the opponent, `x` and `y` from its
+/// upper left corner.
+fn folded() -> Image {
+    const SIZE: Vec2 = Vec2::new(256.0, 256.0 * CARD);
+    /// How far the fold reaches along each edge, as a part of the width.
+    const FOLD: f32 = 0.30;
+    let (wide, tall) = (SIZE.x as usize, SIZE.y as usize);
+    let mut pixels = Vec::with_capacity(wide * tall * 4);
+    for y in 0..tall {
+        for x in 0..wide {
+            // How far past the fold, in widths of the card.
+            let past = (x as f32 - y as f32) / SIZE.x - (1.0 - FOLD);
+            let edge = 1.6 / SIZE.x;
+            let blend = |from: [f32; 4], to: [f32; 4], part: f32| {
+                let part = part.clamp(0.0, 1.0);
+                std::array::from_fn::<f32, 4, _>(|i| from[i] + (to[i] - from[i]) * part)
+            };
+            let tint = [44.0, 66.0, 168.0, 100.0];
+            let light = [226.0, 232.0, 246.0, 255.0];
+            let dark = [24.0, 34.0, 92.0, 255.0];
+            let on = blend(tint, light, past / edge);
+            let on = blend(on, dark, (past - 0.055) / edge);
+            pixels.extend(on.map(|part| part as u8));
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: wide as u32,
+            height: tall as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 /// What is printed is shown just as it is, whatever is behind it.
@@ -248,9 +293,9 @@ impl CardArt {
     }
 
     fn back(&self, place: &Place) -> Handle<StandardMaterial> {
-        match place.zone {
-            Zone::Hand | Zone::Rig | Zone::Hosted | Zone::Heap => self.runner_back.clone(),
-            _ => self.corp_back.clone(),
+        match place.side {
+            Side::Runner => self.runner_back.clone(),
+            Side::Corp => self.corp_back.clone(),
         }
     }
 }
@@ -436,6 +481,15 @@ pub struct Parts {
     outline: Entity,
     shadow: Entity,
     shade: Entity,
+    veil: Entity,
+}
+
+/// How the veil lies on a card, so that the fold is at its upper right corner on
+/// the screen, whichever way the card lies.
+fn veiled(place: &Place) -> (Visibility, Transform) {
+    let across = if place.zone == Zone::Ice { -1.0 } else { 1.0 };
+    let lies = Transform::from_xyz(0.0, 0.002, 0.0).with_scale(Vec3::new(across, 1.0, 1.0));
+    (seen(place.hidden && place.name.is_some()), lies)
 }
 
 fn resting(place: &Place) -> Transform {
@@ -465,24 +519,28 @@ fn resting(place: &Place) -> Transform {
 /// Where a card that has just turned up comes from.
 fn origin(place: &Place, table: &Table) -> Transform {
     let servers = &table.scene.board.servers;
-    let strips = crate::layout::lanes(servers.len());
+    let layout = table.layout();
+    let strips = layout.lanes(servers.len());
     let lane = |name: &str| {
         let number = servers.iter().position(|server| server.name == name);
         number.map_or(0.0, |number| strips[number].x)
     };
     let (x, y) = match place.zone {
-        Zone::Hand => (STACK.x, STACK.y),
-        Zone::Ice | Zone::Root => (lane("HQ"), ROOT_Y),
-        Zone::Hq => (lane("R&D"), ROOT_Y),
+        Zone::Hand | Zone::Grip if place.side == Side::Runner => (layout.stack.x, layout.stack.y),
+        Zone::Hand => (lane("R&D"), layout.root_y),
+        Zone::Ice | Zone::Root => (lane("HQ"), layout.root_y),
+        Zone::Hq if place.name.is_none() => (lane("R&D"), layout.root_y),
         Zone::Show => match &table.scene.run {
-            Some(run) => (lane(&run.server), ROOT_Y),
-            None => (lane("HQ"), ROOT_Y),
+            Some(run) => (lane(&run.server), layout.root_y),
+            // Out of the grip on the other side of the table.
+            None if place.side == Side::Runner && table.you() == Side::Corp => (0.0, 4.22),
+            None => (lane("HQ"), layout.root_y),
         },
         // From where they sat while decks were picked.
         Zone::Identity if table.on == Screen::Game => {
-            let runner = place.at.y < 0.0;
+            let yours = place.side == table.you();
             return resting(&Place {
-                at: if runner { RUNNER_SEAT } else { CORP_SEAT },
+                at: if yours { YOUR_SEAT } else { THEIR_SEAT },
                 width: SEAT,
                 ..place.clone()
             });
@@ -508,6 +566,7 @@ pub fn deal(
     art: Res<CardArt>,
     mut cards: Query<(Entity, &mut Card, &mut Glide, &Parts)>,
     mut materials: Query<&mut MeshMaterial3d<StandardMaterial>>,
+    mut veils: Query<(&mut Visibility, &mut Transform), Without<Card>>,
 ) {
     if !table.is_changed() {
         return;
@@ -515,8 +574,8 @@ pub fn deal(
     let mut wanted = if table.on == Screen::Game {
         places(&table.scene, table.show)
     } else {
-        let corp = Some(table.scene.board.identity).filter(|name| !name.is_empty());
-        seats(table.on, table.scene.identity, corp, table.won())
+        let who = |side| Some(table.identity(side)).filter(|name| !name.is_empty());
+        seats(table.on, table.you(), who, table.won())
     };
     let mut left: Vec<(Entity, Place)> = Vec::new();
     let mut moves: Vec<(Entity, Place)> = Vec::new();
@@ -558,13 +617,16 @@ pub fn deal(
         if let Ok(mut back) = materials.get_mut(parts.back) {
             back.0 = art.back(&place);
         }
+        if let Ok((mut visible, mut lies)) = veils.get_mut(parts.veil) {
+            (*visible, *lies) = veiled(&place);
+        }
         card.place = place;
     }
     for place in wanted {
         let meshes = &art.meshes;
         let from = origin(&place, &table);
         let identity = place.zone == Zone::Identity;
-        let runner = place.at.y < 0.0;
+        let runner = place.side == Side::Runner;
         let (face, outline) = match (identity, runner) {
             (true, true) => (&meshes.runner, &meshes.portrait_outline),
             (true, false) => (&meshes.corp, &meshes.portrait_outline),
@@ -614,7 +676,14 @@ pub fn deal(
                 Visibility::Hidden,
             ))
             .id();
-        let mut parts = vec![face, back, outline, shadow, shade];
+        let veil = commands
+            .spawn((
+                Mesh3d(meshes.shade.clone()),
+                MeshMaterial3d(art.veil.clone()),
+                veiled(&place),
+            ))
+            .id();
+        let mut parts = vec![face, back, outline, shadow, shade, veil];
         if identity {
             let frame = if runner {
                 &art.runner_frame
@@ -646,6 +715,7 @@ pub fn deal(
                     outline,
                     shadow,
                     shade,
+                    veil,
                 },
                 Hovered(false),
                 from,
@@ -672,9 +742,9 @@ pub fn frame(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let softened = |colour: LinearRgba| colour.mix(&LinearRgba::WHITE, 0.12);
-    let lost = |runner: bool| table.on == Screen::Result && table.won() != runner;
+    let lost = |side| table.on == Screen::Result && table.won() != (side == table.you());
     const LOST: LinearRgba = LinearRgba::rgb(0.11, 0.13, 0.22);
-    let runner = if lost(true) {
+    let runner = if lost(Side::Runner) {
         LOST
     } else if table.scene.tags > 0 {
         WARNED
@@ -685,7 +755,7 @@ pub fn frame(
         (&art.runner_frame, runner),
         (
             &art.corp_frame,
-            if lost(false) {
+            if lost(Side::Corp) {
                 LOST
             } else {
                 softened(theme.corp.accent)
@@ -756,15 +826,24 @@ pub fn glide(
             .as_ref()
             .filter(|held| held.key == card.place.key)
         {
-            // Smaller over what it would go on, so as not to hide it, and
-            // leaning the way it is being moved.
+            // Smaller over what it would go on, so as not to hide it, just as it
+            // will lie where there is a place for it, and leaning the way it is
+            // being moved.
             let on = held.landing().is_some_and(|landing| landing.on.is_some());
-            let size = if on { 0.5 } else { 0.95 };
+            let (size, turn) = match held.slot() {
+                Some(slot) if slot.size.x > slot.size.y => (slot.size.x * ICE, -FRAC_PI_2),
+                Some(slot) => (slot.size.x, 0.0),
+                None if on => (0.5, 0.0),
+                None => (0.95, 0.0),
+            };
             let lean = (held.at - glide.now.translation) * 0.45;
             let lean = lean.clamp(Vec3::splat(-0.35), Vec3::splat(0.35));
             glide.now.translation = glide.now.translation.lerp(held.at, fast(step, 34.0));
             to = Transform::from_translation(glide.now.translation)
-                .with_rotation(Quat::from_euler(EulerRot::XYZ, lean.z, 0.0, -lean.x))
+                .with_rotation(
+                    Quat::from_euler(EulerRot::XYZ, lean.z, 0.0, -lean.x)
+                        * Quat::from_rotation_y(turn),
+                )
                 .with_scale(Vec3::splat(size));
             speed = 20.0;
         } else if in_hand && raised.0.as_ref() == Some(&card.place.key) {
@@ -781,6 +860,8 @@ pub fn glide(
             speed = 20.0;
         } else if in_hand && glide.now.translation.distance(to.translation) < 2.0 {
             speed = 18.0;
+        } else if let Some(y) = dragging.aside(&card.place.key) {
+            to.translation.z = -y;
         } else if hovered.0 && !playback.busy() && table.usable(&card.place.key) {
             to.translation.y += 0.14;
         }
@@ -816,7 +897,7 @@ pub fn cast(
         let height = place.translation.y.max(0.0);
         let far = match card.place.zone {
             // The grip lies on itself.
-            Zone::Hand if height < 1.0 => 0.04,
+            Zone::Hand | Zone::Grip if height < 1.0 => 0.04,
             _ => 0.03 + 0.05 * height,
         };
         let way = Vec3::new(far * 0.6, -0.008, far);
@@ -855,7 +936,8 @@ pub fn dim(
     {
         shade.base_color.set_alpha(0.52 * dark);
     }
-    let strips = crate::layout::lanes(table.scene.board.servers.len());
+    let layout = table.layout();
+    let strips = layout.lanes(table.scene.board.servers.len());
     let running = table.scene.run.as_ref().and_then(|run| {
         let mut servers = table.scene.board.servers.iter();
         let number = servers.position(|server| server.name == run.server)?;
@@ -865,9 +947,9 @@ pub fn dim(
         let place = &card.place;
         let aside = match place.zone {
             // Whoever lost.
-            Zone::Identity => over && table.won() != (place.at.y < 0.0),
+            Zone::Identity => over && table.won() != (place.side == table.you()),
             Zone::Hand | Zone::Show => false,
-            Zone::Rig | Zone::Hosted if place.at.y < 0.0 => {
+            Zone::Rig | Zone::Hosted if layout.is_the_runners(place.at) => {
                 !table.usable(&place.key) && table.breaker() != Some(place.key.as_str())
             }
             _ => running.is_none_or(|lane| (place.at.x - lane.x).abs() > lane.width / 2.0),
@@ -1008,7 +1090,9 @@ mod tests {
     #[test]
     fn each_card_of_a_fan_lies_on_the_one_before() {
         for count in 2..=16 {
-            let cards: Vec<Transform> = crate::layout::fan(count, crate::layout::GRIP_Y)
+            let layout = crate::layout::Layout::of(Side::Runner);
+            let cards: Vec<Transform> = layout
+                .fan(count, layout.hand_y)
                 .into_iter()
                 .map(|place| {
                     resting(&Place {

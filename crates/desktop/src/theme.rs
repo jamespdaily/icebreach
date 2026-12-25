@@ -17,6 +17,8 @@ const fn rgb(red: f32, green: f32, blue: f32) -> LinearRgba {
 /// The looks of both sides in this game.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Theme {
+    /// The side the player sees the table from.
+    pub you: Side,
     pub runner: &'static RunnerLook,
     pub corp: &'static CorpLook,
     /// What lies behind each side's cards.
@@ -120,10 +122,31 @@ impl Theme {
             Backgrounds::City => (&places::RUNNER_CITY, &places::CORP_CITY),
         };
         Self {
+            you: table.you(),
             runner,
             corp,
             runner_place,
             corp_place,
+        }
+    }
+
+    /// The colour of the player's keys.
+    pub fn accent(&self) -> LinearRgba {
+        self.accent_of(self.you)
+    }
+
+    pub fn accent_of(&self, side: Side) -> LinearRgba {
+        match side {
+            Side::Runner => self.runner.accent,
+            Side::Corp => self.corp.accent,
+        }
+    }
+
+    /// The colour of the player's clicks, and of what they can pick.
+    pub fn clicks(&self) -> LinearRgba {
+        match self.you {
+            Side::Runner => self.runner.clicks,
+            Side::Corp => self.corp.accent,
         }
     }
 }

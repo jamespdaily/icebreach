@@ -476,7 +476,10 @@ impl Session {
                     option,
                     on: None,
                     at: Some(spot.clone()),
-                    does: label.clone(),
+                    does: match offer.shown.detail.as_str() {
+                        "" => label.clone(),
+                        more => format!("{label}. {more}"),
+                    },
                 });
                 continue;
             }
@@ -2377,6 +2380,32 @@ mod tests {
         });
         let (rezzed, turn, paid) = rezzed_first.expect("some game has Nico Campaign");
         assert!(Some(rezzed) < turn && turn < paid);
+    }
+
+    #[test]
+    fn the_corp_is_told_what_its_ice_would_cost_the_runner() {
+        let mut told = Vec::new();
+        for seed in 1..=40 {
+            let mut session = Session::simple(Matchup::STARTER.setup(seed), Side::Corp);
+            play_telling(&mut session, seed * 7_919, &mut |session| {
+                let (title, detail) = session.question(&session.game.view(Side::Corp));
+                let decision = session.game.decision();
+                let window = decision.is_some_and(|it| it.kind == DecisionKind::Window);
+                if window && title.starts_with("Rez ") {
+                    told.push(detail);
+                }
+            });
+        }
+        assert!(told.iter().all(|detail| detail.contains("The Runner has ")));
+        for some in [
+            "Cleaver can break it for ",
+            "They can\u{2019}t break all of it now.",
+        ] {
+            assert!(
+                told.iter().any(|detail| detail.starts_with(some)),
+                "{told:?}"
+            );
+        }
     }
 
     #[test]

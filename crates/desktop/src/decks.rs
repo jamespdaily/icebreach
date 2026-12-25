@@ -158,12 +158,13 @@ impl Bench {
     /// Comes to the shelf from another screen, to the deck that was picked.
     pub fn look_through(&mut self, from: Screen, picked: Picked) {
         *self = Self {
-            tab: if picked.runner.is_own() {
+            side: picked.you,
+            tab: if picked.of(picked.you).is_own() {
                 Tab::Own
             } else {
                 Tab::BuiltIn
             },
-            chosen: Some(picked.runner),
+            chosen: Some(picked.of(picked.you)),
             from,
             ..Self::default()
         };
@@ -1706,11 +1707,11 @@ fn say_problems(panel: &mut ChildSpawnerCommands, lines: &[String], bottom: f32,
 }
 
 /// What playing with a deck is called.
-fn play_words(list: &Decklist) -> &'static str {
-    // The player is always the Runner.
-    match side_of(list) {
-        Side::Corp => "Play against it",
-        Side::Runner => "Play this deck",
+fn play_words(list: &Decklist, you: Side) -> &'static str {
+    if side_of(list) == you {
+        "Play this deck"
+    } else {
+        "Play against it"
     }
 }
 
@@ -1740,7 +1741,7 @@ fn what_to_do_with(
     let lines = problems_of(&deck.list, Some(deck));
     say_problems(panel, &lines, over_keys(false), pen.letters);
     let (words, then) = if lines.is_empty() {
-        (play_words(&deck.list), Then::Play)
+        (play_words(&deck.list, pen.theme.you), Then::Play)
     } else {
         ("Finish it", Then::Edit)
     };
@@ -1790,7 +1791,7 @@ fn what_to_do(
         ..spot(22.0, 958.0)
     };
     let ready = lines.is_empty();
-    let play = play_words(list);
+    let play = play_words(list, pen.theme.you);
     match (editing, ready) {
         (Some(_), _) => {
             panel

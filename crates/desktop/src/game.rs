@@ -14,6 +14,7 @@ use icebreach_play::{Decklist, Effort, Landing, Players, Runner, Scripted, Sessi
 
 use crate::decks::Act;
 use crate::drag::Dropped;
+use crate::layout::Layout;
 use crate::library::DeckId;
 
 /// What the player is doing at the table.
@@ -111,9 +112,11 @@ pub enum Go {
     Edit(DeckId),
     /// To where decks are picked, with this one.
     Play(DeckId),
-    /// This Corp's deck, or a surprise.
+    /// This deck for the Corp, or a surprise if that is the opponent.
     Corp(Option<DeckId>),
-    Runner(DeckId),
+    Runner(Option<DeckId>),
+    /// The player takes the other side.
+    SwitchSides,
     /// A new game with the decks that were picked.
     Start,
     /// The table as it was when the game ended.
@@ -218,17 +221,19 @@ impl Table {
         table
     }
 
-    /// A table without a game on it, only whoever would play. The Corp can be a
-    /// surprise.
+    /// A table without a game on it, only whoever would play. The opponent can
+    /// be a surprise.
     pub fn empty(on: Screen, you: Side, players: Players, surprise: bool) -> Self {
         let identity = |list: &Decklist| {
             let identity = cards::find(&list.deck.identity);
             identity.expect("every deck has one").id
         };
-        let corp = (!surprise).then(|| identity(&players.corp));
+        let who = |side: Side, list| (!surprise || side == you).then(|| identity(list));
+        let runner = who(Side::Runner, &players.runner);
+        let corp = who(Side::Corp, &players.corp);
         Self {
             on,
-            scene: Scene::empty(you, identity(&players.runner), corp),
+            scene: Scene::empty(you, runner, corp),
             players,
             session: None,
             story: None,
@@ -243,6 +248,19 @@ impl Table {
     /// The side the player plays.
     pub fn you(&self) -> Side {
         self.scene.you
+    }
+
+    /// Who is playing a side, or nothing if that is a surprise.
+    pub fn identity(&self, side: Side) -> Name {
+        match side {
+            Side::Runner => self.scene.identity,
+            Side::Corp => self.scene.board.identity,
+        }
+    }
+
+    /// The table as they see it.
+    pub fn layout(&self) -> &'static Layout {
+        Layout::of(self.you())
     }
 
     /// Whether the game is over and the player won.
@@ -265,6 +283,9 @@ impl Table {
     pub fn skip(&mut self, choices: usize) {
         for _ in 0..choices {
             let wanted = [
+                "Score",
+                "Rez",
+                "Advance",
                 "Install",
                 "Play Sure",
                 "Use",
@@ -296,7 +317,7 @@ impl Table {
         let scene = &self.scene;
         self.scene = Scene {
             ending: scene.ending.clone(),
-            ..Scene::empty(scene.you, scene.identity, Some(scene.board.identity))
+            ..Scene::empty(scene.you, Some(scene.identity), Some(scene.board.identity))
         };
         self.show = None;
         self.on = Screen::Result;
@@ -374,6 +395,13 @@ impl Table {
     pub fn forecast(&self, server: &str) -> Vec<TollShown> {
         let session = self.session.as_ref();
         session.map_or_else(Vec::new, |session| session.forecast(server))
+    }
+
+    /// Sets whether to stop wherever the player could use something.
+    pub fn stop_at_every_window(&mut self, stop: bool) {
+        if let Some(session) = &mut self.session {
+            session.stop_at_every_window(stop);
+        }
     }
 
     /// Whether options are picked on the table itself, not from a list.

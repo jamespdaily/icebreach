@@ -1,8 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use icebreach_engine::{
-    Ability, CardDef, Choice, Counter, DecisionKind, Effect, Event, Game, InstalledView, ObjectId,
-    ServerId, Side, View,
+    Ability, CardDef, Choice, Counter, Decision, DecisionKind, Effect, Event, Game, InstalledView,
+    ObjectId, ServerId, Side, View,
 };
 
 use crate::reading;
@@ -177,18 +177,12 @@ pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
             .and_then(|run| run.ice)
             .filter(|_| deciding(&game, &view))
         else {
-            let calm = [Choice::Pass, Choice::Continue];
-            let choice = calm.into_iter().find(|c| decision.options.contains(c));
-            let on_the_way = matches!(decision.kind, DecisionKind::Window | DecisionKind::JackOut);
-            match choice.filter(|_| on_the_way && run.is_some()) {
+            match going_on(decision).filter(|_| run.is_some()) {
                 Some(choice) if game.choose(choice).is_ok() => continue,
                 _ => break,
             }
         };
-        let plan = plans(&game)
-            .into_iter()
-            .filter(|plan| plan.broken.iter().all(|broken| *broken))
-            .min_by_key(|plan| (plan.clicks, plan.credits, plan.virus));
+        let plan = breaks_all(&game);
         let choices = plan.as_ref().map(|plan| plan.choices.clone());
         tolls.push((ice, plan));
         for choice in choices.unwrap_or_default() {
@@ -201,6 +195,46 @@ pub fn tolls(game: &Game, server: ServerId) -> Vec<(ObjectId, Option<Plan>)> {
         }
     }
     tolls
+}
+
+/// What would happen at ice the Runner is approaching if the Corp rezzed it now:
+/// the cheapest way to break all of it, if there is one. There is no telling if
+/// something else happens first.
+pub fn if_rezzed(game: &Game, ice: ObjectId) -> Option<Option<Plan>> {
+    let mut game = game.fork();
+    let mut next = Choice::Rez(ice);
+    loop {
+        let events = game.choose(next).ok()?;
+        // The Runner is not even asked if they have nothing to use.
+        let fires = |event: &Event| matches!(event, Event::SubroutineResolved { .. });
+        if events.iter().any(fires) {
+            return Some(None);
+        }
+        let view = game.view(Side::Runner);
+        let run = view.run.as_ref()?;
+        if run.ice != Some(ice) {
+            return None;
+        }
+        if deciding(&game, &view) {
+            return Some(breaks_all(&game));
+        }
+        next = going_on(game.decision()?)?;
+    }
+}
+
+/// The cheapest way to break everything on the ice being encountered.
+fn breaks_all(game: &Game) -> Option<Plan> {
+    plans(game)
+        .into_iter()
+        .filter(|plan| plan.broken.iter().all(|broken| *broken))
+        .min_by_key(|plan| (plan.clicks, plan.credits, plan.virus))
+}
+
+/// The choice that lets a run go on without doing anything, for either side.
+fn going_on(decision: &Decision) -> Option<Choice> {
+    let on_the_way = matches!(decision.kind, DecisionKind::Window | DecisionKind::JackOut);
+    let mut calm = [Choice::Pass, Choice::Continue].into_iter();
+    calm.find(|choice| on_the_way && decision.options.contains(choice))
 }
 
 /// Whether the ice will certainly end the run if only these are broken.

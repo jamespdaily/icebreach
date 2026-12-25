@@ -733,6 +733,7 @@ pub fn read(
         screen,
         // Never over the deck.
         PANEL_LEFT,
+        &[],
         &letters,
     );
 }

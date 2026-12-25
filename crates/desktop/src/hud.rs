@@ -12,10 +12,7 @@ use crate::console;
 use crate::counters::Control;
 use crate::drag::Dragging;
 use crate::game::{Happened, Playback, Screen, Table};
-use crate::layout::{
-    CARD, CONSOLE, CORP_CONSOLE, Grip, HEAP, ICE, KEY, PILE, Place, STACK, Zone, ice_y, lanes,
-    places,
-};
+use crate::layout::{CARD, Grip, ICE, Place, Zone, places};
 use crate::result;
 use crate::shafts::ServerPad;
 use crate::table::{TEAL, VIEW, at};
@@ -365,7 +362,7 @@ pub fn draw(
             Caption,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(8),
+                top: px(caption_at(&table)),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
                 ..default()
@@ -382,7 +379,11 @@ pub fn draw(
                 Caption,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: percent(57),
+                    // Under the clicks and the keys.
+                    top: percent(match scene.you {
+                        Side::Runner => 57,
+                        Side::Corp => 41,
+                    }),
                     right: px(24),
                     ..default()
                 },
@@ -413,16 +414,27 @@ pub fn draw(
     }
 }
 
+/// How far down the line saying what just happened is: clear of the backs of the
+/// Runner's cards if those are up there.
+fn caption_at(table: &Table) -> f32 {
+    match table.you() {
+        Side::Runner => 8.0,
+        Side::Corp => 92.0,
+    }
+}
+
 /// The name of every server, and how many cards are in it if that is known.
 fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
     let board = &table.scene.board;
-    let strips = lanes(board.servers.len());
+    let layout = table.layout();
+    let strips = layout.lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(&strips) {
         let here = pointed == Some(server.name.as_str());
         let covered =
             Grip::of(&table.scene) == Grip::Laid || table.show.is_some() && lane.x.abs() < 1.7;
         // Whether to run on it is written there instead.
-        let asked = here && table.about_server(&server.name).is_some();
+        let runs = table.you() == Side::Runner && table.about_server(&server.name).is_some();
+        let asked = here && runs;
         if covered || asked {
             continue;
         }
@@ -434,7 +446,7 @@ fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<
         };
         let cards = cards_in(board, &server.name);
         commands
-            .spawn((pinned(at(lane.x, 0.28, 0.0)), plate()))
+            .spawn((pinned(at(lane.x, layout.names, 0.0)), plate()))
             .with_children(|row| {
                 l.pile(row, central, &server.name, cards);
                 if board.mark.as_ref() == Some(&server.name) {
@@ -494,7 +506,11 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         (
             &card.id,
             card.credits,
-            card.advancement,
+            match card.requirement {
+                // The player knows it is an agenda.
+                Some(needed) => format!("{}/{needed}", card.advancement),
+                None => counted(card.advancement),
+            },
             card.virus,
             card.power,
             match card.bad_publicity {
@@ -506,7 +522,8 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     let ice = servers().flat_map(|server| &server.ice);
     let ice = ice.map(|piece| {
         let note = piece.note.clone();
-        (&piece.id, 0, piece.advancement, piece.virus, 0, note)
+        let advancement = counted(piece.advancement);
+        (&piece.id, 0, advancement, piece.virus, 0, note)
     });
     let in_reach = |card: &&CardShown| {
         let protected = |server: &ServerShown| {
@@ -520,44 +537,73 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     let rig = rig.flat_map(|card| std::iter::once(card).chain(&card.hosted));
     let rig = rig.map(|card| {
         let note = card.note.clone();
-        (&card.id, card.credits, 0, card.virus, card.power, note)
+        (
+            &card.id,
+            card.credits,
+            String::new(),
+            card.virus,
+            card.power,
+            note,
+        )
     });
     let counts = roots.chain(ice).chain(rig);
     let counts = counts.map(|(id, credits, advancement, virus, power, note)| {
         let on = [
-            (credits, Some(&l.credit), INK),
+            (counted(credits), Some(&l.credit), INK),
             (advancement, Some(&l.advancement), WARNING),
-            (virus, Some(&l.virus), VIRUS),
+            (counted(virus), Some(&l.virus), VIRUS),
             // The game has no symbol for these.
-            (power, None, POWER),
+            (counted(power), None, POWER),
         ];
         (id.clone(), on.to_vec(), note)
     });
     let on_agendas = |zone: &'static str, on: &[u32]| {
         let agendas = on.iter().enumerate();
         let agendas = agendas.map(|(i, &agenda)| {
-            let on = vec![(agenda, Some(&l.agenda), INK)];
+            let on = vec![(counted(agenda), Some(&l.agenda), INK)];
             (format!("{zone} {i}"), on, String::new())
         });
         agendas.collect::<Vec<_>>()
     };
-    let identity = vec![(scene.board.on_identity, None, POWER)];
+    let identity = vec![(counted(scene.board.on_identity), None, POWER)];
     let counts: Vec<_> = counts
         .chain(on_agendas("scored", &scene.board.on_scored))
         .chain(on_agendas("stolen", &scene.on_stolen))
         .chain([("corp".to_owned(), identity, String::new())])
-        .filter(|(_, on, note)| !note.is_empty() || on.iter().any(|(count, ..)| *count > 0))
+        .filter(|(_, on, note)| !note.is_empty() || on.iter().any(|(count, ..)| !count.is_empty()))
         .collect();
-    if counts.is_empty() {
-        return;
-    }
     let places = places(scene, None);
+    let place_of = |id: &str| places.iter().find(|place| place.key == id);
+    // Whether another card in the same server leaves only its left side to see.
+    let covered = |place: &Place| {
+        let mut others = places.iter().filter(|other| other.zone == Zone::Root);
+        let after = |other: &Place| (0.01..0.5).contains(&(other.at.x - place.at.x));
+        place.zone == Zone::Root && others.any(after)
+    };
+    // What it costs to rez whatever is not, at the lower right if that can be seen.
+    let ice = servers().flat_map(|server| &server.ice);
+    let roots = servers().flat_map(|server| &server.root);
+    let costs = ice.map(|ice| (&ice.id, ice.rez));
+    let costs = costs.chain(roots.map(|card| (&card.id, card.rez)));
+    for (id, cost) in costs.filter_map(|(id, cost)| Some((id, cost?))) {
+        let Some(place) = place_of(id) else { continue };
+        let down = if place.zone == Zone::Ice { 0.22 } else { 0.55 };
+        let across = if covered(place) { -0.26 } else { 0.32 };
+        let corner = place.at + place.width * Vec2::new(across, -down);
+        commands
+            .spawn(pinned(at(corner.x, corner.y, place.height + 0.05)))
+            .insert(chip())
+            .with_children(|row| {
+                row.spawn(l.text(&cost.to_string(), Size::Words, INK));
+                row.spawn(l.symbol(&l.credit, 17.0, INK));
+            });
+    }
     for (id, on, note) in counts {
-        let Some(place) = places.iter().find(|place| place.key == id) else {
+        let Some(place) = place_of(&id) else {
             continue;
         };
         // Of a scored agenda, the next one leaves only the left side to see.
-        let aside = if place.zone == Zone::Scored {
+        let aside = if place.zone == Zone::Scored || covered(place) {
             -0.28
         } else {
             0.12
@@ -572,11 +618,11 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
             .insert(chip())
             .with_children(|row| {
                 for (count, symbol, colour) in on {
-                    if count > 0 {
+                    if !count.is_empty() {
                         if let Some(symbol) = symbol {
                             row.spawn(l.symbol(symbol, 20.0, colour));
                         }
-                        row.spawn(l.text(&count.to_string(), Size::Strong, colour));
+                        row.spawn(l.text(&count, Size::Strong, colour));
                         if symbol.is_none() {
                             row.spawn(l.text("power", Size::Small, colour));
                         }
@@ -589,16 +635,32 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     }
 }
 
+/// A number of counters, if there are any.
+fn counted(count: u32) -> String {
+    match count {
+        0 => String::new(),
+        count => count.to_string(),
+    }
+}
+
 fn piles(commands: &mut Commands, table: &Table, l: &Letters) {
     let scene = &table.scene;
+    let layout = table.layout();
+    // On the side of the cards that is towards the middle of the table.
+    let away = layout.inwards * (layout.pile * CARD / 2.0 + 0.18);
     for (spot, name, count) in [
-        (STACK, "Stack", scene.deck),
-        (HEAP, "Heap", scene.heap.len()),
+        (layout.stack, "Stack", scene.deck),
+        (layout.heap, "Heap", scene.heap.len()),
     ] {
-        let above = at(spot.x, spot.y + PILE * CARD / 2.0 + 0.18, 0.0);
+        let above = at(spot.x, spot.y + away, 0.0);
         commands
             .spawn((pinned(above), plate()))
             .with_children(|row| l.pile(row, None, name, Some(count)));
+    }
+    if scene.you == Side::Corp {
+        commands
+            .spawn((pinned(at(0.0, 3.50, 0.0)), plate()))
+            .with_children(|row| l.pile(row, None, "Grip", Some(scene.grip)));
     }
 }
 
@@ -648,15 +710,25 @@ pub fn look_closer(
     window: Single<&Window>,
     scale: Res<UiScale>,
     letters: Res<Letters>,
+    table: Res<Table>,
+    playback: Res<Playback>,
     cards: Query<(&Card, &Hovered)>,
     old: Query<Entity, With<Closer>>,
-    mut shown: Local<Option<(Name, Place)>>,
+    mut shown: Local<Option<(Name, Place, Vec<More>)>>,
 ) {
     let small = |card: &Card| !matches!(card.place.zone, Zone::Hand | Zone::Show);
     let mut pointed = cards
         .iter()
         .filter(|(card, hovered)| hovered.0 && small(card));
-    let reading = pointed.find_map(|(card, _)| Some((card.place.name?, card.place.clone())));
+    let reading = pointed.find_map(|(card, _)| {
+        let place = &card.place;
+        let more = if table.you() == Side::Corp && table.on == Screen::Game {
+            more_about(&table, place, playback.busy())
+        } else {
+            Vec::new()
+        };
+        Some((place.name?, place.clone(), more))
+    });
     if reading == *shown {
         return;
     }
@@ -664,7 +736,7 @@ pub fn look_closer(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let Some((name, place)) = reading else {
+    let Some((name, place, more)) = reading else {
         return;
     };
     let tall = if place.zone == Zone::Ice { ICE } else { CARD };
@@ -685,8 +757,61 @@ pub fn look_closer(
         card,
         screen,
         screen.x,
+        &more,
         &letters,
     );
+}
+
+/// Something else there is to say about a card than what is printed on it.
+#[derive(Clone, PartialEq)]
+pub struct More {
+    says: String,
+    costs: Vec<(u32, &'static str)>,
+    detail: String,
+    /// Whether clicking the card does it.
+    can: bool,
+}
+
+/// What the Corp can do with one of its cards, and what the Runner knows of it.
+fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
+    let options = table.options();
+    let uses = table.about_card(&place.key).into_iter();
+    let uses = uses.filter(|_| !busy).map(|number| {
+        let option = &options[number];
+        // The panel already begins with its name.
+        let name = place.name.map_or("", title);
+        let says = option.label.strip_suffix(name).unwrap_or(&option.label);
+        More {
+            says: says.trim_end().to_owned(),
+            costs: option.costs.clone(),
+            detail: option.detail.clone(),
+            can: true,
+        }
+    });
+    let mut all: Vec<More> = uses.collect();
+    if place.hidden {
+        let servers = || table.scene.board.servers.iter();
+        let mut roots = servers().flat_map(|server| &server.root);
+        let mut ice = servers().flat_map(|server| &server.ice);
+        let root = roots.find(|card| card.id == place.key);
+        let ice = ice.find(|piece| piece.id == place.key);
+        let advanced = root
+            .map(|card| card.advancement)
+            .or(ice.map(|piece| piece.advancement));
+        let what = if ice.is_some() { "ice" } else { "a card" };
+        let detail = match advanced.unwrap_or(0) {
+            0 => format!("They only see that there is {what}."),
+            1 => format!("They see {what} with 1 advancement counter."),
+            count => format!("They see {what} with {count} advancement counters."),
+        };
+        all.push(More {
+            says: "Hidden from the Runner".to_owned(),
+            costs: Vec::new(),
+            detail,
+            can: false,
+        });
+    }
+    all
 }
 
 /// Writes what a card says beside it, on the side with more room. `from` and `to`
@@ -699,6 +824,7 @@ pub fn say_card(
     (from, to): (Vec2, Vec2),
     screen: Vec2,
     room: f32,
+    more: &[More],
     l: &Letters,
 ) {
     let middle = (from + to) / 2.0;
@@ -755,6 +881,37 @@ pub fn say_card(
                     }
                 });
             }
+            for More {
+                says,
+                costs,
+                detail,
+                can,
+            } in more
+            {
+                let colour = if *can { light(TEAL) } else { SOFT };
+                panel
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            padding: UiRect::new(px(14), px(8), px(6), px(6)),
+                            border: UiRect::left(px(4)),
+                            ..default()
+                        },
+                        BorderColor::all(colour),
+                        BackgroundColor(Color::WHITE.with_alpha(0.05)),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|line| {
+                        line.spawn((side_by_side(7.0), Pickable::IGNORE))
+                            .with_children(|row| {
+                                row.spawn(l.text(says, Size::Words, INK));
+                                l.costs(row, costs, Size::Words, LIME);
+                            });
+                        if !detail.is_empty() {
+                            line.spawn(l.text(detail, Size::Small, SOFT));
+                        }
+                    });
+            }
         });
 }
 
@@ -770,6 +927,7 @@ pub struct Saying;
 pub fn say_landing(
     mut commands: Commands,
     dragging: Res<Dragging>,
+    table: Res<Table>,
     letters: Res<Letters>,
     old: Query<Entity, With<Saying>>,
     mut captions: Query<&mut Visibility, With<Caption>>,
@@ -793,6 +951,9 @@ pub fn say_landing(
             () if held.landings.iter().any(|to| to.on.is_some()) => {
                 "Drop it on a card that is lit up"
             }
+            () if held.landings.iter().any(|to| to.at.is_some()) => {
+                "Drop it in a place that is lit up"
+            }
             () => "Drop it on the table",
         };
         (hint.to_owned(), false)
@@ -810,7 +971,7 @@ pub fn say_landing(
             Saying,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(12),
+                top: px(caption_at(&table) + 4.0),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
                 ..default()
@@ -847,7 +1008,8 @@ pub fn forecast(
     old: Query<Entity, With<Forecast>>,
     mut shown: Local<Option<String>>,
 ) {
-    let open = |name: &str| !playback.busy() && table.about_server(name).is_some();
+    let runs = table.you() == Side::Runner && !playback.busy();
+    let open = |name: &str| runs && table.about_server(name).is_some();
     let pointed = pads
         .iter()
         .find(|(pad, hovered)| hovered.0 && open(&pad.0))
@@ -866,10 +1028,11 @@ pub fn forecast(
     else {
         return;
     };
-    let (server, lane) = (&servers[number], lanes(servers.len())[number]);
+    let layout = table.layout();
+    let (server, lane) = (&servers[number], layout.lane(number, servers.len()));
     let l = &*letters;
     commands
-        .spawn((pinned(at(lane.x, 0.28, 0.0)), Forecast, chip()))
+        .spawn((pinned(at(lane.x, layout.names, 0.0)), Forecast, chip()))
         .with_children(|row| {
             row.spawn(l.text(&format!("Run {}", server.name), Size::Strong, INK));
             row.spawn(l.symbol(&l.click, 21.0, light(theme.runner.clicks)));
@@ -879,7 +1042,7 @@ pub fn forecast(
         });
     let tolls = table.forecast(&server.name);
     for (i, piece) in server.ice.iter().enumerate() {
-        let spot = at(lane.x, ice_y(lane, i, server.ice.len()), 0.0);
+        let spot = at(lane.x, layout.ice_y(lane, i, server.ice.len()), 0.0);
         let toll = tolls.iter().find(|toll| toll.id == piece.id);
         let costs = toll.and_then(|toll| toll.costs.as_ref());
         commands
@@ -920,6 +1083,8 @@ struct Explained {
 
 fn explained(control: Control, table: &Table) -> Explained {
     let scene = &table.scene;
+    let corp = scene.you == Side::Corp;
+    let credits = count(console::credits(scene, scene.you) as usize, "credit");
     let option = control.option(table).map(|number| &table.options()[number]);
     let costs = option.map(|option| {
         let costs = option.costs.iter();
@@ -934,11 +1099,11 @@ fn explained(control: Control, table: &Table) -> Explained {
     };
     match control {
         Control::Credits if can => plain("Gain 1 credit".to_owned(), String::new()),
-        Control::Credits if scene.run_credits > 0 => plain(
-            count(scene.credits as usize, "credit"),
+        Control::Credits if !corp && scene.run_credits > 0 => plain(
+            credits,
             format!("and {} more for this run only", scene.run_credits),
         ),
-        Control::Credits => plain(count(scene.credits as usize, "credit"), String::new()),
+        Control::Credits => plain(credits, String::new()),
         Control::EndTurn => plain(
             match (scene.yours(), scene.you) {
                 (true, _) => "End turn",
@@ -949,6 +1114,10 @@ fn explained(control: Control, table: &Table) -> Explained {
             ending_note(scene, can),
         ),
         Control::Tag if can => plain("Remove 1 tag".to_owned(), String::new()),
+        Control::Tag if corp => plain(
+            count(scene.tags as usize, "tag"),
+            "While the Runner is tagged, you can trash their resources".to_owned(),
+        ),
         Control::Tag if scene.yours() && table.asking() == "Action" => Explained {
             title: "Remove 1 tag".to_owned(),
             costs: vec![(1, "click", false), (2, "credit", true)],
@@ -959,24 +1128,50 @@ fn explained(control: Control, table: &Table) -> Explained {
             "While you are tagged, the Corp can trash your resources".to_owned(),
         ),
         Control::Stack => plain(
-            if can { "Draw a card" } else { "Your stack" }.to_owned(),
+            match (can, corp) {
+                (true, _) => "Draw a card",
+                (_, true) => "The Runner's stack",
+                _ => "Your stack",
+            }
+            .to_owned(),
             format!("{} left", count(scene.deck, "card")),
+        ),
+        Control::Rd => plain(
+            if can { "Draw a card" } else { "R&D" }.to_owned(),
+            format!("{} left", count(scene.board.deck, "card")),
         ),
         Control::Points => plain(
             format!("{} agenda points", scene.points),
-            format!("Steal {} to win", scene.points_to_win),
+            if corp {
+                format!("The Runner wins at {}", scene.points_to_win)
+            } else {
+                format!("Steal {} to win", scene.points_to_win)
+            },
         ),
         Control::CorpPoints => plain(
             format!("{} agenda points", scene.board.points),
-            format!("The Corp wins at {}", scene.board.points_to_win),
+            if corp {
+                format!("Score {} to win", scene.board.points_to_win)
+            } else {
+                format!("The Corp wins at {}", scene.board.points_to_win)
+            },
         ),
         Control::Memory => plain(
             "Memory".to_owned(),
-            format!("Your programs use {} of {}", scene.memory.0, scene.memory.1),
+            format!(
+                "{} programs use {} of {}",
+                if corp { "Their" } else { "Your" },
+                scene.memory.0,
+                scene.memory.1
+            ),
         ),
         Control::CoreDamage => plain(
             format!("{} core damage", scene.core_damage),
-            format!("Your max hand size is {}", scene.maximum_hand_size),
+            if corp {
+                "Each lowers the Runner's max hand size by 1".to_owned()
+            } else {
+                format!("Your max hand size is {}", scene.maximum_hand_size)
+            },
         ),
     }
 }
@@ -1007,9 +1202,14 @@ fn ending_note(scene: &Scene, can: bool) -> String {
     }
 }
 
-/// Clear of every number in the Runner's console.
-fn over_console() -> Vec3 {
-    at(CONSOLE.x + 1.0, CONSOLE.y + 0.42, 0.0)
+/// Clear of every number that belongs to a side.
+fn by_console(table: &Table, side: Side) -> Vec3 {
+    let console = table.layout().corner(side).console;
+    if side == table.you() {
+        at(console.x + 1.0, console.y + 0.42, 0.0)
+    } else {
+        at(console.x - 0.75, console.y - 1.0, 0.0)
+    }
 }
 
 /// Explains the number being pointed at.
@@ -1038,14 +1238,25 @@ pub fn explain(
     };
     let l = &*letters;
     let Explained { title, costs, note } = explained(control, &table);
+    let layout = table.layout();
+    let runners = by_console(&table, Side::Runner);
     let (spot, edge) = match control {
-        Control::EndTurn => (at(KEY.x - 0.75, KEY.y - 0.72, 0.0), LIME),
-        Control::Stack => (at(STACK.x, STACK.y + 1.15, 0.0), LIME),
-        Control::Credits => (over_console(), LIME),
-        Control::Tag => (over_console(), WARNING),
-        Control::Memory | Control::Points => (over_console(), SOFT),
-        Control::CorpPoints => (at(CORP_CONSOLE.x - 0.75, CORP_CONSOLE.y - 1.0, 0.0), SOFT),
-        Control::CoreDamage => (over_console(), RED),
+        Control::EndTurn => (at(layout.key.x - 0.75, layout.key.y - 0.72, 0.0), LIME),
+        Control::Stack => {
+            let away = layout.inwards * 1.15;
+            (at(layout.stack.x, layout.stack.y + away, 0.0), LIME)
+        }
+        Control::Rd => {
+            let servers = &table.scene.board.servers;
+            let number = servers.iter().position(|server| server.name == "R&D");
+            let lane = layout.lane(number.unwrap_or(0), servers.len());
+            (at(lane.x, layout.root_y + 0.95, 0.0), LIME)
+        }
+        Control::Credits => (by_console(&table, table.you()), LIME),
+        Control::Tag => (runners, WARNING),
+        Control::Memory | Control::Points => (runners, SOFT),
+        Control::CorpPoints => (by_console(&table, Side::Corp), SOFT),
+        Control::CoreDamage => (runners, RED),
     };
     commands
         .spawn((pinned(spot), Explanation))

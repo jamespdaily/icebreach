@@ -8,6 +8,7 @@ use icebreach_engine::{
 };
 
 use super::{Offer, costs, defences, find, goes_on, ice_place, is_between, is_ice, picks_to};
+use crate::plan;
 use crate::reading;
 use crate::show::{self, Ending, Shown, Spot};
 use crate::text::{self, count};
@@ -435,7 +436,9 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
             ),
             Moment::AtIce(ice) => {
                 let title = find(view, ice).map_or("your ice", |def| def.title);
-                ask(&format!("Rez {title}?"), runner_has(view))
+                let broken = could_break(game, view, ice);
+                let detail = format!("{broken} {}", runner_has(view));
+                ask(&format!("Rez {title}?"), detail.trim().to_owned())
             }
             Moment::AtServer(server) => ask(
                 &format!("The Runner is about to get into {}", text::server(server)),
@@ -555,6 +558,35 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
             (text::told_to(YOU, &title), text::told_to(YOU, &detail))
         }
     }
+}
+
+/// What it would take the Runner to break this ice with what they have installed.
+fn could_break(game: &Game, view: &View, ice: ObjectId) -> String {
+    let Some(plan) = plan::if_rezzed(game, ice) else {
+        return String::new();
+    };
+    let Some(plan) = plan else {
+        return "They can\u{2019}t break all of it now.".to_owned();
+    };
+    let using = plan.using.iter();
+    let with: Vec<_> = using
+        .filter_map(|(card, _)| find(view, *card))
+        .map(|def| def.title)
+        .collect();
+    let costs: Vec<_> = super::plan_costs(&plan)
+        .into_iter()
+        .map(|(amount, unit)| match unit {
+            "virus" => count(amount as usize, "virus counter"),
+            unit => count(amount as usize, unit),
+        })
+        .collect();
+    let costs: Vec<_> = costs.iter().map(String::as_str).collect();
+    let who = if with.is_empty() {
+        "They".to_owned()
+    } else {
+        show::list(&with)
+    };
+    format!("{who} can break it for {}.", show::list(&costs))
 }
 
 /// What the Runner has to spend.

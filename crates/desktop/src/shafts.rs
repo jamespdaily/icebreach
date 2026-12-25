@@ -10,21 +10,19 @@ use bevy::shader::ShaderRef;
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::drag::Dragging;
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, ICE, PORT_Y, ROOT, ROOT_Y, ice_width, ice_y, lanes};
+use crate::layout::{ICE, Layout, ice_width};
 use crate::mesh::Shape;
 use crate::run::Head;
 use crate::scene::SHAFTS;
-use crate::table::{ACID, Soft, TEAL, at, behind, ease, fade, shine};
+use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, behind, ease, fade, shine};
 use crate::theme::Theme;
 use crate::turn::Turn;
 
 /// Where shafts begin and end.
-const FOOT: f32 = PORT_Y - 0.10;
-const TOP: f32 = 3.86;
-/// How far up a server a run ends.
-pub const END: f32 = ROOT_Y - 0.1;
-/// Where the Runner can still turn back, past the last ice.
-pub const DOOR: f32 = ROOT_Y - ROOT * CARD / 2.0 - 0.12;
+fn reach(layout: &Layout) -> (f32, f32) {
+    let foot = layout.net - layout.inwards * 0.10;
+    (foot, layout.root_y + layout.inwards * 0.76)
+}
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<Shaft>::default());
@@ -92,6 +90,8 @@ pub fn raise(
     mut raised: Local<usize>,
 ) {
     let servers = &table.scene.board.servers;
+    let layout = Layout::of(theme.you);
+    let (foot, top) = reach(layout);
     if servers.len() == *raised && !theme.is_changed() {
         return;
     }
@@ -99,8 +99,8 @@ pub fn raise(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    for (number, (server, lane)) in servers.iter().zip(lanes(servers.len())).enumerate() {
-        let size = Vec2::new(lane.width - 0.06, TOP - FOOT);
+    for (number, (server, lane)) in servers.iter().zip(layout.lanes(servers.len())).enumerate() {
+        let size = Vec2::new(lane.width - 0.06, (top - foot).abs());
         let shaft = shafts.add(Shaft {
             numbers: Numbers {
                 shape: Vec4::new(0.76, number as f32, 0.0, 0.0),
@@ -115,7 +115,10 @@ pub fn raise(
                 Pickable::default(),
                 Mesh3d(meshes.add(Shape::default().sheet(size, 0.0001, 0.0).build())),
                 MeshMaterial3d(shaft),
-                behind(lane.x, (TOP + FOOT) / 2.0, SHAFTS),
+                // Its foot is always in the net.
+                behind(lane.x, (top + foot) / 2.0, SHAFTS).with_rotation(Quat::from_rotation_y(
+                    if layout.inwards < 0.0 { HALF_TURN } else { 0.0 },
+                )),
             ))
             .observe(pointed_at)
             .observe(left_alone)
@@ -130,7 +133,7 @@ pub fn raise(
             Pool(server.name.clone()),
             Mesh3d(meshes.add(Shape::default().sheet(size, 0.0001, 0.0).build())),
             MeshMaterial3d(materials.add(pool)),
-            behind(lane.x, PORT_Y, SHAFTS - 0.02),
+            behind(lane.x, layout.net, SHAFTS - 0.02),
         ));
     }
 }
@@ -157,7 +160,8 @@ pub fn light(
     let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.5).sin();
     let part = ease(&time, 12.0);
     let run = table.scene.run.as_ref();
-    let climbed = ((-head.translation.z - FOOT) / (TOP - FOOT)).clamp(0.02, 1.0);
+    let (foot, top) = reach(table.layout());
+    let climbed = ((-head.translation.z - foot) / (top - foot)).clamp(0.02, 1.0);
     for (pad, hovered, handle) in &pads {
         let running = run.is_some_and(|run| run.server == pad.0);
         let (colour, power) = match () {
@@ -246,12 +250,14 @@ pub fn glow_around(
     let part = ease(&time, 7.0);
     let servers = &table.scene.board.servers;
     let mut standing = HashSet::new();
-    for (server, lane) in servers.iter().zip(lanes(servers.len())) {
+    let layout = table.layout();
+    for (server, lane) in servers.iter().zip(layout.lanes(servers.len())) {
         let count = server.ice.len();
         let run = table.scene.run.as_ref();
         let run = run.filter(|run| run.server == server.name);
         for (number, ice) in server.ice.iter().enumerate() {
-            let place = Transform::from_translation(at(lane.x, ice_y(lane, number, count), -0.03))
+            let y = layout.ice_y(lane, number, count);
+            let place = Transform::from_translation(at(lane.x, y, -0.03))
                 .with_scale(Vec3::splat(ice_width(lane)));
             let facing = run.is_some_and(|run| run.at_ice && run.ahead == number);
             // Nothing stops a run at ice with every subroutine broken.
@@ -262,8 +268,8 @@ pub fn glow_around(
                     .is_some_and(|ice| broken == ice.subroutines.len())
             });
             let colour = match &ice.ice {
-                Some(ice) => art.glow_of(ice.name),
-                None => LinearRgba::BLACK,
+                Some(known) if ice.faceup => art.glow_of(known.name),
+                _ => LinearRgba::BLACK,
             };
             let power = match () {
                 () if facing && open => 0.15,
@@ -273,10 +279,10 @@ pub fn glow_around(
             let old = auras.iter_mut().find(|(_, old, ..)| old.ice == ice.id);
             if let Some((entity, mut aura, mut now, material)) = old {
                 standing.insert(entity);
-                if ice.ice.is_some() && !aura.rezzed {
+                if ice.faceup && !aura.rezzed {
                     aura.flash = 1.0;
                 }
-                aura.rezzed = ice.ice.is_some();
+                aura.rezzed = ice.faceup;
                 aura.flash = (aura.flash - time.delta_secs() * 1.1).max(0.0);
                 now.translation = now.translation.lerp(place.translation, part);
                 now.scale = now.scale.lerp(place.scale, part);
@@ -290,7 +296,7 @@ pub fn glow_around(
                 commands.spawn((
                     Aura {
                         ice: ice.id.clone(),
-                        rezzed: ice.ice.is_some(),
+                        rezzed: ice.faceup,
                         flash: 0.0,
                     },
                     Mesh3d(mesh.clone()),

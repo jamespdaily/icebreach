@@ -18,7 +18,7 @@ use crate::choices::{Cut, Face, Look, Pen, picked_by};
 use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
-use crate::layout::{CARD, CORP_SEAT, LAST, RUNNER_SEAT, SEAT};
+use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::settings::Open;
 use crate::table::{VIEW, at};
@@ -75,6 +75,23 @@ impl Picked {
         })
     }
 
+    /// The deck of a side.
+    pub const fn of(self, side: Side) -> DeckId {
+        match side {
+            Side::Corp => self.corp,
+            Side::Runner => self.runner,
+        }
+    }
+
+    /// This deck on its side, or a surprise there.
+    fn picking(self, side: Side, id: Option<DeckId>) -> Self {
+        let theirs = side == self.you.opponent();
+        Self {
+            surprise: if theirs { id.is_none() } else { self.surprise },
+            ..id.map_or(self, |id| self.with(side, id))
+        }
+    }
+
     /// Whether one side has this deck.
     pub fn has(self, id: DeckId) -> bool {
         self.corp == id || self.runner == id
@@ -94,13 +111,7 @@ impl Picked {
         let mut settled = self;
         for (side, id) in [(Side::Corp, self.corp), (Side::Runner, self.runner)] {
             if library.playable(side).all(|(other, _)| other != id) {
-                let usual = Self::default();
-                let usual = if side == Side::Corp {
-                    usual.corp
-                } else {
-                    usual.runner
-                };
-                settled = settled.with(side, usual);
+                settled = settled.with(side, Self::default().of(side));
             }
         }
         settled
@@ -206,26 +217,23 @@ pub fn go(
             Go::Result => table.sum_up(),
             Go::Chart(chart) => table.chart = chart,
             Go::Corp(deck) => {
-                picked.surprise = deck.is_none();
-                if let Some(deck) = deck {
-                    picked.corp = deck;
-                }
+                *picked = picked.picking(Side::Corp, deck);
                 *table = picked.table(Screen::Matchup, &library);
             }
             Go::Runner(deck) => {
-                picked.runner = deck;
+                *picked = picked.picking(Side::Runner, deck);
+                *table = picked.table(Screen::Matchup, &library);
+            }
+            Go::SwitchSides => {
+                picked.you = picked.you.opponent();
+                picked.surprise = false;
                 *table = picked.table(Screen::Matchup, &library);
             }
             Go::Play(deck) => {
                 bench.leave(&mut library);
                 let side = library.find(deck).map(|list| side_of(list));
                 if let Some(side) = side {
-                    let surprise = picked.surprise && side == Side::Runner;
-                    *picked = Picked {
-                        surprise,
-                        ..picked.with(side, deck)
-                    }
-                    .settled(&library);
+                    *picked = picked.picking(side, Some(deck)).settled(&library);
                 }
                 *table = picked.table(Screen::Matchup, &library);
             }
@@ -383,7 +391,11 @@ impl Choice {
 
     fn detail(&self) -> String {
         let Some(who) = self.who else {
-            return "You find out who it is once you jack in".to_owned();
+            return match self.side {
+                Side::Corp => "You find out who it is once you jack in",
+                Side::Runner => "You find out who it is once the game begins",
+            }
+            .to_owned();
         };
         let faction = cards::find(who).and_then(|def| faction_name(def.faction));
         let faction = faction.unwrap_or("No faction");
@@ -511,7 +523,12 @@ pub fn draw(
         .with_children(|spot| {
             let warning = left.game.as_ref().map(|_| "Ends the game you left");
             let size = Vec2::new(440.0, 112.0);
-            pen.wide_key(spot, "Jack in", warning, size, Pick::Go(Go::Start));
+            // Only Runners jack in.
+            let words = match picked.you {
+                Side::Runner => "Jack in",
+                Side::Corp => "Start",
+            };
+            pen.wide_key(spot, words, warning, size, Pick::Go(Go::Start));
         });
     commands
         .spawn(centred(at(-6.2, 3.55, 0.0)))
@@ -522,6 +539,16 @@ pub fn draw(
         .spawn(centred(at(-4.95, 3.55, 0.0)))
         .with_children(|spot| {
             pen.key(spot, "Decks", &[], Look::Dark, Some(Pick::Go(Go::Decks)));
+        });
+    commands
+        .spawn(centred(at(-3.62, 3.55, 0.0)))
+        .with_children(|spot| {
+            let words = match picked.you {
+                Side::Runner => "Play the Corp",
+                Side::Corp => "Play the Runner",
+            };
+            let switch = Some(Pick::Go(Go::SwitchSides));
+            pen.key(spot, words, &[], Look::Dark, switch);
         });
 }
 
@@ -581,8 +608,12 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
         .with_children(|page| {
             page.spawn((spot(108.0, 78.0), Pickable::IGNORE))
                 .with_child(l.text("ICEBREACH", Size::Name, INK));
+            let about = match table.you() {
+                Side::Runner => "Break in. Steal the agendas. Get out.",
+                Side::Corp => "Build servers. Score agendas. Keep them out.",
+            };
             page.spawn((spot(116.0, 212.0), Pickable::IGNORE))
-                .with_child(l.text("Break in. Steal the agendas. Get out.", Size::Figure, SOFT));
+                .with_child(l.text(about, Size::Figure, SOFT));
             let size = Vec2::new(480.0, 108.0);
             page.spawn((spot(112.0, 336.0), Pickable::IGNORE))
                 .with_children(|spot| match &left.game {
@@ -631,7 +662,10 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                 ));
         });
     // Whose deck is on the table.
-    let deck = &*table.players.runner;
+    let deck = match table.you() {
+        Side::Runner => &*table.players.runner,
+        Side::Corp => &*table.players.corp,
+    };
     commands
         .spawn(centred(at(LAST.x, LAST.y - 2.42, 0.0)))
         .with_children(|spot| {
@@ -658,10 +692,13 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
 /// Where a game was left.
 fn standing(game: &Table) -> String {
     let scene = &game.scene;
-    let corp = title(scene.board.identity);
-    let corp = corp.split_once(':').map_or(corp, |(short, _)| short);
-    let (yours, theirs) = (scene.points, scene.board.points);
-    format!("Against {corp}, {yours} points to {theirs}")
+    let they = title(game.identity(scene.you.opponent()));
+    let they = they.split_once(':').map_or(they, |(short, _)| short);
+    let (yours, theirs) = match scene.you {
+        Side::Runner => (scene.points, scene.board.points),
+        Side::Corp => (scene.board.points, scene.points),
+    };
+    format!("Against {they}, {yours} points to {theirs}")
 }
 
 /// Everyone who can be played on one side, and the decks of whoever is picked,
@@ -679,17 +716,18 @@ fn decks(
     /// Where the deck names begin, past the widest row of portraits.
     const NAMES: f32 = 590.0;
     const WIDE: f32 = 950.0;
-    let corp = side == Side::Corp;
-    let (seat, inwards) = if corp {
-        (CORP_SEAT, -1.0)
+    // The opponent's are at the right, and run from there to the left.
+    let theirs = side != picked.you;
+    let (seat, inwards) = if theirs {
+        (THEIR_SEAT, -1.0)
     } else {
-        (RUNNER_SEAT, 1.0)
+        (YOUR_SEAT, 1.0)
     };
     let tall = SEAT * CARD * 135.0;
     let edge = seat + Vec2::new(inwards * SEAT / 2.0, SEAT * CARD / 2.0);
-    let across = if corp { -100.0 } else { 0.0 };
+    let across = if theirs { -100.0 } else { 0.0 };
     let rows = shelves(side, library);
-    let is_picked = |(id, _): &Shelved| !(corp && picked.surprise) && picked.has(*id);
+    let is_picked = |(id, _): &Shelved| !(theirs && picked.surprise) && picked.has(*id);
     let mut everyone = rows.iter().flatten();
     let now = everyone.find(|(_, decks)| decks.iter().any(is_picked));
     let choice = |of: Option<&(Name, Vec<Shelved>)>| Choice {
@@ -699,13 +737,13 @@ fn decks(
         colour: of.map_or(LinearRgba::rgb(0.3, 0.36, 0.6), |(who, _)| accent(who)),
         picked: of.map(|(who, _)| who) == now.map(|(who, _)| who),
     };
-    let go = |id| match id {
-        Some(id) if !corp => Go::Runner(id),
-        id => Go::Corp(id),
+    let go = |id| match side {
+        Side::Runner => Go::Runner(id),
+        Side::Corp => Go::Corp(id),
     };
-    // Counted from the card, which is at the right of the Corp's.
+    // Counted from the card, which is at the right of the opponent's.
     let from_card = |distance: f32, wide: f32| {
-        if corp {
+        if theirs {
             WIDE - distance - wide
         } else {
             distance
@@ -722,7 +760,7 @@ fn decks(
                 ..default()
             },
             UiTransform::from_translation(Val2::percent(across, 0.0)),
-            drawer(corp),
+            drawer(theirs),
             GlobalZIndex(7),
             Pickable::IGNORE,
         ))
@@ -731,10 +769,10 @@ fn decks(
             let heading = Node {
                 position_type: PositionType::Absolute,
                 top: px(16),
-                left: if corp { auto() } else { px(MARGIN) },
-                right: if corp { px(MARGIN) } else { auto() },
+                left: if theirs { auto() } else { px(MARGIN) },
+                right: if theirs { px(MARGIN) } else { auto() },
                 flex_direction: FlexDirection::Column,
-                align_items: if corp {
+                align_items: if theirs {
                     AlignItems::End
                 } else {
                     AlignItems::Start
@@ -751,12 +789,12 @@ fn decks(
                 });
             for (number, row) in rows.iter().enumerate() {
                 // The surprise is in the last row.
-                let surprise = corp && number == rows.len() - 1;
+                let surprise = theirs && number == rows.len() - 1;
                 let all = row.iter().map(Some).chain(surprise.then_some(None));
                 let count = row.len() + usize::from(surprise);
                 for (column, someone) in all.enumerate() {
                     // Both sides read from left to right.
-                    let column = if corp { count - 1 - column } else { column };
+                    let column = if theirs { count - 1 - column } else { column };
                     // Every other row stands between the portraits of the last.
                     let aside = if number % 2 == 1 { 0.5 } else { 0.0 };
                     let distance = MARGIN - 3.0 + (column as f32 + aside) * APART.x;
@@ -825,7 +863,7 @@ fn decks(
                 for deck in first.chain(further) {
                     let pick = Pick::Go(go(Some(deck.0)));
                     let line = pen.choice(names, &short_name(deck), is_picked(deck), wide, pick);
-                    if !corp {
+                    if !theirs {
                         names.commands_mut().entity(line).insert(Listed(deck.0));
                     }
                 }

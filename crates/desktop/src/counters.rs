@@ -2,10 +2,11 @@
 //! clicking it.
 
 use bevy::prelude::*;
+use icebreach_engine::Side;
 
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::game::{Happened, Pick, Playback, Screen, Table};
-use crate::layout::{CARD, CORP_CREDITS, CREDITS, HEAP, PILE, STACK};
+use crate::layout::{CARD, Layout};
 use crate::mesh::Shape;
 use crate::table::{ACID, Builder, at, flat, pile_height, seen};
 use crate::theme::Theme;
@@ -18,7 +19,9 @@ pub enum Control {
     Credits,
     EndTurn,
     Tag,
+    /// The Runner's deck, and the Corp's.
     Stack,
+    Rd,
     Points,
     CorpPoints,
     Memory,
@@ -32,8 +35,14 @@ impl Control {
             Self::Credits => table.only("basic", "Gain 1 credit"),
             Self::EndTurn => table.only("turn", "End turn"),
             Self::Tag => table.only("tag", "Remove 1 tag"),
-            Self::Stack => table.only("basic", "Draw a card"),
-            Self::Points | Self::CorpPoints | Self::Memory | Self::CoreDamage => None,
+            Self::Stack if table.you() == Side::Runner => table.only("basic", "Draw a card"),
+            Self::Rd if table.you() == Side::Corp => table.only("basic", "Draw a card"),
+            Self::Stack
+            | Self::Rd
+            | Self::Points
+            | Self::CorpPoints
+            | Self::Memory
+            | Self::CoreDamage => None,
         }
     }
 }
@@ -90,15 +99,23 @@ pub fn build(
     };
     let there = |spot: Vec2, height| Transform::from_translation(at(spot.x, spot.y, height));
 
-    // The stack's outline, and one for a heap with nothing in it yet.
-    let pile = Vec2::new(PILE, PILE * CARD);
-    let edge = |width| Shape::default().band(pile, 0.04, width);
-    let stack = b.put(edge(0.03), &cards.ready, there(STACK, 0.004));
-    b.commands.entity(stack).insert(Outline(Control::Stack));
+    // The outline of the player's deck, and one for a heap with nothing in it yet.
+    let layout = Layout::of(theme.you);
+    let edge = |wide: f32, width| {
+        let pile = Vec2::new(wide, wide * CARD);
+        Shape::default().band(pile, 0.04, width)
+    };
+    let (deck, wide, control) = match theme.you {
+        Side::Runner => (layout.stack, layout.pile, Control::Stack),
+        // Wherever R&D is.
+        Side::Corp => (Vec2::ZERO, layout.root, Control::Rd),
+    };
+    let deck = b.put(edge(wide, 0.03), &cards.ready, there(deck, 0.004));
+    b.commands.entity(deck).insert(Outline(control));
     let faint = b
         .materials
         .add(flat(Color::srgba(1.0, 1.0, 1.0, 0.25), None));
-    let heap = b.put(edge(0.012), &faint, there(HEAP, 0.0));
+    let heap = b.put(edge(layout.pile, 0.012), &faint, there(layout.heap, 0.0));
     b.commands.entity(heap).insert(HeapOutline);
     let coin = |colour: LinearRgba| StandardMaterial {
         alpha_mode: AlphaMode::Blend,
@@ -161,8 +178,19 @@ pub fn light(
         controls.any(|(control, hovered)| *control == wanted && hovered.0)
     };
     for (outline, mut place, mut visible, mut material) in &mut outlines {
-        if outline.0 == Control::Stack {
-            place.translation.y = pile_height(table.scene.deck) + 0.004;
+        match outline.0 {
+            Control::Stack => place.translation.y = pile_height(table.scene.deck) + 0.004,
+            Control::Rd => {
+                let board = &table.scene.board;
+                let mut servers = board.servers.iter();
+                if let Some(number) = servers.position(|server| server.name == "R&D") {
+                    let layout = table.layout();
+                    let lane = layout.lane(number, board.servers.len());
+                    let tall = pile_height(board.deck) + 0.004;
+                    place.translation = at(lane.x, layout.root_y, tall);
+                }
+            }
+            _ => {}
         }
         visible.set_if_neq(seen(usable(outline.0)));
         let colour = if pointed(outline.0) {
@@ -181,17 +209,25 @@ pub fn throw_coins(
     mut commands: Commands,
     mut happened: MessageReader<Happened>,
     art: Res<CounterArt>,
+    table: Res<Table>,
 ) {
+    let layout = table.layout();
     for Happened(beat) in happened.read() {
         let gained = match beat.kind {
             "credits_gained" => true,
             "credits_spent" => false,
             _ => continue,
         };
-        let (spot, aside, coin) = if beat.runner {
-            (CREDITS, Vec2::new(1.8, 1.9), &art.runner_coin)
+        let (side, coin) = if beat.runner {
+            (Side::Runner, &art.runner_coin)
         } else {
-            (CORP_CREDITS, Vec2::new(-1.9, -0.6), &art.corp_coin)
+            (Side::Corp, &art.corp_coin)
+        };
+        let spot = layout.corner(side).credits;
+        let aside = if side == table.you() {
+            Vec2::new(1.8, 1.9)
+        } else {
+            Vec2::new(-1.9, -0.6)
         };
         let home = at(spot.x - 0.2, spot.y, 0.3);
         let away = at(spot.x + aside.x, spot.y + aside.y, 1.2);

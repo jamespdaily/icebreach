@@ -5,13 +5,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
+use icebreach_engine::Side;
 use icebreach_play::Story;
 use icebreach_play::money::largest;
 
 use crate::choices::{Face, Look, Pen};
 use crate::game::{Chart, Go, Pick, Screen, Table};
 use crate::hud::{INK, Letters, PANEL, PINK, Pin, Redrawn, SOFT, Size, light};
-use crate::layout::{KEY, seats};
+use crate::layout::{Layout, seats};
 use crate::menu::{Hexagon, centred, spot};
 use crate::table::{VIEW, at, seen};
 use crate::theme::Theme;
@@ -199,8 +200,8 @@ pub fn draw(
     let scene = &table.scene;
     let sides = seats(
         table.on,
-        scene.identity,
-        Some(scene.board.identity),
+        scene.you,
+        |side| Some(table.identity(side)),
         story.won,
     );
     for (place, points, of, colour) in [
@@ -208,13 +209,13 @@ pub fn draw(
             &sides[0],
             story.points.0,
             story.points_to_win.0,
-            theme.runner.accent,
+            theme.accent(),
         ),
         (
             &sides[1],
             story.points.1,
             story.points_to_win.1,
-            theme.corp.accent,
+            theme.accent_of(scene.you.opponent()),
         ),
     ] {
         // Under the lowest corner of the portrait.
@@ -255,7 +256,7 @@ fn chance(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, brush: &m
     ))
     .with_child(l.text("50%", Size::Small, SOFT));
     let chances: Vec<f32> = story.chances().collect();
-    brush.line(page, &chances, brush.theme.runner.accent, 1.0);
+    brush.line(page, &chances, brush.theme.accent(), 1.0);
     let mark = |number: usize, _| chances[number + 1];
     brush.marks(page, story, Some(story.decided), l, mark);
     let turn = &story.turns[story.decided];
@@ -293,16 +294,17 @@ fn credits(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, brush: &
     }
     let parts = |credits: &[u32]| credits.iter().map(|credits| part(*credits)).collect();
     let heights: [Vec<f32>; 2] = [parts(&yours), parts(&theirs)];
-    let (you, corp) = (brush.theme.runner.accent, brush.theme.corp.accent);
+    let they = brush.theme.you.opponent();
+    let (you, them) = (brush.theme.accent(), brush.theme.accent_of(they));
     // Only yours has light under it, so that they differ in more than colour.
-    brush.line(page, &heights[1], corp, 0.0);
+    brush.line(page, &heights[1], them, 0.0);
     brush.line(page, &heights[0], you, 1.0);
     brush.marks(page, story, None, l, |number, yours| {
         heights[usize::from(!yours)][number + 1]
     });
     let ends = [yours, theirs].map(|credits| credits.last().copied().unwrap_or(0));
     let places = apart(ends.map(|credits| (1.0 - part(credits)) * HIGH));
-    for ((who, colour), (credits, place)) in [("You", you), ("Corp", corp)]
+    for ((who, colour), (credits, place)) in [("You", you), (name_of(they), them)]
         .into_iter()
         .zip(ends.into_iter().zip(places))
     {
@@ -332,7 +334,15 @@ fn credits(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, brush: &
             name.spawn((l.text(&words, Size::Words, INK), TextLayout::no_wrap()));
         });
     }
-    breakdown(page, story, l);
+    breakdown(page, story, name_of(they), l);
+}
+
+/// What a side is called.
+const fn name_of(side: Side) -> &'static str {
+    match side {
+        Side::Runner => "Runner",
+        Side::Corp => "Corp",
+    }
 }
 
 /// How many credits the top of the chart stands for, if this is the most anyone
@@ -359,24 +369,24 @@ fn apart([a, b]: [f32; 2]) -> [f32; 2] {
 }
 
 /// Both players' totals, and where the player's credits came from and went.
-fn breakdown(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters) {
+fn breakdown(page: &mut ChildSpawnerCommands, story: &Story, other: &str, l: &Letters) {
     /// How many lines each list has.
     const LINES: usize = 5;
-    let (you, corp) = &story.money;
+    let (you, them) = &story.money;
     let turns = story.turns.len() as f32;
     let each = |credits: u32| format!("{:.1}", credits as f32 / turns);
     let totals = [
         (
             "Gained",
             you.gained().to_string(),
-            corp.gained().to_string(),
+            them.gained().to_string(),
         ),
         (
             "Spent or lost",
             you.spent().to_string(),
-            corp.spent().to_string(),
+            them.spent().to_string(),
         ),
-        ("Gained per turn", each(you.gained()), each(corp.gained())),
+        ("Gained per turn", each(you.gained()), each(them.gained())),
     ];
     let others = |others| format!("{others} others");
     let lists = [
@@ -441,7 +451,7 @@ fn breakdown(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters) {
     ))
     .with_children(|columns| {
         columns.spawn(column(290.0)).with_children(|lines| {
-            line(lines, "", true, &["You", "Corp"]);
+            line(lines, "", true, &["You", other]);
             for (name, yours, theirs) in &totals {
                 line(lines, name, false, &[yours, theirs]);
             }
@@ -512,7 +522,7 @@ impl Brush<'_> {
     }
 
     /// Who got points where, and the turn that decided it. `height` says how far
-    /// up the mark of a turn is, for the player or for the Corp.
+    /// up the mark of a turn is, for the player or for their opponent.
     fn marks(
         &mut self,
         page: &mut ChildSpawnerCommands,
@@ -523,6 +533,7 @@ impl Brush<'_> {
     ) {
         /// How far a mark reaches from its middle.
         const REACH: f32 = 20.0;
+        let they = self.theme.you.opponent();
         let round = |wide: f32, border: f32, fill: Color| {
             (
                 Node {
@@ -569,9 +580,9 @@ impl Brush<'_> {
                     return;
                 }
                 let look = if yours > 0 {
-                    self.theme.runner.accent
+                    self.theme.accent()
                 } else {
-                    self.theme.corp.accent
+                    self.theme.accent_of(they)
                 };
                 mark.spawn((
                     MaterialNode(
@@ -598,10 +609,10 @@ impl Brush<'_> {
                     25.0,
                     Color::srgb(0.03, 0.03, 0.08),
                 ));
-                // What the Runner got stands above it, and what the Corp got below, unless
+                // What the player got stands above it, and what their opponent got below, unless
                 // there is no room there.
                 let below = if up < 0.15 && yours <= 0 { -46.0 } else { 46.0 };
-                for (who, points, up) in [("You", yours, -46.0), ("Corp", theirs, below)] {
+                for (who, points, up) in [("You", yours, -46.0), (name_of(they), theirs, below)] {
                     if points > 0 {
                         let words = if named || (yours > 0 && theirs > 0) {
                             format!("{who} +{points}")
@@ -650,8 +661,9 @@ pub fn go_on(
 
 /// The way back from the table as it was when the game ended.
 pub fn way_back(commands: &mut Commands, pen: &mut Pen) {
+    let key = Layout::of(pen.theme.you).key;
     commands
-        .spawn(centred(at(KEY.x, KEY.y, 0.0)))
+        .spawn(centred(at(key.x, key.y, 0.0)))
         .with_children(|spot| {
             let back = Some(Pick::Go(Go::Result));
             pen.key(spot, "Result", &[], Look::Main, back);
