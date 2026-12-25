@@ -1,6 +1,6 @@
 use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
 use icebreach_engine::{
-    Ability, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
+    Ability, Card, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
     DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ReplayError, RunCost,
     SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
 };
@@ -13,28 +13,98 @@ use crate::decks::Matchup;
 use crate::net::Net;
 use crate::plan::{self, Plan};
 use crate::reading;
+use crate::runner::Runner;
 use crate::scoreboard::Player;
-use crate::show::{self, Beat, CardShown, Ending, Prompt, RunShown, Scene, Shown, TollShown};
+use crate::show::{self, Beat, CardShown, Ending, Prompt, RunShown, Scene, Shown, Spot, TollShown};
 use crate::story::Story;
 use crate::text::{self, count};
 use crate::thinker::{Effort, Thinker};
 
-/// A game as the Runner.
+mod as_corp;
+
+/// A game against the computer, from either side.
 #[derive(Clone, Debug)]
 pub struct Session {
     game: Game,
+    /// The side the player plays.
+    you: Side,
     options: Vec<Offer>,
-    /// The Corp, if it is one that thinks ahead.
-    corp: Option<Thinker>,
+    /// What they are asked, and more about it. Working that out can take a while,
+    /// so it is kept along with the options.
+    asks: (String, String),
+    opponent: Opponent,
     /// The window the player was last let pass by, for as long as nothing has
     /// happened since. What could be used there is offered along with whatever
     /// the player is asked next, so that nobody is stopped at every window.
     window: Option<Game>,
-    /// The Corp's last turn in which the player was asked what to do before it
+    /// The Corp's last turn in which a Runner was asked what to do before it
     /// ends.
     asked_in: u32,
-    /// Positions that may still be returned to, and what the Corp knew then.
+    progress: Progress,
+    /// Whether to stop wherever the player could use something.
+    every_window: bool,
+    /// Positions that may still be returned to, and what the opponent knew then.
     undo: Vec<Before>,
+}
+
+/// How far the game has come, as far as it matters to where the player is asked.
+#[derive(Clone, Copy, Debug, Default)]
+struct Progress {
+    /// The last turn that has formally begun. Assets can be rezzed just before,
+    /// in time to be of use in it.
+    begun: u32,
+    /// Whether a Corp has already let the Runner into the server they are at.
+    let_in: bool,
+    /// Whether a Corp wants to be left alone for the rest of the run.
+    leave_run: bool,
+}
+
+/// Who plays the other side.
+#[derive(Clone, Debug)]
+enum Opponent {
+    /// The Corp that goes by simple rules.
+    Corp,
+    /// The Runner that does.
+    Runner(Runner),
+    /// One that thinks ahead.
+    Thinking(Thinker),
+}
+
+impl Opponent {
+    /// One that goes by simple rules, for a player on this side.
+    fn simple(you: Side) -> Self {
+        match you {
+            Side::Runner => Self::Corp,
+            Side::Corp => Self::Runner(Runner::default()),
+        }
+    }
+
+    /// One that thinks this hard, and goes by what a network has learned.
+    fn thinking(you: Side, effort: Effort) -> Self {
+        let thinker = match you {
+            Side::Runner => Thinker::corp(effort),
+            Side::Corp => Thinker::runner(effort),
+        };
+        Self::Thinking(thinker.trained(Net::ours()))
+    }
+}
+
+impl Player for Opponent {
+    fn answer(&mut self, game: &Game) -> Option<Choice> {
+        match self {
+            Self::Corp => corp::answer(game),
+            Self::Runner(runner) => runner.answer(game),
+            Self::Thinking(thinker) => thinker.answer(game),
+        }
+    }
+
+    fn saw(&mut self, event: &Event) {
+        match self {
+            Self::Corp => {}
+            Self::Runner(runner) => runner.saw(event),
+            Self::Thinking(thinker) => thinker.saw(event),
+        }
+    }
 }
 
 /// A game that was left at one of the player's choices, to be put away and
@@ -42,11 +112,18 @@ pub struct Session {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved {
     replay: Replay,
+    /// Games saved before there was a choice were all played as the Runner.
+    #[serde(default = "runner")]
+    you: Side,
     /// How many choices there were at the window that was passed by.
     window: Option<usize>,
     asked_in: u32,
     /// How things stood, in case another version plays it back differently.
     stands: String,
+}
+
+const fn runner() -> Side {
+    Side::Runner
 }
 
 /// Why a game could not be picked up again.
@@ -64,8 +141,9 @@ pub enum RestoreError {
 #[derive(Clone, Debug)]
 struct Before {
     game: Game,
-    corp: Option<Thinker>,
+    opponent: Opponent,
     window: Option<Game>,
+    progress: Progress,
 }
 
 /// What the player can pick, and the engine choices it stands for.
@@ -75,6 +153,8 @@ struct Offer {
     choices: Vec<Choice>,
     /// Whether it goes back to the window that was passed by.
     in_window: bool,
+    /// Whether it also passes by every other window of this run.
+    leaves_run: bool,
 }
 
 /// A way to use a card by dragging it somewhere.
@@ -85,12 +165,14 @@ pub struct Landing {
     /// The installed card it has to be dropped on, if not just anywhere on the
     /// table.
     pub on: Option<String>,
+    /// The place at a server it has to be dropped on.
+    pub at: Option<Spot>,
     /// What dropping it there does.
     pub does: String,
 }
 
 impl Session {
-    /// Deals a new game and plays up to the Runner's first choice.
+    /// Deals a new game to the Runner and plays up to their first choice.
     #[must_use]
     pub fn new(seed: u64) -> Self {
         Self::between(Matchup::STARTER, seed)
@@ -99,17 +181,24 @@ impl Session {
     /// As [`Session::new`], with these decks.
     #[must_use]
     pub fn between(matchup: Matchup, seed: u64) -> Self {
-        let (game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
-        Self::from_game(game, None)
+        Self::simple(matchup.setup(seed), Side::Runner)
     }
 
-    /// As [`Session::between`], against a Corp that thinks ahead and
-    /// goes by what a network has learned. It can take a second over a choice, so [`Session::choose_and_tell`] belongs on a thread
-    /// of its own.
+    /// Deals a new game to this side, against an opponent that goes by simple
+    /// rules.
     #[must_use]
-    pub fn thinking(setup: Setup, effort: Effort) -> Self {
+    pub fn simple(setup: Setup, you: Side) -> Self {
         let (game, _) = Game::new(setup).expect("the decks can be played");
-        Self::from_game(game, Some(Thinker::corp(effort).trained(Net::ours())))
+        Self::from_game(game, you, Opponent::simple(you))
+    }
+
+    /// As [`Session::simple`], against an opponent that thinks ahead and goes by
+    /// what a network has learned. It can take a second over a choice, so
+    /// [`Session::choose_and_tell`] belongs on a thread of its own.
+    #[must_use]
+    pub fn thinking(setup: Setup, you: Side, effort: Effort) -> Self {
+        let (game, _) = Game::new(setup).expect("the decks can be played");
+        Self::from_game(game, you, Opponent::thinking(you, effort))
     }
 
     /// As [`Session::between`], but the Corp has ice that tags the Runner and does
@@ -125,14 +214,14 @@ impl Session {
             }
         }
         let (game, _) = Game::new(setup).expect("only ice was swapped for ice");
-        Self::from_game(game, None)
+        Self::from_game(game, Side::Runner, Opponent::Corp)
     }
 
     /// Picks up a saved game, unless it was played under other rules.
     #[must_use]
     pub fn resume(replay: Replay) -> Option<Self> {
         let game = Game::from_replay(replay).ok()?;
-        Some(Self::from_game(game, None))
+        Some(Self::from_game(game, Side::Runner, Opponent::Corp))
     }
 
     /// Everything it takes to go on from here another time. The one thing that is
@@ -141,20 +230,26 @@ impl Session {
     pub fn save(&self) -> Saved {
         Saved {
             replay: self.game.replay(),
+            you: self.you,
             window: self.window.as_ref().map(Game::choices_made),
             asked_in: self.asked_in,
             stands: stands(&self.game),
         }
     }
 
-    /// Goes on with a game from [`Session::save`], against a Corp that thinks
-    /// ahead and still knows whatever it knew.
+    /// Goes on with a game from [`Session::save`], against an opponent that
+    /// thinks ahead and still knows whatever it knew.
     pub fn restore(saved: Saved, effort: Effort) -> Result<Self, RestoreError> {
-        let mut corp = Thinker::corp(effort).trained(Net::ours());
+        let you = saved.you;
+        let mut opponent = Opponent::thinking(you, effort);
         let mut window = None;
+        let mut progress = Progress::default();
         let game = Game::from_replay_telling(saved.replay, |game, events| {
             for event in events {
-                corp.saw(&event.seen_by(Side::Corp));
+                opponent.saw(&event.seen_by(you.opponent()));
+                if let Event::TurnBegan { turn, .. } = event {
+                    progress.begun = *turn;
+                }
             }
             if saved.window == Some(game.choices_made()) {
                 window = Some(game.clone());
@@ -162,17 +257,27 @@ impl Session {
         })?;
         let mut session = Self {
             game,
+            you,
             options: Vec::new(),
-            corp: Some(corp),
+            asks: Default::default(),
+            opponent,
             window,
             asked_in: saved.asked_in,
+            progress,
+            every_window: false,
             undo: Vec::new(),
         };
-        session.options = session.offers();
+        session.ask();
         if stands(&session.game) != saved.stands || session.options.is_empty() {
             return Err(RestoreError::Changed);
         }
         Ok(session)
+    }
+
+    /// Sets whether to stop wherever the player could use something, and not only
+    /// where they most likely want to.
+    pub const fn stop_at_every_window(&mut self, stop: bool) {
+        self.every_window = stop;
     }
 
     /// Whether somebody has won.
@@ -191,22 +296,26 @@ impl Session {
     #[must_use]
     pub fn story(&self) -> Option<Story> {
         self.game.outcome()?;
-        Story::of(self.game.replay(), &Net::ours())
+        Story::of(self.game.replay(), self.you, &Net::ours())
     }
 
-    fn from_game(game: Game, corp: Option<Thinker>) -> Self {
+    fn from_game(game: Game, you: Side, opponent: Opponent) -> Self {
         let mut session = Self {
             game,
+            you,
             options: Vec::new(),
-            corp,
+            asks: Default::default(),
+            opponent,
             window: None,
             asked_in: 0,
+            progress: Progress::default(),
+            every_window: false,
             undo: Vec::new(),
         };
         let mut unseen = |_| ();
-        let mut step = Step::new(&session.game, &mut unseen);
+        let mut step = Step::new(&session.game, you, &mut unseen);
         session.play_on(&mut step);
-        session.options = session.offers();
+        session.ask();
         session
     }
 
@@ -235,21 +344,24 @@ impl Session {
     /// What to draw now.
     #[must_use]
     pub fn scene(&self) -> Scene {
-        let view = self.game.view(Side::Runner);
-        let (title, detail) = question(&self.game, &view);
+        let view = self.game.view(self.you);
+        let (title, detail) = self.asks.clone();
         let score_area = show::score_area(&view);
+        let runner = show::seat(&view, Side::Runner);
         Scene {
-            yours: view.active == Side::Runner,
-            identity: view.own.identity.def.id,
-            identity_id: show::id(view.own.identity.id),
-            credits: view.own.credits,
-            clicks: view.own.clicks,
-            deck: view.own.deck_size,
-            heap: show::names(&view.own.discard),
+            you: self.you,
+            runners_turn: view.active == Side::Runner,
+            identity: runner.identity.def.id,
+            identity_id: show::id(runner.identity.id),
+            credits: runner.credits,
+            clicks: runner.clicks,
+            deck: runner.deck_size,
+            grip: runner.hand_size,
+            heap: show::names(&runner.discard),
             points: score_area.points,
             stolen: score_area.agendas,
             on_stolen: score_area.counters,
-            points_to_win: view.own.points_to_win,
+            points_to_win: runner.points_to_win,
             memory: (view.memory_used, view.memory_limit),
             tags: view.tags,
             core_damage: view.core_damage,
@@ -271,7 +383,19 @@ impl Session {
                 options: self.options.iter().map(|o| o.shown.clone()).collect(),
             }),
             can_undo: !self.undo.is_empty(),
-            ending: ending(&self.game),
+            ending: match self.you {
+                Side::Runner => ending(&self.game),
+                Side::Corp => as_corp::ending(&self.game),
+            },
+        }
+    }
+
+    /// What the player is asked, and more about it.
+    fn question(&self) -> (String, String) {
+        let view = self.game.view(self.you);
+        match self.you {
+            Side::Runner => question(&self.game, &view),
+            Side::Corp => as_corp::question(&self.game, &view, self.progress.begun),
         }
     }
 
@@ -303,8 +427,9 @@ impl Session {
         };
         let before = Before {
             game: self.game.clone(),
-            corp: self.corp.clone(),
+            opponent: self.opponent.clone(),
             window: self.window.take(),
+            progress: self.progress,
         };
         if let Some(window) = before.window.as_ref().filter(|_| offer.in_window) {
             self.game = window.clone();
@@ -312,15 +437,18 @@ impl Session {
         if ends_the_corps_turn(&self.game) {
             self.asked_in = self.game.turn();
         }
-        let mut step = Step::new(&self.game, tell);
+        self.progress.leave_run |= offer.leaves_run;
+        self.progress.let_in |=
+            offer.choices == [Choice::Pass] && as_corp::is_letting_in(&self.game);
+        let mut step = Step::new(&self.game, self.you, tell);
         for choice in offer.choices {
             self.take(&mut step, choice);
         }
         if let Some(on) = on {
-            while is_between(&self.game) {
+            while is_between(&self.game, self.you) {
                 self.take(&mut step, Choice::Pass);
             }
-            let mut spots = spots(&self.game).into_iter();
+            let mut spots = spots(&self.game, self.you).into_iter();
             if let Some((_, choice, _)) = spots.find(|(card, ..)| card == on) {
                 self.take(&mut step, choice);
             }
@@ -331,7 +459,7 @@ impl Session {
         } else {
             self.undo.push(before);
         }
-        self.options = self.offers();
+        self.ask();
     }
 
     /// Everywhere this card can be dropped to use it. A card that runs a server
@@ -342,44 +470,62 @@ impl Session {
         let mut landings = Vec::new();
         for (option, offer) in about {
             let label = &offer.shown.label;
+            if let Some(spot) = &offer.shown.at {
+                landings.push(Landing {
+                    option,
+                    on: None,
+                    at: Some(spot.clone()),
+                    does: match offer.shown.detail.as_str() {
+                        "" => label.clone(),
+                        more => format!("{label}. {more}"),
+                    },
+                });
+                continue;
+            }
             if let Some(ice) = &offer.shown.onto {
                 landings.push(Landing {
                     option,
                     on: Some(ice.clone()),
+                    at: None,
                     does: format!("{label} {}", text::within(&offer.shown.detail)),
                 });
                 continue;
             }
             let spots = match offer.choices[..] {
-                [choice] if !offer.in_window => look_ahead(&self.game, choice),
+                [choice] if !offer.in_window => look_ahead(&self.game, self.you, choice),
                 _ => Vec::new(),
             };
             if spots.is_empty() {
                 landings.push(Landing {
                     option,
                     on: None,
+                    at: None,
                     does: label.clone(),
                 });
             }
             landings.extend(spots.into_iter().map(|(card, _, there)| Landing {
                 option,
                 on: Some(card),
+                at: None,
                 does: format!("{label}: {there}"),
             }));
         }
         landings
     }
 
-    /// Answers for the Corp, and for the player where there is nothing to
+    /// Answers for the opponent, and for the player where there is nothing to
     /// decide.
     fn play_on(&mut self, step: &mut Step) {
         loop {
-            let corp = match &mut self.corp {
-                Some(thinker) => thinker.answer(&self.game),
-                None => corp::answer(&self.game),
-            };
-            if corp.is_none() && is_between(&self.game) {
-                if ends_the_corps_turn(&self.game) && self.asked_in != self.game.turn() {
+            if let Some(choice) = self.opponent.answer(&self.game) {
+                // What they do is out in the open, so it cannot be taken back by
+                // a player who has yet to answer it.
+                step.settled |= self.you == Side::Corp && choice != Choice::Pass;
+                self.take(step, choice);
+                continue;
+            }
+            if is_between(&self.game, self.you) {
+                if self.stops_here() {
                     break;
                 }
                 let window = self.game.clone();
@@ -388,19 +534,37 @@ impl Session {
                 }
                 continue;
             }
-            let Some(choice) = corp.or_else(|| obvious(&self.game)) else {
+            let Some(choice) = obvious(&self.game) else {
                 break;
             };
             self.take(step, choice);
         }
     }
 
+    /// Whether to ask the player what to use in this window. Mostly they are not
+    /// asked, and find it among what they can do next.
+    fn stops_here(&self) -> bool {
+        match self.you {
+            _ if self.progress.leave_run => false,
+            _ if self.every_window => true,
+            Side::Runner => ends_the_corps_turn(&self.game) && self.asked_in != self.game.turn(),
+            Side::Corp => as_corp::stops_at(&self.game, self.progress),
+        }
+    }
+
     /// Makes a choice and returns whether nothing happened.
     fn take(&mut self, step: &mut Step, choice: Choice) -> bool {
         let events = step.take(&mut self.game, choice);
-        if let Some(corp) = &mut self.corp {
-            for event in &events {
-                corp.saw(&event.seen_by(Side::Corp));
+        for event in &events {
+            self.opponent.saw(&event.seen_by(self.you.opponent()));
+            match event {
+                Event::TurnBegan { turn, .. } => self.progress.begun = *turn,
+                Event::RunEnded { .. } => {
+                    self.progress.let_in = false;
+                    self.progress.leave_run = false;
+                }
+                Event::RunMoved { .. } => self.progress.let_in = false,
+                _ => {}
             }
         }
         if !events.is_empty() {
@@ -409,19 +573,28 @@ impl Session {
         events.is_empty()
     }
 
-    /// What the player can pick now.
+    /// Works out what the player can pick now, and what to ask them.
+    fn ask(&mut self) {
+        self.options = self.offers();
+        self.asks = self.question();
+    }
+
     fn offers(&self) -> Vec<Offer> {
-        let mut offers = offers(&self.game);
-        let window = self.window.as_ref().filter(|_| !offers.is_empty());
+        let offers = |game: &Game| match self.you {
+            Side::Runner => offers(game),
+            Side::Corp => as_corp::offers(game, self.progress.begun),
+        };
+        let mut offers_now = offers(&self.game);
+        let window = self.window.as_ref().filter(|_| !offers_now.is_empty());
         let in_window = window.into_iter().flat_map(|window| {
-            let more = self::offers(window).into_iter();
-            more.filter(|offer| matches!(offer.choices[..], [Choice::UsePaid { .. }]))
+            let more = offers(window).into_iter();
+            more.filter(|offer| offer.choices != [Choice::Pass])
         });
-        offers.extend(in_window.map(|offer| Offer {
+        offers_now.extend(in_window.map(|offer| Offer {
             in_window: true,
             ..offer
         }));
-        offers
+        offers_now
     }
 
     /// Takes back the last choice, unless something was revealed or left to
@@ -431,9 +604,10 @@ impl Session {
             return false;
         };
         self.game = before.game;
-        self.corp = before.corp;
+        self.opponent = before.opponent;
         self.window = before.window;
-        self.options = self.offers();
+        self.progress = before.progress;
+        self.ask();
         true
     }
 }
@@ -462,17 +636,20 @@ struct Step<'a> {
     settled: bool,
     /// How the card used last breaks ice.
     style: &'static str,
-    /// The cards that were shown in the grip, with those that joined them.
-    grip: Vec<CardShown>,
+    /// The side the player plays.
+    you: Side,
+    /// The cards that were shown in their hand, with those that joined them.
+    held: Vec<CardShown>,
 }
 
 impl<'a> Step<'a> {
-    fn new(game: &Game, tell: &'a mut dyn FnMut(Vec<Beat>)) -> Self {
+    fn new(game: &Game, you: Side, tell: &'a mut dyn FnMut(Vec<Beat>)) -> Self {
         Self {
             tell,
             settled: false,
             style: "",
-            grip: show::hand(&game.view(Side::Runner)),
+            you,
+            held: show::hand(&game.view(you)),
         }
     }
 
@@ -484,16 +661,15 @@ impl<'a> Step<'a> {
         let Ok(events) = game.choose(choice) else {
             unreachable!("only choices on offer are taken")
         };
-        let view = game.view(Side::Runner);
+        let view = game.view(self.you);
         self.settled |= events.iter().any(Event::prevents_undo);
         let hand: Vec<_> = view.own.hand.iter().copied().map(show::card).collect();
         let mut beats = Vec::new();
         for event in &events {
-            if let Some(mut beat) = show::beat(&event.seen_by(Side::Runner), &view) {
+            if let Some(mut beat) = show::beat(&event.seen_by(self.you), &view) {
                 beat.style = self.style;
                 if let Event::Played { card, .. }
                 | Event::Installed {
-                    side: Side::Runner,
                     card:
                         SeenCard {
                             known: Some(card), ..
@@ -501,13 +677,17 @@ impl<'a> Step<'a> {
                     ..
                 } = event
                 {
-                    let left = self.grip.iter().position(|held| {
+                    let left = self.held.iter().position(|held| {
                         held.name == card.def.id && hand.iter().all(|kept| kept.id != held.id)
                     });
-                    beat.from_grip = left.is_some();
-                    left.map(|at| self.grip.remove(at));
+                    beat.from_hand = left.is_some();
+                    left.map(|at| self.held.remove(at));
                 }
                 beat.maximum_hand_size = view.own.maximum_hand_size;
+                // Nothing says where every card of the Corp's comes from or goes.
+                if self.you == Side::Corp {
+                    beat.cards_held = Some(show::cards_held(&view));
+                }
                 if show::changes_board(event) {
                     beat.board = Some(show::board(&view));
                 }
@@ -520,9 +700,22 @@ impl<'a> Step<'a> {
                 beats.push(beat);
             }
         }
+        // Some cards change places without a word, such as one taken from Archives.
+        if beats.is_empty() && !events.is_empty() {
+            beats.push(Beat {
+                kind: "moved",
+                maximum_hand_size: view.own.maximum_hand_size,
+                board: Some(show::board(&view)),
+                rig: Some(show::rig(&view)),
+                ..Beat::default()
+            });
+        }
+        if let Some(last) = beats.last_mut() {
+            last.cards_held = Some(show::cards_held(&view));
+        }
         for card in hand {
-            if self.grip.iter().all(|held| held.id != card.id) {
-                self.grip.push(card);
+            if self.held.iter().all(|held| held.id != card.id) {
+                self.held.push(card);
             }
         }
         show::count_back(&mut beats);
@@ -542,7 +735,7 @@ fn obvious(game: &Game) -> Option<Choice> {
     match options.as_slice() {
         [Choice::EndTurn] => None,
         [only] => Some(*only),
-        _ if options.contains(&Choice::Done) && !fills_a_card(game) => Some(Choice::Done),
+        _ if options.contains(&Choice::Done) && !picks_more(game) => Some(Choice::Done),
         [first, ..] if copies_of_one_card(game, options) => Some(*first),
         [first @ Choice::Trigger(_), ..] if in_any_order(game, options) => Some(*first),
         [Choice::Trigger(card), Choice::Pass] if comes_to_nothing(game, *card) => {
@@ -552,31 +745,35 @@ fn obvious(game: &Game) -> Option<Choice> {
     }
 }
 
-/// Whether this is a window for the Runner to use abilities in, other than when
-/// they encounter ice.
-fn is_between(game: &Game) -> bool {
-    let asked = game.decision().is_some_and(|decision| {
-        decision.side == Side::Runner && decision.kind == DecisionKind::Window
-    });
-    asked && {
-        let run = game.view(Side::Runner).run;
-        run.is_none_or(|run| run.encounter.is_none())
-    }
+/// Whether this is a window for the player to use abilities in, other than when
+/// they encounter ice themselves.
+fn is_between(game: &Game, you: Side) -> bool {
+    let asked = game
+        .decision()
+        .is_some_and(|decision| decision.side == you && decision.kind == DecisionKind::Window);
+    asked
+        && (you == Side::Corp || {
+            let run = game.view(you).run;
+            run.is_none_or(|run| run.encounter.is_none())
+        })
 }
 
-/// Whether this is such a window once the Corp has no clicks left.
+/// Whether this is such a window for the Runner once the Corp has no clicks left.
 fn ends_the_corps_turn(game: &Game) -> bool {
-    is_between(game) && {
+    is_between(game, Side::Runner) && {
         let view = game.view(Side::Runner);
         view.active == Side::Corp && view.opponent.clicks == 0
     }
 }
 
-/// Whether the Runner is picking cards to put on another. They may well want to
-/// add more.
-fn fills_a_card(game: &Game) -> bool {
+/// Whether the player is picking cards, and may well want to pick more: the
+/// Corp for anything, and the Runner for putting them on another.
+fn picks_more(game: &Game) -> bool {
     let decision = game.decision();
-    decision.is_some_and(|decision| picks_to(decision, Do::Host))
+    decision.is_some_and(|decision| match decision.side {
+        Side::Corp => decision.kind == DecisionKind::Target,
+        Side::Runner => picks_to(decision, Do::Host),
+    })
 }
 
 /// The card with this ability waiting.
@@ -624,7 +821,7 @@ fn in_any_order(game: &Game, options: &[Choice]) -> bool {
 
 /// Where the player would be asked to use a card once they have picked this.
 /// Nothing is given away, because it looks no further than what could be undone.
-fn look_ahead(game: &Game, choice: Choice) -> Vec<(String, Choice, String)> {
+fn look_ahead(game: &Game, you: Side, choice: Choice) -> Vec<(String, Choice, String)> {
     let mut game = game.clone();
     let mut next = choice;
     loop {
@@ -634,8 +831,8 @@ fn look_ahead(game: &Game, choice: Choice) -> Vec<(String, Choice, String)> {
         if events.iter().any(Event::prevents_undo) {
             return Vec::new();
         }
-        if !is_between(&game) {
-            return spots(&game);
+        if !is_between(&game, you) {
+            return spots(&game, you);
         }
         next = Choice::Pass;
     }
@@ -643,15 +840,15 @@ fn look_ahead(game: &Game, choice: Choice) -> Vec<(String, Choice, String)> {
 
 /// The installed cards to pick from, if the player is to pick just one of those:
 /// how each is picked, and what it is called.
-fn spots(game: &Game) -> Vec<(String, Choice, String)> {
+fn spots(game: &Game, you: Side) -> Vec<(String, Choice, String)> {
     let asked = game.decision().filter(|decision| {
-        decision.side == Side::Runner
+        decision.side == you
             && matches!(decision.kind, DecisionKind::Target | DecisionKind::Install)
     });
     let Some(decision) = asked else {
         return Vec::new();
     };
-    let view = game.view(Side::Runner);
+    let view = game.view(you);
     let installed = |id: &String| {
         let servers = view.servers.iter();
         let theirs = servers.flat_map(|server| server.ice.iter().chain(&server.root));
@@ -661,7 +858,10 @@ fn spots(game: &Game) -> Vec<(String, Choice, String)> {
     let real = decision.options.iter();
     let real = real.filter(|choice| !matches!(choice, Choice::Pass | Choice::Done));
     let spots = real.map(|&choice| {
-        let shown = describe(&view, decision, choice);
+        let shown = match you {
+            Side::Runner => describe(&view, decision, choice),
+            Side::Corp => as_corp::describe(&view, decision, choice),
+        };
         let card = shown.onto.or(shown.card).filter(installed)?;
         Some((card, choice, text::within(&shown.label)))
     });
@@ -684,6 +884,7 @@ fn offers(game: &Game) -> Vec<Offer> {
             shown: describe(&view, decision, *choice),
             choices: vec![*choice],
             in_window: false,
+            leaves_run: false,
         });
         return about_ice.chain(others).collect();
     }
@@ -701,6 +902,7 @@ fn offers(game: &Game) -> Vec<Offer> {
         },
         choices: vec![*choice],
         in_window: false,
+        leaves_run: false,
     };
     decision.options.iter().map(offer).collect()
 }
@@ -790,6 +992,7 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
         },
         choices: plan.choices,
         in_window: false,
+        leaves_run: false,
     }
 }
 
@@ -939,8 +1142,9 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     lines.join(" ")
 }
 
-/// What a choice costs the Runner now, with every discount counted.
+/// What a choice costs whoever makes it now, with every discount counted.
 fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
+    let you = game.decision().map(|decision| decision.side);
     let mut game = game.clone();
     let mut events = game.choose(choice).unwrap_or_default();
     // Installing asks about making room, and which credits to use, before it
@@ -959,16 +1163,9 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
     let (mut clicks, mut credits) = (0, 0);
     for event in &events {
         match event {
-            Event::ClicksSpent {
-                side: Side::Runner,
-                amount,
-            } => clicks += amount,
-            Event::CreditsSpent {
-                side: Side::Runner,
-                amount,
-                ..
-            }
-            | Event::HostedCreditsSpent { amount, .. } => credits += amount,
+            Event::ClicksSpent { side, amount } if Some(*side) == you => clicks += amount,
+            Event::CreditsSpent { side, amount, .. } if Some(*side) == you => credits += amount,
+            Event::HostedCreditsSpent { amount, .. } => credits += amount,
             _ => {}
         }
     }
@@ -1134,10 +1331,12 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         }
         Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
         Choice::Option(index) => match decision.asked_by.map(|asked| asked.effect) {
-            Some(Effect::OneOf { options, .. }) => {
-                shown("step", &text::option(&options[index].effects), "")
-            }
-            _ => shown("step", "Carry on", ""),
+            Some(Effect::OneOf { options, .. }) => shown(
+                "step",
+                &text::option(&options[index].effects, decision.side),
+                "",
+            ),
+            _ => shown("step", CARRY_ON, ""),
         },
         Choice::Server(server) if kind == DecisionKind::NameServer => Shown {
             server: Some(text::server(server)),
@@ -1215,9 +1414,12 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::Pass if kind == DecisionKind::Install => shown("step", "Don't install", ""),
         Choice::Pass if looks_at_top(decision) => shown("step", "Leave it there", ""),
         Choice::Pass if kind == DecisionKind::Search => shown("step", "Find nothing", ""),
-        _ => shown("step", "Carry on", ""),
+        _ => shown("step", CARRY_ON, ""),
     }
 }
+
+/// What an option is called that has no better name.
+const CARRY_ON: &str = "Carry on";
 
 /// Whether the Runner can put cards of their own on this one to install later.
 fn holds_cards(def: &CardDef) -> bool {
@@ -1385,22 +1587,26 @@ fn no_ice(view: &View, id: ServerId) -> bool {
     servers.any(|server| server.id == id && server.ice.is_empty())
 }
 
+/// The first part of the name of the card that asks for something.
+fn asker(decision: &Decision) -> Option<&'static str> {
+    let title = decision.asked_by?.card.def.title;
+    title.split(':').next()
+}
+
+/// That name as a sentence of its own.
+fn from_asker(decision: &Decision) -> String {
+    asker(decision).map_or_else(String::new, |card| {
+        format!("{}.", card.trim_end_matches(['!', '.']))
+    })
+}
+
 fn question(game: &Game, view: &View) -> (String, String) {
     let Some(decision) = game.decision() else {
         return Default::default();
     };
     let ask = |title: &str, detail: String| (title.to_owned(), detail);
     let cards = count(view.own.hand.len(), "card");
-    let asker = decision.asked_by.map(|asked| asked.card.def.title);
-    let from_asker = || {
-        let card = asker.unwrap_or_default();
-        let card = card.split(':').next().unwrap_or(card);
-        if card.is_empty() {
-            String::new()
-        } else {
-            format!("{}.", card.trim_end_matches('!'))
-        }
-    };
+    let from_asker = || from_asker(decision);
     match decision.kind {
         DecisionKind::Action => (
             match view.own.clicks {
@@ -1452,10 +1658,13 @@ fn question(game: &Game, view: &View) -> (String, String) {
             ask("Use an ability?", String::new())
         }
         DecisionKind::Trigger => ask("Which ability resolves first?", String::new()),
-        DecisionKind::Window if is_between(game) => ask(
+        DecisionKind::Window if ends_the_corps_turn(game) => ask(
             "The Corp's turn is about to end",
             "You can still use an ability.".to_owned(),
         ),
+        DecisionKind::Window if is_between(game, Side::Runner) => {
+            ask("Use an ability?", String::new())
+        }
         DecisionKind::Window => {
             let damage = plan::encountered(game)
                 .iter()
@@ -1569,8 +1778,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
             } else {
                 "Install which card?"
             },
-            asker.map_or_else(String::new, |card| {
-                let card = card.split(':').next().unwrap_or(card);
+            asker(decision).map_or_else(String::new, |card| {
                 format!("{card} lets you. {}", price_of_installing(decision))
             }),
         ),
@@ -1607,8 +1815,8 @@ fn question(game: &Game, view: &View) -> (String, String) {
             ask("Move it to which ice?", from_asker())
         }
         DecisionKind::Target if attaches(decision).is_some() => ask(
-            asker.map_or("Host it", |_| "Host it on which icebreaker?"),
-            asker.map_or_else(String::new, |card| format!("{card} makes it stronger.")),
+            asker(decision).map_or("Host it", |_| "Host it on which icebreaker?"),
+            asker(decision).map_or_else(String::new, |card| format!("{card} makes it stronger.")),
         ),
         DecisionKind::Target if picks_to(decision, Do::PutOnBottom) => {
             match decision.asked_by.map(|asked| asked.effect) {
@@ -1657,6 +1865,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
                     (most, least) if most == least => {
                         format!("{} This happens {most} times.", from_asker())
                     }
+                    (usize::MAX, _) => format!("{} You may pick any number.", from_asker()),
                     (most, _) => format!("{} You may pick {most} of them.", from_asker()),
                 };
                 ask(&format!("{what}{mark}"), detail.trim().to_owned())
@@ -1680,7 +1889,7 @@ fn one_of_two(def: &CardDef, ability: usize) -> String {
     let actions = actions.filter(|ability| matches!(ability, Ability::Action { .. }));
     match def.abilities.get(ability) {
         Some(Ability::Action { costs, effects, .. }) if actions.count() > 1 => {
-            let does = text::option(effects);
+            let does = text::option(effects, def.side);
             let costs: Vec<String> = costs.iter().map(|cost| text::cost(*cost)).collect();
             if costs.is_empty() {
                 format!("{does}.")
@@ -1757,10 +1966,7 @@ fn ending(game: &Game) -> Option<Ending> {
     let outcome = game.outcome()?;
     let won = outcome.winner == Side::Runner;
     let view = game.view(Side::Runner);
-    let taken = |cards: &[icebreach_engine::Card]| {
-        let titles: Vec<_> = cards.iter().map(|card| card.def.title).collect();
-        show::list(&titles)
-    };
+    let taken = |cards: &[Card]| show::list(&show::titles(cards));
     let (title, detail) = match (won, outcome.reason) {
         (true, WinReason::CorpDeckedOut) => (
             "R&D is empty",
@@ -1828,7 +2034,7 @@ mod tests {
 
     /// A turn with ice to run at: Brân 1.0 behind Karunā on Server 1.
     fn midgame() -> Session {
-        Session::from_game(scenario::start(), None)
+        Session::from_game(scenario::start(), Side::Runner, Opponent::Corp)
     }
 
     fn position(session: &Session, label: &str) -> usize {
@@ -1860,10 +2066,21 @@ mod tests {
                     let named = cards::all().iter().map(|def| def.title);
                     let odd = named.filter(|title| title.contains(['{', '(']));
                     let text = odd.fold(text.to_owned(), |text, title| text.replace(title, ""));
-                    text.contains(['{', '(']) || text.contains("hidden card")
+                    // The Corp is never told about itself as someone else.
+                    let wrong = [
+                        "the Corp",
+                        "The Corp",
+                        "your grip",
+                        "your stack",
+                        "your heap",
+                    ];
+                    let wrong = |text: &str| wrong.iter().any(|wrong| text.contains(wrong));
+                    text.contains(['{', '('])
+                        || text.contains("hidden card")
+                        || session.you == Side::Corp && wrong(&text)
                 };
                 assert!(
-                    label != "Carry on" && !raw(label) && !raw(detail),
+                    label != CARRY_ON && !raw(label) && !raw(detail),
                     "{:?} reads as {label:?}, {detail:?} at {:?}",
                     offer.choices,
                     session.game.decision()
@@ -1875,7 +2092,7 @@ mod tests {
             let option = usize::try_from(random % session.options.len() as u64).expect("small");
             session.choose(option);
             picks += 1;
-            assert!(picks < 2_000, "the game goes on for ever");
+            assert!(picks < 6_000, "the game goes on for ever");
         }
         session.game.outcome().expect("nothing left to do").reason
     }
@@ -1887,7 +2104,10 @@ mod tests {
                 scope.spawn(move || {
                     for matchup in matchups {
                         for seed in 1..=30 {
-                            play(&mut Session::between(*matchup, seed), seed * 7_919);
+                            for you in [Side::Runner, Side::Corp] {
+                                let setup = matchup.setup(seed);
+                                play(&mut Session::simple(setup, you), seed * 7_919);
+                            }
                         }
                     }
                 });
@@ -1920,19 +2140,24 @@ mod tests {
     #[test]
     fn every_card_reads_as_words() {
         let mut prompts = std::collections::BTreeSet::new();
-        for seed in 1..=400 {
+        for seed in 1..=800 {
             let mut random = seed * 7_919;
             let (game, _) = Game::new(anything(&mut random)).expect("they can be played");
-            let mut session = Session::from_game(game, None);
+            let you = if seed % 2 == 0 {
+                Side::Corp
+            } else {
+                Side::Runner
+            };
+            let mut session = Session::from_game(game, you, Opponent::simple(you));
             play_telling(&mut session, random, &mut |session| {
                 let decision = session.game.decision().expect("something to pick");
-                let (title, detail) = question(&session.game, &session.game.view(Side::Runner));
+                let (title, detail) = session.asks.clone();
                 let labels = session.options.iter().take(3);
                 let labels: Vec<_> = labels.map(|offer| offer.shown.label.clone()).collect();
                 let asker = decision.asked_by.map(|asked| asked.card.def.id);
-                if prompts.insert((format!("{:?}", decision.kind), asker, title.clone())) {
+                if prompts.insert((format!("{you:?} {:?}", decision.kind), asker, title.clone())) {
                     println!(
-                        "{:?} {asker:?} | {title} | {detail} | {labels:?}",
+                        "{you:?} {:?} {asker:?} | {title} | {detail} | {labels:?}",
                         decision.kind
                     );
                 }
@@ -2133,7 +2358,7 @@ mod tests {
             pick(&mut session, "Gain 1 credit");
         }
         assert_eq!(session.options.len(), 1);
-        assert!(session.scene().yours && session.scene().can_undo);
+        assert!(session.scene().yours() && session.scene().can_undo);
         let beats = pick(&mut session, "End turn");
         assert!(beats.iter().any(|beat| beat.kind == "turn" && !beat.runner));
         assert!(!session.scene().can_undo);
@@ -2166,6 +2391,97 @@ mod tests {
         });
         let (rezzed, turn, paid) = rezzed_first.expect("some game has Nico Campaign");
         assert!(Some(rezzed) < turn && turn < paid);
+    }
+
+    #[test]
+    fn the_corp_is_told_what_its_ice_would_cost_the_runner() {
+        let mut told = Vec::new();
+        for seed in 1..=40 {
+            let mut session = Session::simple(Matchup::STARTER.setup(seed), Side::Corp);
+            play_telling(&mut session, seed * 7_919, &mut |session| {
+                let (title, detail) = session.asks.clone();
+                let decision = session.game.decision();
+                let window = decision.is_some_and(|it| it.kind == DecisionKind::Window);
+                if window && title.starts_with("Rez ") {
+                    told.push(detail);
+                }
+            });
+        }
+        assert!(told.iter().all(|detail| detail.contains("The Runner has ")));
+        for some in [
+            "Cleaver can break it for ",
+            "They can\u{2019}t break all of it now.",
+        ] {
+            assert!(
+                told.iter().any(|detail| detail.starts_with(some)),
+                "{told:?}"
+            );
+        }
+    }
+
+    /// Plays a game at random that stops at every window, and looks at each.
+    fn at_every_window(matchup: Matchup, seed: u64, you: Side, look: &mut dyn FnMut(&Session)) {
+        let mut session = Session::simple(matchup.setup(seed), you);
+        session.stop_at_every_window(true);
+        play_telling(&mut session, seed * 7_919, &mut |session| {
+            let mut decision = session.game.decision().into_iter();
+            if decision.any(|it| it.kind == DecisionKind::Window) {
+                look(session);
+            }
+        });
+    }
+
+    #[test]
+    fn the_price_on_a_card_is_what_it_costs_to_rez_now() {
+        let (mut seen, mut changed) = (0, 0);
+        for (seed, matchup) in (1..).zip(Matchup::ALL) {
+            at_every_window(matchup, seed, Side::Corp, &mut |session| {
+                let view = session.game.view(Side::Corp);
+                let board = show::board(&view);
+                let pieces = board.servers.iter().flat_map(|server| {
+                    let ice = server.ice.iter().map(|ice| (&ice.id, ice.rez));
+                    ice.chain(server.root.iter().map(|card| (&card.id, card.rez)))
+                });
+                let prices: BTreeMap<_, _> = pieces.collect();
+                for offer in &session.options {
+                    let [Choice::Rez(card)] = offer.choices[..] else {
+                        continue;
+                    };
+                    let mut costs = offer.shown.costs.iter();
+                    let paid = costs.find(|(_, unit)| *unit == "credit");
+                    let paid = paid.map_or(0, |(credits, _)| *credits);
+                    let title = &offer.shown.label;
+                    assert_eq!(prices[&show::id(card)], Some(paid), "{title} in {matchup}");
+                    seen += 1;
+                    changed += u32::from(find(&view, card).is_some_and(|def| def.cost != paid));
+                }
+            });
+        }
+        assert!(seen > 0 && changed > 0, "{changed} of {seen}");
+    }
+
+    #[test]
+    fn a_question_about_a_window_fits_what_can_be_done_in_it() {
+        let mut asked = BTreeMap::new();
+        for (seed, matchup) in (1..).zip(Matchup::ALL) {
+            at_every_window(matchup, seed, Side::Runner, &mut |session| {
+                let view = session.game.view(Side::Runner);
+                let (title, _) = session.asks.clone();
+                *asked.entry(title.clone()).or_insert(0) += 1;
+                if title == "The Corp's turn is about to end" {
+                    assert_eq!((view.active, view.opponent.clicks), (Side::Corp, 0));
+                }
+            });
+            at_every_window(matchup, seed, Side::Corp, &mut |session| {
+                let (title, _) = session.asks.clone();
+                if title.starts_with("Rez ") {
+                    let mut labels = session.options.iter().map(|offer| &offer.shown.label);
+                    let wanted = title.trim_end_matches('?');
+                    assert!(labels.any(|label| label == wanted), "{title}");
+                }
+            });
+        }
+        assert!(asked.contains_key("Use an ability?"), "{asked:?}");
     }
 
     #[test]
@@ -2237,7 +2553,7 @@ mod tests {
             threads: 1,
         };
         for (number, matchup) in Matchup::ALL.into_iter().enumerate().step_by(5) {
-            let mut session = Session::thinking(matchup.setup(number as u64), effort);
+            let mut session = Session::thinking(matchup.setup(number as u64), Side::Runner, effort);
             let mut random = number as u64 + 1;
             let mut choose = |sessions: &mut [&mut Session]| {
                 random = random

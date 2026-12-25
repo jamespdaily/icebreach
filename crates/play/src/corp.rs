@@ -1065,7 +1065,9 @@ impl Corp<'_> {
             (CardType::Upgrade { .. }, None) if self.finishes_an_agenda(id) => true,
             (CardType::Upgrade { .. }, None) if purges(def) => self.viruses() >= SOME_VIRUSES,
             // What refills every turn cannot start too soon.
-            (CardType::Upgrade { .. }, None) if refills(def) => self.view.active == Side::Corp,
+            (CardType::Upgrade { .. }, None) if reading::refills(def) => {
+                self.view.active == Side::Corp
+            }
             // Nor can what works at the end of a turn or before a run gets far.
             (CardType::Upgrade { .. }, None) if works_early(def) => {
                 let guarded = server(id).is_some_and(|server| !server.ice.is_empty());
@@ -1651,16 +1653,11 @@ fn empties_hand(def: &CardDef) -> bool {
     picks(Zone::Hand, Do::Trash) && picks(Zone::FacedownArchives, Do::ShuffleIntoDeck)
 }
 
-fn refills(def: &CardDef) -> bool {
-    let recurring = |a: &Ability| matches!(a, Ability::Always(Constant::Recurring(_)));
-    def.abilities.iter().any(recurring)
-}
-
 const fn is_agenda(def: &CardDef) -> bool {
     matches!(def.card_type, CardType::Agenda { .. })
 }
 
-fn holds(server: &ServerView, id: ObjectId) -> bool {
+pub fn holds(server: &ServerView, id: ObjectId) -> bool {
     let mut cards = server.ice.iter().chain(&server.root);
     cards.any(|card| card.card.id == id)
 }

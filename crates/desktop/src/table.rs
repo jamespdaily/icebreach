@@ -5,10 +5,10 @@ use std::f32::consts::PI;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use icebreach_engine::Side;
 
 use crate::counters::{Control, control_with};
 use crate::game::Table;
-use crate::layout::{PILE, ROOT, ROOT_Y, STACK, lanes};
 use crate::mesh::Shape;
 
 pub const TEAL: LinearRgba = LinearRgba::rgb(0.0, 0.80, 0.74);
@@ -114,13 +114,17 @@ fn paint(light: impl Fn(f32, f32) -> f32) -> Image {
     let data = (0..SIDE * SIDE)
         .flat_map(|n| [(light(part(n % SIDE), part(n / SIDE)) * 255.0) as u8; 4])
         .collect();
-    let size = Extent3d {
-        width: SIDE,
-        height: SIDE,
-        depth_or_array_layers: 1,
-    };
+    picture(SIDE, SIDE, data)
+}
+
+/// An image out of its pixels, 4 bytes each.
+pub fn picture(width: u32, height: u32, data: Vec<u8>) -> Image {
     Image::new(
-        size,
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8Unorm,
@@ -199,13 +203,17 @@ pub fn draw_piles(
     mut commands: Commands,
     table: Res<Table>,
     assets: Res<crate::cards::CardArt>,
-    mut piles: Query<(&Pile, &mut Transform, &mut Visibility)>,
+    mut piles: Query<(Entity, &Pile, &mut Transform, &mut Visibility)>,
     new: Query<(), Added<Pile>>,
+    mut made_for: Local<Option<Side>>,
 ) {
     if !table.is_changed() && new.is_empty() {
         return;
     }
-    if piles.is_empty() {
+    if made_for.replace(table.you()) != Some(table.you()) {
+        for (entity, ..) in &piles {
+            commands.entity(entity).despawn();
+        }
         for pile in [Pile::Stack, Pile::Rd] {
             let back = match pile {
                 Pile::Stack => &assets.runner_back,
@@ -224,23 +232,25 @@ pub fn draw_piles(
                     Transform::from_xyz(0.03, -1.0, 0.06),
                 ))
                 .id();
-            if pile == Pile::Stack {
-                control_with(&mut commands, entity, Control::Stack);
+            // The Runner runs on R&D instead of drawing from it.
+            match (pile, table.you()) {
+                (Pile::Stack, _) => control_with(&mut commands, entity, Control::Stack),
+                (Pile::Rd, Side::Corp) => control_with(&mut commands, entity, Control::Rd),
+                (Pile::Rd, Side::Runner) => {}
             }
         }
         return;
     }
     let board = &table.scene.board;
-    let servers = &board.servers;
-    let rd = servers.iter().position(|server| server.name == "R&D");
-    let rd = rd.map_or(0.0, |number| lanes(servers.len())[number].x);
-    for (pile, mut place, mut visible) in &mut piles {
-        let (count, x, y, width) = match pile {
-            Pile::Stack => (table.scene.deck, STACK.x, STACK.y, PILE),
-            Pile::Rd => (board.deck, rd, ROOT_Y, ROOT),
+    let layout = table.layout();
+    let rd = layout.lane_of(board, "R&D").map_or(0.0, |lane| lane.x);
+    for (_, pile, mut place, mut visible) in &mut piles {
+        let (count, spot, width) = match pile {
+            Pile::Stack => (table.scene.deck, layout.stack, layout.pile),
+            Pile::Rd => (board.deck, Vec2::new(rd, layout.root_y), layout.root),
         };
         let tall = pile_height(count);
-        *place = Transform::from_translation(at(x, y, tall)).with_scale(Vec3::new(
+        *place = Transform::from_translation(at(spot.x, spot.y, tall)).with_scale(Vec3::new(
             width,
             tall.max(0.001),
             width,

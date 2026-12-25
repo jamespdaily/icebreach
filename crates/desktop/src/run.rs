@@ -6,9 +6,8 @@ use icebreach_play::show::{IceShown, Name};
 
 use crate::cards::{Card, CardArt};
 use crate::game::{Happened, Table};
-use crate::layout::{CARD, ICE, PORT_Y, Zone, ice_front, lanes};
+use crate::layout::{CARD, ICE, Layout, Zone};
 use crate::mesh::Shape;
-use crate::shafts::{DOOR, END};
 use crate::table::{Furniture, HALF_TURN, Soft, at, ease, glow, seen, shine};
 use crate::theme::Theme;
 
@@ -23,8 +22,8 @@ const WORDS: f32 = 3.0;
 pub fn bar_z(number: usize) -> f32 {
     -0.06 + 0.37 * number as f32
 }
-/// How high it floats, and how far up the table.
-const FLOAT: (f32, f32) = (1.6, 1.12);
+/// How high it floats.
+const FLOAT: f32 = 1.6;
 /// How much larger things look at that height than on the table.
 const NEARER: f32 = 1.138;
 
@@ -133,7 +132,7 @@ pub fn set_up(
             Head,
             Mesh3d(art.blob.clone()),
             MeshMaterial3d(signal(runner.hot, 3.0)),
-            Transform::from_translation(at(0.0, PORT_Y, 0.02)),
+            Transform::from_translation(at(0.0, Layout::of(theme.you).net, 0.02)),
             Visibility::Hidden,
         ))
         .with_child((
@@ -158,15 +157,17 @@ pub fn power(
 ) {
     let (place, visible) = &mut *head;
     visible.set_if_neq(seen(table.scene.run.is_some()));
+    let layout = table.layout();
+    let inwards = layout.inwards;
     let servers = &table.scene.board.servers;
     let running = table.scene.run.as_ref().and_then(|run| {
         let number = servers
             .iter()
             .position(|server| server.name == run.server)?;
-        Some((run, &servers[number], lanes(servers.len())[number]))
+        Some((run, &servers[number], layout.lane(number, servers.len())))
     });
     let Some((run, server, lane)) = running else {
-        place.translation = at(0.0, PORT_Y, 0.02);
+        place.translation = at(0.0, layout.net, 0.02);
         *inside = false;
         for (_, _, mut visible) in &mut lines {
             visible.set_if_neq(Visibility::Hidden);
@@ -175,16 +176,16 @@ pub fn power(
     };
     let count = server.ice.len();
     let to = if run.successful {
-        END
+        layout.end()
     } else if run.ahead == 0 && !run.at_ice {
-        DOOR
+        layout.door()
     } else if run.at_ice {
         // Pressed against the ice.
-        ice_front(lane, run.ahead, count) - 0.02
+        layout.ice_front(lane, run.ahead, count) - inwards * 0.02
     } else if run.ahead == count {
-        PORT_Y + 0.2
+        layout.net + inwards * 0.2
     } else {
-        ice_front(lane, run.ahead - 1, count) - 0.14
+        layout.ice_front(lane, run.ahead - 1, count) - inwards * 0.14
     };
     let y = -place.translation.z;
     let y = y + (to - y) * ease(&time, 5.0);
@@ -195,7 +196,7 @@ pub fn power(
         1.0,
         0.42 + 0.06 * beat,
     ));
-    let port = at(lane.x, PORT_Y, -0.01);
+    let port = at(lane.x, layout.net, -0.01);
     // From the icebreaker for what is in the way, or the nearest card in the rig.
     let breaker = table.breaker();
     let rig = cards
@@ -203,13 +204,13 @@ pub fn power(
         .map(|card| &card.place)
         .filter(|place| place.zone == Zone::Rig)
         .filter(|place| breaker.is_none_or(|breaker| breaker == place.key))
-        .map(|place| place.at + Vec2::Y * (place.width * CARD / 2.0))
+        .map(|place| place.at + Vec2::Y * (inwards * place.width * CARD / 2.0))
         .min_by(|a, b| {
-            let far = |spot: &Vec2| spot.distance(Vec2::new(lane.x, PORT_Y));
+            let far = |spot: &Vec2| spot.distance(Vec2::new(lane.x, layout.net));
             far(a).total_cmp(&far(b))
         })
-        .unwrap_or(Vec2::new(lane.x, -0.7));
-    let rig = at(rig.x, rig.y - 0.1, -0.01);
+        .unwrap_or(Vec2::new(lane.x, layout.net - inwards * 0.64));
+    let rig = at(rig.x, rig.y - inwards * 0.1, -0.01);
     for (line, mut place, mut visible) in &mut lines {
         let (from, to) = match line {
             Line::Rig => (rig, port),
@@ -222,7 +223,7 @@ pub fn power(
             .with_scale(Vec3::new(0.16 + 0.05 * beat, 1.0, way.length() * 1.35));
         visible.set_if_neq(seen(way.length() > 0.001));
     }
-    let arrived = run.successful && END - y < 0.25;
+    let arrived = run.successful && (layout.end() - y).abs() < 0.25;
     if arrived && !std::mem::replace(&mut *inside, arrived) {
         let shard = materials.add(glow(theme.runner.hot, 1.8));
         scatter(&mut commands, &art, &shard, tip, lane.width * 0.8, 60);
@@ -254,17 +255,19 @@ pub fn project(
     let (Some(run), Some(ice), false) = (run, ice, standing) else {
         return;
     };
-    let servers = &table.scene.board.servers;
-    let number = servers.iter().position(|server| server.name == run.server);
-    let lane = lanes(servers.len())[number.unwrap_or(0)];
+    let layout = table.layout();
+    let Some(lane) = layout.lane_of(&table.scene.board, &run.server) else {
+        return;
+    };
     // Beside the ice and clear of it, with room to the right for its words.
     let aside = lane.width / 2.0 + 0.1 + WIDTH * NEARER / 2.0;
-    let x = if lane.x < 0.9 {
+    let (last, y) = layout.hologram;
+    let x = if lane.x < last {
         lane.x + aside
     } else {
         lane.x - aside - WORDS
     };
-    let x = x / NEARER;
+    let spot = Vec2::new(x / NEARER, y);
     raise(
         &mut commands,
         &art,
@@ -272,7 +275,7 @@ pub fn project(
         &mut materials,
         ice,
         &run.broken,
-        x,
+        spot,
     );
 }
 
@@ -283,7 +286,7 @@ fn raise(
     materials: &mut Assets<StandardMaterial>,
     ice: &IceShown,
     broken: &[bool],
-    x: f32,
+    spot: Vec2,
 ) {
     let colour = cards.glow_of(ice.name);
     let edge = materials.add(glow(colour.mix(&LinearRgba::WHITE, 0.2), 1.25));
@@ -294,7 +297,7 @@ fn raise(
                 open: 0.0,
                 closing: false,
             },
-            Transform::from_translation(at(x, FLOAT.1, FLOAT.0)),
+            Transform::from_translation(at(spot.x, spot.y, FLOAT)),
             Visibility::default(),
         ))
         .id();
@@ -353,7 +356,7 @@ pub fn unfold(
         let down = ((hologram.open - 0.3) / 0.7).clamp(0.01, 1.0);
         let ease = |t: f32| 1.0 - (1.0 - t).powi(3);
         place.scale = Vec3::new(ease(across), 1.0, ease(down));
-        place.translation.y = FLOAT.0 + (time.elapsed_secs() * 1.4).sin() * 0.04;
+        place.translation.y = FLOAT + (time.elapsed_secs() * 1.4).sin() * 0.04;
     }
 }
 

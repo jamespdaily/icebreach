@@ -8,7 +8,7 @@ use bevy::shader::ShaderRef;
 use icebreach_engine::Side;
 
 use crate::game::{Happened, Table};
-use crate::layout::{PORT_Y, lanes};
+use crate::layout::Layout;
 use crate::mesh::Shape;
 use crate::places::Weather;
 use crate::table::{Builder, CAMERA, Furniture, behind, ease, fade, shine};
@@ -25,9 +25,10 @@ const RINGS: f32 = 1.2;
 const AIR: f32 = 1.15;
 pub const NET: f32 = 1.1;
 pub const SHAFTS: f32 = 1.0;
-/// Where the pictures go, in table units: the middle and the size.
-const CORP: (f32, Vec2) = (2.044, Vec2::new(19.556, 4.504));
-const RUNNER: (f32, Vec2) = (-2.178, Vec2::new(19.556, 4.237));
+/// How wide the pictures are.
+const WIDE: f32 = 19.556;
+/// How tall the Corp's are when they are not stretched any further.
+const TALL: f32 = 4.504;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((
@@ -164,31 +165,44 @@ pub fn build(
     table: Res<Table>,
 ) {
     let Theme { runner, corp, .. } = *theme;
+    let layout = Layout::of(theme.you);
     let mut b = Builder {
         commands,
         meshes: &mut meshes,
         materials: &mut materials,
     };
-    for (side, painted, (y, size), light) in [
+    for (side, painted, (y, tall), light) in [
         (
             Side::Corp,
             theme.corp_place,
-            CORP,
+            layout.corp_place,
             LinearRgba::rgb(1.0, 0.78, 0.4),
         ),
-        (Side::Runner, theme.runner_place, RUNNER, runner.hot),
+        (
+            Side::Runner,
+            theme.runner_place,
+            layout.runner_place,
+            runner.hot,
+        ),
     ] {
-        let sheet = b
-            .meshes
-            .add(Shape::default().sheet(size, 0.0001, 0.0).build());
+        // The larger one keeps its shape, and reaches past the sides of the screen.
+        let size = Vec2::new(WIDE * (tall / TALL).max(1.0), tall);
+        // The far one ends at the net, or it would cover the sky of the other.
+        let shown = if side == theme.you {
+            1.0
+        } else {
+            ((y + 0.5 * tall - layout.net) / tall).min(1.0)
+        };
+        let sheet = b.meshes.add(Shape::default().upper(size, shown).build());
         for (number, file) in painted.files().into_iter().enumerate() {
             let layer = layers.add(Layer {
                 picture: assets.load(file),
                 tone: Vec4::new(0.5, 0.7, 0.0, 0.0),
                 opaque: number == 0,
             });
-            // The Runner's rooftops stand in front of the Corp's sky.
-            let nearer = if side == Side::Runner { 0.02 } else { 0.0 };
+            // The rooftops of whoever is at the bottom stand in front of the sky
+            // of the other.
+            let nearer = if side == theme.you { 0.02 } else { 0.0 };
             let depth = DEEPEST - APART * number as f32 - nearer;
             let place = behind(0.0, y, depth);
             b.commands.spawn((
@@ -226,15 +240,18 @@ pub fn build(
         Furniture,
         Mesh3d(b.meshes.add(sheet.build())),
         MeshMaterial3d(net),
-        behind(0.0, PORT_Y, NET),
+        behind(0.0, layout.net, NET),
     ));
 
     let ring = Shape::default().band(Vec2::splat(0.40), 0.1999, 0.07);
     let ring = b.meshes.add(ring.build());
     for number in 0..table.scene.board.points_to_win {
         let material = b.materials.add(shine(corp.accent, 0.0));
-        let (x, y) = (5.57, 1.50 + 0.34 * number as f32);
-        let place = behind(x, y, RINGS);
+        // Around the cable of the elevator, wherever the picture is.
+        let (middle, tall) = layout.corp_place;
+        let larger = tall / TALL;
+        let up = middle + (0.34 * number as f32 - 0.544) * larger;
+        let place = behind(5.57 * larger, up, RINGS);
         b.commands.spawn((
             Furniture,
             Ring(number),
@@ -337,12 +354,9 @@ pub fn stir(
             corp.accent
         };
         // It starts at the server a run is on, or in the middle.
-        let servers = &table.scene.board.servers;
         let on = table.scene.run.as_ref().and_then(|run| {
-            let number = servers
-                .iter()
-                .position(|server| server.name == run.server)?;
-            Some(lanes(servers.len())[number].x)
+            let lane = table.layout().lane_of(&table.scene.board, &run.server)?;
+            Some(lane.x)
         });
         let (colour, power) = match beat.kind {
             "turn" => (mine, 1.5),

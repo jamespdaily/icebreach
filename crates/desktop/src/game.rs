@@ -7,13 +7,14 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_engine::cards;
+use icebreach_engine::{Side, cards};
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
 use icebreach_play::{Decklist, Effort, Landing, Players, Runner, Scripted, Session, Story};
 
 use crate::decks::Act;
 use crate::drag::Dropped;
+use crate::layout::Layout;
 use crate::library::DeckId;
 
 /// What the player is doing at the table.
@@ -111,9 +112,11 @@ pub enum Go {
     Edit(DeckId),
     /// To where decks are picked, with this one.
     Play(DeckId),
-    /// This Corp's deck, or a surprise.
+    /// This deck for the Corp, or a surprise if that is the opponent.
     Corp(Option<DeckId>),
-    Runner(DeckId),
+    Runner(Option<DeckId>),
+    /// The player takes the other side.
+    SwitchSides,
     /// A new game with the decks that were picked.
     Start,
     /// The table as it was when the game ended.
@@ -181,9 +184,11 @@ impl Playback {
 }
 
 impl Table {
-    pub fn new(players: Players, seed: u64) -> Self {
+    /// A new game with the player on this side, against an opponent that thinks
+    /// ahead.
+    pub fn new(you: Side, players: Players, seed: u64) -> Self {
         let effort = Effort::at_the_table();
-        let session = Session::thinking(players.setup(seed), effort);
+        let session = Session::thinking(players.setup(seed), you, effort);
         Self::playing(players, session)
     }
 
@@ -216,17 +221,19 @@ impl Table {
         table
     }
 
-    /// A table without a game on it, only whoever would play. The Corp can be a
-    /// surprise.
-    pub fn empty(on: Screen, players: Players, surprise: bool) -> Self {
+    /// A table without a game on it, only whoever would play. The opponent can
+    /// be a surprise.
+    pub fn empty(on: Screen, you: Side, players: Players, surprise: bool) -> Self {
         let identity = |list: &Decklist| {
             let identity = cards::find(&list.deck.identity);
             identity.expect("every deck has one").id
         };
-        let corp = (!surprise).then(|| identity(&players.corp));
+        let who = |side: Side, list| (!surprise || side == you).then(|| identity(list));
+        let runner = who(Side::Runner, &players.runner);
+        let corp = who(Side::Corp, &players.corp);
         Self {
             on,
-            scene: Scene::empty(identity(&players.runner), corp),
+            scene: Scene::empty(you, runner, corp),
             players,
             session: None,
             story: None,
@@ -238,7 +245,25 @@ impl Table {
         }
     }
 
-    /// Whether the game is over and the Runner won.
+    /// The side the player plays.
+    pub fn you(&self) -> Side {
+        self.scene.you
+    }
+
+    /// Who is playing a side, or nothing if that is a surprise.
+    pub fn identity(&self, side: Side) -> Name {
+        match side {
+            Side::Runner => self.scene.identity,
+            Side::Corp => self.scene.board.identity,
+        }
+    }
+
+    /// The table as they see it.
+    pub fn layout(&self) -> &'static Layout {
+        Layout::of(self.you())
+    }
+
+    /// Whether the game is over and the player won.
     pub fn won(&self) -> bool {
         self.scene.ending.as_ref().is_some_and(|ending| ending.won)
     }
@@ -258,6 +283,9 @@ impl Table {
     pub fn skip(&mut self, choices: usize) {
         for _ in 0..choices {
             let wanted = [
+                "Score",
+                "Rez",
+                "Advance",
                 "Install",
                 "Play Sure",
                 "Use",
@@ -289,7 +317,7 @@ impl Table {
         let scene = &self.scene;
         self.scene = Scene {
             ending: scene.ending.clone(),
-            ..Scene::empty(scene.identity, Some(scene.board.identity))
+            ..Scene::empty(scene.you, Some(scene.identity), Some(scene.board.identity))
         };
         self.show = None;
         self.on = Screen::Result;
@@ -369,6 +397,13 @@ impl Table {
         session.map_or_else(Vec::new, |session| session.forecast(server))
     }
 
+    /// Sets whether to stop wherever the player could use something.
+    pub fn stop_at_every_window(&mut self, stop: bool) {
+        if let Some(session) = &mut self.session {
+            session.stop_at_every_window(stop);
+        }
+    }
+
     /// Whether options are picked on the table itself, not from a list.
     pub fn picked_in_place(&self) -> bool {
         matches!(
@@ -381,12 +416,26 @@ impl Table {
     /// it before the next.
     fn play(&mut self, beat: &Beat) -> f32 {
         let takes = self.change(beat);
-        takes.max(time_to_read(beat, self.scene.yours))
+        takes.max(time_to_read(beat, &self.scene))
     }
 
     /// Changes the table to show a beat, and returns how many seconds that
     /// takes to look right.
     fn change(&mut self, beat: &Beat) -> f32 {
+        let takes = self.change_most(beat);
+        if let Some(held) = &beat.cards_held {
+            self.scene.hand.clone_from(&held.hand);
+            self.scene.grip = held.grip;
+            self.scene.deck = held.deck;
+            self.scene.heap.clone_from(&held.heap);
+        }
+        takes
+    }
+
+    /// The same, but for the cards nobody can see come and go.
+    fn change_most(&mut self, beat: &Beat) -> f32 {
+        // The player knows what they did themselves.
+        let mine = beat.runner == (self.scene.you == Side::Runner);
         if let Some(board) = &beat.board {
             self.scene.board = board.clone();
         }
@@ -450,29 +499,31 @@ impl Table {
                 0.7
             }
             ("played", runner) => {
-                if runner && beat.from_grip {
+                if runner && beat.from_hand {
                     self.leave_hand(first);
                 }
                 self.show = first;
-                if runner { 0.95 } else { 1.7 }
+                if mine { 0.95 } else { 1.7 }
             }
             ("installed", true) => {
-                if beat.from_grip {
+                if beat.from_hand {
                     self.leave_hand(first);
                 }
                 self.show = first;
-                0.75
+                if mine { 0.75 } else { 1.5 }
             }
             ("installed", false) if first.is_some() => {
                 self.show = first;
-                1.5
+                if mine { 0.75 } else { 1.5 }
             }
             ("installed", false) => 1.05,
+            ("advanced", _) if mine => 0.3,
             ("advanced", _) => 0.95,
             ("drew", true) => {
                 self.leave_stack(&beat.cards);
                 0.5
             }
+            ("drew", false) if mine => 0.5,
             ("drew", false) => 0.2,
             ("discarded" | "damage" | "core_damage", true) => {
                 for &name in &beat.cards {
@@ -502,6 +553,7 @@ impl Table {
                 scene.run = Some(RunShown {
                     server: beat.server.clone(),
                     ice: None,
+                    faceup: false,
                     at_ice: false,
                     encountering: false,
                     broken: Vec::new(),
@@ -509,7 +561,6 @@ impl Table {
                     successful: false,
                 });
                 self.show = None;
-                self.caption = format!("Running {}", beat.server);
                 1.0
             }
             ("ice_approached", _) => {
@@ -518,12 +569,18 @@ impl Table {
                     run.at_ice = true;
                     run.broken.clear();
                     run.ice.clone_from(&beat.ice);
+                    // It is the first of those that were still ahead.
+                    let mut servers = scene.board.servers.iter();
+                    let server = servers.find(|server| server.name == run.server);
+                    let ice = server.and_then(|server| server.ice.get(run.ahead));
+                    run.faceup = ice.is_some_and(|ice| ice.faceup);
                 }
                 0.7
             }
             ("rezzed", _) => match (&mut scene.run, &beat.ice) {
                 (Some(run), Some(ice)) if run.at_ice => {
                     run.ice = Some(ice.clone());
+                    run.faceup = true;
                     1.5
                 }
                 _ => {
@@ -534,6 +591,7 @@ impl Table {
             ("ice_encountered", _) => {
                 if let Some(run) = &mut scene.run {
                     run.ice.clone_from(&beat.ice);
+                    run.faceup = true;
                     run.encountering = true;
                 }
                 0.0
@@ -548,7 +606,7 @@ impl Table {
                 0.3
             }
             ("loaded", _) => {
-                if beat.from_grip {
+                if beat.from_hand {
                     self.leave_hand(first);
                 } else {
                     scene.deck = scene.deck.saturating_sub(1);
@@ -686,7 +744,6 @@ impl Table {
             }
             ("stolen", _) => {
                 self.show = None;
-                self.caption = "Agenda stolen".to_owned();
                 1.6
             }
             ("run_moved", _) => {
@@ -701,10 +758,7 @@ impl Table {
                 self.show = first;
                 1.5
             }
-            ("jacked_out", _) => {
-                self.caption = "You jacked out".to_owned();
-                0.6
-            }
+            ("jacked_out", _) => 0.6,
             ("run_ended", _) => {
                 scene.run = None;
                 self.show = None;
@@ -714,8 +768,8 @@ impl Table {
                 self.show = None;
                 0.5
             }
-            ("turn", yours) => {
-                scene.yours = yours;
+            ("turn", runner) => {
+                scene.runners_turn = runner;
                 self.show = None;
                 1.0
             }
@@ -774,11 +828,12 @@ impl Table {
 }
 
 /// How many seconds it takes to notice and read a beat. The player knows what
-/// they did themselves, but not what the Corp is up to.
-fn time_to_read(beat: &Beat, yours: bool) -> f32 {
-    let theirs = !beat.runner || !yours;
+/// they did themselves, but not what their opponent is up to.
+fn time_to_read(beat: &Beat, scene: &Scene) -> f32 {
+    let mine = beat.runner == (scene.you == Side::Runner);
+    let theirs = !mine || !scene.yours();
     match beat.kind {
-        "turn" if beat.runner => 1.2,
+        "turn" if mine => 1.2,
         "turn" => 2.0,
         "drew" if theirs => 1.2,
         _ if theirs && !beat.say.is_empty() => 1.7,
@@ -833,7 +888,9 @@ pub fn pick(
                     table.catch_up();
                 }
             }
-            Pick::Rematch => *table = Table::new(table.players.clone(), seed_from_clock()),
+            Pick::Rematch => {
+                *table = Table::new(table.you(), table.players.clone(), seed_from_clock());
+            }
             // The lobby sees to it.
             Pick::Go(_) | Pick::Deck(_) => {}
         }
@@ -1018,14 +1075,15 @@ mod tests {
     /// rules engine already is, or numbers would jump at the end.
     #[test]
     fn playing_out_every_beat_ends_where_the_rules_engine_is() {
-        for seed in 0..340 {
-            let place = usize::try_from(seed / 2).expect("small") % Matchup::ALL.len();
+        for seed in 0..510 {
+            let place = usize::try_from(seed / 3).expect("small") % Matchup::ALL.len();
             let matchup = Matchup::ALL[place];
-            let mut table = if seed % 2 == 0 {
-                Table::playing(matchup.players(), Session::between(matchup, seed))
-            } else {
-                Table::playing(matchup.players(), Session::punishing(matchup, seed))
+            let session = match seed % 3 {
+                0 => Session::between(matchup, seed),
+                1 => Session::punishing(matchup, seed),
+                _ => Session::simple(matchup.setup(seed), Side::Corp),
             };
+            let mut table = Table::playing(matchup.players(), session);
             for turn in 0..160 {
                 let count = table.options().len();
                 if count == 0 {

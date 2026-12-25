@@ -108,6 +108,8 @@ pub fn keep(table: Res<Table>, shelf: Res<Shelf>, mut last: Local<Option<Saved>>
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use icebreach_engine::Side;
+
     use crate::game::Screen;
 
     /// A folder of its own that goes away with it.
@@ -165,6 +167,7 @@ pub mod tests {
         // Being somewhere else does not lose it.
         app.insert_resource(Table::empty(
             Screen::Home,
+            Side::Runner,
             Matchup::STARTER.players(),
             false,
         ));

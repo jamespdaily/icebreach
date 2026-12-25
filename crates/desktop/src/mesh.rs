@@ -60,6 +60,16 @@ impl Shape {
         self
     }
 
+    /// A flat picture of which only this much is there, from the top.
+    pub fn upper(mut self, size: Vec2, shown: f32) -> Self {
+        let [a, b, c, d] = [(0.0, 0.0), (0.0, shown), (1.0, 0.0), (1.0, shown)].map(|(x, y)| {
+            let at = Vec3::new((x - 0.5) * size.x, 0.0, (y - 0.5) * size.y);
+            self.point(at, Vec3::Y, Vec2::new(x, y))
+        });
+        self.indices.extend([a, b, c, c, b, d]);
+        self
+    }
+
     /// The same sheet seen from below, for the back of a card. The picture is
     /// the right way round when the card is turned over sideways.
     pub fn underside(mut self, size: Vec2, corner: f32, y: f32) -> Self {
@@ -88,6 +98,44 @@ impl Shape {
         };
         let (inner, outer) = (row(0.0), row(width));
         self.join(&outer, &inner);
+        self
+    }
+
+    /// The same band, broken into dashes about this long, with gaps between them.
+    pub fn dashes(mut self, size: Vec2, corner: f32, width: f32, long: f32) -> Self {
+        let points = outline(size, corner);
+        let lengths = points.windows(2).map(|pair| pair[0].0.distance(pair[1].0));
+        let all: f32 = lengths.clone().sum();
+        // The point this far around.
+        let along = |far: f32| {
+            let mut left = far;
+            for (pair, length) in points.windows(2).zip(lengths.clone()) {
+                if left <= length {
+                    let part = left / length.max(1e-6);
+                    let out = pair[0].1.lerp(pair[1].1, part).normalize_or(pair[0].1);
+                    return (pair[0].0.lerp(pair[1].0, part), out);
+                }
+                left -= length;
+            }
+            points[points.len() - 1]
+        };
+        const PARTS: usize = 4;
+        let count = (all / (long * 1.7)).round().max(1.0);
+        let every = all / count;
+        for dash in 0..count as usize {
+            let mut row = |grow: f32| -> Vec<u32> {
+                (0..=PARTS)
+                    .map(|part| {
+                        let far = dash as f32 * every + long * part as f32 / PARTS as f32;
+                        let (at, out) = along(far);
+                        let at = at + out * grow;
+                        self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, Vec2::splat(0.5))
+                    })
+                    .collect()
+            };
+            let (inner, outer) = (row(0.0), row(width));
+            self.join(&outer, &inner);
+        }
         self
     }
 

@@ -1,4 +1,4 @@
-//! What is in the Runner's deck, beside where decks are picked: by kind of card,
+//! What is in the player's deck, beside where decks are picked: by kind of card,
 //! with a dot for each point of influence.
 
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use crate::decks::{Act, PANEL_LEFT};
 use crate::game::{Pick, Screen, Table};
 use crate::grid::{Carried, dot, loose};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING};
-use crate::layout::{CARD, RUNNER_SEAT, SEAT};
+use crate::layout::{CARD, SEAT, YOUR_SEAT};
 use crate::library::Library;
 use crate::menu::{Listed, Picked};
 use crate::table::at;
@@ -55,7 +55,7 @@ pub fn draw(
     mut listed: Local<Option<Arc<Decklist>>>,
 ) {
     let pointed = decks.iter().find(|(_, hovered)| hovered.0);
-    let id = pointed.map_or(picked.runner, |(Listed(id), _)| *id);
+    let id = pointed.map_or(picked.of(picked.you), |(Listed(id), _)| *id);
     let deck = library.find(id).filter(|_| table.on == Screen::Matchup);
     if listed.as_ref() == deck {
         return;
@@ -83,7 +83,7 @@ fn halves(lengths: &[usize]) -> (usize, usize) {
 }
 
 fn list(commands: &mut Commands, deck: &Decklist, l: &Letters) {
-    let top = RUNNER_SEAT.y + SEAT * CARD / 2.0;
+    let top = YOUR_SEAT.y + SEAT * CARD / 2.0;
     commands
         .spawn((
             List,

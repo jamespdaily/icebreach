@@ -397,6 +397,39 @@ fn cezve_pays_only_in_central_runs() {
     assert_eq!(funds(&game), 0);
 }
 
+/// Cards with credits on them can go to make room, but not the last ones the
+/// new card has to be paid with.
+#[test]
+fn cezve_stays_while_it_has_to_pay() {
+    let hand = ["cezve", "cezve", "bahia_bands", "matryoshka"];
+    let mut game = runner_turn(&[], &hand);
+    let pots = [(); 2].map(|()| install(&mut game, "cezve", RIG));
+    ready_to_act(&mut game);
+    choose(&mut game, Choice::GainCredit);
+    play(&mut game, "bahia_bands");
+    assert_eq!(credits(&game, Side::Runner), 0);
+    wait_for(&mut game, Choice::Run(ServerId::Hq));
+    while kind(&game) != Some(DecisionKind::Option) {
+        let least = game.decision().expect("a run").options[0];
+        choose(&mut game, least);
+    }
+    choose(&mut game, Choice::Option(1));
+    let card = in_hand(&game, Side::Runner, "matryoshka");
+    choose(&mut game, Choice::Install { card, at: RIG });
+    choose(&mut game, Choice::Trash(pots[0]));
+    assert!(!offers(&game, Choice::Trash(pots[1])));
+    while kind(&game) != Some(DecisionKind::Option) {
+        let least = game.decision().expect("a run").options[0];
+        choose(&mut game, least);
+    }
+    let rig = game.view(Side::Runner).rig;
+    assert!(rig.iter().any(|i| i.card.id == pots[1]));
+    assert!(
+        rig.iter()
+            .any(|i| i.card.known.is_some_and(|c| c.def.id == "matryoshka"))
+    );
+}
+
 #[test]
 fn no_free_lunch_is_3_credits_or_a_tag() {
     let runner = ["no_free_lunch", "no_free_lunch", "eye_for_an_eye"];

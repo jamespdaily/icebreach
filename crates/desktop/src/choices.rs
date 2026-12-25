@@ -7,13 +7,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
+use icebreach_engine::Side;
 use icebreach_play::show::{Prompt, RunShown, Shown};
 
 use crate::cards::{Card, Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
 use crate::game::{Go, Pick, Playback, Preview, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed, light, plate};
-use crate::layout::{Grip, KEY};
+use crate::layout::Grip;
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram, bar_z};
 use crate::table::{at, seen};
 use crate::theme::Theme;
@@ -91,7 +92,7 @@ pub enum Look {
 impl Look {
     fn colours(self, theme: &Theme, lit: bool, cut: Cut) -> Colours {
         let (colour, glow) = match self {
-            Self::Main => (theme.runner.accent, 0.5),
+            Self::Main => (theme.accent(), 0.5),
             Self::Other => (LinearRgba::rgb(0.075, 0.06, 0.62), 0.22),
             Self::Warning => (LinearRgba::rgb(1.0, 0.42, 0.02), 0.3),
             Self::Warned => (LinearRgba::rgb(0.78, 0.30, 0.01), 0.0),
@@ -331,7 +332,7 @@ impl Pen<'_> {
         pick: Pick,
         inside: impl FnOnce(&mut ChildSpawnerCommands),
     ) {
-        let colour = light(self.theme.runner.clicks);
+        let colour = light(self.theme.clicks());
         let mut line = parent.spawn((
             Line { colour, lit: false },
             Hovered(false),
@@ -357,7 +358,7 @@ impl Pen<'_> {
         let (bar, words) = if chosen {
             (Color::WHITE, INK)
         } else {
-            let colour = light(self.theme.runner.clicks);
+            let colour = light(self.theme.clicks());
             (colour.with_alpha(0.45), SOFT)
         };
         self.label(parent, name, (bar, chosen), words, wide, pick)
@@ -512,6 +513,8 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         keys(commands, table, None, &[], pen);
         return;
     };
+    let layout = table.layout();
+    let lines_at = at(layout.lines.x, layout.lines.y, 0.0);
     let options = prompt.options.iter().enumerate();
     if let Some(card) = &table.menu {
         let uses: Vec<_> = options
@@ -519,11 +522,13 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
             .collect();
         let (title, detail) = if uses.iter().all(|(_, option)| option.onto.is_some()) {
             ("Install it on which ice?", "Or click the ice itself.")
+        } else if uses.iter().all(|(_, option)| option.at.is_some()) {
+            ("Install it where?", "Or drag it there.")
         } else {
             ("Choose one", "")
         };
         commands
-            .spawn(hung(LINES, Vec2::ZERO, AlignItems::Start))
+            .spawn(hung(lines_at, Vec2::ZERO, AlignItems::Start))
             .with_children(|list| pen.list(list, title, detail, &uses));
         keys(commands, table, None, &[], pen);
         return;
@@ -535,7 +540,7 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         .partition(|(_, option)| option.goes_on);
     if table.picked_in_place() {
         if prompt.kind != "Action" && prompt.kind != "EndTurn" {
-            across_the_middle(commands, -0.06, prompt, pen);
+            across_the_middle(commands, layout.net, prompt, pen);
         }
         keys(commands, table, None, &going_on, pen);
         return;
@@ -573,7 +578,7 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
             // To the left of the keys, and further for each column more.
             None => {
                 let more = lines.len().saturating_sub(1) / MOST_LINES;
-                LINES - Vec3::X * 3.1 * more as f32
+                lines_at - Vec3::X * 3.1 * more as f32
             }
         };
         commands
@@ -583,8 +588,6 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     }
 }
 
-/// Where lines about nothing on the table begin: under the net, by the keys.
-const LINES: Vec3 = at(1.9, -0.5, 0.0);
 /// Where they begin beside a card that is held up.
 const BESIDE_CARD: Vec3 = at(1.75, 1.75, 0.0);
 
@@ -619,7 +622,8 @@ fn keys(
     pen: &mut Pen,
 ) {
     // The point of the first key.
-    let end = at(KEY.x + 0.86, KEY.y, 0.0);
+    let key = table.layout().key;
+    let end = at(key.x + 0.86, key.y, 0.0);
     if let Some(prompt) = about {
         commands
             .spawn(hung(
@@ -672,12 +676,18 @@ fn keys(
                 && !asks_for_something(table)
             {
                 let number = Control::EndTurn.option(table);
-                let (words, look) = match (scene.yours, number) {
-                    (_, Some(_)) => ("End turn", Look::Main),
-                    (true, None) => ("End turn", Look::Dark),
-                    (false, None) => ("Corp\u{2019}s turn", Look::Dark),
+                let (words, look) = match (scene.yours(), scene.you, number) {
+                    (_, _, Some(_)) => ("End turn", Look::Main),
+                    (true, _, None) => ("End turn", Look::Dark),
+                    (false, Side::Runner, None) => ("Corp\u{2019}s turn", Look::Dark),
+                    (false, Side::Corp, None) => ("Runner\u{2019}s turn", Look::Dark),
                 };
                 ending = Some(pen.key(column, words, &[], look, number.map(Pick::Option)));
+                if let Some(number) = table.options().iter().position(|it| it.group == "purge") {
+                    let costs = &table.options()[number].costs;
+                    let pick = Some(Pick::Option(number));
+                    pen.key(column, "Purge viruses", costs, Look::Other, pick);
+                }
             }
             if scene.can_undo && scene.prompt.is_some() {
                 pen.key(column, "Undo", &[], Look::Dark, Some(Pick::Undo));

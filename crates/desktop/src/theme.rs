@@ -17,6 +17,8 @@ const fn rgb(red: f32, green: f32, blue: f32) -> LinearRgba {
 /// The looks of both sides in this game.
 #[derive(Resource, Clone, Copy, PartialEq)]
 pub struct Theme {
+    /// The side the player sees the table from.
+    pub you: Side,
     pub runner: &'static RunnerLook,
     pub corp: &'static CorpLook,
     /// What lies behind each side's cards.
@@ -120,10 +122,31 @@ impl Theme {
             Backgrounds::City => (&places::RUNNER_CITY, &places::CORP_CITY),
         };
         Self {
+            you: table.you(),
             runner,
             corp,
             runner_place,
             corp_place,
+        }
+    }
+
+    /// The colour of the player's keys.
+    pub fn accent(&self) -> LinearRgba {
+        self.accent_of(self.you)
+    }
+
+    pub fn accent_of(&self, side: Side) -> LinearRgba {
+        match side {
+            Side::Runner => self.runner.accent,
+            Side::Corp => self.corp.accent,
+        }
+    }
+
+    /// The colour of the player's clicks, and of what they can pick.
+    pub fn clicks(&self) -> LinearRgba {
+        match self.you {
+            Side::Runner => self.runner.clicks,
+            Side::Corp => self.corp.accent,
         }
     }
 }
@@ -214,11 +237,15 @@ mod tests {
     #[test]
     fn the_look_follows_who_is_playing_and_its_pictures_exist() {
         let theme = |table: &Table| Theme::new(table, Backgrounds::Factions);
-        let anarch = theme(&Table::new(Matchup::ANARCH_AGAINST_WEYLAND.players(), 1));
+        let anarch = theme(&Table::new(
+            Side::Runner,
+            Matchup::ANARCH_AGAINST_WEYLAND.players(),
+            1,
+        ));
         assert!(anarch.runner == &ANARCH && anarch.corp == &WEYLAND);
-        let starter = theme(&Table::new(Matchup::STARTER.players(), 1));
+        let starter = theme(&Table::new(Side::Runner, Matchup::STARTER.players(), 1));
         assert!(starter.runner == &LONER && starter.corp == &MEGACORP);
-        let tables = Matchup::ALL.map(|matchup| Table::new(matchup.players(), 1));
+        let tables = Matchup::ALL.map(|matchup| Table::new(Side::Runner, matchup.players(), 1));
         let all = tables.each_ref().map(|table| {
             let faction = faction(table.scene.board.identity);
             (faction, theme(table))
@@ -243,7 +270,10 @@ mod tests {
     #[test]
     fn the_city_is_the_same_whoever_is_playing() {
         for matchup in Matchup::ALL {
-            let theme = Theme::new(&Table::new(matchup.players(), 1), Backgrounds::City);
+            let theme = Theme::new(
+                &Table::new(Side::Runner, matchup.players(), 1),
+                Backgrounds::City,
+            );
             assert!(theme.runner_place == &places::RUNNER_CITY);
             assert!(theme.corp_place == &places::CORP_CITY);
         }

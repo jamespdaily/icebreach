@@ -4,24 +4,24 @@
 //! the rules engine, which is also told where the card was dropped, so nothing
 //! has to be asked afterwards.
 
+use std::collections::HashMap;
+
 use bevy::picking::pointer::{PointerId, PointerLocation};
 use bevy::prelude::*;
+use icebreach_engine::Side;
 use icebreach_play::Landing;
 
 use crate::cards::Card;
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{CARD, Grip, HEAP, HELD, ICE, PILE, Place, Zone};
+use crate::hud::{INK, LIME, Letters, Size, pinned_at, plate};
+use crate::layout::{CARD, Grip, HELD, ICE, Place, Slot, Zone};
 use crate::mesh::Shape;
-use crate::table::{ACID, HALF_WAY_UP, TEAL, at, ease, fade, shine};
+use crate::table::{ACID, HALF_WAY_UP, TEAL, at, ease, fade, glow, shine};
 
 /// How many pixels the pointer has to go before it is no longer a click.
 const SLACK: f32 = 8.0;
 /// How far beside a card one can be dropped and still count as on it.
 const NEAR: f32 = 0.4;
-/// Cards dropped nearer to the player than this go back to the grip.
-const EDGE: f32 = -2.5;
-/// The part of the table where the Runner's cards go.
-const PLAY_AREA: (Vec2, Vec2) = (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08));
 
 /// The card being dragged, if one is.
 #[derive(Resource, Default)]
@@ -31,6 +31,10 @@ pub struct Held {
     pub key: String,
     /// Everywhere it can go.
     pub landings: Vec<Landing>,
+    /// Where it would lie for each of those that are at a server.
+    slots: Vec<Option<Slot>>,
+    /// Where the ice in front of those servers lies meanwhile, to make room.
+    aside: HashMap<String, f32>,
     /// Where it would go if it were dropped now.
     pub over: Option<usize>,
     /// Where it hangs above the table.
@@ -43,6 +47,11 @@ impl Dragging {
     /// Whether this card is held.
     pub fn holds(&self, key: &str) -> bool {
         self.0.as_ref().is_some_and(|held| held.key == key)
+    }
+
+    /// How far up the table a piece of ice lies while one more is held.
+    pub fn aside(&self, ice: &str) -> Option<f32> {
+        self.0.as_ref()?.aside.get(ice).copied()
     }
 
     /// While a card is held, whether it can go on this one, and whether it is
@@ -62,6 +71,11 @@ impl Dragging {
 impl Held {
     pub fn landing(&self) -> Option<&Landing> {
         self.landings.get(self.over?)
+    }
+
+    /// Where it would lie if it were dropped now and has a place of its own there.
+    pub fn slot(&self) -> Option<Slot> {
+        *self.slots.get(self.over?)?
     }
 }
 
@@ -152,9 +166,17 @@ pub fn pick_up(
         if card.place.zone != Zone::Hand {
             return;
         }
+        let landings = table.landings(&card.place.key);
+        let board = &table.scene.board;
+        let slots = landings.iter().map(|landing| {
+            let spot = landing.at.as_ref()?;
+            Some(table.layout().slot(board, spot))
+        });
         dragging.0 = Some(Held {
             key: card.place.key.clone(),
-            landings: table.landings(&card.place.key),
+            slots: slots.collect(),
+            aside: table.layout().aside(board, &landings),
+            landings,
             over: None,
             at: from,
             dropped: false,
@@ -173,15 +195,26 @@ pub fn pick_up(
     if let Some(spot) = under(*camera, pointer, 0.0) {
         let spot = Vec2::new(spot.x, -spot.z);
         let places: Vec<&Place> = cards.iter().map(|card| &card.place).collect();
-        held.over = landing_at(&held.landings, spot, &places);
+        // Nearer to the player than this, it goes back to their hand.
+        let back = spot.y < table.layout().edge;
+        let over = || landing_at(&held.landings, &held.slots, spot, &places);
+        held.over = if back { None } else { over() };
     }
 }
 
-/// Where a card dropped here would go: the nearest thing it can go on, or else
-/// the table itself.
-fn landing_at(landings: &[Landing], spot: Vec2, places: &[&Place]) -> Option<usize> {
-    if spot.y < EDGE {
-        return None;
+/// Where a card dropped here would go: the nearest thing it can go on, the server
+/// it is over, or else the table itself.
+fn landing_at(
+    landings: &[Landing],
+    slots: &[Option<Slot>],
+    spot: Vec2,
+    places: &[&Place],
+) -> Option<usize> {
+    let here = slots.iter().position(|slot| {
+        slot.is_some_and(|slot| (spot.x - slot.lane.x).abs() <= slot.lane.width / 2.0)
+    });
+    if here.is_some() {
+        return here;
     }
     let away = |on: &String| {
         let place = places.iter().find(|place| place.key == *on)?;
@@ -192,8 +225,13 @@ fn landing_at(landings: &[Landing], spot: Vec2, places: &[&Place]) -> Option<usi
         (away <= NEAR).then_some((number, away))
     });
     let nearest = nearest.min_by(|a, b| a.1.total_cmp(&b.1));
-    let anywhere = || landings.iter().position(|landing| landing.on.is_none());
+    let anywhere = || landings.iter().position(is_anywhere);
     nearest.map(|(number, _)| number).or_else(anywhere)
+}
+
+/// Whether a card goes on the table, but to no one place there.
+fn is_anywhere(landing: &Landing) -> bool {
+    landing.on.is_none() && landing.at.is_none()
 }
 
 /// How far a point is from the edge of a card, or 0 if it is on it.
@@ -219,7 +257,10 @@ pub fn let_go(
         dragging.0 = None;
         return;
     };
-    let same_spot = held.landings.iter().filter(|other| other.on == landing.on);
+    let same_spot = held
+        .landings
+        .iter()
+        .filter(|other| other.on == landing.on && other.at == landing.at);
     if same_spot.count() > 1 {
         // It can be used in several ways there.
         picks.write(Pick::Menu(landing.option));
@@ -253,8 +294,8 @@ pub fn forget(
 /// thing.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Area {
-    Rig,
-    Heap,
+    Table,
+    Discards,
 }
 
 /// Lights the part of the table that the held card goes to.
@@ -263,15 +304,25 @@ pub fn light_area(
     time: Res<Time>,
     table: Res<Table>,
     dragging: Res<Dragging>,
-    areas: Query<(&Area, &MeshMaterial3d<StandardMaterial>)>,
+    mut areas: Query<(
+        Entity,
+        &Area,
+        &mut Transform,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut made_for: Local<Option<Side>>,
 ) {
-    if areas.is_empty() {
-        let heap = Vec2::new(PILE, PILE * CARD) + 0.16;
+    let layout = table.layout();
+    let (discards, size) = layout.discards(&table.scene.board);
+    if made_for.replace(table.you()) != Some(table.you()) {
+        for (area, ..) in &areas {
+            commands.entity(area).despawn();
+        }
         for (area, middle, size) in [
-            (Area::Rig, PLAY_AREA.0, PLAY_AREA.1),
-            (Area::Heap, HEAP, heap),
+            (Area::Table, layout.open.0, layout.open.1),
+            (Area::Discards, discards, size + 0.16),
         ] {
             commands.spawn((
                 area,
@@ -283,14 +334,22 @@ pub fn light_area(
         return;
     }
     let held = dragging.0.as_ref().filter(|held| !held.dropped);
-    let can = held.is_some_and(|held| held.landings.iter().any(|to| to.on.is_none()));
-    let will = held
-        .and_then(Held::landing)
-        .is_some_and(|to| to.on.is_none());
+    let can = held.is_some_and(|held| held.landings.iter().any(is_anywhere));
+    let will = held.and_then(Held::landing).is_some_and(is_anywhere);
     let discarding = matches!(table.asking(), "Discard" | "TrashFromHand");
-    let wanted = if discarding { Area::Heap } else { Area::Rig };
+    let wanted = if discarding {
+        Area::Discards
+    } else {
+        Area::Table
+    };
     let part = ease(&time, 14.0);
-    for (area, material) in &areas {
+    for (_, area, mut place, material) in &mut areas {
+        if *area == Area::Discards {
+            // Archives move when there are many servers.
+            place.set_if_neq(Transform::from_translation(at(
+                discards.x, discards.y, 0.02,
+            )));
+        }
         let to = match () {
             () if *area != wanted || !can => TEAL * 0.0,
             () if will => ACID * 1.2,
@@ -300,15 +359,91 @@ pub fn light_area(
     }
 }
 
+/// Part of a place that the held card can go to.
+#[derive(Component)]
+pub struct Free;
+
+/// Draws a place for the held card at every server it can go to, with what it
+/// costs to install it there.
+pub fn draw_slots(
+    mut commands: Commands,
+    table: Res<Table>,
+    dragging: Res<Dragging>,
+    letters: Res<Letters>,
+    old: Query<Entity, With<Free>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut drawn: Local<Option<(String, Option<usize>)>>,
+) {
+    let held = dragging.0.as_ref().filter(|held| !held.dropped);
+    let now = held.map(|held| (held.key.clone(), held.over));
+    if now == *drawn {
+        return;
+    }
+    *drawn = now;
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let Some(held) = held else { return };
+    let l = &*letters;
+    let layout = table.layout();
+    let mut done: Vec<&Landing> = Vec::new();
+    for (number, (landing, slot)) in held.landings.iter().zip(&held.slots).enumerate() {
+        let (Some(slot), Some(spot)) = (slot, &landing.at) else {
+            continue;
+        };
+        if done.iter().any(|other| other.at == landing.at) {
+            continue;
+        }
+        done.push(landing);
+        let will = held.over == Some(number);
+        let colour = if will { ACID * 1.2 } else { TEAL * 1.1 };
+        let dashes = Shape::default().dashes(slot.size, 0.05, 0.03, 0.1);
+        commands.spawn((
+            Free,
+            Mesh3d(meshes.add(dashes.build())),
+            MeshMaterial3d(materials.add(glow(colour, 1.0))),
+            Transform::from_translation(at(slot.at.x, slot.at.y, 0.16)),
+        ));
+        let costs = &table.options()[landing.option].costs;
+        let credits = costs.iter().find(|(_, unit)| *unit == "credit");
+        // While the card is there, it goes under it.
+        let below = if will { slot.size.y / 2.0 + 0.2 } else { 0.0 };
+        label(&mut commands, slot.at - Vec2::Y * below).with_children(|row| {
+            let ink = if will { LIME } else { INK };
+            match credits.filter(|(credits, _)| *credits > 0) {
+                Some((credits, unit)) => l.costs(row, &[(*credits, unit)], Size::Strong, ink),
+                None => drop(row.spawn(l.text("Free", Size::Words, ink))),
+            }
+        });
+        if spot.server.is_none() {
+            label(&mut commands, Vec2::new(slot.lane.x, layout.names)).with_child(l.text(
+                "New server",
+                Size::Words,
+                INK,
+            ));
+        }
+    }
+}
+
+/// Words that lie on a point of the table for as long as a card is held.
+fn label<'a>(commands: &'a mut Commands, spot: Vec2) -> EntityCommands<'a> {
+    commands.spawn((
+        Free,
+        pinned_at(at(spot.x, spot.y, 0.0)),
+        plate(),
+        GlobalZIndex(6),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-
     use super::*;
 
     #[test]
     fn a_held_card_goes_back_once_the_table_changes() {
         let mut app = App::new();
-        let table = Table::new(icebreach_play::Matchup::STARTER.players(), 1);
+        let table = Table::new(Side::Runner, icebreach_play::Matchup::STARTER.players(), 1);
         app.insert_resource(table)
             .init_resource::<Playback>()
             .init_resource::<Dragging>()
@@ -319,6 +454,8 @@ mod tests {
         app.world_mut().resource_mut::<Dragging>().0 = Some(Held {
             key: "card".to_owned(),
             landings: Vec::new(),
+            slots: Vec::new(),
+            aside: HashMap::new(),
             over: None,
             at: Vec3::ZERO,
             dropped: false,
@@ -334,6 +471,8 @@ mod tests {
         Place {
             key: key.to_owned(),
             name: None,
+            hidden: false,
+            side: Side::Corp,
             zone,
             at,
             height: 0.0,
@@ -369,14 +508,14 @@ mod tests {
         let landing = |id: &str, option| Landing {
             option,
             on: Some(id.to_owned()),
+            at: None,
             does: String::new(),
         };
         let landings = [landing("a", 0), landing("b", 1)];
-        let over = |x, y| landing_at(&landings, Vec2::new(x, y), &ice);
+        let over = |x, y| landing_at(&landings, &[], Vec2::new(x, y), &ice);
         assert_eq!(over(0.0, 2.1), Some(0));
         assert_eq!(over(0.5, 1.3), Some(1));
         assert_eq!(over(0.8, 1.0), Some(1));
         assert_eq!(over(3.0, 1.0), None);
-        assert_eq!(over(0.0, -3.3), None);
     }
 }

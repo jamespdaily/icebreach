@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use bevy::prelude::*;
+use icebreach_engine::Side;
 
 use crate::check::Check;
 use crate::choices::picked_by;
@@ -42,10 +43,46 @@ impl Backgrounds {
     }
 }
 
+/// When the player is asked what to use while the other side is playing.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Stops {
+    #[default]
+    Useful,
+    Every,
+}
+
+impl Stops {
+    const ALL: [Self; 2] = [Self::Useful, Self::Every];
+
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Useful => "useful",
+            Self::Every => "every",
+        }
+    }
+
+    const fn says(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Useful => (
+                "Stop when it matters",
+                "Where you may well want to do something",
+            ),
+            Self::Every => ("Stop every time", "Wherever you could do anything at all"),
+        }
+    }
+}
+
+/// Tells the game when to stop. It may have just begun, or been picked up again.
+pub fn heed(stops: Res<Stops>, mut table: ResMut<Table>) {
+    let every = *stops == Stops::Every;
+    table.bypass_change_detection().stop_at_every_window(every);
+}
+
 /// Everything about the player that is kept on this computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Remembered {
     pub backgrounds: Backgrounds,
+    pub stops: Stops,
     pub picked: Picked,
 }
 
@@ -64,11 +101,18 @@ impl Remembered {
         };
         let usual = Self::default();
         let backgrounds = value("backgrounds").and_then(Backgrounds::named);
+        let mut stops = Stops::ALL.into_iter();
+        let stops = stops.find(|stops| value("stops") == Some(stops.word()));
         let decks = value("decks").and_then(Picked::named);
         Self {
             backgrounds: backgrounds.unwrap_or(usual.backgrounds),
+            stops: stops.unwrap_or(usual.stops),
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
+                you: match value("side") {
+                    Some("corp") => Side::Corp,
+                    _ => Side::Runner,
+                },
                 ..decks.unwrap_or(usual.picked)
             },
         }
@@ -76,9 +120,14 @@ impl Remembered {
 
     fn written(self) -> String {
         format!(
-            "backgrounds = {}\ndecks = {}\nsurprise = {}\n",
+            "backgrounds = {}\nstops = {}\ndecks = {}\nside = {}\nsurprise = {}\n",
             self.backgrounds.word(),
+            self.stops.word(),
             self.picked,
+            match self.picked.you {
+                Side::Corp => "corp",
+                Side::Runner => "runner",
+            },
             if self.picked.surprise { "yes" } else { "no" },
         )
     }
@@ -117,13 +166,15 @@ pub fn draw(
     mut commands: Commands,
     open: Res<Open>,
     backgrounds: Res<Backgrounds>,
+    stops: Res<Stops>,
     table: Res<Table>,
     letters: Res<Letters>,
     old: Query<Entity, With<Drawn>>,
     mut drawn_on: Local<Option<Screen>>,
 ) {
     let moved = drawn_on.replace(table.on) != Some(table.on);
-    if !open.is_changed() && !backgrounds.is_changed() && !moved {
+    let chosen = backgrounds.is_changed() || stops.is_changed();
+    if !open.is_changed() && !chosen && !moved {
         return;
     }
     for entity in &old {
@@ -160,27 +211,19 @@ pub fn draw(
         .with_children(|panel| {
             panel.spawn(l.text("Backgrounds", Size::Figure, INK));
             for set in Backgrounds::ALL {
-                let chosen = set == *backgrounds;
-                let (name, detail) = set.says();
-                let colour = if chosen { LIME } else { SOFT };
-                panel
-                    .spawn((
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            padding: UiRect::axes(px(14), px(9)),
-                            border: UiRect::left(px(4)),
-                            ..default()
-                        },
-                        BorderColor::all(colour.with_alpha(if chosen { 1.0 } else { 0.25 })),
-                        BackgroundColor(Color::WHITE.with_alpha(if chosen { 0.08 } else { 0.0 })),
-                    ))
-                    .with_children(|line| {
-                        line.spawn(l.text(name, Size::Words, if chosen { LIME } else { INK }));
-                        line.spawn(l.text(detail, Size::Small, SOFT));
-                    })
-                    .observe(move |_: On<PointerClick>, mut now: ResMut<Backgrounds>| {
+                choice(panel, l, set.says(), set == *backgrounds).observe(
+                    move |_: On<PointerClick>, mut now: ResMut<Backgrounds>| {
                         now.set_if_neq(set);
-                    });
+                    },
+                );
+            }
+            panel.spawn(l.text("On the other side\u{2019}s turn", Size::Figure, INK));
+            for set in Stops::ALL {
+                choice(panel, l, set.says(), set == *stops).observe(
+                    move |_: On<PointerClick>, mut now: ResMut<Stops>| {
+                        now.set_if_neq(set);
+                    },
+                );
             }
             if playing {
                 panel.spawn((
@@ -206,6 +249,31 @@ pub fn draw(
                 picked_by(&mut home, Pick::Go(Go::Home));
             }
         });
+}
+
+/// One of several things of which one is chosen.
+fn choice<'a>(
+    panel: &'a mut ChildSpawnerCommands,
+    l: &Letters,
+    (name, detail): (&str, &str),
+    chosen: bool,
+) -> EntityCommands<'a> {
+    let colour = if chosen { LIME } else { SOFT };
+    let mut line = panel.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::axes(px(14), px(9)),
+            border: UiRect::left(px(4)),
+            ..default()
+        },
+        BorderColor::all(colour.with_alpha(if chosen { 1.0 } else { 0.25 })),
+        BackgroundColor(Color::WHITE.with_alpha(if chosen { 0.08 } else { 0.0 })),
+    ));
+    line.with_children(|line| {
+        line.spawn(l.text(name, Size::Words, if chosen { LIME } else { INK }));
+        line.spawn(l.text(detail, Size::Small, SOFT));
+    });
+    line
 }
 
 /// Opens and closes the settings during a game.
@@ -246,13 +314,19 @@ fn button(commands: &mut Commands, colour: Color) {
 }
 
 /// Writes down what the player chose. A script leaves their own choices alone.
-pub fn keep(backgrounds: Res<Backgrounds>, picked: Res<Picked>, check: Res<Check>) {
-    let new = backgrounds.is_changed() || picked.is_changed();
+pub fn keep(
+    backgrounds: Res<Backgrounds>,
+    stops: Res<Stops>,
+    picked: Res<Picked>,
+    check: Res<Check>,
+) {
+    let new = backgrounds.is_changed() || stops.is_changed() || picked.is_changed();
     if !new || backgrounds.is_added() || check.scripted() {
         return;
     }
     let chosen = Remembered {
         backgrounds: *backgrounds,
+        stops: *stops,
         picked: *picked,
     };
     if let Err(error) = chosen.remember() {
@@ -269,15 +343,17 @@ mod tests {
 
     #[test]
     fn choices_are_read_back_as_they_were_written() {
-        for backgrounds in Backgrounds::ALL {
+        for (backgrounds, stops) in Backgrounds::ALL.into_iter().zip(Stops::ALL) {
             let own = Picked {
                 corp: DeckId::Own(12),
                 runner: DeckId::Own(3),
+                you: Side::Corp,
                 surprise: true,
             };
             for picked in [Matchup::STARTER.into(), Matchup::ALL[5].into(), own] {
                 let chosen = Remembered {
                     backgrounds,
+                    stops,
                     picked,
                 };
                 assert_eq!(Remembered::read(&chosen.written()), chosen);

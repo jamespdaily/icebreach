@@ -4,7 +4,8 @@
 //! window, and `--played 40` starts that
 //! many choices into the game, made without much thought. `--punishing` gives
 //! the Corp ice that tags and does core damage, and `--decks nbn` deals the
-//! first two decks with that in their names. `--backgrounds city` shows those
+//! first two decks with that in their names. `--side corp` plays the Corp of
+//! those. `--backgrounds city` shows those
 //! pictures behind the cards. `--screen result` shows how a game went that the
 //! practice Runner played. `--screen home` and `--screen matchup` begin there,
 //! as the game does when none of these ask for anything else, and `--screen decks`
@@ -40,6 +41,7 @@ use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorMoved, WindowEvent};
 
+use icebreach_engine::Side;
 use icebreach_play::Matchup;
 
 use crate::game::{Pick, Playback, Screen, Table};
@@ -54,6 +56,8 @@ pub struct Check {
     pub played: usize,
     pub punishing: bool,
     pub matchup: Matchup,
+    /// The side the player plays.
+    pub side: Side,
     pub backgrounds: Option<Backgrounds>,
     /// Where to begin.
     pub screen: Option<Screen>,
@@ -72,6 +76,7 @@ impl Check {
             played: 0,
             punishing: false,
             matchup: Matchup::ANARCH_AGAINST_WEYLAND,
+            side: Side::Runner,
             backgrounds: None,
             screen: None,
             decks: false,
@@ -101,6 +106,7 @@ impl Check {
                         _ => Some(Screen::Game),
                     }
                 }
+                "--side" if value == "corp" => check.side = Side::Corp,
                 "--backgrounds" => check.backgrounds = Backgrounds::named(&value),
                 "--folder" => check.folder = Some(value.into()),
                 "--seed" => check.seed = value.parse().ok(),
@@ -130,7 +136,10 @@ impl Check {
 
     /// The decks that were asked for.
     pub fn asked(&self) -> Option<Picked> {
-        (self.decks || self.scripted()).then(|| self.matchup.into())
+        (self.decks || self.scripted()).then(|| Picked {
+            you: self.side,
+            ..self.matchup.into()
+        })
     }
 
     /// Whether nobody is playing.
@@ -219,7 +228,7 @@ pub fn drive(
             card.id = format!("copy {number}");
         }
     } else if let Some(side) = step.strip_prefix("turn ") {
-        table.scene.yours = side == "runner";
+        table.scene.runners_turn = side == "runner";
     } else if let Some(words) = step.strip_prefix("type ") {
         for letter in words.chars() {
             commands.write_message(KeyboardInput {
