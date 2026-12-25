@@ -1,4 +1,4 @@
-//! A whole game as the Runner against a scripted Corp, as plain data for a
+//! A whole game from either side against the computer, as plain data for a
 //! screen to draw: what there is to see, what may be picked, what happened.
 
 mod corp;

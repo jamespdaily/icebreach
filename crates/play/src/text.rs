@@ -7,8 +7,8 @@ use icebreach_engine::ability::{
     Scope, Stat, Where, Which, Zone,
 };
 use icebreach_engine::{
-    CardDef, CardType, Condition, DamageKind, Deed, Effect, Faction, IceKind, Often, Refusal,
-    ServerId, Servers, Side, Span, Subtype,
+    CardDef, CardType, Condition, DamageKind, Deed, Effect, IceKind, Often, Refusal, ServerId,
+    Servers, Side, Span, Subtype,
 };
 
 use crate::reading;
@@ -34,31 +34,6 @@ pub const fn kind(def: &CardDef) -> &'static str {
             IceKind::Sentry => "Sentry",
             IceKind::Other => "Ice",
         },
-    }
-}
-
-/// Whose style breaks the ice.
-pub const fn style(def: &CardDef) -> &'static str {
-    match def.faction {
-        Faction::Anarch => "anarch",
-        Faction::Criminal => "criminal",
-        Faction::Shaper => "shaper",
-        _ => "plain",
-    }
-}
-
-/// Which place stands for this ice.
-pub fn place(def: &CardDef) -> &'static str {
-    let CardType::Ice { kind, strength } = def.card_type else {
-        return "gate";
-    };
-    match kind {
-        IceKind::Barrier if strength >= 5 => "gatekeeper",
-        IceKind::Barrier => "wall",
-        IceKind::Sentry if def.is(Subtype::Destroyer) => "eye",
-        IceKind::Sentry => "lotus",
-        IceKind::CodeGate if def.is(Subtype::Ap) => "eye",
-        IceKind::CodeGate | IceKind::Other => "arch",
     }
 }
 
@@ -1666,14 +1641,6 @@ mod tests {
         ] {
             assert_eq!(told_to(Side::Corp, runner), corp);
             assert_eq!(told_to(Side::Runner, runner), runner);
-        }
-    }
-
-    /// The table has no lights to draw for a plain gate's subroutines.
-    #[test]
-    fn all_ice_has_a_place_of_its_own() {
-        for def in cards::all().iter().filter(|def| def.is_ice()) {
-            assert_ne!(place(def), "gate", "{}", def.id);
         }
     }
 

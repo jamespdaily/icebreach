@@ -84,8 +84,7 @@ impl Tactic {
     /// what it weighs. Breaking nothing is always possible.
     pub fn lightest(view: &View, weigh: impl Fn(&Self) -> f32) -> Option<(Self, f32)> {
         let run = view.run.as_ref()?;
-        let mut ice = view.servers.iter().flat_map(|server| &server.ice);
-        let ice = ice.find(|ice| Some(ice.card.id) == run.ice)?;
+        let ice = view.ice_here()?;
         let encounter = run.encounter.as_ref()?;
         let broken = &encounter.broken;
         // The ones that do nothing but end the run.

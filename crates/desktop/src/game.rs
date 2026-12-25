@@ -811,7 +811,6 @@ impl Table {
                 id: format!("drawn {}", scene.hand.len()),
                 name,
                 kind: "",
-                cost: 0,
                 credits: 0,
                 virus: 0,
                 power: 0,
@@ -819,7 +818,6 @@ impl Table {
                 hosted: Vec::new(),
                 strength: None,
                 note: String::new(),
-                style: "",
             });
         }
     }

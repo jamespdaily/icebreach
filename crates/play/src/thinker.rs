@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::thread;
 
 use icebreach_engine::{
-    CardDef, CardType, Choice, Counter, Decision, DecisionKind, Event, Game, ObjectId, Side,
+    CardType, Choice, Counter, Decision, DecisionKind, Event, Game, ObjectId, Side, View,
 };
 
 use crate::corp;
@@ -20,6 +20,7 @@ use crate::net::{self, Net, Placed, Position};
 use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
+use crate::worth;
 
 /// How hard to think.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -304,9 +305,8 @@ impl<'a> Judge<'a> {
             Some((net, decks)) if game.outcome().is_none() => {
                 net.chance(&Position::new(game), decks)
             }
-            Some(_) if outlook(game) > 0.0 => 1.0,
-            Some(_) => 0.0,
-            None => outlook(game),
+            Some(_) => f32::from(game.outcome().is_some_and(|it| it.winner == Side::Corp)),
+            None => outlook(game, &game.view(Side::Corp)),
         }
     }
 }
@@ -358,7 +358,7 @@ fn different(game: &Game, decision: &Decision) -> Vec<Choice> {
 
 /// How well the Corp is doing, in credits. Either side winning is worth more
 /// than anything else could be.
-pub(crate) fn outlook(game: &Game) -> f32 {
+pub(crate) fn outlook(game: &Game, corp: &View) -> f32 {
     const WIN: f32 = 100.0;
     if let Some(outcome) = game.outcome() {
         return if outcome.winner == Side::Corp {
@@ -367,7 +367,6 @@ pub(crate) fn outlook(game: &Game) -> f32 {
             -WIN
         };
     }
-    let corp = game.view(Side::Corp);
     // The last points count for more than the first.
     let points = |points: u32, to_win: u32| {
         let share = points as f32 / to_win.max(1) as f32;
@@ -410,20 +409,13 @@ pub(crate) fn outlook(game: &Game) -> f32 {
         })
         .sum();
     // Archives is the easiest place to steal from.
-    let thrown_away = corp
-        .own
-        .discard
-        .iter()
-        .map(|card| match card.def.card_type {
-            CardType::Agenda { points, .. } => points,
-            _ => 0,
-        });
+    let thrown_away = corp.own.discard.iter().map(|card| card.def.points());
     let thrown_away = thrown_away.sum::<u32>() as f32 * 5.0;
     let rig: f32 = corp
         .rig
         .iter()
         .filter_map(|card| card.card.known)
-        .map(|card| worth_in_rig(card.def))
+        .map(|card| worth::in_rig(card.def))
         .sum();
     let hosted: u32 = corp
         .rig
@@ -443,14 +435,6 @@ pub(crate) fn outlook(game: &Game) -> f32 {
         - hosted as f32 * 0.4
         + corp.tags as f32 * 3.0
         + corp.core_damage as f32 * 6.0
-}
-
-fn worth_in_rig(def: &CardDef) -> f32 {
-    if def.is_icebreaker() {
-        2.0 + def.cost as f32
-    } else {
-        1.0 + def.cost as f32 * 0.5
-    }
 }
 
 #[cfg(test)]

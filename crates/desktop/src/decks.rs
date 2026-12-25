@@ -1559,14 +1559,14 @@ fn about(
             .deck
             .cards
             .iter()
-            .filter_map(|(id, copies)| Some((points_of(cards::find(id)?), *copies)))
+            .filter_map(|(id, copies)| Some((cards::find(id)?.points(), *copies)))
             .map(|(points, copies)| points * u32::try_from(copies).unwrap_or(0))
             .sum();
         let least = agenda_points_for(size.max(minimum_deck_size));
         let said = format!("{points}, needs {least} or {}", least + 1);
         let bad = !(least..=least + 1).contains(&points);
         let y = line(panel, "Agenda points", said, bad);
-        let more = adding.map_or(0, points_of);
+        let more = adding.map_or(0, CardDef::points);
         let filled = if bad { WARNING } else { colour };
         bar(
             panel,
@@ -1617,13 +1617,6 @@ fn about(
         }
     });
     top + 44.0
-}
-
-const fn points_of(def: &CardDef) -> u32 {
-    match def.card_type {
-        CardType::Agenda { points, .. } => points,
-        _ => 0,
-    }
 }
 
 fn bar(

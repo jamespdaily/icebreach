@@ -9,9 +9,8 @@ use icebreach_engine::{
 
 use super::{
     CARRY_ON, Offer, Progress, costs, defences, find, from_asker, goes_on, ice_place, is_between,
-    is_ice, picks_to,
+    is_ice, pick_question, picks_to, plain,
 };
-use crate::corp;
 use crate::plan;
 use crate::reading;
 use crate::show::{self, Ending, Shown, Spot};
@@ -120,13 +119,13 @@ fn is_about_runs(ability: &Ability) -> bool {
 }
 
 fn installed(view: &View, id: ObjectId) -> Option<&InstalledView> {
-    show::installed_cards(view).find(|installed| installed.card.id == id)
+    view.in_servers().find(|installed| installed.card.id == id)
 }
 
 /// Whether a card is in or in front of a server.
 fn is_at(view: &View, server: ServerId, card: ObjectId) -> bool {
     let mut servers = view.servers.iter().filter(|it| it.id == server);
-    servers.any(|server| corp::holds(server, card))
+    servers.any(|server| server.holds(card))
 }
 
 pub fn offers(game: &Game, begun: u32) -> Vec<Offer> {
@@ -177,15 +176,6 @@ fn letting_go(moment: Moment) -> Shown {
         Moment::AtIce(_) => plain("step", "Let them pass", "The ice stays unrezzed."),
         Moment::AtServer(_) => plain("step", "Let them in", ""),
         Moment::Other => plain("step", "Not now", ""),
-    }
-}
-
-fn plain(group: &'static str, label: &str, detail: &str) -> Shown {
-    Shown {
-        group,
-        label: label.to_owned(),
-        detail: detail.to_owned(),
-        ..Shown::default()
     }
 }
 
@@ -390,7 +380,7 @@ const PURGE: &str = "Purge virus counters";
 
 /// How many virus counters purging would remove.
 fn viruses(view: &View) -> u32 {
-    let all = show::installed_cards(view).chain(&view.rig);
+    let all = view.in_servers().chain(&view.rig);
     all.map(|card| card.counters[Counter::Virus]).sum()
 }
 
@@ -525,20 +515,7 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
         DecisionKind::Target => match effect {
             Some(Effect::Pick(pick)) => {
                 let what = text::told_to(YOU, &text::sentence(&text::picking(pick, YOU)));
-                let mark = if decision.options.contains(&Choice::Pass) {
-                    "?"
-                } else {
-                    ""
-                };
-                let detail = match (pick.at_most, pick.at_least) {
-                    (1, _) => from_asker(),
-                    (most, least) if most == least => {
-                        format!("{} This happens {most} times.", from_asker())
-                    }
-                    (usize::MAX, _) => format!("{} You may pick any number.", from_asker()),
-                    (most, _) => format!("{} You may pick {most} of them.", from_asker()),
-                };
-                ask(&format!("{what}{mark}"), detail.trim().to_owned())
+                pick_question(&what, pick, decision, &from_asker())
             }
             _ => ask("Choose a card", from_asker()),
         },

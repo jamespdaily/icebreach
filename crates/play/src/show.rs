@@ -9,8 +9,8 @@
 
 use icebreach_engine::ability::Constant;
 use icebreach_engine::{
-    Ability, Card, CardDef, CardType, Cards, Counter, DamageKind, Effect, Event, InstalledView,
-    ObjectId, OpponentView, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
+    Ability, Card, CardDef, Cards, Counter, DamageKind, Effect, Event, InstalledView, ObjectId,
+    OpponentView, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
 };
 use serde::Serialize;
 
@@ -153,7 +153,6 @@ pub struct CardShown {
     pub id: String,
     pub name: Name,
     pub kind: &'static str,
-    pub cost: u32,
     pub credits: u32,
     /// Virus counters on it.
     pub virus: u32,
@@ -166,7 +165,6 @@ pub struct CardShown {
     pub strength: Option<u32>,
     /// Anything unusual about it, in a word or two.
     pub note: String,
-    pub style: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -227,7 +225,6 @@ pub struct IceShown {
     pub title: &'static str,
     pub kind: &'static str,
     pub strength: u32,
-    pub place: &'static str,
     pub subroutines: Vec<(String, String)>,
 }
 
@@ -365,7 +362,6 @@ pub struct Beat {
     pub index: usize,
     /// The cards it is about.
     pub cards: Vec<Name>,
-    pub style: &'static str,
     pub ice: Option<IceShown>,
     pub server: String,
     /// A line to show the player, if it needs saying.
@@ -411,20 +407,12 @@ pub fn title(name: &str) -> &'static str {
     icebreach_engine::cards::find(name).map_or("", |def| def.title)
 }
 
-/// What an agenda is worth.
-pub fn agenda_points(name: &str) -> u32 {
-    match icebreach_engine::cards::find(name).map(|def| &def.card_type) {
-        Some(CardType::Agenda { points, .. }) => *points,
-        _ => 0,
-    }
-}
-
 /// Whether a card is ice, which lies sideways.
 pub fn is_ice(name: &str) -> bool {
     icebreach_engine::cards::find(name).is_some_and(|def| def.is_ice())
 }
 
-/// Turns ids into something JavaScript can compare.
+/// The name a card on the table goes by, for as long as it is there.
 pub fn id(id: ObjectId) -> String {
     serde_json::to_string(&id).unwrap_or_default()
 }
@@ -442,7 +430,6 @@ pub fn card(card: Card) -> CardShown {
         id: id(card.id),
         name: card.def.id,
         kind: text::kind(card.def),
-        cost: card.def.cost,
         credits: 0,
         virus: 0,
         power: 0,
@@ -450,7 +437,6 @@ pub fn card(card: Card) -> CardShown {
         hosted: Vec::new(),
         strength: card.def.strength(),
         note: String::new(),
-        style: text::style(card.def),
     }
 }
 
@@ -550,7 +536,6 @@ fn known_ice(view: &View, card: Card, strength: Option<u32>) -> IceShown {
         title: card.def.title,
         kind: text::kind(card.def),
         strength: strength.or(card.def.strength()).unwrap_or(0),
-        place: text::place(card.def),
         subroutines: told(reader(view), subroutines(view, card)),
     }
 }
@@ -654,8 +639,7 @@ pub fn counters_on(view: &View, card: ObjectId, counter: Counter) -> u32 {
 
 pub fn run(view: &View) -> Option<RunShown> {
     let run = view.run.as_ref()?;
-    let mut ices = view.servers.iter().flat_map(|server| &server.ice);
-    let here = ices.find(|installed| Some(installed.card.id) == run.ice);
+    let here = view.ice_here();
     Some(RunShown {
         server: text::server(run.server),
         ice: here.and_then(|here| ice(view, here)),
@@ -976,7 +960,8 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain("run_began", Side::Runner, 0)
         },
         Event::IceApproached { card } => Beat {
-            ice: installed_cards(view)
+            ice: view
+                .in_servers()
                 .find(|installed| installed.card.id == *card)
                 .and_then(|installed| ice(view, installed)),
             ..plain("ice_approached", Side::Runner, 0)
@@ -990,7 +975,8 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain("strength_gained", Side::Runner, *amount)
         },
         Event::StrengthLost { card, amount } => Beat {
-            ice: installed_cards(view)
+            ice: view
+                .in_servers()
                 .find(|installed| installed.card.id == *card)
                 .and_then(|installed| ice(view, installed)),
             ..plain("strength_lost", Side::Runner, *amount)
@@ -1469,24 +1455,15 @@ fn in_rig(view: &View, card: ObjectId) -> Vec<Name> {
         .collect()
 }
 
-/// The Corp's installed cards.
-pub fn installed_cards(view: &View) -> impl Iterator<Item = &InstalledView> {
-    let servers = view.servers.iter();
-    servers.flat_map(|server| server.ice.iter().chain(&server.root))
-}
-
 /// The server a card is installed in or in front of.
 pub fn holding(view: &View, card: ObjectId) -> Option<String> {
     let mut servers = view.servers.iter();
-    let holds = |server: &&icebreach_engine::ServerView| {
-        let mut cards = server.ice.iter().chain(&server.root);
-        cards.any(|installed| installed.card.id == card)
-    };
-    servers.find(holds).map(|server| text::server(server.id))
+    let server = servers.find(|server| server.holds(card));
+    server.map(|server| text::server(server.id))
 }
 
 fn strength(view: &View, card: Card) -> Option<u32> {
-    installed_cards(view)
+    view.in_servers()
         .find(|installed| installed.card.id == card.id)?
         .strength
 }

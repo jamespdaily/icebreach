@@ -392,6 +392,12 @@ impl Game {
         &self.setup
     }
 
+    /// The server being run, if one is.
+    #[must_use]
+    pub fn running_on(&self) -> Option<ServerId> {
+        self.position.state.run.as_ref().map(|run| run.server)
+    }
+
     /// How the game ended, if it has.
     #[must_use]
     pub const fn outcome(&self) -> Option<Outcome> {

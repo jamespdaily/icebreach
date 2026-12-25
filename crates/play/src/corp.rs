@@ -140,8 +140,12 @@ impl Corp<'_> {
     }
 
     fn installed(&self) -> impl Iterator<Item = &InstalledView> {
-        let servers = self.view.servers.iter();
-        servers.flat_map(|server| server.ice.iter().chain(&server.root))
+        self.view.in_servers()
+    }
+
+    fn def_or_identity(&self, id: ObjectId) -> Option<&'static CardDef> {
+        let identity = Some(self.view.own.identity).filter(|card| card.id == id);
+        identity.map(|card| card.def).or_else(|| self.def(id))
     }
 
     fn def(&self, id: ObjectId) -> Option<&'static CardDef> {
@@ -205,8 +209,7 @@ impl Corp<'_> {
 
     /// The action on one of the Corp's cards: what it takes and what it does.
     fn use_of(&self, id: ObjectId) -> Option<(&'static [Cost], &'static [Effect])> {
-        let identity = Some(self.view.own.identity).filter(|card| card.id == id);
-        let def = identity.map(|card| card.def).or_else(|| self.def(id))?;
+        let def = self.def_or_identity(id)?;
         def.abilities.iter().find_map(|ability| match ability {
             Ability::Action { costs, effects, .. } => Some((&costs[..], &effects[..])),
             _ => None,
@@ -270,10 +273,10 @@ impl Corp<'_> {
                     agendas(&own.discard) > 0 || agendas(&own.hand) > 2
                 }
                 Effect::Pick(pick) if pick.from.contains(&Zone::RootHere) => {
-                    let server = self.view.servers.iter().find(|server| holds(server, id));
+                    let server = self.view.servers.iter().find(|server| server.holds(id));
                     let mut agendas = self.agendas();
                     server.is_some_and(|server| {
-                        agendas.any(|(id, needs)| needs > 0 && holds(server, id))
+                        agendas.any(|(id, needs)| needs > 0 && server.holds(id))
                     })
                 }
                 Effect::Install(install)
@@ -598,7 +601,7 @@ impl Corp<'_> {
     /// How many counters a card in the same server can place on this once the
     /// clicks are gone, if there will be credits left to rez it.
     fn last_counters(&self, agenda: ObjectId) -> u32 {
-        let server = self.view.servers.iter().find(|s| holds(s, agenda));
+        let server = self.view.servers.iter().find(|s| s.holds(agenda));
         let root = server.into_iter().flat_map(|server| &server.root);
         let counters = root.filter_map(|card| {
             let def = card.card.known?.def;
@@ -613,10 +616,10 @@ impl Corp<'_> {
     /// Whether this can place the last counters an agenda beside it needs.
     fn finishes_an_agenda(&self, id: ObjectId) -> bool {
         let counters = self.def(id).and_then(places_by_itself).unwrap_or(0);
-        let server = self.view.servers.iter().find(|s| holds(s, id));
+        let server = self.view.servers.iter().find(|s| s.holds(id));
         let mut agendas = self
             .agendas()
-            .filter(|(agenda, _)| server.is_some_and(|s| holds(s, *agenda)));
+            .filter(|(agenda, _)| server.is_some_and(|s| s.holds(*agenda)));
         let ours = self.view.active == Side::Corp && self.view.own.clicks == 0;
         ours && self.can_pay_with_counters(id)
             && agendas.any(|(_, needs)| needs > 0 && needs <= counters)
@@ -896,8 +899,7 @@ impl Corp<'_> {
             .run
             .as_ref()
             .is_some_and(|run| run.ice.is_none() && run.ice_ahead == 0 && !run.successful);
-        let identity = Some(self.view.own.identity).filter(|card| card.id == id);
-        let def = identity.map(|card| card.def).or_else(|| self.def(id));
+        let def = self.def_or_identity(id);
         let ability = def.and_then(|def| def.abilities.get(ability));
         let Some(Ability::Paid { costs, effects, .. }) = ability else {
             return false;
@@ -1011,7 +1013,7 @@ impl Corp<'_> {
     /// Whether this gains from an agenda beside it that can be scored now.
     fn is_about_to_gain(&self, id: ObjectId) -> bool {
         let mut servers = self.view.servers.iter();
-        let beside = servers.find(|server| holds(server, id));
+        let beside = servers.find(|server| server.holds(id));
         self.has_use(id, Use::Prize)
             && beside.is_some_and(|server| {
                 let mut root = server.root.iter();
@@ -1053,7 +1055,7 @@ impl Corp<'_> {
         let Some(def) = self.def(id) else {
             return false;
         };
-        let server = |id| self.view.servers.iter().find(|s| holds(s, id));
+        let server = |id| self.view.servers.iter().find(|s| s.holds(id));
         match (def.card_type, &self.view.run) {
             (CardType::Ice { .. }, Some(run)) => match self.server(run.server) {
                 Some(server) if server.id.is_remote() => !server.root.is_empty(),
@@ -1156,7 +1158,7 @@ impl Corp<'_> {
 
     /// Whether this would move a card away from where the Corp scores.
     fn leaves_its_post(&self, id: ObjectId) -> bool {
-        let here = self.scoring_remote().filter(|server| holds(server, id));
+        let here = self.scoring_remote().filter(|server| server.holds(id));
         let moves = |def: &CardDef| {
             let mut effects = def.abilities.iter().flat_map(Ability::effects);
             effects.any(|effect| *effect == Effect::MoveToAnotherRoot)
@@ -1167,8 +1169,7 @@ impl Corp<'_> {
     /// Whether using this gives up ice the Corp has paid for, or turns up ice
     /// where there is none to turn up.
     fn wastes_ice(&self, id: ObjectId) -> bool {
-        let identity = Some(self.view.own.identity).filter(|card| card.id == id);
-        let Some(def) = identity.map(|card| card.def).or_else(|| self.def(id)) else {
+        let Some(def) = self.def_or_identity(id) else {
             return false;
         };
         let run = self.view.run.as_ref();
@@ -1655,9 +1656,4 @@ fn empties_hand(def: &CardDef) -> bool {
 
 const fn is_agenda(def: &CardDef) -> bool {
     matches!(def.card_type, CardType::Agenda { .. })
-}
-
-pub fn holds(server: &ServerView, id: ObjectId) -> bool {
-    let mut cards = server.ice.iter().chain(&server.root);
-    cards.any(|card| card.card.id == id)
 }

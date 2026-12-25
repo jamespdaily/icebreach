@@ -209,7 +209,33 @@ pub struct OpponentView {
     pub points_to_win: u32,
 }
 
+impl ServerView {
+    /// Its ice, innermost first, and then the cards in its root.
+    pub fn cards(&self) -> impl Iterator<Item = &InstalledView> {
+        self.ice.iter().chain(&self.root)
+    }
+
+    /// Whether a card is in it or protects it.
+    #[must_use]
+    pub fn holds(&self, card: ObjectId) -> bool {
+        self.cards().any(|installed| installed.card.id == card)
+    }
+}
+
 impl View {
+    /// The Corp's installed cards.
+    pub fn in_servers(&self) -> impl Iterator<Item = &InstalledView> {
+        self.servers.iter().flat_map(ServerView::cards)
+    }
+
+    /// The ice the Runner is at, if any.
+    #[must_use]
+    pub fn ice_here(&self) -> Option<&InstalledView> {
+        let ice = self.run.as_ref()?.ice?;
+        let mut all = self.servers.iter().flat_map(|server| &server.ice);
+        all.find(|installed| installed.card.id == ice)
+    }
+
     pub(crate) fn new(state: &State, viewer: Side) -> Self {
         let own = &state.players[viewer];
         let opponent = &state.players[viewer.opponent()];

@@ -777,8 +777,7 @@ impl<'a> Scales<'a> {
     fn pick(self, pick: &Pick, on: On<'_>) -> f32 {
         // There may be nothing to put counters on yet.
         if matches!(pick.then, Do::Place(..)) && self.side == Side::Corp && self.is_own() {
-            let servers = self.view.servers.iter();
-            let installed = servers.flat_map(|server| server.ice.iter().chain(&server.root));
+            let installed = self.view.in_servers();
             let mut known = installed.filter_map(|card| card.card.known);
             if !known.any(|card| reading::fits(&pick.like, card.def)) {
                 return 0.0;

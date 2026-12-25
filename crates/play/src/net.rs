@@ -83,7 +83,7 @@ impl Position {
         let runner = game.view(Side::Runner);
         let mut position = Self::default();
         // What the rules of thumb make of it is a start.
-        position.count_table(&corp, &runner, outlook(game));
+        position.count_table(&corp, &runner, outlook(game, &corp));
         let all = |cards: &[Card]| cards.iter().map(|card| card.def).collect::<Vec<_>>();
         for (place, cards) in [
             vec![corp.own.identity.def],

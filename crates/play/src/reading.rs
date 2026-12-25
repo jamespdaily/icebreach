@@ -73,13 +73,7 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
             let types: HashSet<_> = types.collect();
             u32::try_from(types.len()).unwrap_or(0)
         }
-        Count::CardsInGrip => {
-            let cards = match view.own.identity.def.side {
-                Side::Corp => view.opponent.hand_size,
-                Side::Runner => view.own.hand.len(),
-            };
-            u32::try_from(cards).unwrap_or(0)
-        }
+        Count::CardsInGrip => u32::try_from(grip_size(view)).unwrap_or(0),
         // Outside a run, the server a run is made on has some ice.
         Count::IcePassed => view.run.as_ref().map_or(1, |run| {
             let server = view.servers.iter().find(|it| it.id == run.server);
@@ -126,13 +120,7 @@ pub fn amount(view: &View, amount: Amount, on: Option<&InstalledView>) -> u32 {
             u32::try_from(most.unwrap_or(0)).unwrap_or(0)
         }
         // A grip holds about as many of each type.
-        Count::InGrip(_) => {
-            let cards = match view.own.identity.def.side {
-                Side::Corp => view.opponent.hand_size,
-                Side::Runner => view.own.hand.len(),
-            };
-            u32::try_from(cards.div_ceil(3)).unwrap_or(0)
-        }
+        Count::InGrip(_) => u32::try_from(grip_size(view).div_ceil(3)).unwrap_or(0),
         // Only counted once it has happened, when nobody has to guess.
         Count::AccessedThisRun
         | Count::ExcessAdvancements
@@ -324,11 +312,11 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
         }
         Condition::GripAtLeast(least) => Some(runner.2 >= *least),
         Condition::Encountering(like) => {
-            let ice = encountered(view)?;
+            let ice = view.ice_here()?;
             Some(ice.card.known.is_some_and(|card| fits(like, card.def)))
         }
         Condition::EncounteredHosts(like) => {
-            let ice = encountered(view)?.card.id;
+            let ice = view.ice_here()?.card.id;
             let mut hosted = view.rig.iter().filter(|card| card.host == Some(ice));
             Some(hosted.any(|on| on.card.known.is_some_and(|card| fits(like, card.def))))
         }
@@ -338,20 +326,20 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
         Condition::MemoryUnused => Some(view.memory_used < view.memory_limit),
         Condition::Installed(Side::Runner, like) => Some(in_rig(view, like)),
         Condition::Installed(Side::Corp, like) => {
-            let servers = view.servers.iter();
-            let installed = servers.flat_map(|server| server.ice.iter().chain(&server.root));
-            let mut known = installed.filter_map(|installed| installed.card.known);
+            let mut known = view
+                .in_servers()
+                .filter_map(|installed| installed.card.known);
             Some(known.any(|card| fits(like, card.def)))
         }
         _ => None,
     }
 }
 
-/// The ice the Runner is at, if any.
-fn encountered(view: &View) -> Option<&InstalledView> {
-    let ice = view.run.as_ref()?.ice?;
-    let mut all = view.servers.iter().flat_map(|server| &server.ice);
-    all.find(|installed| installed.card.id == ice)
+fn grip_size(view: &View) -> usize {
+    match view.own.identity.def.side {
+        Side::Corp => view.opponent.hand_size,
+        Side::Runner => view.own.hand.len(),
+    }
 }
 
 /// Whether the ice this is on protects the attacked server.

@@ -97,7 +97,8 @@ pub fn plans(game: &Game) -> Vec<Plan> {
             }
         }
     }
-    let ends = |plan: &Plan| ends_the_run(game, &plan.broken);
+    let subroutines = encountered(game);
+    let ends = |plan: &Plan| ends_the_run(&subroutines, &plan.broken);
     found.retain(|plan| plan.broken != nothing.broken && !ends(plan));
     let mut best: Vec<Plan> = Vec::new();
     for plan in found {
@@ -238,8 +239,7 @@ fn going_on(decision: &Decision) -> Option<Choice> {
 }
 
 /// Whether the ice will certainly end the run if only these are broken.
-pub fn ends_the_run(game: &Game, broken: &[bool]) -> bool {
-    let subroutines = encountered(game);
+fn ends_the_run(subroutines: &[&[Effect]], broken: &[bool]) -> bool {
     let fires = subroutines
         .iter()
         .zip(broken)
@@ -256,16 +256,21 @@ pub fn encountered(game: &Game) -> Vec<&'static [Effect]> {
     encounter.map_or_else(Vec::new, |encounter| encounter.subroutines)
 }
 
+/// Whether the Runner is to break ice or let its subroutines fire.
+pub fn is_encounter(view: &View, decision: &Decision) -> bool {
+    let kinds = [
+        DecisionKind::Window,
+        DecisionKind::Break,
+        DecisionKind::SplitPayment,
+    ];
+    let encounter = view.run.as_ref().and_then(|run| run.encounter.as_ref());
+    encounter.is_some() && decision.side == Side::Runner && kinds.contains(&decision.kind)
+}
+
 /// Whether the Runner is partway through an encounter.
 fn deciding(game: &Game, view: &View) -> bool {
-    game.decision().is_some_and(|decision| {
-        let kinds = [
-            DecisionKind::Window,
-            DecisionKind::Break,
-            DecisionKind::SplitPayment,
-        ];
-        decision.side == Side::Runner && kinds.contains(&decision.kind)
-    }) && view.run.as_ref().is_some_and(|run| run.encounter.is_some())
+    game.decision()
+        .is_some_and(|decision| is_encounter(view, decision))
 }
 
 /// Paying differently, passing early or strengthening a breaker for nothing is
@@ -346,9 +351,7 @@ fn is_wasted(view: &View, card: ObjectId, ability: usize) -> bool {
     let Some(breaker) = view.rig.iter().find(|i| i.card.id == card) else {
         return false;
     };
-    let ice_id = view.run.as_ref().and_then(|run| run.ice);
-    let mut ices = view.servers.iter().flat_map(|server| &server.ice);
-    let Some(ice) = ices.find(|ice| Some(ice.card.id) == ice_id) else {
+    let Some(ice) = view.ice_here() else {
         return false;
     };
     let Some(def) = breaker.card.known.map(|card| card.def) else {

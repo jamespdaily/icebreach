@@ -944,7 +944,6 @@ mod tests {
             id: id.to_string(),
             name: "cleaver",
             kind,
-            cost: 0,
             credits: 0,
             virus: 0,
             power: 0,
@@ -952,7 +951,6 @@ mod tests {
             hosted: Vec::new(),
             strength: None,
             note: String::new(),
-            style: "",
         }
     }
 

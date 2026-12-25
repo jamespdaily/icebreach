@@ -8,6 +8,8 @@ use icebreach_engine::{CardDef, CardType, Deck, Setup, Side, cards};
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::text;
+
 /// A deck and what it is called.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decklist {
@@ -293,18 +295,10 @@ pub const KINDS: [&str; 10] = [
 /// The heading a card is listed under.
 #[must_use]
 pub const fn kind_of(card: &CardDef) -> &'static str {
-    match card.card_type {
-        CardType::Identity { .. } => "Identity",
-        CardType::Event => "Event",
-        CardType::Hardware { .. } => "Hardware",
-        CardType::Resource => "Resource",
-        CardType::Program { .. } if card.is_icebreaker() => "Icebreaker",
-        CardType::Program { .. } => "Program",
-        CardType::Agenda { .. } => "Agenda",
-        CardType::Asset { .. } => "Asset",
-        CardType::Upgrade { .. } => "Upgrade",
-        CardType::Operation { .. } => "Operation",
-        CardType::Ice { .. } => "ICE",
+    if card.is_ice() {
+        "ICE"
+    } else {
+        text::kind(card)
     }
 }
 
@@ -351,122 +345,89 @@ pub fn simplified(text: &str) -> String {
     letters.collect()
 }
 
+macro_rules! deck_files {
+    ($($name:literal),* $(,)?) => {
+        [$(($name, include_str!(concat!("../decks/", $name, ".txt")))),*]
+    };
+}
+
 /// Every deck that comes with the game, by the name of its file.
 static DECKS: LazyLock<Vec<(&str, Decklist)>> = LazyLock::new(|| {
-    let files = [
-        ("a-teia", include_str!("../decks/a-teia.txt")),
-        ("ampere", include_str!("../decks/ampere.txt")),
-        ("arissana", include_str!("../decks/arissana.txt")),
-        ("au-co", include_str!("../decks/au-co.txt")),
-        ("az", include_str!("../decks/az.txt")),
-        ("bangun", include_str!("../decks/bangun.txt")),
-        ("baz", include_str!("../decks/baz.txt")),
-        ("dewi", include_str!("../decks/dewi.txt")),
-        ("earth-station", include_str!("../decks/earth-station.txt")),
-        (
-            "editorial-division",
-            include_str!("../decks/editorial-division.txt"),
-        ),
-        ("epiphany", include_str!("../decks/epiphany.txt")),
-        ("esa", include_str!("../decks/esa.txt")),
-        ("gamenet", include_str!("../decks/gamenet.txt")),
-        ("gamenet-loot", include_str!("../decks/gamenet-loot.txt")),
-        ("haas-bioroid", include_str!("../decks/haas-bioroid.txt")),
-        (
-            "haas-fabricator",
-            include_str!("../decks/haas-fabricator.txt"),
-        ),
-        ("haas-harmonic", include_str!("../decks/haas-harmonic.txt")),
-        ("haas-overtime", include_str!("../decks/haas-overtime.txt")),
-        ("hiram", include_str!("../decks/hiram.txt")),
-        ("hoshiko", include_str!("../decks/hoshiko.txt")),
-        ("humanity", include_str!("../decks/humanity.txt")),
-        ("hyoubu", include_str!("../decks/hyoubu.txt")),
-        ("issuaq", include_str!("../decks/issuaq.txt")),
-        ("jinteki", include_str!("../decks/jinteki.txt")),
-        (
-            "jinteki-hidden",
-            include_str!("../decks/jinteki-hidden.txt"),
-        ),
-        (
-            "jinteki-mitosis",
-            include_str!("../decks/jinteki-mitosis.txt"),
-        ),
-        ("lat", include_str!("../decks/lat.txt")),
-        ("leo", include_str!("../decks/leo.txt")),
-        ("leo-luxury", include_str!("../decks/leo-luxury.txt")),
-        ("loup", include_str!("../decks/loup.txt")),
-        (
-            "loup-companions",
-            include_str!("../decks/loup-companions.txt"),
-        ),
-        ("loup-wheels", include_str!("../decks/loup-wheels.txt")),
-        ("magdalene", include_str!("../decks/magdalene.txt")),
-        (
-            "magdalene-doll",
-            include_str!("../decks/magdalene-doll.txt"),
-        ),
-        ("melies-u", include_str!("../decks/melies-u.txt")),
-        ("mercury", include_str!("../decks/mercury.txt")),
-        ("mirrormorph", include_str!("../decks/mirrormorph.txt")),
-        ("muslihat", include_str!("../decks/muslihat.txt")),
-        ("nbn", include_str!("../decks/nbn.txt")),
-        ("nebula", include_str!("../decks/nebula.txt")),
-        ("nova", include_str!("../decks/nova.txt")),
-        ("nuvem", include_str!("../decks/nuvem.txt")),
-        ("nyusha", include_str!("../decks/nyusha.txt")),
-        ("ob", include_str!("../decks/ob.txt")),
-        ("padma", include_str!("../decks/padma.txt")),
-        ("poetri", include_str!("../decks/poetri.txt")),
-        ("pravdivost", include_str!("../decks/pravdivost.txt")),
-        ("pt-untaian", include_str!("../decks/pt-untaian.txt")),
-        ("reality-plus", include_str!("../decks/reality-plus.txt")),
-        (
-            "reality-plus-tags",
-            include_str!("../decks/reality-plus-tags.txt"),
-        ),
-        ("ryo", include_str!("../decks/ryo.txt")),
-        ("ryo-bomb", include_str!("../decks/ryo-bomb.txt")),
-        ("ryo-dive", include_str!("../decks/ryo-dive.txt")),
-        ("sebastiao", include_str!("../decks/sebastiao.txt")),
-        ("starter-corp", include_str!("../decks/starter-corp.txt")),
-        (
-            "starter-runner",
-            include_str!("../decks/starter-runner.txt"),
-        ),
-        ("synapse", include_str!("../decks/synapse.txt")),
-        ("tao", include_str!("../decks/tao.txt")),
-        ("tao-chips", include_str!("../decks/tao-chips.txt")),
-        ("tao-spree", include_str!("../decks/tao-spree.txt")),
-        ("thule", include_str!("../decks/thule.txt")),
-        ("thunderbolt", include_str!("../decks/thunderbolt.txt")),
-        ("topan", include_str!("../decks/topan.txt")),
-        ("vic", include_str!("../decks/vic.txt")),
-        ("weyland", include_str!("../decks/weyland.txt")),
-        (
-            "weyland-cerrado",
-            include_str!("../decks/weyland-cerrado.txt"),
-        ),
-        (
-            "weyland-drones",
-            include_str!("../decks/weyland-drones.txt"),
-        ),
-        ("zahya", include_str!("../decks/zahya.txt")),
-        (
-            "zahya-little-knife",
-            include_str!("../decks/zahya-little-knife.txt"),
-        ),
-        ("zahya-mark", include_str!("../decks/zahya-mark.txt")),
-        ("zahya-stealth", include_str!("../decks/zahya-stealth.txt")),
-        ("zwicky", include_str!("../decks/zwicky.txt")),
-        (
-            "zwicky-borehole",
-            include_str!("../decks/zwicky-borehole.txt"),
-        ),
-        (
-            "zwicky-liability",
-            include_str!("../decks/zwicky-liability.txt"),
-        ),
+    let files = deck_files![
+        "a-teia",
+        "ampere",
+        "arissana",
+        "au-co",
+        "az",
+        "bangun",
+        "baz",
+        "dewi",
+        "earth-station",
+        "editorial-division",
+        "epiphany",
+        "esa",
+        "gamenet",
+        "gamenet-loot",
+        "haas-bioroid",
+        "haas-fabricator",
+        "haas-harmonic",
+        "haas-overtime",
+        "hiram",
+        "hoshiko",
+        "humanity",
+        "hyoubu",
+        "issuaq",
+        "jinteki",
+        "jinteki-hidden",
+        "jinteki-mitosis",
+        "lat",
+        "leo",
+        "leo-luxury",
+        "loup",
+        "loup-companions",
+        "loup-wheels",
+        "magdalene",
+        "magdalene-doll",
+        "melies-u",
+        "mercury",
+        "mirrormorph",
+        "muslihat",
+        "nbn",
+        "nebula",
+        "nova",
+        "nuvem",
+        "nyusha",
+        "ob",
+        "padma",
+        "poetri",
+        "pravdivost",
+        "pt-untaian",
+        "reality-plus",
+        "reality-plus-tags",
+        "ryo",
+        "ryo-bomb",
+        "ryo-dive",
+        "sebastiao",
+        "starter-corp",
+        "starter-runner",
+        "synapse",
+        "tao",
+        "tao-chips",
+        "tao-spree",
+        "thule",
+        "thunderbolt",
+        "topan",
+        "vic",
+        "weyland",
+        "weyland-cerrado",
+        "weyland-drones",
+        "zahya",
+        "zahya-little-knife",
+        "zahya-mark",
+        "zahya-stealth",
+        "zwicky",
+        "zwicky-borehole",
+        "zwicky-liability",
     ];
     let read = |(file, text)| {
         let deck = Decklist::read(text);
@@ -643,302 +604,71 @@ pub struct Matchup {
 
 impl Matchup {
     /// The two System Gateway starter decks, which belong to no faction.
-    pub const STARTER: Self = Self {
-        corp: "starter-corp",
-        runner: "starter-runner",
-    };
+    pub const STARTER: Self = Self::of("starter-runner", "starter-corp");
     /// Loup against Weyland.
-    pub const ANARCH_AGAINST_WEYLAND: Self = Self {
-        corp: "weyland",
-        runner: "loup",
-    };
+    pub const ANARCH_AGAINST_WEYLAND: Self = Self::of("loup", "weyland");
     /// Zahya against NBN.
-    pub const CRIMINAL_AGAINST_NBN: Self = Self {
-        corp: "nbn",
-        runner: "zahya",
-    };
+    pub const CRIMINAL_AGAINST_NBN: Self = Self::of("zahya", "nbn");
     /// Tāo against Haas-Bioroid.
-    pub const SHAPER_AGAINST_HAAS_BIOROID: Self = Self {
-        corp: "haas-bioroid",
-        runner: "tao",
-    };
-    /// Loup against Jinteki.
-    pub const ANARCH_AGAINST_JINTEKI: Self = Self {
-        corp: "jinteki",
-        runner: "loup",
-    };
-    /// Baz against BANGUN.
-    pub const BAZ_AGAINST_BANGUN: Self = Self {
-        corp: "bangun",
-        runner: "baz",
-    };
-    /// MuslihaT against the Zwicky Group.
-    pub const MUSLIHAT_AGAINST_ZWICKY: Self = Self {
-        corp: "zwicky",
-        runner: "muslihat",
-    };
-    /// Ryō against Weyland.
-    pub const RYO_AGAINST_WEYLAND: Self = Self {
-        corp: "weyland",
-        runner: "ryo",
-    };
-    /// Topan against Haas-Bioroid.
-    pub const TOPAN_AGAINST_HAAS_BIOROID: Self = Self {
-        corp: "haas-bioroid",
-        runner: "topan",
-    };
-    /// Dewi against NBN.
-    pub const DEWI_AGAINST_NBN: Self = Self {
-        corp: "nbn",
-        runner: "dewi",
-    };
-    /// Magdalene against BANGUN.
-    pub const MAGDALENE_AGAINST_BANGUN: Self = Self {
-        corp: "bangun",
-        runner: "magdalene",
-    };
-    /// Baz against LEO Construction.
-    pub const BAZ_AGAINST_LEO: Self = Self {
-        corp: "leo",
-        runner: "baz",
-    };
-    /// Topan against Poétrï Luxury Brands.
-    pub const TOPAN_AGAINST_POETRI: Self = Self {
-        corp: "poetri",
-        runner: "topan",
-    };
-    /// Zahya against AU Co..
-    pub const ZAHYA_AGAINST_AU_CO: Self = Self {
-        corp: "au-co",
-        runner: "zahya",
-    };
-    /// Ryō against PT Untaian.
-    pub const RYO_AGAINST_PT_UNTAIAN: Self = Self {
-        corp: "pt-untaian",
-        runner: "ryo",
-    };
-    /// MuslihaT against Nebula Talent Management.
-    pub const MUSLIHAT_AGAINST_NEBULA: Self = Self {
-        corp: "nebula",
-        runner: "muslihat",
-    };
-    /// Magdalene against Synapse Global.
-    pub const MAGDALENE_AGAINST_SYNAPSE: Self = Self {
-        corp: "synapse",
-        runner: "magdalene",
-    };
-    /// Vic against Méliès U.
-    pub const VIC_AGAINST_MELIES_U: Self = Self {
-        corp: "melies-u",
-        runner: "vic",
-    };
-    /// Hiram against Editorial Division.
-    pub const HIRAM_AGAINST_EDITORIAL_DIVISION: Self = Self {
-        corp: "editorial-division",
-        runner: "hiram",
-    };
-    /// Ryō against the Zwicky Group.
-    pub const RYO_AGAINST_ZWICKY: Self = Self {
-        corp: "zwicky-liability",
-        runner: "ryo-dive",
-    };
-    /// Vic against LEO Construction.
-    pub const VIC_AGAINST_LEO: Self = Self {
-        corp: "leo-luxury",
-        runner: "vic",
-    };
-    /// Sebastião against Reality Plus.
-    pub const SEBASTIAO_AGAINST_REALITY_PLUS: Self = Self {
-        corp: "reality-plus",
-        runner: "sebastiao",
-    };
-    /// Zahya against Nuvem SA.
-    pub const ZAHYA_AGAINST_NUVEM: Self = Self {
-        corp: "nuvem",
-        runner: "zahya-little-knife",
-    };
-    /// Tao against Thunderbolt Armaments.
-    pub const TAO_AGAINST_THUNDERBOLT: Self = Self {
-        corp: "thunderbolt",
-        runner: "tao-spree",
-    };
-    /// Sebastião against Restoring Humanity.
-    pub const SEBASTIAO_AGAINST_HUMANITY: Self = Self {
-        corp: "humanity",
-        runner: "sebastiao",
-    };
-    /// Arissana against A Teia.
-    pub const ARISSANA_AGAINST_A_TEIA: Self = Self {
-        corp: "a-teia",
-        runner: "arissana",
-    };
-    /// Mercury against Weyland.
-    pub const MERCURY_AGAINST_WEYLAND: Self = Self {
-        corp: "weyland-cerrado",
-        runner: "mercury",
-    };
-    /// Loup against Epiphany Analytica.
-    pub const LOUP_AGAINST_EPIPHANY: Self = Self {
-        corp: "epiphany",
-        runner: "loup-wheels",
-    };
-    /// Loup against Haas-Bioroid.
-    pub const LOUP_AGAINST_HAAS_BIOROID: Self = Self {
-        corp: "haas-overtime",
-        runner: "loup-wheels",
-    };
-    /// Nova against Ampère.
-    pub const NOVA_AGAINST_AMPERE: Self = Self {
-        corp: "ampere",
-        runner: "nova",
-    };
-    /// Ryō against Thule Subsea.
-    pub const RYO_AGAINST_THULE: Self = Self {
-        corp: "thule",
-        runner: "ryo-bomb",
-    };
-    /// Zahya against Reality Plus.
-    pub const ZAHYA_AGAINST_REALITY_PLUS: Self = Self {
-        corp: "reality-plus-tags",
-        runner: "zahya-mark",
-    };
-    /// Magdalene against Issuaq Adaptics.
-    pub const MAGDALENE_AGAINST_ISSUAQ: Self = Self {
-        corp: "issuaq",
-        runner: "magdalene-doll",
-    };
-    /// Zahya against the Zwicky Group.
-    pub const ZAHYA_AGAINST_ZWICKY: Self = Self {
-        corp: "zwicky-borehole",
-        runner: "zahya-mark",
-    };
-    /// Esâ against Jinteki.
-    pub const ESA_AGAINST_JINTEKI: Self = Self {
-        corp: "jinteki-mitosis",
-        runner: "esa",
-    };
-    /// Nyusha against Pravdivost Consulting.
-    pub const NYUSHA_AGAINST_PRAVDIVOST: Self = Self {
-        corp: "pravdivost",
-        runner: "nyusha",
-    };
-    /// Padma against Ob Superheavy Logistics.
-    pub const PADMA_AGAINST_OB: Self = Self {
-        corp: "ob",
-        runner: "padma",
-    };
-    /// Nyusha against Haas-Bioroid.
-    pub const NYUSHA_AGAINST_HAAS_BIOROID: Self = Self {
-        corp: "haas-harmonic",
-        runner: "nyusha",
-    };
-    /// Esâ against Ob Superheavy Logistics.
-    pub const ESA_AGAINST_OB: Self = Self {
-        corp: "ob",
-        runner: "esa",
-    };
-    /// Hoshiko Shiro against Earth Station.
-    pub const HOSHIKO_AGAINST_EARTH_STATION: Self = Self {
-        corp: "earth-station",
-        runner: "hoshiko",
-    };
-    /// Zahya against GameNET.
-    pub const ZAHYA_AGAINST_GAMENET: Self = Self {
-        corp: "gamenet",
-        runner: "zahya-stealth",
-    };
-    /// Tāo against Haas-Bioroid.
-    pub const TAO_AGAINST_FABRICATOR: Self = Self {
-        corp: "haas-fabricator",
-        runner: "tao-chips",
-    };
-    /// Hoshiko Shiro against Jinteki.
-    pub const HOSHIKO_AGAINST_JINTEKI: Self = Self {
-        corp: "jinteki-hidden",
-        runner: "hoshiko",
-    };
-    /// Zahya against Earth Station.
-    pub const ZAHYA_AGAINST_EARTH_STATION: Self = Self {
-        corp: "earth-station",
-        runner: "zahya-stealth",
-    };
-    /// Az McCaffrey against Weyland.
-    pub const AZ_AGAINST_WEYLAND: Self = Self {
-        corp: "weyland-drones",
-        runner: "az",
-    };
-    /// Lat against MirrorMorph.
-    pub const LAT_AGAINST_MIRRORMORPH: Self = Self {
-        corp: "mirrormorph",
-        runner: "lat",
-    };
-    /// Loup against the Hyoubu Institute.
-    pub const LOUP_AGAINST_HYOUBU: Self = Self {
-        corp: "hyoubu",
-        runner: "loup-companions",
-    };
-    /// Loup against GameNET.
-    pub const LOUP_AGAINST_GAMENET: Self = Self {
-        corp: "gamenet-loot",
-        runner: "loup-companions",
-    };
-    /// Lat against the Hyoubu Institute.
-    pub const LAT_AGAINST_HYOUBU: Self = Self {
-        corp: "hyoubu",
-        runner: "lat",
-    };
+    pub const SHAPER_AGAINST_HAAS_BIOROID: Self = Self::of("tao", "haas-bioroid");
+    /// Loup, with other cards, against Haas-Bioroid.
+    pub const LOUP_AGAINST_HAAS_BIOROID: Self = Self::of("loup-wheels", "haas-overtime");
     /// Every one there is, in the order they are offered.
     pub const ALL: [Self; 49] = [
         Self::STARTER,
         Self::ANARCH_AGAINST_WEYLAND,
         Self::CRIMINAL_AGAINST_NBN,
         Self::SHAPER_AGAINST_HAAS_BIOROID,
-        Self::ANARCH_AGAINST_JINTEKI,
-        Self::BAZ_AGAINST_BANGUN,
-        Self::MUSLIHAT_AGAINST_ZWICKY,
-        Self::RYO_AGAINST_WEYLAND,
-        Self::TOPAN_AGAINST_HAAS_BIOROID,
-        Self::DEWI_AGAINST_NBN,
-        Self::MAGDALENE_AGAINST_BANGUN,
-        Self::BAZ_AGAINST_LEO,
-        Self::TOPAN_AGAINST_POETRI,
-        Self::ZAHYA_AGAINST_AU_CO,
-        Self::RYO_AGAINST_PT_UNTAIAN,
-        Self::MUSLIHAT_AGAINST_NEBULA,
-        Self::MAGDALENE_AGAINST_SYNAPSE,
-        Self::VIC_AGAINST_MELIES_U,
-        Self::HIRAM_AGAINST_EDITORIAL_DIVISION,
-        Self::RYO_AGAINST_ZWICKY,
-        Self::VIC_AGAINST_LEO,
-        Self::SEBASTIAO_AGAINST_REALITY_PLUS,
-        Self::ZAHYA_AGAINST_NUVEM,
-        Self::TAO_AGAINST_THUNDERBOLT,
-        Self::SEBASTIAO_AGAINST_HUMANITY,
-        Self::ARISSANA_AGAINST_A_TEIA,
-        Self::MERCURY_AGAINST_WEYLAND,
-        Self::LOUP_AGAINST_EPIPHANY,
+        Self::of("loup", "jinteki"),
+        Self::of("baz", "bangun"),
+        Self::of("muslihat", "zwicky"),
+        Self::of("ryo", "weyland"),
+        Self::of("topan", "haas-bioroid"),
+        Self::of("dewi", "nbn"),
+        Self::of("magdalene", "bangun"),
+        Self::of("baz", "leo"),
+        Self::of("topan", "poetri"),
+        Self::of("zahya", "au-co"),
+        Self::of("ryo", "pt-untaian"),
+        Self::of("muslihat", "nebula"),
+        Self::of("magdalene", "synapse"),
+        Self::of("vic", "melies-u"),
+        Self::of("hiram", "editorial-division"),
+        Self::of("ryo-dive", "zwicky-liability"),
+        Self::of("vic", "leo-luxury"),
+        Self::of("sebastiao", "reality-plus"),
+        Self::of("zahya-little-knife", "nuvem"),
+        Self::of("tao-spree", "thunderbolt"),
+        Self::of("sebastiao", "humanity"),
+        Self::of("arissana", "a-teia"),
+        Self::of("mercury", "weyland-cerrado"),
+        Self::of("loup-wheels", "epiphany"),
         Self::LOUP_AGAINST_HAAS_BIOROID,
-        Self::NOVA_AGAINST_AMPERE,
-        Self::RYO_AGAINST_THULE,
-        Self::ZAHYA_AGAINST_REALITY_PLUS,
-        Self::MAGDALENE_AGAINST_ISSUAQ,
-        Self::ZAHYA_AGAINST_ZWICKY,
-        Self::ESA_AGAINST_JINTEKI,
-        Self::NYUSHA_AGAINST_PRAVDIVOST,
-        Self::PADMA_AGAINST_OB,
-        Self::NYUSHA_AGAINST_HAAS_BIOROID,
-        Self::ESA_AGAINST_OB,
-        Self::HOSHIKO_AGAINST_EARTH_STATION,
-        Self::ZAHYA_AGAINST_GAMENET,
-        Self::TAO_AGAINST_FABRICATOR,
-        Self::HOSHIKO_AGAINST_JINTEKI,
-        Self::ZAHYA_AGAINST_EARTH_STATION,
-        Self::AZ_AGAINST_WEYLAND,
-        Self::LAT_AGAINST_MIRRORMORPH,
-        Self::LOUP_AGAINST_HYOUBU,
-        Self::LOUP_AGAINST_GAMENET,
-        Self::LAT_AGAINST_HYOUBU,
+        Self::of("nova", "ampere"),
+        Self::of("ryo-bomb", "thule"),
+        Self::of("zahya-mark", "reality-plus-tags"),
+        Self::of("magdalene-doll", "issuaq"),
+        Self::of("zahya-mark", "zwicky-borehole"),
+        Self::of("esa", "jinteki-mitosis"),
+        Self::of("nyusha", "pravdivost"),
+        Self::of("padma", "ob"),
+        Self::of("nyusha", "haas-harmonic"),
+        Self::of("esa", "ob"),
+        Self::of("hoshiko", "earth-station"),
+        Self::of("zahya-stealth", "gamenet"),
+        Self::of("tao-chips", "haas-fabricator"),
+        Self::of("hoshiko", "jinteki-hidden"),
+        Self::of("zahya-stealth", "earth-station"),
+        Self::of("az", "weyland-drones"),
+        Self::of("lat", "mirrormorph"),
+        Self::of("loup-companions", "hyoubu"),
+        Self::of("loup-companions", "gamenet-loot"),
+        Self::of("lat", "hyoubu"),
     ];
+
+    const fn of(runner: &'static str, corp: &'static str) -> Self {
+        Self { corp, runner }
+    }
 
     /// The Corp's deck.
     #[must_use]

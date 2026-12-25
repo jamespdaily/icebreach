@@ -16,6 +16,7 @@ use icebreach_engine::{
     InstalledView, ObjectId, RunPlan, ServerId, ServerView, Servers, Side, Span, Subtype, View,
 };
 
+use crate::plan::is_encounter;
 use crate::reading;
 use crate::scoreboard::Player;
 use crate::tactics::{Tactic, bit, stealth_credits};
@@ -103,7 +104,7 @@ impl Player for Runner {
         if is_encounter(&view, decision) {
             let run = view.run.as_ref()?;
             let tactic = self.tactic.take().or_else(|| {
-                let thinking = self.thinking(game, view.clone(), decision);
+                let thinking = self.thinking(game, &view, decision);
                 let inside = thinking.worth_of_breaching(run.bound_for, 0);
                 best_tactic(&view, inside).map(|(tactic, _)| tactic)
             });
@@ -115,7 +116,7 @@ impl Player for Runner {
             self.tactic = Some(tactic);
             return Some(next);
         }
-        let choice = self.thinking(game, view, decision).choose(decision.kind);
+        let choice = self.thinking(game, &view, decision).choose(decision.kind);
         choice
             .filter(|choice| decision.options.contains(choice))
             .or_else(|| decision.options.first().copied())
@@ -220,7 +221,7 @@ impl Runner {
     const fn thinking<'a>(
         &'a self,
         game: &'a Game,
-        view: View,
+        view: &'a View,
         decision: &'a Decision,
     ) -> Thinking<'a> {
         Thinking {
@@ -232,22 +233,11 @@ impl Runner {
     }
 }
 
-/// Whether the Runner is to break ice or let its subroutines fire.
-fn is_encounter(view: &View, decision: &Decision) -> bool {
-    let kinds = [
-        DecisionKind::Window,
-        DecisionKind::Break,
-        DecisionKind::SplitPayment,
-    ];
-    let encounter = view.run.as_ref().and_then(|run| run.encounter.as_ref());
-    encounter.is_some() && decision.side == Side::Runner && kinds.contains(&decision.kind)
-}
-
 /// One decision.
 struct Thinking<'a> {
     memory: &'a Runner,
     game: &'a Game,
-    view: View,
+    view: &'a View,
     options: &'a [Choice],
 }
 
@@ -333,7 +323,7 @@ impl Thinking<'_> {
             DecisionKind::Bid => {
                 let most = self.options.len().saturating_sub(1);
                 let most = u32::try_from(most).unwrap_or(0);
-                Some(Choice::Bid(reading::whim(&self.view, most)))
+                Some(Choice::Bid(reading::whim(self.view, most)))
             }
             // What it takes to get away, if that leaves enough to go on with.
             DecisionKind::PayAsMany => self.options.last().copied(),
@@ -429,7 +419,7 @@ impl Thinking<'_> {
                     Price::Full | Price::More(_) => 0,
                     Price::Less(less) => less.min(card.def.cost),
                     Price::LessEach(count) => {
-                        let less = reading::amount(&self.view, Amount::Each(1, count), None);
+                        let less = reading::amount(self.view, Amount::Each(1, count), None);
                         less.min(card.def.cost)
                     }
                     Price::Free | Price::NoCredits => card.def.cost,
@@ -518,7 +508,7 @@ impl Thinking<'_> {
         effects.all(|effect| match effect {
             Effect::Bypass => self.view.run.as_ref().is_none_or(|run| {
                 let inside = self.worth_of_breaching(run.bound_for, 0);
-                worth_bypassing(&self.view, inside)
+                worth_bypassing(self.view, inside)
             }),
             Effect::Pick(pick) if pick.then == Do::Derez => {
                 self.rezzed(&pick.like).any(|(_, cost)| cost >= 3)
@@ -549,9 +539,7 @@ impl Thinking<'_> {
 
     /// The Corp's rezzed cards of this kind, and what they cost to rez.
     fn rezzed<'a>(&'a self, like: &'a Filter) -> impl Iterator<Item = (ObjectId, u32)> + 'a {
-        let servers = self.view.servers.iter();
-        let installed = servers.flat_map(|server| server.ice.iter().chain(&server.root));
-        let rezzed = installed.filter(|card| card.faceup);
+        let rezzed = self.view.in_servers().filter(|card| card.faceup);
         let known = rezzed.filter_map(|installed| installed.card.known);
         known
             .filter(|card| reading::fits(like, card.def))
@@ -652,10 +640,8 @@ impl Thinking<'_> {
                 return f32::MIN;
             };
             let found = seen.iter().any(|def| def.name() == name);
-            let points = match icebreach_engine::cards::find(name.id()).map(|def| def.card_type) {
-                Some(CardType::Agenda { points, .. }) => points as f32,
-                _ => 0.0,
-            };
+            let def = icebreach_engine::cards::find(name.id());
+            let points = def.map_or(0, CardDef::points) as f32;
             points + if found { 10.0 } else { 0.0 }
         })
     }
@@ -735,7 +721,7 @@ impl Thinking<'_> {
     }
 
     const fn scales(&self) -> Scales<'_> {
-        Scales::new(&self.view, Side::Runner)
+        Scales::new(self.view, Side::Runner)
     }
 
     /// Whether a card by this name is installed.
@@ -889,7 +875,7 @@ impl Thinking<'_> {
             return 0.0;
         }
         let ice = self.view.servers.iter().flat_map(|server| &server.ice);
-        let met = ice.filter(|ice| reading::is_kind(&self.view, ice, kind));
+        let met = ice.filter(|ice| reading::is_kind(self.view, ice, kind));
         3.0 + 2.0 * met.count().min(3) as f32
     }
 
@@ -918,7 +904,7 @@ impl Thinking<'_> {
         // One that breaks a kind of ice does so all over the server.
         if let [kind] = broken_kinds(def)[..] {
             let met = server.ice.iter();
-            let met = met.filter(|ice| reading::is_kind(&self.view, ice, kind));
+            let met = met.filter(|ice| reading::is_kind(self.view, ice, kind));
             return 2.5 * met.count().min(2) as f32;
         }
         let remote = server.id.is_remote() && !server.root.is_empty();
@@ -931,7 +917,7 @@ impl Thinking<'_> {
         let breaks = |ice: &InstalledView| {
             !ice.unbreakable
                 && self.rig().any(|def| match broken_kinds(def)[..] {
-                    [kind] => reading::is_kind(&self.view, ice, kind),
+                    [kind] => reading::is_kind(self.view, ice, kind),
                     _ => false,
                 })
         };
@@ -998,8 +984,7 @@ impl Thinking<'_> {
                 if to_choose && start.choose(Choice::Run(server)).is_err() {
                     continue;
                 }
-                let run = start.view(Side::Runner).run;
-                if run.is_none_or(|run| run.server != server) {
+                if start.running_on() != Some(server) {
                     continue;
                 }
                 let worth = self.worth_of_running(server, plan, start, prize);
@@ -1027,7 +1012,7 @@ impl Thinking<'_> {
         };
         let affordable = match detour.cost {
             None => true,
-            Some(Cost::StealthCredits(credits)) => stealth_credits(&self.view) >= credits,
+            Some(Cost::StealthCredits(credits)) => stealth_credits(self.view) >= credits,
             Some(_) => false,
         };
         let servers = self.view.servers.iter().map(|server| server.id);
@@ -1325,7 +1310,7 @@ impl Thinking<'_> {
 
     /// What it is worth to be rid of an asset or upgrade, however it is done.
     fn worth_of_being_rid_of(&self, def: &CardDef, installed: Option<&InstalledView>) -> f32 {
-        let corp = Scales::new(&self.view, Side::Corp);
+        let corp = Scales::new(self.view, Side::Corp);
         let rezzed = installed.is_some_and(|card| card.faceup);
         let cost = if rezzed { 0.0 } else { def.cost as f32 };
         // Even a card that seems to do nothing was put there for a reason.
@@ -1341,7 +1326,7 @@ impl Thinking<'_> {
         let damage = |card: &InstalledView| {
             let advanced = 2 + card.counters[Counter::Advancement] as usize;
             match self.known(card) {
-                Some(def) => reading::trap(&self.view, def, card) as usize,
+                Some(def) => reading::trap(self.view, def, card) as usize,
                 None if self.is_desperate() => 0,
                 None => advanced,
             }
@@ -1417,8 +1402,8 @@ impl Thinking<'_> {
             cost: self.credits() as f32 - view.own.credits as f32
                 + clicks.max(0.0) * CLICK
                 + grip * CARD
-                + (programs(&self.view) - programs(view)).max(0.0) * PROGRAM
-                + lost(virus(&self.view), virus(view)) * 0.7
+                + (programs(self.view) - programs(view)).max(0.0) * PROGRAM
+                + lost(virus(self.view), virus(view)) * 0.7
                 + (view.tags.saturating_sub(self.view.tags)) as f32 * TAG
                 + if last_resort { 2.0 } else { 0.0 },
             credits: view.own.credits,
@@ -1496,7 +1481,7 @@ impl Thinking<'_> {
         let run = self.view.run.as_ref();
         let otherwise = match run.filter(|_| effects.contains(&Effect::EndRun)) {
             Some(run) => -self.worth_of_breaching(run.bound_for, 0),
-            None => Scales::new(&self.view, Side::Runner).effects(effects, asked.card.def, None),
+            None => Scales::new(self.view, Side::Runner).effects(effects, asked.card.def, None),
         };
         self.best(|choice| match choice {
             // Suffering more than the grip holds is the end.
@@ -1831,10 +1816,8 @@ fn trouble<'a>(
 /// Whether the Runner cannot spend credits on the subroutines of the ice they
 /// are at.
 fn is_frozen(view: &View) -> bool {
-    let ice = view.run.as_ref().and_then(|run| run.ice);
-    let mut all = view.servers.iter().flat_map(|server| &server.ice);
-    let ice = all.find(|installed| Some(installed.card.id) == ice);
-    let def = ice.and_then(|ice| ice.card.known).map(|card| card.def);
+    let ice = view.ice_here().and_then(|ice| ice.card.known);
+    let def = ice.map(|card| card.def);
     let freezes = |ability: &Ability| match ability {
         Ability::Always(Constant::FreezesCredits(condition)) => {
             reading::holds(view, condition) == Some(true)
@@ -2008,7 +1991,7 @@ mod tests {
             let thinking = Thinking {
                 memory: runner,
                 game: &game,
-                view: game.view(Side::Runner),
+                view: &game.view(Side::Runner),
                 options: &[],
             };
             thinking.worth_of_breaching(ServerId::Rd, 0)

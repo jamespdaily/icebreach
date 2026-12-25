@@ -1,4 +1,4 @@
-use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
+use icebreach_engine::ability::{Do, Filter, Pick, Price, Which, Zone};
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
     DecisionKind, Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError,
@@ -256,16 +256,10 @@ impl Session {
             }
         })?;
         let mut session = Self {
-            game,
-            you,
-            options: Vec::new(),
-            asks: Default::default(),
-            opponent,
             window,
             asked_in: saved.asked_in,
             progress,
-            every_window: false,
-            undo: Vec::new(),
+            ..Self::unasked(game, you, opponent)
         };
         session.ask();
         if stands(&session.game) != saved.stands || session.options.is_empty() {
@@ -299,8 +293,9 @@ impl Session {
         Story::of(self.game.replay(), self.you, &Net::ours())
     }
 
-    fn from_game(game: Game, you: Side, opponent: Opponent) -> Self {
-        let mut session = Self {
+    /// A session before anybody has been asked anything.
+    fn unasked(game: Game, you: Side, opponent: Opponent) -> Self {
+        Self {
             game,
             you,
             options: Vec::new(),
@@ -311,7 +306,11 @@ impl Session {
             progress: Progress::default(),
             every_window: false,
             undo: Vec::new(),
-        };
+        }
+    }
+
+    fn from_game(game: Game, you: Side, opponent: Opponent) -> Self {
+        let mut session = Self::unasked(game, you, opponent);
         let mut unseen = |_| ();
         let mut step = Step::new(&session.game, you, &mut unseen);
         session.play_on(&mut step);
@@ -472,7 +471,7 @@ impl Session {
         }
         let view = self.game.view(self.you);
         let own = own_cards(&view);
-        let installed = show::installed_cards(&view).chain(&view.rig);
+        let installed = view.in_servers().chain(&view.rig);
         let installed = installed.filter_map(|it| Some(it.card.known?.id));
         let mut all = own.iter().copied().chain(installed);
         let id = all.find(|id| show::id(*id) == card)?;
@@ -689,7 +688,7 @@ fn nothing_to_do(view: &View, id: ObjectId) -> &'static str {
 fn own_cards(view: &View) -> Vec<ObjectId> {
     let known = |installed: &InstalledView| installed.card.known.map(|card| card.id);
     let installed: Vec<ObjectId> = match show::reader(view) {
-        Side::Corp => show::installed_cards(view).filter_map(known).collect(),
+        Side::Corp => view.in_servers().filter_map(known).collect(),
         Side::Runner => view.rig.iter().filter_map(known).collect(),
     };
     let hand = view.own.hand.iter().map(|card| card.id);
@@ -718,8 +717,6 @@ struct Step<'a> {
     tell: &'a mut dyn FnMut(Vec<Beat>),
     /// Whether anything happened that cannot be taken back.
     settled: bool,
-    /// How the card used last breaks ice.
-    style: &'static str,
     /// The side the player plays.
     you: Side,
     /// The cards that were shown in their hand, with those that joined them.
@@ -731,17 +728,12 @@ impl<'a> Step<'a> {
         Self {
             tell,
             settled: false,
-            style: "",
             you,
             held: show::hand(&game.view(you)),
         }
     }
 
     fn take(&mut self, game: &mut Game, choice: Choice) -> Vec<Event> {
-        if let Choice::UsePaid { card, .. } = choice {
-            let def = find(&game.view(Side::Runner), card);
-            self.style = def.map(text::style).unwrap_or_default();
-        }
         let Ok(events) = game.choose(choice) else {
             unreachable!("only choices on offer are taken")
         };
@@ -751,7 +743,6 @@ impl<'a> Step<'a> {
         let mut beats = Vec::new();
         for event in &events {
             if let Some(mut beat) = show::beat(&event.seen_by(self.you), &view) {
-                beat.style = self.style;
                 if let Event::Played { card, .. }
                 | Event::Installed {
                     card:
@@ -934,9 +925,7 @@ fn spots(game: &Game, you: Side) -> Vec<(String, Choice, String)> {
     };
     let view = game.view(you);
     let installed = |id: &String| {
-        let servers = view.servers.iter();
-        let theirs = servers.flat_map(|server| server.ice.iter().chain(&server.root));
-        let mut all = theirs.chain(&view.rig);
+        let mut all = view.in_servers().chain(&view.rig);
         all.any(|installed| show::id(installed.card.id) == *id)
     };
     let real = decision.options.iter();
@@ -1260,6 +1249,33 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
         .collect()
 }
 
+fn plain(group: &'static str, label: &str, detail: &str) -> Shown {
+    Shown {
+        group,
+        label: label.to_owned(),
+        detail: detail.to_owned(),
+        ..Shown::default()
+    }
+}
+
+/// The question that picking cards for something comes down to, and how many.
+fn pick_question(
+    what: &str,
+    pick: &Pick,
+    decision: &Decision,
+    from_asker: &str,
+) -> (String, String) {
+    let optional = decision.options.contains(&Choice::Pass);
+    let mark = if optional { "?" } else { "" };
+    let detail = match (pick.at_most, pick.at_least) {
+        (1, _) => from_asker.to_owned(),
+        (most, least) if most == least => format!("{from_asker} This happens {most} times."),
+        (usize::MAX, _) => format!("{from_asker} You may pick any number."),
+        (most, _) => format!("{from_asker} You may pick {most} of them."),
+    };
+    (format!("{what}{mark}"), detail.trim().to_owned())
+}
+
 fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
     let kind = decision.kind;
     let def = |id| {
@@ -1278,12 +1294,6 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         let title = def(card).map_or("a hidden card", |def| def.title);
         title.split(':').next().unwrap_or(title)
     };
-    let shown = |group, label: &str, detail: &str| Shown {
-        group,
-        label: label.to_owned(),
-        detail: detail.to_owned(),
-        ..Shown::default()
-    };
     let about = |group, card: ObjectId, label: String| Shown {
         group,
         label,
@@ -1291,16 +1301,16 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         ..Shown::default()
     };
     match choice {
-        Choice::Keep => shown("step", "Keep hand", ""),
-        Choice::Mulligan => shown(
+        Choice::Keep => plain("step", "Keep hand", ""),
+        Choice::Mulligan => plain(
             "step",
             "Mulligan",
             "Shuffle your grip into your stack and draw 5 new cards. You must keep them.",
         ),
-        Choice::EndTurn => shown("turn", "End turn", ""),
-        Choice::GainCredit => shown("basic", "Gain 1 credit", ""),
-        Choice::Draw => shown("basic", "Draw a card", ""),
-        Choice::RemoveTag => shown("tag", "Remove 1 tag", ""),
+        Choice::EndTurn => plain("turn", "End turn", ""),
+        Choice::GainCredit => plain("basic", "Gain 1 credit", ""),
+        Choice::Draw => plain("basic", "Draw a card", ""),
+        Choice::RemoveTag => plain("tag", "Remove 1 tag", ""),
         Choice::Play(card) => about("hand", card, format!("Play {}", title(card))),
         Choice::Install {
             card,
@@ -1341,7 +1351,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::UsePaid { card, .. } => about("rig", card, format!("Use {}", title(card))),
         Choice::Run(server) if kind == DecisionKind::Detour => Shown {
             server: Some(text::server(server)),
-            ..shown(
+            ..plain(
                 "step",
                 &format!("Breach {} instead", text::server(server)),
                 "",
@@ -1351,11 +1361,11 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             server: Some(text::server(server)),
             detail: defences(view, server),
             costs: run_cost(view, server),
-            ..shown("run", &format!("Run {}", text::server(server)), "")
+            ..plain("run", &format!("Run {}", text::server(server)), "")
         },
         Choice::Continue => match view.run.as_ref() {
-            Some(run) if run.encounter.is_some() => shown("step", "Stay in the encounter", ""),
-            Some(run) if run.ice_ahead > 0 => shown(
+            Some(run) if run.encounter.is_some() => plain("step", "Stay in the encounter", ""),
+            Some(run) if run.ice_ahead > 0 => plain(
                 "step",
                 "Continue",
                 &format!(
@@ -1363,18 +1373,18 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                     text::pieces(run.ice_ahead)
                 ),
             ),
-            _ => shown("step", "Continue", "Approach the server and breach it."),
+            _ => plain("step", "Continue", "Approach the server and breach it."),
         },
-        Choice::JackOut => shown(
+        Choice::JackOut => plain(
             "step",
             "Jack out",
             "End the run now, before the next danger.",
         ),
         Choice::Pay(cost @ Cost::Suffer(_, damage)) if damage as usize > view.own.hand.len() => {
             let pay = text::sentence(&text::cost(cost));
-            shown("step", &pay, "It would flatline you.")
+            plain("step", &pay, "It would flatline you.")
         }
-        Choice::Pay(cost) => shown("step", &text::sentence(&text::cost(cost)), ""),
+        Choice::Pay(cost) => plain("step", &text::sentence(&text::cost(cost)), ""),
         Choice::Access(candidate) => match candidate {
             icebreach_engine::Candidate::Card(card) if def(card).is_none() => Shown {
                 detail: advanced(view, card),
@@ -1384,10 +1394,10 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 about("step", card, format!("Access {}", title(card)))
             }
             icebreach_engine::Candidate::FromHand => {
-                shown("step", "Access a card in HQ", "Chosen at random.")
+                plain("step", "Access a card in HQ", "Chosen at random.")
             }
             icebreach_engine::Candidate::FromDeck => {
-                shown("step", "Access the next card of R&D", "")
+                plain("step", "Access the next card of R&D", "")
             }
         },
         Choice::HostInstead { card, on } => Shown {
@@ -1398,14 +1408,14 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
                 format!("Host {} on {}", title(card), title(on)),
             )
         },
-        Choice::Bid(0) => shown("step", "Bid nothing", ""),
+        Choice::Bid(0) => plain("step", "Bid nothing", ""),
         Choice::Bid(credits) => {
             let credits = count(credits as usize, "credit");
-            shown("step", &format!("Bid {credits}"), "")
+            plain("step", &format!("Bid {credits}"), "")
         }
-        Choice::TrashAccessed => shown("step", "Trash it", ""),
-        Choice::Steal => shown("step", "Steal it", ""),
-        Choice::TrashAccessedWith(card) => shown(
+        Choice::TrashAccessed => plain("step", "Trash it", ""),
+        Choice::Steal => plain("step", "Steal it", ""),
+        Choice::TrashAccessedWith(card) => plain(
             "step",
             &format!("Trash it with {}", title(card)),
             &price_of_trashing(def(card)),
@@ -1415,18 +1425,18 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         }
         Choice::Discard(card) => about("hand", card, format!("Discard {}", title(card))),
         Choice::Option(index) => match decision.asked_by.map(|asked| asked.effect) {
-            Some(Effect::OneOf { options, .. }) => shown(
+            Some(Effect::OneOf { options, .. }) => plain(
                 "step",
                 &text::option(&options[index].effects, decision.side),
                 "",
             ),
-            _ => shown("step", CARRY_ON, ""),
+            _ => plain("step", CARRY_ON, ""),
         },
         Choice::Server(server) if kind == DecisionKind::NameServer => Shown {
             server: Some(text::server(server)),
-            ..shown("step", &text::server(server), "")
+            ..plain("step", &text::server(server), "")
         },
-        Choice::Pass if kind == DecisionKind::NameServer => shown("step", "Choose no server", ""),
+        Choice::Pass if kind == DecisionKind::NameServer => plain("step", "Choose no server", ""),
         Choice::Target(card) if is_ice(view, card) => {
             let place = ice_place(view, card);
             let place = place.strip_prefix("On ").unwrap_or(&place);
@@ -1452,53 +1462,53 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             }
         }
         Choice::Target(card) | Choice::Trash(card) => about("step", card, title(card)),
-        Choice::Pass if kind == DecisionKind::Access => shown(
+        Choice::Pass if kind == DecisionKind::Access => plain(
             "step",
             "Access nothing more",
             "What is left was installed during this breach.",
         ),
         Choice::Pass if kind == DecisionKind::TrashAccessed && accessing_agenda(view) => {
-            shown("step", "Steal it", "")
+            plain("step", "Steal it", "")
         }
         Choice::Pass if kind == DecisionKind::TrashAccessed => {
-            shown("step", "Don't trash it", "It stays where it is.")
+            plain("step", "Don't trash it", "It stays where it is.")
         }
         Choice::Pass if kind == DecisionKind::Pay => {
             let otherwise = otherwise(decision);
-            shown(
+            plain(
                 "step",
                 "Don't pay",
                 &format!("{}.", text::sentence(&otherwise)),
             )
         }
         Choice::Pass if kind == DecisionKind::Steal => {
-            shown("step", "Don't steal it", "It stays where it is.")
+            plain("step", "Don't steal it", "It stays where it is.")
         }
         Choice::Pass if kind == DecisionKind::Detour => {
             let server = view.run.as_ref().map(|run| text::server(run.server));
             let server = server.unwrap_or_default();
-            shown("step", &format!("Carry on to {server}"), "")
+            plain("step", &format!("Carry on to {server}"), "")
         }
         Choice::Pass if matches!(kind, DecisionKind::PreventDamage(..)) => {
-            shown("step", "Take the damage", "")
+            plain("step", "Take the damage", "")
         }
-        Choice::Pass if kind == DecisionKind::PreventAbility => shown("step", "Let it happen", ""),
-        Choice::Pass if kind == DecisionKind::Server => shown("step", "Don't run", ""),
-        Choice::Pass if kind == DecisionKind::Play => shown("step", "Don't play one", ""),
-        Choice::Pass if kind == DecisionKind::Window => shown("step", "Not now", ""),
-        Choice::Pass if attaches(decision).is_some() => shown("step", "Leave it where it is", ""),
-        Choice::Pass if kind == DecisionKind::Target => shown("step", "None of them", ""),
+        Choice::Pass if kind == DecisionKind::PreventAbility => plain("step", "Let it happen", ""),
+        Choice::Pass if kind == DecisionKind::Server => plain("step", "Don't run", ""),
+        Choice::Pass if kind == DecisionKind::Play => plain("step", "Don't play one", ""),
+        Choice::Pass if kind == DecisionKind::Window => plain("step", "Not now", ""),
+        Choice::Pass if attaches(decision).is_some() => plain("step", "Leave it where it is", ""),
+        Choice::Pass if kind == DecisionKind::Target => plain("step", "None of them", ""),
         Choice::Name(name) => {
             let named = icebreach_engine::cards::find(name.id());
-            shown("step", named.map_or("", |def| def.title), "")
+            plain("step", named.map_or("", |def| def.title), "")
         }
-        Choice::Done if saves_cards(decision) => shown("step", "Save no more", ""),
-        Choice::Done if kind == DecisionKind::Target => shown("step", "That's all", ""),
-        Choice::Pass if kind == DecisionKind::Trigger => shown("step", "Don't use it", ""),
-        Choice::Pass if kind == DecisionKind::Install => shown("step", "Don't install", ""),
-        Choice::Pass if looks_at_top(decision) => shown("step", "Leave it there", ""),
-        Choice::Pass if kind == DecisionKind::Search => shown("step", "Find nothing", ""),
-        _ => shown("step", CARRY_ON, ""),
+        Choice::Done if saves_cards(decision) => plain("step", "Save no more", ""),
+        Choice::Done if kind == DecisionKind::Target => plain("step", "That's all", ""),
+        Choice::Pass if kind == DecisionKind::Trigger => plain("step", "Don't use it", ""),
+        Choice::Pass if kind == DecisionKind::Install => plain("step", "Don't install", ""),
+        Choice::Pass if looks_at_top(decision) => plain("step", "Leave it there", ""),
+        Choice::Pass if kind == DecisionKind::Search => plain("step", "Find nothing", ""),
+        _ => plain("step", CARRY_ON, ""),
     }
 }
 
@@ -1939,20 +1949,7 @@ fn question(game: &Game, view: &View) -> (String, String) {
         DecisionKind::Target => match decision.asked_by.map(|asked| asked.effect) {
             Some(Effect::Pick(pick)) => {
                 let what = text::sentence(&text::picking(pick, Side::Runner));
-                let mark = if decision.options.contains(&Choice::Pass) {
-                    "?"
-                } else {
-                    ""
-                };
-                let detail = match (pick.at_most, pick.at_least) {
-                    (1, _) => from_asker(),
-                    (most, least) if most == least => {
-                        format!("{} This happens {most} times.", from_asker())
-                    }
-                    (usize::MAX, _) => format!("{} You may pick any number.", from_asker()),
-                    (most, _) => format!("{} You may pick {most} of them.", from_asker()),
-                };
-                ask(&format!("{what}{mark}"), detail.trim().to_owned())
+                pick_question(&what, pick, decision, &from_asker())
             }
             Some(Effect::TrashUnlessPaid(_, price)) => ask(
                 "Save which of these cards?",
@@ -2085,11 +2082,10 @@ fn ending(game: &Game) -> Option<Ending> {
 }
 
 fn find(view: &View, id: ObjectId) -> Option<&'static CardDef> {
-    let installed = view
-        .servers
-        .iter()
-        .flat_map(|s| s.ice.iter().chain(&s.root));
-    let known = installed.chain(&view.rig).filter_map(|i| i.card.known);
+    let known = view
+        .in_servers()
+        .chain(&view.rig)
+        .filter_map(|i| i.card.known);
     known
         .chain(view.own.hand.iter().chain(&view.own.searching).copied())
         .chain(view.own.discard.iter().copied())
@@ -2245,7 +2241,7 @@ mod tests {
                         told.entry((format!("{you:?}"), why)).or_insert(name);
                     }
                 }
-                let theirs = show::installed_cards(&view).chain(&view.rig);
+                let theirs = view.in_servers().chain(&view.rig);
                 for card in theirs.filter_map(|it| it.card.known) {
                     if let Some(why) = session.why_not(&show::id(card.id)) {
                         told.entry((format!("{you:?}"), why)).or_insert(card.def.id);
@@ -2621,25 +2617,6 @@ mod tests {
         let tolls = session.forecast("Server 1");
         assert_eq!(tolls.len(), 1);
         assert!(tolls[0].costs.is_none());
-    }
-
-    #[test]
-    fn ice_breaks_in_the_manner_of_the_breaker() {
-        let mut session = midgame();
-        let mut styles = Vec::new();
-        for label in [
-            "Run Server 1",
-            "Let them fire",
-            "Stay in the encounter",
-            "Continue",
-            "Break only \"End the run\"",
-        ] {
-            let beats = pick(&mut session, label);
-            let broken = beats.iter().filter(|b| b.kind == "subroutine_broken");
-            styles.extend(broken.map(|beat| beat.style));
-        }
-        // Cleaver is the cheapest way in clicks, so it is offered first.
-        assert_eq!(styles, ["anarch", "anarch"]);
     }
 
     #[test]
