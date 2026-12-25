@@ -17,6 +17,7 @@ use crate::scene::SHAFTS;
 use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, behind, ease, fade, shine};
 use crate::theme::Theme;
 use crate::turn::Turn;
+use crate::why_not::Refused;
 
 /// Where shafts begin and end.
 fn reach(layout: &Layout) -> (f32, f32) {
@@ -209,11 +210,17 @@ fn run_on(
     click: On<PointerClick>,
     pads: Query<&ServerPad>,
     table: Res<Table>,
+    playback: Res<Playback>,
     mut picks: MessageWriter<Pick>,
+    mut refused: ResMut<Refused>,
 ) {
-    let server = pads.get(click.entity).ok();
-    if let Some(number) = server.and_then(|pad| table.about_server(&pad.0)) {
+    let Ok(ServerPad(name)) = pads.get(click.entity) else {
+        return;
+    };
+    if let Some(number) = table.about_server(name) {
         picks.write(Pick::Option(number));
+    } else if !playback.busy() {
+        refused.server(&table, name);
     }
 }
 

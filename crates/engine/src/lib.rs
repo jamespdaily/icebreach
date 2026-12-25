@@ -21,6 +21,7 @@ mod past;
 mod place;
 mod position;
 mod printed;
+mod refusal;
 mod rng;
 mod run;
 mod server;
@@ -37,6 +38,7 @@ pub use game::{
     Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError, Waiting,
 };
 pub use past::{Deed, Span};
+pub use refusal::{Often, Refusal};
 pub use run::{Candidate, Detour, RunCost, RunPlan, Servers};
 pub use server::{Counters, Destination, Kinds, ServerId};
 pub use setup::{Deck, Setup, SetupError};

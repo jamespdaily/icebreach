@@ -290,6 +290,16 @@ pub struct Shown {
     pub breaks: Option<Vec<bool>>,
 }
 
+impl Shown {
+    /// Whether this would do something with a card, or to it.
+    #[must_use]
+    pub fn is_about(&self, card: &str) -> bool {
+        let shown = [&self.card, &self.onto];
+        shown.iter().any(|it| it.as_deref() == Some(card))
+            || self.with.iter().any(|with| with == card)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Ending {
     pub won: bool,

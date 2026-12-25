@@ -8,6 +8,7 @@ use crate::ability::{
 };
 use crate::happening::Happening;
 use crate::past::{Deed, Span};
+use crate::refusal::{Refusal, ensure};
 use crate::run::{Accessed, AccessedFrom, Run, RunCost};
 use crate::server::{Counters, Installed, Kinds, Server};
 use crate::state::State;
@@ -44,6 +45,12 @@ pub(crate) enum Spending {
 }
 
 impl Spending {
+    /// What an ability is paid for with, by the installed card it is on, if it
+    /// is on one.
+    pub fn by(user: Option<Card>) -> Self {
+        user.map_or(Self::Other, Self::Using)
+    }
+
     /// What to tell both players about it, when this player does it.
     pub fn told(self, side: Side) -> SpentOn {
         match self {
@@ -923,7 +930,7 @@ impl State {
     pub fn can_pay(&self, side: Side, cost: Cost, source: ObjectId) -> bool {
         let player = &self.players[side];
         let user = self.find_installed(source).map(|installed| installed.card);
-        let using = user.map_or(Spending::Other, Spending::Using);
+        let using = Spending::by(user);
         match cost {
             Cost::Credits(amount) => amount <= self.funds(side, using),
             Cost::Clicks(amount) | Cost::LoseClicks(amount) => amount <= player.clicks,
@@ -1140,12 +1147,15 @@ impl State {
     }
 
     /// Whether a card of the Corp's can be rezzed now, whatever it costs.
-    pub fn may_be_rezzed(&self, card: Card) -> bool {
-        !self.unrezzable.contains(&card.id)
-            && self.constants_of(card).all(|constant| match constant {
-                Constant::RezOnlyIf(condition) => self.holds(condition, card.id),
-                _ => true,
-            })
+    pub fn check_rezzable(&self, card: Card) -> Result<(), Refusal> {
+        ensure(!self.unrezzable.contains(&card.id), Refusal::Barred)?;
+        let mut constants = self.constants_of(card);
+        constants.try_for_each(|constant| match constant {
+            Constant::RezOnlyIf(condition) => {
+                ensure(self.holds(condition, card.id), Refusal::Only(condition))
+            }
+            _ => Ok(()),
+        })
     }
 
     /// How many pieces of ice with advancement counters protect the server this
@@ -1186,13 +1196,22 @@ impl State {
     /// this many clicks to get to do so.
     pub fn affordable_runs(&self, servers: Servers, spent: u32) -> Vec<ServerId> {
         let funds = self.funds(Side::Runner, Spending::Other);
-        let clicks = self.players[Side::Runner].clicks;
         let mut servers = self.servers_to_run(servers);
-        servers.retain(|server| {
-            let cost = self.cost_to_run(*server);
-            cost.credits <= funds && (cost.clicks == 0 || cost.clicks + spent <= clicks)
-        });
+        servers.retain(|server| self.check_run_cost(*server, spent, funds).is_ok());
         servers
+    }
+
+    /// Whether the Runner can pay to run a server with these credits, once they
+    /// have spent this many clicks to get to do so.
+    pub fn check_run_cost(&self, server: ServerId, spent: u32, funds: u32) -> Result<(), Refusal> {
+        let cost = self.cost_to_run(server);
+        let (needs, has) = (cost.credits, funds);
+        ensure(needs <= has, Refusal::Credits { needs, has })?;
+        let (needs, has) = (cost.clicks + spent, self.players[Side::Runner].clicks);
+        ensure(
+            cost.clicks == 0 || needs <= has,
+            Refusal::Clicks { needs, has },
+        )
     }
 
     /// Servers a card can run now, whatever it costs.

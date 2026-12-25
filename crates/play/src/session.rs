@@ -1,8 +1,8 @@
 use icebreach_engine::ability::{Do, Filter, Price, Which, Zone};
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Choice, Condition, Cost, Counter, DamageKind, Decision,
-    DecisionKind, Destination, Effect, Event, Game, ObjectId, Replay, ReplayError, RunCost,
-    SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
+    DecisionKind, Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError,
+    RunCost, SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
 };
 
 use serde::{Deserialize, Serialize};
@@ -324,8 +324,7 @@ impl Session {
     #[must_use]
     pub fn forecast(&self, server: &str) -> Vec<TollShown> {
         let view = self.game.view(Side::Runner);
-        let mut servers = view.servers.iter().map(|server| server.id);
-        let Some(id) = servers.find(|id| text::server(*id) == server) else {
+        let Some(id) = server_named(&view, server) else {
             return Vec::new();
         };
         let shown = |(ice, plan): (ObjectId, Option<Plan>)| TollShown {
@@ -460,6 +459,47 @@ impl Session {
             self.undo.push(before);
         }
         self.ask();
+    }
+
+    /// Why nothing can be done with this card now, in a sentence. Nothing if
+    /// something can, or if it is a card of the opponent's that there is never
+    /// anything to do with.
+    #[must_use]
+    pub fn why_not(&self, card: &str) -> Option<String> {
+        let decision = self.game.decision()?;
+        if self.options.iter().any(|offer| offer.shown.is_about(card)) {
+            return None;
+        }
+        let view = self.game.view(self.you);
+        let own = own_cards(&view);
+        let installed = show::installed_cards(&view).chain(&view.rig);
+        let installed = installed.filter_map(|it| Some(it.card.known?.id));
+        let mut all = own.iter().copied().chain(installed);
+        let id = all.find(|id| show::id(*id) == card)?;
+        let own = own.contains(&id);
+        if !is_open_question(decision) {
+            return own.then(|| ANSWER_FIRST.to_owned());
+        }
+        let why = self.game.refusals(self.you, id);
+        let why = why.first().map(|why| text::refusal(self.you, why));
+        why.or_else(|| own.then(|| nothing_to_do(&view, id).to_owned()))
+    }
+
+    /// Why this server cannot be run on now, in a sentence. Nothing if it can.
+    #[must_use]
+    pub fn why_no_run(&self, server: &str) -> Option<String> {
+        let decision = self.game.decision()?;
+        let runs = |offer: &Offer| offer.shown.server.as_deref() == Some(server);
+        if self.you == Side::Corp || self.options.iter().any(runs) {
+            return None;
+        }
+        if !is_open_question(decision) {
+            return Some(ANSWER_FIRST.to_owned());
+        }
+        let view = self.game.view(self.you);
+        let id = server_named(&view, server)?;
+        let why = self.game.no_run_on(id)?;
+        Some(text::refusal(self.you, &why))
     }
 
     /// Everywhere this card can be dropped to use it. A card that runs a server
@@ -610,6 +650,50 @@ impl Session {
         self.ask();
         true
     }
+}
+
+/// Why nothing else can be done while the player is asked for one thing.
+const ANSWER_FIRST: &str = "Answer the question first.";
+
+/// The server with this name, if there is one.
+fn server_named(view: &View, name: &str) -> Option<ServerId> {
+    let mut servers = view.servers.iter().map(|server| server.id);
+    servers.find(|id| text::server(*id) == name)
+}
+
+/// Whether the player is free to do what they like, rather than asked for one
+/// thing.
+const fn is_open_question(decision: &Decision) -> bool {
+    matches!(
+        decision.kind,
+        DecisionKind::Action | DecisionKind::EndTurn | DecisionKind::Window | DecisionKind::JackOut
+    )
+}
+
+/// What there is to say of a card that nothing can be done with, and that has
+/// no better reason.
+fn nothing_to_do(view: &View, id: ObjectId) -> &'static str {
+    let by_itself = |ability: &Ability| {
+        matches!(
+            ability,
+            Ability::When { .. } | Ability::Always(_) | Ability::Subroutine(_)
+        )
+    };
+    match find(view, id) {
+        Some(def) if def.abilities.iter().all(by_itself) => "It works by itself.",
+        _ => "There is nothing to do with it now.",
+    }
+}
+
+/// The player's cards that they may want to use.
+fn own_cards(view: &View) -> Vec<ObjectId> {
+    let known = |installed: &InstalledView| installed.card.known.map(|card| card.id);
+    let installed: Vec<ObjectId> = match show::reader(view) {
+        Side::Corp => show::installed_cards(view).filter_map(known).collect(),
+        Side::Runner => view.rig.iter().filter_map(known).collect(),
+    };
+    let hand = view.own.hand.iter().map(|card| card.id);
+    hand.chain(installed).collect()
 }
 
 /// Everything that is easy to tell apart about a game, in words.
@@ -2134,6 +2218,48 @@ mod tests {
             runner: deck(Side::Runner),
             points_to_win: 7,
             seed: 1,
+        }
+    }
+
+    #[test]
+    fn whatever_cannot_be_used_says_why() {
+        let mut told = BTreeMap::new();
+        for seed in 1..=300 {
+            let mut random = seed * 7_919;
+            let (game, _) = Game::new(anything(&mut random)).expect("they can be played");
+            let you = if seed % 2 == 0 {
+                Side::Corp
+            } else {
+                Side::Runner
+            };
+            let mut session = Session::from_game(game, you, Opponent::simple(you));
+            play_telling(&mut session, random, &mut |session| {
+                let view = session.game.view(you);
+                for id in own_cards(&view) {
+                    let card = show::id(id);
+                    let offered = session.options.iter().any(|it| it.shown.is_about(&card));
+                    let why = session.why_not(&card);
+                    assert_eq!(why.is_none(), offered, "{:?}", find(&view, id));
+                    if let Some(why) = why {
+                        let name = find(&view, id).expect("theirs").id;
+                        told.entry((format!("{you:?}"), why)).or_insert(name);
+                    }
+                }
+                let theirs = show::installed_cards(&view).chain(&view.rig);
+                for card in theirs.filter_map(|it| it.card.known) {
+                    if let Some(why) = session.why_not(&show::id(card.id)) {
+                        told.entry((format!("{you:?}"), why)).or_insert(card.def.id);
+                    }
+                }
+                for server in &view.servers {
+                    if let Some(why) = session.why_no_run(&text::server(server.id)) {
+                        told.entry((format!("{you:?}"), why)).or_insert("a run");
+                    }
+                }
+            });
+        }
+        for ((you, why), name) in told {
+            println!("{you} {name}: {why}");
         }
     }
 

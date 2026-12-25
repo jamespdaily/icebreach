@@ -7,8 +7,8 @@ use icebreach_engine::ability::{
     Scope, Stat, Where, Which, Zone,
 };
 use icebreach_engine::{
-    CardDef, CardType, Condition, DamageKind, Deed, Effect, Faction, IceKind, ServerId, Servers,
-    Side, Span, Subtype,
+    CardDef, CardType, Condition, DamageKind, Deed, Effect, Faction, IceKind, Often, Refusal,
+    ServerId, Servers, Side, Span, Subtype,
 };
 
 use crate::reading;
@@ -1493,6 +1493,66 @@ fn when(condition: &Condition) -> String {
             let all = all.iter().map(a).collect::<Vec<_>>();
             format!("if it hosts {}", all.join(" and "))
         }
+    }
+}
+
+/// Why this side cannot use something, as a sentence for them.
+pub fn refusal(side: Side, refusal: &Refusal) -> String {
+    let short = |needs: u32, has: u32, one: &str| {
+        let needs = count(needs as usize, one);
+        match has {
+            0 => format!("It takes {needs}, and you have none."),
+            _ => format!("It takes {needs}, and you have {has}."),
+        }
+    };
+    match *refusal {
+        Refusal::NotYourTurn => "That has to wait for your turn.".to_owned(),
+        Refusal::RunInProgress => "That has to wait until the run is over.".to_owned(),
+        Refusal::NotNow => "You can't do that at this moment.".to_owned(),
+        Refusal::SameAction => "This has to be an action you haven't taken this turn.".to_owned(),
+        Refusal::NoEncounter => match side {
+            Side::Corp => "It is used while the Runner is encountering ice.".to_owned(),
+            Side::Runner => "It is used while encountering ice.".to_owned(),
+        },
+        Refusal::NotAccessing => "It is used while accessing a card.".to_owned(),
+        Refusal::NothingToPrevent => "There is nothing for it to prevent now.".to_owned(),
+        Refusal::NotApproached => {
+            "Ice is rezzed when the Runner approaches it during a run.".to_owned()
+        }
+        Refusal::Only(condition) => {
+            let when = told_to(side, &when(condition));
+            match when.strip_prefix("unless ") {
+                Some(rest) => format!("Not if {rest}."),
+                None => format!("Only {when}."),
+            }
+        }
+        Refusal::NotTagged => "You can trash it only if the Runner is tagged.".to_owned(),
+        Refusal::Used(often) => {
+            let often = match often {
+                Often::OncePerTurn => "turn",
+                Often::OncePerRun => "run",
+                Often::OncePerEncounter => "encounter",
+            };
+            format!("It works once per {often}, and has been used.")
+        }
+        Refusal::Barred => "A card doesn't allow it now.".to_owned(),
+        Refusal::NothingToDo => "There is nothing for it to do now.".to_owned(),
+        Refusal::WrongIce(kind) => format!("It only works on a {}.", kind_of_ice(kind)),
+        Refusal::Weak { needs, has } => {
+            format!("Its strength is {has}, and the ice has {needs}.")
+        }
+        Refusal::NoIce => "It goes on a piece of ice, and there is none.".to_owned(),
+        Refusal::NoServer => "There is no server it can go in.".to_owned(),
+        Refusal::Memory { needs, has } => {
+            format!("It takes {needs} memory, and you have {has} for it.")
+        }
+        Refusal::Advancements { needs, has } => {
+            format!("It takes {needs} advancement counters to score, and has {has}.")
+        }
+        Refusal::Clicks { needs: 1, .. } => "You have no clicks left.".to_owned(),
+        Refusal::Clicks { needs, has } => short(needs, has, "click"),
+        Refusal::Credits { needs, has } => short(needs, has, "credit"),
+        Refusal::Cost(cost) => format!("You can't {}.", told_to(side, &self::cost(cost))),
     }
 }
 

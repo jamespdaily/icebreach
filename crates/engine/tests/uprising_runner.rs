@@ -7,7 +7,7 @@ use common::{
     on_card, play, quietly, ready_to_act, run, run_through, table, table_for, through,
 };
 use icebreach_engine::{
-    Choice, Counter, DecisionKind, Destination, Event, Game, ObjectId, ServerId, Side,
+    Choice, Counter, DecisionKind, Destination, Event, Game, ObjectId, Refusal, ServerId, Side,
 };
 
 const RD: Destination = Destination::Server(ServerId::Rd);
@@ -805,6 +805,27 @@ fn simulchip_is_free_once_a_program_has_been_trashed() {
     }
     through_installing(&mut game);
     assert_eq!(heap(&game), ["simulchip"]);
+}
+
+#[test]
+fn simulchip_says_what_keeps_the_way_to_use_it_now() {
+    let cards = ["simulchip", "simulchip", "self_modifying_code"];
+    let mut game = runner_turn(&[], &cards);
+    let chip = install(&mut game, "simulchip", RIG);
+    let other = install(&mut game, "simulchip", RIG);
+    let code = install(&mut game, "self_modifying_code", RIG);
+    earn(&mut game);
+    use_paid(&mut game, code, 0);
+    choose(&mut game, Choice::Pass);
+    use_paid(&mut game, chip, 0);
+    if kind(&game) == Some(DecisionKind::Install) {
+        take_first(&mut game);
+    }
+    through_installing(&mut game);
+    assert_eq!(heap(&game), ["simulchip"]);
+    // Not that a program was trashed, which only rules out the dearer way.
+    let refusals = game.refusals(Side::Runner, other);
+    assert_eq!(refusals[0], Refusal::NothingToDo);
 }
 
 #[test]

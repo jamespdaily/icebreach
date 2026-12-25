@@ -10,13 +10,14 @@ use crate::cards::{Card, CardArt, Hovered};
 use crate::choices::{self, Face, Pen};
 use crate::console;
 use crate::counters::Control;
-use crate::drag::Dragging;
+use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
 use crate::result;
 use crate::shafts::ServerPad;
-use crate::table::{TEAL, VIEW, at};
+use crate::table::{CAMERA, TEAL, VIEW, at};
 use crate::theme::Theme;
+use crate::why_not::Refused;
 use crate::words::{Look, Piece, text_of};
 
 /// The screen height everything is sized for.
@@ -475,6 +476,44 @@ pub fn backed() -> impl Bundle {
     )
 }
 
+/// What lies on an installed card.
+#[derive(Component)]
+pub struct OnCard;
+
+/// Hides what lies on installed cards where a card raised from the hand covers
+/// them.
+pub fn cover(
+    raised: Res<Raised>,
+    cards: Query<(&Card, &Transform)>,
+    mut chips: Query<(&Pin, &mut Visibility), With<OnCard>>,
+) {
+    let raised = raised.0.as_ref();
+    let raised = raised.and_then(|key| cards.iter().find(|(card, _)| card.place.key == *key));
+    let raised = raised.map(|(_, place)| {
+        let size = Vec2::new(place.scale.x, place.scale.z * CARD);
+        (place.translation, size)
+    });
+    let covers = |spot| raised.is_some_and(|(middle, size)| hides(middle, size, spot));
+    for (pin, mut seen) in &mut chips {
+        seen.set_if_neq(if covers(pin.0) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+}
+
+/// Whether a card of this size, held flat above the table, hides a count lying
+/// at this spot from the camera.
+fn hides(middle: Vec3, size: Vec2, spot: Vec3) -> bool {
+    // What is nearer to the camera looks larger, and further from the middle.
+    let nearer = |height: f32| CAMERA / (CAMERA - height);
+    let away = spot.xz() * nearer(spot.y) - middle.xz() * nearer(middle.y);
+    // A little of the count would stick out from under the edge.
+    let reach = size / 2.0 * nearer(middle.y) + Vec2::new(0.2, 0.1);
+    away.abs().cmplt(reach).all()
+}
+
 /// The look of a small count lying on a card.
 fn chip() -> impl Bundle {
     BackgroundColor(PANEL.with_alpha(0.86))
@@ -582,7 +621,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         let corner = place.at + place.width * Vec2::new(across, -down);
         commands
             .spawn(pinned(at(corner.x, corner.y, place.height + 0.05)))
-            .insert(chip())
+            .insert((chip(), OnCard))
             .with_children(|row| {
                 row.spawn(l.text(&cost.to_string(), Size::Words, INK));
                 row.spawn(l.symbol(&l.credit, 17.0, INK));
@@ -605,7 +644,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         );
         commands
             .spawn(pinned(art))
-            .insert(chip())
+            .insert((chip(), OnCard))
             .with_children(|row| {
                 for (count, symbol, colour) in on {
                     if !count.is_empty() {
@@ -702,6 +741,7 @@ pub fn look_closer(
     letters: Res<Letters>,
     table: Res<Table>,
     playback: Res<Playback>,
+    refused: Res<Refused>,
     cards: Query<(&Card, &Hovered)>,
     old: Query<Entity, With<Closer>>,
     mut shown: Local<Option<(Name, Place, Vec<More>)>>,
@@ -712,11 +752,17 @@ pub fn look_closer(
         .filter(|(card, hovered)| hovered.0 && small(card));
     let reading = pointed.find_map(|(card, _)| {
         let place = &card.place;
-        let more = if table.you() == Side::Corp && table.on == Screen::Game {
+        let mut more = if table.you() == Side::Corp && table.on == Screen::Game {
             more_about(&table, place, playback.busy())
         } else {
             Vec::new()
         };
+        more.extend(refused.about(&place.key).map(|why| More {
+            says: why.to_owned(),
+            costs: Vec::new(),
+            detail: String::new(),
+            kind: Kind::Refusal,
+        }));
         Some((place.name?, place.clone(), more))
     });
     if reading == *shown {
@@ -758,8 +804,16 @@ pub struct More {
     says: String,
     costs: Vec<(u32, &'static str)>,
     detail: String,
-    /// Whether clicking the card does it.
-    can: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// Clicking the card does it.
+    Offer,
+    Note,
+    /// Why clicking the card did nothing.
+    Refusal,
 }
 
 /// What the Corp can do with one of its cards, and what the Runner knows of it.
@@ -775,7 +829,7 @@ fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
             says: says.trim_end().to_owned(),
             costs: option.costs.clone(),
             detail: option.detail.clone(),
-            can: true,
+            kind: Kind::Offer,
         }
     });
     let mut all: Vec<More> = uses.collect();
@@ -798,7 +852,7 @@ fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
             says: "Hidden from the Runner".to_owned(),
             costs: Vec::new(),
             detail,
-            can: false,
+            kind: Kind::Note,
         });
     }
     all
@@ -875,10 +929,14 @@ pub fn say_card(
                 says,
                 costs,
                 detail,
-                can,
+                kind,
             } in more
             {
-                let colour = if *can { light(TEAL) } else { SOFT };
+                let colour = match kind {
+                    Kind::Offer => light(TEAL),
+                    Kind::Note => SOFT,
+                    Kind::Refusal => WARNING,
+                };
                 panel
                     .spawn((
                         Node {
@@ -932,12 +990,14 @@ pub fn say_landing(
     for mut seen in &mut captions {
         seen.set_if_neq(caption);
     }
-    let says = dragging.0.as_ref().map(|held| {
+    // Why it can go nowhere is said at the card.
+    let held = dragging.0.as_ref();
+    let held = held.filter(|held| !held.landings.is_empty());
+    let says = held.map(|held| {
         if let Some(landing) = held.landing() {
             return (landing.does.clone(), true);
         }
         let hint = match () {
-            () if held.landings.is_empty() => "You can't play this now",
             () if held.landings.iter().any(|to| to.on.is_some()) => {
                 "Drop it on a card that is lit up"
             }
@@ -1309,5 +1369,20 @@ pub fn hurt(
     if *left > 0.0 {
         *left = (*left - time.delta_secs() * 1.1).max(0.0);
         **edge = BorderColor::all(Color::srgba(1.0, 0.03, 0.12, *left * 0.55));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_raised_card_hides_the_counts_that_it_looks_to_be_over() {
+        let middle = at(4.0, -2.06, 2.6);
+        let size = Vec2::new(1.75, 1.75 * CARD);
+        let covers = |x| hides(middle, size, at(x, -1.5, 0.05));
+        // Being so near to the camera, it seems to be further out than it is.
+        assert!(covers(5.4) && covers(4.0));
+        assert!(!covers(3.2) && !covers(6.6));
     }
 }
