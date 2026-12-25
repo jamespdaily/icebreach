@@ -10,9 +10,8 @@ Rebellion Without Rehearsal, Elevation and Vantage Point by Null Signal Games.
 They belong to Null Signal Games and the artists below, and are used with
 permission from Null Signal Games on the condition that this project is never
 monetised. The card fronts in `crates/desktop/assets/fronts` are the pictures on
-NetrunnerDB, and the art in `web/cards` is cut from the print-and-play sheets;
-both are otherwise unchanged. The other pictures of ice in
-`crates/desktop/assets` are made from that art. Ice art is turned upright, the
+NetrunnerDB, otherwise unchanged. The art of ice in `crates/desktop/assets/art`
+is cropped from those and from the print-and-play sheets, and turned upright, the
 way it is seen when ice lies on its side.
 
 The card backs in `crates/desktop/assets` are Null Signal Games' own, also used
@@ -644,13 +643,12 @@ upright.
 
 ## Symbols
 
-The game symbols and faction glyphs in `web/symbols` are by Null Signal Games,
+The game symbols in `crates/desktop/art/symbols` and the faction glyphs in
+`crates/desktop/art/glyphs` are by Null Signal Games,
 from their Visual Assets pack, under
-[CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/). The page shows
-some of them in one flat colour. `hb.png` and `jinteki.png` are the pack's
-drawings saved as small pictures. So are those in
-`crates/desktop/assets/symbols`, in white. The faction glyphs in
-`crates/desktop/art/glyphs` are painted on the desktop version's backgrounds, in
+[CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/). The
+symbols in `crates/desktop/assets/symbols` are the pack's drawings saved as small
+pictures, in white. The faction glyphs are painted on the desktop version's backgrounds, in
 their own colours or in one flat colour.
 
 ## Fonts

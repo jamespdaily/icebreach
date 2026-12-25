@@ -31,9 +31,3 @@ opt-level = 2
 inherits = "release"
 lto = "thin"
 strip = true
-
-[profile.web]
-inherits = "release"
-opt-level = "s"
-lto = true
-codegen-units = 1

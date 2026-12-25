@@ -1669,7 +1669,7 @@ mod tests {
         }
     }
 
-    /// The page has no lights to draw for a plain gate's subroutines.
+    /// The table has no lights to draw for a plain gate's subroutines.
     #[test]
     fn all_ice_has_a_place_of_its_own() {
         for def in cards::all().iter().filter(|def| def.is_ice()) {

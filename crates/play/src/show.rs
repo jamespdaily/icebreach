@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::text;
 
-/// Cards are named by their id in the card list. The page holds their art and
+/// Cards are named by their id in the card list. The table holds their fronts and
 /// printed text.
 pub type Name = &'static str;
 
@@ -271,9 +271,9 @@ pub struct Shown {
     pub detail: String,
     /// What it costs, and the unit.
     pub costs: Vec<(u32, &'static str)>,
-    /// Where it belongs on the page.
+    /// Where it belongs on the table.
     pub group: &'static str,
-    /// The card it is about, if the page shows that card.
+    /// The card it is about, if the table shows that card.
     pub card: Option<String>,
     /// The piece of ice that card would go on.
     pub onto: Option<String>,
@@ -356,7 +356,7 @@ pub fn score_area(view: &View) -> ScoreArea {
     }
 }
 
-/// Something that happened, for the page to animate.
+/// Something that happened, for the table to animate.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Beat {
     pub kind: &'static str,
