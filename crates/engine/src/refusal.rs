@@ -97,15 +97,16 @@ impl Refusal {
             Self::NoEncounter
             | Self::NotAccessing
             | Self::NothingToPrevent
-            | Self::NotApproached
-            | Self::NothingToDo => 1,
+            | Self::NotApproached => 1,
             Self::Only(_) | Self::NotTagged => 2,
-            Self::NotYourTurn | Self::RunInProgress => 3,
-            Self::Used(_) | Self::Barred => 4,
-            Self::Clicks { .. } | Self::Credits { .. } | Self::Cost(_) => 5,
-            Self::NoIce | Self::NoServer | Self::Memory { .. } | Self::Advancements { .. } => 6,
-            Self::Weak { .. } => 7,
-            Self::WrongIce(_) => 8,
+            // Of two ways to use a card, this is about the one that is open now.
+            Self::NothingToDo => 3,
+            Self::NotYourTurn | Self::RunInProgress => 4,
+            Self::Used(_) | Self::Barred => 5,
+            Self::Clicks { .. } | Self::Credits { .. } | Self::Cost(_) => 6,
+            Self::NoIce | Self::NoServer | Self::Memory { .. } | Self::Advancements { .. } => 7,
+            Self::Weak { .. } => 8,
+            Self::WrongIce(_) => 9,
         }
     }
 }

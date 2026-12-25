@@ -15,7 +15,7 @@ use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
 use crate::result;
 use crate::shafts::ServerPad;
-use crate::table::{TEAL, VIEW, at};
+use crate::table::{CAMERA, TEAL, VIEW, at};
 use crate::theme::Theme;
 use crate::why_not::Refused;
 use crate::words::{Look, Piece, text_of};
@@ -489,13 +489,11 @@ pub fn cover(
 ) {
     let raised = raised.0.as_ref();
     let raised = raised.and_then(|key| cards.iter().find(|(card, _)| card.place.key == *key));
-    let covers = |spot: Vec3| {
-        raised.is_some_and(|(_, place)| {
-            let away = (spot - place.translation).abs();
-            // A little of it would stick out from under the edge.
-            away.x < place.scale.x / 2.0 + 0.2 && away.z < place.scale.z * CARD / 2.0 + 0.1
-        })
-    };
+    let raised = raised.map(|(_, place)| {
+        let size = Vec2::new(place.scale.x, place.scale.z * CARD);
+        (place.translation, size)
+    });
+    let covers = |spot| raised.is_some_and(|(middle, size)| hides(middle, size, spot));
     for (pin, mut seen) in &mut chips {
         seen.set_if_neq(if covers(pin.0) {
             Visibility::Hidden
@@ -503,6 +501,17 @@ pub fn cover(
             Visibility::Inherited
         });
     }
+}
+
+/// Whether a card of this size, held flat above the table, hides a count lying
+/// at this spot from the camera.
+fn hides(middle: Vec3, size: Vec2, spot: Vec3) -> bool {
+    // What is nearer to the camera looks larger, and further from the middle.
+    let nearer = |height: f32| CAMERA / (CAMERA - height);
+    let away = spot.xz() * nearer(spot.y) - middle.xz() * nearer(middle.y);
+    // A little of the count would stick out from under the edge.
+    let reach = size / 2.0 * nearer(middle.y) + Vec2::new(0.2, 0.1);
+    away.abs().cmplt(reach).all()
 }
 
 /// The look of a small count lying on a card.
@@ -1360,5 +1369,20 @@ pub fn hurt(
     if *left > 0.0 {
         *left = (*left - time.delta_secs() * 1.1).max(0.0);
         **edge = BorderColor::all(Color::srgba(1.0, 0.03, 0.12, *left * 0.55));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_raised_card_hides_the_counts_that_it_looks_to_be_over() {
+        let middle = at(4.0, -2.06, 2.6);
+        let size = Vec2::new(1.75, 1.75 * CARD);
+        let covers = |x| hides(middle, size, at(x, -1.5, 0.05));
+        // Being so near to the camera, it seems to be further out than it is.
+        assert!(covers(5.4) && covers(4.0));
+        assert!(!covers(3.2) && !covers(6.6));
     }
 }

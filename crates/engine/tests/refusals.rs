@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    advance, choose, corp_deck, face, facing, in_hand, install, offers, pass_to, runner_deck,
-    started_with,
+    advance, choose, corp_deck, face, facing, in_hand, install, offers, pass_to, ready_to_act,
+    runner_deck, started_with,
 };
 use icebreach_engine::{Choice, Destination, IceKind, Refusal, ServerId, Side};
 
@@ -37,6 +37,21 @@ fn a_card_costs_more_than_there_is() {
     let sure_gamble = in_hand(&game, Side::Runner, "sure_gamble");
     let refusals = game.refusals(Side::Runner, sure_gamble);
     assert_eq!(refusals, [Refusal::Credits { needs: 5, has: 2 }]);
+}
+
+#[test]
+fn an_action_costs_its_click_on_top_of_others() {
+    let runner = runner_deck("rent_rioters", 40);
+    let mut game = started_with(corp_deck("hedge_fund", 30), runner, &["rent_rioters"]);
+    pass_to(&mut game, Side::Runner);
+    let rioters = install(&mut game, "rent_rioters", Destination::Rig);
+    for has in [2, 1] {
+        ready_to_act(&mut game);
+        choose(&mut game, Choice::GainCredit);
+        ready_to_act(&mut game);
+        let refusals = game.refusals(Side::Runner, rioters);
+        assert_eq!(refusals, [Refusal::Clicks { needs: 3, has }]);
+    }
 }
 
 #[test]

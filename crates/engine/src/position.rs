@@ -920,14 +920,15 @@ impl Position {
             }
             let used = *once_per_turn && self.state.used.contains(&(card.id, index));
             ensure(!used, Refusal::Used(Often::OncePerTurn))?;
-            let context = Context::new(side, card);
-            self.check_costs(costs, context)?;
+            // Told together with the click for the action itself.
             let more = costs.iter().map(|cost| match cost {
                 Cost::Clicks(clicks) => *clicks,
                 _ => 0,
             });
             let (needs, has) = (1 + more.sum::<u32>(), player.clicks);
             ensure(needs <= has, Refusal::Clicks { needs, has })?;
+            let context = Context::new(side, card);
+            self.check_costs(costs, context)?;
             effects
                 .iter()
                 .try_for_each(|effect| self.check_target(effect, context))
