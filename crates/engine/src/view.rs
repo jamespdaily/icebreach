@@ -168,6 +168,8 @@ pub struct OwnView {
     /// means anything.
     pub searching: Vec<Card>,
     pub discard: Vec<Card>,
+    /// Which of those the other side cannot see.
+    pub facedown: Vec<ObjectId>,
     pub removed: Vec<Card>,
     pub score_area: Vec<Card>,
     pub points: u32,
@@ -229,6 +231,12 @@ impl View {
                     cards
                 },
                 discard: own.discard.iter().map(|d| d.card).collect(),
+                facedown: own
+                    .discard
+                    .iter()
+                    .filter(|discarded| !discarded.faceup)
+                    .map(|discarded| discarded.card.id)
+                    .collect(),
                 removed: own.removed.clone(),
                 score_area: own.score_area.clone(),
                 points: state.points(viewer),

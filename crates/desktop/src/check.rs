@@ -219,7 +219,7 @@ pub fn drive(
             card.id = format!("copy {number}");
         }
     } else if let Some(side) = step.strip_prefix("turn ") {
-        table.scene.yours = side == "runner";
+        table.scene.runners_turn = side == "runner";
     } else if let Some(words) = step.strip_prefix("type ") {
         for letter in words.chars() {
             commands.write_message(KeyboardInput {

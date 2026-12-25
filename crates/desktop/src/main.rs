@@ -76,9 +76,9 @@ fn main() -> AppExit {
             let session = Session::punishing(check.matchup, seed);
             Table::playing(check.matchup.players(), session)
         }
-        Screen::Game => Table::new(players, seed),
+        Screen::Game => Table::new(picked.you, players, seed),
         Screen::Result => Table::played_out(players, seed),
-        lobby => Table::empty(lobby, players, picked.surprise),
+        lobby => Table::empty(lobby, picked.you, players, picked.surprise),
     };
     table.skip(check.played);
     let shelf = saves::Shelf::new(check.folder());

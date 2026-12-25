@@ -34,7 +34,9 @@ pub fn plugin(app: &mut App) {
 pub struct Picked {
     pub corp: DeckId,
     pub runner: DeckId,
-    /// The Corp is only decided when the game begins.
+    /// The side the player plays.
+    pub you: Side,
+    /// The opponent is only decided when the game begins.
     pub surprise: bool,
 }
 
@@ -49,6 +51,7 @@ impl From<Matchup> for Picked {
         Self {
             corp: DeckId::BuiltIn(matchup.file(Side::Corp)),
             runner: DeckId::BuiltIn(matchup.file(Side::Runner)),
+            you: Side::Runner,
             surprise: false,
         }
     }
@@ -67,6 +70,7 @@ impl Picked {
         Some(Self {
             corp: DeckId::named(corp)?,
             runner: DeckId::named(runner)?,
+            you: Side::Runner,
             surprise: false,
         })
     }
@@ -116,16 +120,21 @@ impl Picked {
     fn decided(self, seed: u64, library: &Library) -> Players {
         let mut players = self.players(library);
         if self.surprise {
-            let corps: Vec<_> = library.playable(Side::Corp).collect();
-            let number = usize::try_from(seed % corps.len() as u64).expect("there are few decks");
-            players.corp = corps[number].1.clone();
+            let opponents: Vec<_> = library.playable(self.you.opponent()).collect();
+            let number = seed % opponents.len() as u64;
+            let number = usize::try_from(number).expect("there are few decks");
+            let deck = opponents[number].1.clone();
+            match self.you {
+                Side::Runner => players.corp = deck,
+                Side::Corp => players.runner = deck,
+            }
         }
         players
     }
 
     /// Where these are picked, or home.
     fn table(self, on: Screen, library: &Library) -> Table {
-        Table::empty(on, self.players(library), self.surprise)
+        Table::empty(on, self.you, self.players(library), self.surprise)
     }
 }
 
@@ -154,7 +163,7 @@ impl Left {
     /// Home, with whoever is in the middle of a game or was picked last.
     pub fn home(&self, picked: Picked, library: &Library) -> Table {
         match &self.game {
-            Some((game, _)) => Table::empty(Screen::Home, game.players.clone(), false),
+            Some((game, _)) => Table::empty(Screen::Home, game.you(), game.players.clone(), false),
             None => picked.table(Screen::Home, library),
         }
     }
@@ -234,7 +243,7 @@ pub fn go(
                 let seed = seed_from_clock();
                 *left = Left::default();
                 *playback = Playback::default();
-                *table = Table::new(picked.decided(seed, &library), seed);
+                *table = Table::new(picked.you, picked.decided(seed, &library), seed);
             }
             Go::Continue => {
                 if let Some((game, shown)) = left.game.take() {
@@ -930,7 +939,7 @@ mod tests {
         let mut app = App::new();
         let picked = Picked::default();
         let library = Library::new(None);
-        let mut table = Table::new(picked.players(&library), 5);
+        let mut table = Table::new(Side::Runner, picked.players(&library), 5);
         table.skip(6);
         let credits = table.scene.credits;
         app.insert_resource(table)

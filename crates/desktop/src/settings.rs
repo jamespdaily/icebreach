@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use bevy::prelude::*;
+use icebreach_engine::Side;
 
 use crate::check::Check;
 use crate::choices::picked_by;
@@ -69,6 +70,10 @@ impl Remembered {
             backgrounds: backgrounds.unwrap_or(usual.backgrounds),
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
+                you: match value("side") {
+                    Some("corp") => Side::Corp,
+                    _ => Side::Runner,
+                },
                 ..decks.unwrap_or(usual.picked)
             },
         }
@@ -76,9 +81,13 @@ impl Remembered {
 
     fn written(self) -> String {
         format!(
-            "backgrounds = {}\ndecks = {}\nsurprise = {}\n",
+            "backgrounds = {}\ndecks = {}\nside = {}\nsurprise = {}\n",
             self.backgrounds.word(),
             self.picked,
+            match self.picked.you {
+                Side::Corp => "corp",
+                Side::Runner => "runner",
+            },
             if self.picked.surprise { "yes" } else { "no" },
         )
     }
@@ -273,6 +282,7 @@ mod tests {
             let own = Picked {
                 corp: DeckId::Own(12),
                 runner: DeckId::Own(3),
+                you: Side::Corp,
                 surprise: true,
             };
             for picked in [Matchup::STARTER.into(), Matchup::ALL[5].into(), own] {

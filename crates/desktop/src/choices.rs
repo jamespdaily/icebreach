@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
+use icebreach_engine::Side;
 use icebreach_play::show::{Prompt, RunShown, Shown};
 
 use crate::cards::{Card, Hovered, left_alone, pointed_at};
@@ -672,10 +673,11 @@ fn keys(
                 && !asks_for_something(table)
             {
                 let number = Control::EndTurn.option(table);
-                let (words, look) = match (scene.yours, number) {
-                    (_, Some(_)) => ("End turn", Look::Main),
-                    (true, None) => ("End turn", Look::Dark),
-                    (false, None) => ("Corp\u{2019}s turn", Look::Dark),
+                let (words, look) = match (scene.yours(), scene.you, number) {
+                    (_, _, Some(_)) => ("End turn", Look::Main),
+                    (true, _, None) => ("End turn", Look::Dark),
+                    (false, Side::Runner, None) => ("Corp\u{2019}s turn", Look::Dark),
+                    (false, Side::Corp, None) => ("Runner\u{2019}s turn", Look::Dark),
                 };
                 ending = Some(pen.key(column, words, &[], look, number.map(Pick::Option)));
             }

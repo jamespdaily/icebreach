@@ -1,6 +1,7 @@
 //! Says whose turn begins, across the middle of the table.
 
 use bevy::prelude::*;
+use icebreach_engine::Side;
 use icebreach_play::show::title;
 
 use crate::game::{Happened, Table};
@@ -26,7 +27,7 @@ pub fn announce(
     letters: Res<Letters>,
     old: Query<Entity, With<Banner>>,
 ) {
-    let Some(yours) = happened
+    let Some(runner) = happened
         .read()
         .filter(|Happened(beat)| beat.kind == "turn")
         .last()
@@ -37,12 +38,17 @@ pub fn announce(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let (whose, who, colour, from) = if yours {
-        let runner = title(table.scene.identity);
-        ("YOUR TURN", runner, theme.runner.accent, -1.0)
+    let (whose, who, colour, from) = if runner {
+        let name = title(table.scene.identity);
+        ("RUNNER\u{2019}S TURN", name, theme.runner.accent, -1.0)
     } else {
-        let corp = title(table.scene.board.identity);
-        ("CORP\u{2019}S TURN", corp, theme.corp.accent, 1.0)
+        let name = title(table.scene.board.identity);
+        ("CORP\u{2019}S TURN", name, theme.corp.accent, 1.0)
+    };
+    let whose = if runner == (table.you() == Side::Runner) {
+        "YOUR TURN"
+    } else {
+        whose
     };
     let brightest = colour.red.max(colour.green).max(colour.blue);
     let colour = Color::from(colour * (1.0 / brightest));

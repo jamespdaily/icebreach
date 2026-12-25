@@ -41,8 +41,9 @@ impl Turn {
 /// Follows the turn. It is only touched while it changes.
 pub fn pass(time: Res<Time>, table: Res<Table>, mut turn: ResMut<Turn>) {
     let running = f32::from(u8::from(table.scene.run.is_some()));
-    let (runner, corp) = match (table.on, table.won()) {
-        (Screen::Game, _) if table.scene.yours => (1.0, 0.0),
+    let runner_won = table.won() == (table.you() == Side::Runner);
+    let (runner, corp) = match (table.on, runner_won) {
+        (Screen::Game, _) if table.scene.runners_turn => (1.0, 0.0),
         (Screen::Game, _) => (0.0, 1.0),
         (Screen::Result, true) => (1.0, -1.0),
         (Screen::Result, false) => (-1.0, 1.0),

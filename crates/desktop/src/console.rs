@@ -186,7 +186,7 @@ fn tagged(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
 /// The clicks of whoever's turn it is.
 fn clicks(commands: &mut Commands, table: &Table, pen: &mut Pen) {
     let scene = &table.scene;
-    let (left, usual, colour) = if scene.yours {
+    let (left, usual, colour) = if scene.runners_turn {
         (scene.clicks, RUNNER_CLICKS, pen.theme.runner.clicks)
     } else {
         (scene.board.clicks, CORP_CLICKS, pen.theme.corp.accent)

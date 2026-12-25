@@ -2,6 +2,7 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
+use icebreach_engine::Side;
 use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::count;
 
@@ -375,7 +376,7 @@ pub fn draw(
                 children![l.text(&table.caption, Size::Strong, INK)]
             )],
         ));
-        if busy && !scene.yours {
+        if busy && !scene.yours() {
             commands.spawn((
                 Redrawn,
                 Caption,
@@ -939,16 +940,16 @@ fn explained(control: Control, table: &Table) -> Explained {
         ),
         Control::Credits => plain(count(scene.credits as usize, "credit"), String::new()),
         Control::EndTurn => plain(
-            if scene.yours {
-                "End turn"
-            } else {
-                "The Corp's turn"
+            match (scene.yours(), scene.you) {
+                (true, _) => "End turn",
+                (false, Side::Runner) => "The Corp's turn",
+                (false, Side::Corp) => "The Runner's turn",
             }
             .to_owned(),
             ending_note(scene, can),
         ),
         Control::Tag if can => plain("Remove 1 tag".to_owned(), String::new()),
-        Control::Tag if scene.yours && table.asking() == "Action" => Explained {
+        Control::Tag if scene.yours() && table.asking() == "Action" => Explained {
             title: "Remove 1 tag".to_owned(),
             costs: vec![(1, "click", false), (2, "credit", true)],
             note: format!("You have {}", count(scene.credits as usize, "credit")),
@@ -982,7 +983,7 @@ fn explained(control: Control, table: &Table) -> Explained {
 
 /// What ending the turn would do, or why it can't end yet.
 fn ending_note(scene: &Scene, can: bool) -> String {
-    if !scene.yours {
+    if !scene.yours() {
         return String::new();
     }
     if !can {

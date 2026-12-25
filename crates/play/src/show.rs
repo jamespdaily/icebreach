@@ -1,4 +1,6 @@
-//! What the screen draws, as plain data. It holds only what the Runner may see.
+//! What the screen draws, as plain data. It holds only what the player may see,
+//! whichever side they play, and is laid out by side: what is on the table is
+//! the Runner's or the Corp's, wherever the player sits.
 
 #![expect(
     missing_docs,
@@ -8,7 +10,7 @@
 use icebreach_engine::ability::Constant;
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Cards, Counter, DamageKind, Effect, Event, InstalledView,
-    ObjectId, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
+    ObjectId, OpponentView, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
 };
 use serde::Serialize;
 
@@ -20,8 +22,10 @@ pub type Name = &'static str;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Scene {
+    /// The side the player plays.
+    pub you: Side,
     /// Whether it is the Runner's turn.
-    pub yours: bool,
+    pub runners_turn: bool,
     /// Who the Runner is.
     pub identity: Name,
     /// The id of that card, which keeps it when it is turned over.
@@ -40,10 +44,13 @@ pub struct Scene {
     pub tags: u32,
     /// Core damage the Runner has taken.
     pub core_damage: u32,
-    /// How many cards the Runner may keep at the end of a turn. Below 0 they
-    /// are flatlined then.
+    /// How many cards the player may keep at the end of a turn. A Runner who may
+    /// keep fewer than 0 is flatlined then.
     pub maximum_hand_size: i32,
+    /// The player's own hand: the grip, or the cards in HQ.
     pub hand: Vec<CardShown>,
+    /// How many cards are in the grip.
+    pub grip: usize,
     pub rig: Vec<CardShown>,
     /// Credits for the current run only: on a card being played, or because of
     /// bad publicity.
@@ -56,12 +63,19 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Whether it is the player's turn.
+    #[must_use]
+    pub fn yours(&self) -> bool {
+        self.runners_turn == (self.you == Side::Runner)
+    }
+
     /// A table with nothing on it but the two identities. The Corp's can be one
     /// that nobody knows yet.
     #[must_use]
-    pub fn empty(runner: Name, corp: Option<Name>) -> Self {
+    pub fn empty(you: Side, runner: Name, corp: Option<Name>) -> Self {
         Self {
-            yours: true,
+            you,
+            runners_turn: you == Side::Runner,
             identity: runner,
             identity_id: String::new(),
             credits: 0,
@@ -77,6 +91,7 @@ impl Scene {
             core_damage: 0,
             maximum_hand_size: 0,
             hand: Vec::new(),
+            grip: 0,
             rig: Vec::new(),
             run_credits: 0,
             board: Board {
@@ -88,6 +103,7 @@ impl Scene {
                 hand: 0,
                 deck: 0,
                 archives: (Vec::new(), 0),
+                facedown: Vec::new(),
                 points: 0,
                 scored: Vec::new(),
                 on_scored: Vec::new(),
@@ -118,6 +134,8 @@ pub struct Board {
     pub deck: usize,
     /// Cards in Archives, face up and face down.
     pub archives: (Vec<Name>, usize),
+    /// What those that lie face down are, for the Corp.
+    pub facedown: Vec<Name>,
     pub points: u32,
     pub scored: Vec<Name>,
     /// Agenda counters on each of those.
@@ -160,11 +178,15 @@ pub struct ServerShown {
     pub root: Vec<RootShown>,
 }
 
-/// A place in front of a server, and what stands there if it is face up.
+/// A place in front of a server, and what stands there if the player knows.
 #[derive(Clone, Debug, Serialize)]
 pub struct PieceShown {
     pub id: String,
     pub ice: Option<IceShown>,
+    /// Whether it is rezzed.
+    pub faceup: bool,
+    /// What it costs to rez, for the Corp while it is not.
+    pub rez: Option<u32>,
     pub advancement: u32,
     /// Virus counters on it.
     pub virus: u32,
@@ -176,6 +198,13 @@ pub struct PieceShown {
 pub struct RootShown {
     pub id: String,
     pub name: Option<Name>,
+    /// Whether both players can see it.
+    pub faceup: bool,
+    /// What it costs to rez, for the Corp while it is not.
+    pub rez: Option<u32>,
+    /// How many advancement counters it takes to score, if it is an agenda that
+    /// the player knows.
+    pub requirement: Option<u32>,
     pub credits: u32,
     pub power: u32,
     pub virus: u32,
@@ -205,8 +234,10 @@ pub struct IceShown {
 #[derive(Clone, Debug, Serialize)]
 pub struct RunShown {
     pub server: String,
-    /// The ice in front of the Runner, once it is face up.
+    /// The ice in front of the Runner, if the player knows it.
     pub ice: Option<IceShown>,
+    /// Whether it is rezzed.
+    pub faceup: bool,
     pub at_ice: bool,
     pub encountering: bool,
     pub broken: Vec<bool>,
@@ -224,6 +255,15 @@ pub struct Prompt {
     pub options: Vec<Shown>,
 }
 
+/// Where a card can be put at a server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Spot {
+    /// The server, or `None` for a new one.
+    pub server: Option<String>,
+    /// Whether it goes in front of it, as ice, and not in its root.
+    pub ice: bool,
+}
+
 /// One thing the player can pick.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Shown {
@@ -239,6 +279,8 @@ pub struct Shown {
     pub onto: Option<String>,
     /// The server it is about.
     pub server: Option<String>,
+    /// Where it would install a card, if that is at a server.
+    pub at: Option<Spot>,
     /// Whether it goes on, stops or declines, rather than being one of several
     /// things to pick from.
     pub goes_on: bool,
@@ -264,10 +306,38 @@ pub struct ScoreArea {
     pub counters: Vec<u32>,
 }
 
+/// Whose view this is.
+pub fn reader(view: &View) -> Side {
+    view.own.identity.def.side
+}
+
+/// What both players can see of one of them.
+pub fn seat(view: &View, side: Side) -> OpponentView {
+    if side != reader(view) {
+        return view.opponent.clone();
+    }
+    let own = &view.own;
+    let faceup = |card: &&Card| !own.facedown.contains(&card.id);
+    OpponentView {
+        identity: own.identity,
+        credits: own.credits,
+        clicks: own.clicks,
+        hand_size: own.hand.len(),
+        deck_size: own.deck_size,
+        discard: own.discard.iter().filter(faceup).copied().collect(),
+        facedown_discards: own.facedown.len(),
+        removed: own.removed.clone(),
+        score_area: own.score_area.clone(),
+        points: own.points,
+        points_to_win: own.points_to_win,
+    }
+}
+
 pub fn score_area(view: &View) -> ScoreArea {
-    let area = &view.own.score_area;
+    let runner = seat(view, Side::Runner);
+    let area = &runner.score_area;
     ScoreArea {
-        points: view.own.points,
+        points: runner.points,
         agendas: names(area),
         counters: area
             .iter()
@@ -297,10 +367,33 @@ pub struct Beat {
     pub rig: Option<Vec<CardShown>>,
     /// The Runner's score area just after, when this changed it.
     pub score_area: Option<ScoreArea>,
-    /// Whether a card the Runner played or installed came from their grip.
-    pub from_grip: bool,
-    /// The Runner's maximum hand size, which cards and core damage change.
+    /// The cards the players hold and have used up, just after. A Runner sees
+    /// each card of their own come and go, so only the last of a few beats has it.
+    pub cards_held: Option<CardsHeld>,
+    /// Whether a card the player played or installed came from their hand.
+    pub from_hand: bool,
+    /// The player's maximum hand size, which cards and core damage change.
     pub maximum_hand_size: i32,
+}
+
+/// What the Corp sees of its own hand, and of the Runner's cards that are not
+/// installed.
+#[derive(Clone, Debug, Serialize)]
+pub struct CardsHeld {
+    pub hand: Vec<CardShown>,
+    pub grip: usize,
+    pub deck: usize,
+    pub heap: Vec<Name>,
+}
+
+pub fn cards_held(view: &View) -> CardsHeld {
+    let runner = seat(view, Side::Runner);
+    CardsHeld {
+        hand: hand(view),
+        grip: runner.hand_size,
+        deck: runner.deck_size,
+        heap: names(&runner.discard),
+    }
 }
 
 /// A card's title, as printed.
@@ -326,9 +419,9 @@ pub fn id(id: ObjectId) -> String {
     serde_json::to_string(&id).unwrap_or_default()
 }
 
-/// The Runner's grip, with a card waiting for them to make room for it.
+/// The player's hand, with a card waiting for them to make room for it.
 pub fn hand(view: &View) -> Vec<CardShown> {
-    let waiting = view.installing.filter(|card| card.side == Side::Runner);
+    let waiting = view.installing.filter(|card| card.side == reader(view));
     let waiting = waiting.and_then(|installing| installing.card.known);
     let hand = view.own.hand.iter().copied();
     hand.chain(waiting).map(card).collect()
@@ -395,10 +488,18 @@ pub fn rig(view: &View) -> Vec<CardShown> {
     cards.collect()
 }
 
-/// Ice, if it is face up.
+/// Ice, if it is face up or the player's own.
 pub fn ice(view: &View, installed: &InstalledView) -> Option<IceShown> {
-    let card = installed.card.known.filter(|_| installed.faceup)?;
-    Some(face_up_ice(view, card, installed.strength))
+    let yours = reader(view) == Side::Corp;
+    let card = installed.card.known.filter(|_| installed.faceup || yours)?;
+    Some(known_ice(view, card, installed.strength))
+}
+
+/// What a card of the player's costs to rez, if it is not rezzed.
+fn rez_cost(view: &View, installed: &InstalledView) -> Option<u32> {
+    let yours = reader(view) == Side::Corp && !installed.faceup;
+    let def = installed.card.known.filter(|_| yours)?.def;
+    (!matches!(def.card_type, CardType::Agenda { .. })).then_some(def.cost)
 }
 
 /// The subroutines on ice, with any it has gained for the encounter.
@@ -434,7 +535,7 @@ fn subroutines(view: &View, ice: Card) -> Vec<&'static [Effect]> {
     })
 }
 
-fn face_up_ice(view: &View, card: Card, strength: Option<u32>) -> IceShown {
+fn known_ice(view: &View, card: Card, strength: Option<u32>) -> IceShown {
     IceShown {
         name: card.def.id,
         title: card.def.title,
@@ -443,12 +544,25 @@ fn face_up_ice(view: &View, card: Card, strength: Option<u32>) -> IceShown {
         place: text::place(card.def),
         subroutines: subroutines(view, card)
             .into_iter()
-            .map(text::subroutine)
+            .map(|effects| {
+                let (main, more) = text::subroutine(effects);
+                let told = |text: &str| text::told_to(reader(view), text);
+                (told(&main), told(&more))
+            })
             .collect(),
     }
 }
 
-/// The Corp's side, as the Runner sees it.
+/// The subroutines printed on ice that is not in play, for this reader.
+pub fn printed(reader: Side, def: &CardDef) -> Vec<(String, String)> {
+    let subroutines = def.subroutines().map(|effects| {
+        let (main, more) = text::subroutine(effects);
+        (text::told_to(reader, &main), text::told_to(reader, &more))
+    });
+    subroutines.collect()
+}
+
+/// The Corp's side, as the player sees it.
 pub fn board(view: &View) -> Board {
     let server = |server: &icebreach_engine::ServerView| ServerShown {
         name: text::server(server.id),
@@ -459,6 +573,8 @@ pub fn board(view: &View) -> Board {
             .map(|installed| PieceShown {
                 id: id(installed.card.id),
                 ice: ice(view, installed),
+                faceup: installed.faceup,
+                rez: rez_cost(view, installed),
                 advancement: installed.counters[Counter::Advancement],
                 virus: installed.counters[Counter::Virus],
                 note: if installed.blank && installed.faceup {
@@ -474,6 +590,9 @@ pub fn board(view: &View) -> Board {
             .map(|installed| RootShown {
                 id: id(installed.card.id),
                 name: installed.card.known.map(|card| card.def.id),
+                faceup: installed.faceup,
+                rez: rez_cost(view, installed),
+                requirement: installed.requirement,
                 credits: installed.counters[Counter::Credit],
                 power: installed.counters[Counter::Power],
                 virus: installed.counters[Counter::Virus],
@@ -482,7 +601,9 @@ pub fn board(view: &View) -> Board {
             })
             .collect(),
     };
-    let corp = &view.opponent;
+    let corp = seat(view, Side::Corp);
+    let facedown = view.own.discard.iter();
+    let facedown = facedown.filter(|card| view.own.facedown.contains(&card.id));
     Board {
         identity: corp.identity.def.id,
         on_identity: counters_on(view, corp.identity.id, Counter::Power),
@@ -492,6 +613,7 @@ pub fn board(view: &View) -> Board {
         hand: corp.hand_size,
         deck: corp.deck_size,
         archives: (names(&corp.discard), corp.facedown_discards),
+        facedown: facedown.map(|card| card.def.id).collect(),
         points: corp.points,
         points_to_win: corp.points_to_win,
         mark: view.mark.map(text::server),
@@ -527,6 +649,7 @@ pub fn run(view: &View) -> Option<RunShown> {
     Some(RunShown {
         server: text::server(run.server),
         ice: here.and_then(|here| ice(view, here)),
+        faceup: here.is_some_and(|here| here.faceup),
         at_ice: here.is_some(),
         encountering: run.encounter.is_some(),
         broken: run
@@ -678,9 +801,18 @@ pub fn count_back(beats: &mut [Beat]) {
     }
 }
 
-/// Turns an event the Runner may see into something to animate. `view` is how
+/// Turns an event the player may see into something to animate. `view` is how
 /// things stood just after it.
+///
+/// Nothing is said of what the player did themselves, if it can be seen anyway.
 pub fn beat(event: &Event, view: &View) -> Option<Beat> {
+    let reader = reader(view);
+    // What the other player did, and nothing if it was this one.
+    let of_other = |side: Side, did: String| match side {
+        side if side == reader => String::new(),
+        Side::Corp => format!("The Corp {did}"),
+        Side::Runner => format!("You {did}"),
+    };
     let who = |side: Side| {
         if side == Side::Runner {
             "You"
@@ -706,23 +838,17 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
     };
     let beat = match event {
         Event::CreditsGained { side, amount, .. } => Beat {
-            say: match side {
-                Side::Corp => format!(
-                    "The Corp gained {}",
-                    text::count(*amount as usize, "credit")
-                ),
-                Side::Runner => String::new(),
-            },
+            say: of_other(
+                *side,
+                format!("gained {}", text::count(*amount as usize, "credit")),
+            ),
             ..plain("credits_gained", *side, *amount)
         },
         Event::CreditsTaken { side, card, amount } => Beat {
             cards: vec![card.def.id],
-            say: match side {
-                Side::Corp => {
-                    let credits = text::count(*amount as usize, "credit");
-                    format!("The Corp took {credits} from {}", card.def.title)
-                }
-                Side::Runner => String::new(),
+            say: {
+                let credits = text::count(*amount as usize, "credit");
+                of_other(*side, format!("took {credits} from {}", card.def.title))
             },
             ..plain("credits_gained", *side, *amount)
         },
@@ -748,10 +874,10 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         Event::CreditsLost { side, amount } => plain("credits_spent", *side, *amount),
         Event::ClicksSpent { side, amount } => plain("clicks_spent", *side, *amount),
         Event::ClicksLost { side, amount } => Beat {
-            say: match side {
-                Side::Corp => format!("The Corp lost {}", text::count(*amount as usize, "click")),
-                Side::Runner => String::new(),
-            },
+            say: of_other(
+                *side,
+                format!("lost {}", text::count(*amount as usize, "click")),
+            ),
             ..plain("clicks_spent", *side, *amount)
         },
         Event::TurnBegan { side, .. } => Beat {
@@ -764,10 +890,10 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Drew { side, cards } => Beat {
             cards: names_of(cards),
-            say: match side {
-                Side::Corp => format!("The Corp drew {}", text::count(amount_of(cards), "card")),
-                Side::Runner => String::new(),
-            },
+            say: of_other(
+                *side,
+                format!("drew {}", text::count(amount_of(cards), "card")),
+            ),
             ..plain("drew", *side, u32::try_from(amount_of(cards)).ok()?)
         },
         Event::Played { side, card } => Beat {
@@ -801,7 +927,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ice: card
                 .def
                 .is_ice()
-                .then(|| face_up_ice(view, *card, strength(view, *card))),
+                .then(|| known_ice(view, *card, strength(view, *card))),
             cards: vec![card.def.id],
             say: format!("The Corp rezzed {}", card.def.title),
             server: holding(view, card.id).unwrap_or_default(),
@@ -833,6 +959,10 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::RunBegan { server, .. } => Beat {
             server: named(*server),
+            say: match reader {
+                Side::Corp => format!("You run on {}", named(*server)),
+                Side::Runner => format!("Running {}", named(*server)),
+            },
             ..plain("run_began", Side::Runner, 0)
         },
         Event::IceApproached { card } => Beat {
@@ -842,7 +972,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain("ice_approached", Side::Runner, 0)
         },
         Event::IceEncountered { card } => Beat {
-            ice: Some(face_up_ice(view, *card, strength(view, *card))),
+            ice: Some(known_ice(view, *card, strength(view, *card))),
             ..plain("ice_encountered", Side::Runner, 0)
         },
         Event::StrengthGained { card, amount } => Beat {
@@ -917,14 +1047,17 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain("subroutine_fired", Side::Corp, 0)
         },
         Event::IcePassed { rezzed } => Beat {
-            say: if *rezzed {
+            say: if *rezzed || reader == Side::Corp {
                 String::new()
             } else {
                 "The Corp didn't rez it".to_owned()
             },
             ..plain("ice_passed", Side::Runner, u32::from(*rezzed))
         },
-        Event::JackedOut => plain("jacked_out", Side::Runner, 0),
+        Event::JackedOut => Beat {
+            say: "You jacked out".to_owned(),
+            ..plain("jacked_out", Side::Runner, 0)
+        },
         Event::ServerApproached { server } => Beat {
             server: named(*server),
             ..plain("server_approached", Side::Runner, 0)
@@ -936,10 +1069,14 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Accessed { card, .. } => Beat {
             cards: name(card).into_iter().collect(),
+            say: card.known.map_or_else(String::new, |card| {
+                of_other(Side::Runner, format!("accessed {}", card.def.title))
+            }),
             ..plain("accessed", Side::Runner, 0)
         },
         Event::Stolen { card, .. } => Beat {
             cards: vec![card.def.id],
+            say: format!("You stole {}", card.def.title),
             ..plain("stolen", Side::Runner, 0)
         },
         Event::Trashed { side, card, .. } => Beat {
@@ -967,7 +1104,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 (Some(card), [host]) => format!("{} went onto {}", card.def.title, title(host)),
                 _ => String::new(),
             },
-            from_grip: *from == Origin::Hand,
+            from_hand: *from == Origin::Hand && reader == Side::Runner,
             ..plain("loaded", Side::Runner, 0)
         },
         Event::Attached { card, on } => Beat {
@@ -1103,7 +1240,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain("looked_at_rd", Side::Runner, 0)
         },
         Event::SubroutineGained { card, effects, .. } => Beat {
-            ice: Some(face_up_ice(view, *card, strength(view, *card))),
+            ice: Some(known_ice(view, *card, strength(view, *card))),
             say: format!(
                 "{} gained a subroutine: {}",
                 card.def.title,
@@ -1310,7 +1447,10 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         _ => return None,
     };
-    Some(beat)
+    Some(Beat {
+        say: text::told_to(reader, &beat.say),
+        ..beat
+    })
 }
 
 /// The name of a card in the rig, if it is there.

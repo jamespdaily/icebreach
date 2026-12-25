@@ -1,5 +1,7 @@
 //! What things are called, and how amounts are written.
 
+use std::sync::LazyLock;
+
 use icebreach_engine::ability::{
     Amount, Change, Cost, Count, Counter, Do, Duration, Filter, Forbidden, Pick, Price, RigType,
     Scope, Stat, Where, Which, Zone,
@@ -441,6 +443,153 @@ pub fn within(text: &str) -> String {
     first.unwrap_or_default() + letters.as_str()
 }
 
+/// What was written to the Runner, in words for this reader.
+///
+/// Everything on the table is written once, with the Runner as "you". For the
+/// Corp this turns it round: "The Corp trashes one of your programs" becomes
+/// "You trash one of the Runner's programs".
+pub fn told_to(reader: Side, text: &str) -> String {
+    match reader {
+        Side::Runner => text.to_owned(),
+        Side::Corp => {
+            let mut named = MISTAKEN.iter().filter(|title| text.contains(**title));
+            match named
+                .next()
+                .and_then(|title| text.split_once(title).map(|it| (it, title)))
+            {
+                Some(((before, after), title)) => {
+                    format!(
+                        "{}{title}{}",
+                        told_to(reader, before),
+                        told_to(reader, after)
+                    )
+                }
+                None => turned_round(text),
+            }
+        }
+    }
+}
+
+/// Titles that say "you" or "lose", but do not talk to anyone.
+static MISTAKEN: LazyLock<Vec<&str>> = LazyLock::new(|| {
+    let titles = icebreach_engine::cards::all().iter().map(|def| def.title);
+    titles
+        .filter(|title| turned_round(title) != *title)
+        .collect()
+});
+
+/// Who the word before was, which tells what form a verb takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    /// It was "the Corp", and is "you" now.
+    Corp,
+    /// It was "you", and is "the Runner" now.
+    Runner,
+    None,
+}
+
+impl Subject {
+    /// Nobody, if the sentence stops there.
+    const fn unless(self, mark: &str) -> Self {
+        if mark.is_empty() { self } else { Self::None }
+    }
+}
+
+fn turned_round(text: &str) -> String {
+    let mut words = text.split(' ').peekable();
+    let mut all: Vec<String> = Vec::new();
+    let mut subject = Subject::None;
+    while let Some(word) = words.next() {
+        let next = words.peek().copied().unwrap_or_default();
+        // A name is not to be mistaken for the player: "the Corp" is only ever
+        // followed by what it does.
+        let bare = word.trim_end_matches(['.', ',', '?', '!', ':', ';']);
+        let mark = &word[bare.len()..];
+        let capital = word.starts_with(char::is_uppercase);
+        let as_before = |said: &str| {
+            let said = if capital {
+                sentence(said)
+            } else {
+                said.to_owned()
+            };
+            format!("{said}{mark}")
+        };
+        let (said, then) = match bare {
+            "the" | "The" if next.starts_with("Corp") => {
+                let corp = words.next().unwrap_or_default();
+                let mark = corp.trim_start_matches("Corp");
+                let said = match mark.strip_prefix("'s") {
+                    Some(mark) => format!("your{mark}"),
+                    None => format!("you{mark}"),
+                };
+                (as_before(&said), Subject::Corp.unless(mark))
+            }
+            "Corp" if !next.starts_with("card") => (as_before("you"), Subject::Corp.unless(mark)),
+            "you" | "You" => (as_before("the Runner"), Subject::Runner.unless(mark)),
+            "your" | "Your" => {
+                let one_of_a_kind = ["grip", "stack", "heap", "rig"];
+                let next = next.trim_end_matches(['.', ',', '?', '!', ':']);
+                if one_of_a_kind.contains(&next) {
+                    (as_before("the"), Subject::None)
+                } else {
+                    (as_before("the Runner's"), Subject::None)
+                }
+            }
+            verb if subject == Subject::Corp => (as_before(&with_you(verb)), Subject::None),
+            verb if subject == Subject::Runner => (as_before(&with_them(verb)), Subject::None),
+            // What a card tells the Runner to do, it lets the Corp do to them.
+            "take" | "Take" if text.contains(" tag") => {
+                (as_before("give the Runner"), Subject::None)
+            }
+            "lose" | "Lose" => (as_before("make the Runner lose"), Subject::None),
+            _ => (word.to_owned(), Subject::None),
+        };
+        subject = then;
+        all.push(said);
+    }
+    all.join(" ")
+}
+
+/// A verb that followed "the Corp", as it follows "you".
+fn with_you(verb: &str) -> String {
+    match verb {
+        "has" => "have".to_owned(),
+        "is" => "are".to_owned(),
+        "was" => "were".to_owned(),
+        "does" => "do".to_owned(),
+        verb if ["shes", "ches", "sses", "xes"]
+            .iter()
+            .any(|end| verb.ends_with(end)) =>
+        {
+            verb[..verb.len() - 2].to_owned()
+        }
+        verb => verb.strip_suffix('s').unwrap_or(verb).to_owned(),
+    }
+}
+
+/// A verb that followed "you", as it follows "the Runner".
+fn with_them(verb: &str) -> String {
+    const SAME: [&str; 26] = [
+        "may", "can", "can't", "could", "would", "must", "had", "took", "drew", "lost", "found",
+        "put", "got", "chose", "beat", "spent", "stole", "made", "broke", "ran", "didn't", "bid",
+        "won", "back", "out", "to",
+    ];
+    match verb {
+        "have" => "has".to_owned(),
+        "are" => "is".to_owned(),
+        "were" => "was".to_owned(),
+        "do" => "does".to_owned(),
+        verb if verb.is_empty() || SAME.contains(&verb) || verb.ends_with("ed") => verb.to_owned(),
+        verb if ["sh", "ch", "ss", "x"]
+            .iter()
+            .any(|end| verb.ends_with(end)) =>
+        {
+            format!("{verb}es")
+        }
+        verb => format!("{verb}s"),
+    }
+}
+
 /// "No ice", "1 piece of ice", "2 pieces of ice".
 pub fn pieces(ice: usize) -> String {
     match ice {
@@ -450,8 +599,13 @@ pub fn pieces(ice: usize) -> String {
     }
 }
 
-/// What picking one of the Runner's options does.
-pub fn option(effects: &[Effect]) -> String {
+/// What picking one of the options a card gives this player does, in words for
+/// them.
+pub fn option(effects: &[Effect], by: Side) -> String {
+    let deck = match by {
+        Side::Corp => "R&D",
+        Side::Runner => "your stack",
+    };
     let all = effects.iter().map(|effect| match effect {
         Effect::GainClicks(clicks) => format!("gain {}", count(*clicks as usize, "click")),
         Effect::Run(plan) => format!("run {}", servers(plan.servers)),
@@ -466,32 +620,74 @@ pub fn option(effects: &[Effect]) -> String {
                 Price::LessEach(of) => format!(", paying 1 credit less for each {}", each_of(of)),
                 Price::Free | Price::NoCredits => " for free".to_owned(),
             };
-            let from = place_of(&install.from, Side::Runner);
+            let from = place_of(&install.from, by);
             format!("install {} from {from}{price}", a(&install.like))
         }
         Effect::Draw(cards) => format!("draw {}", number(*cards, "card")),
         Effect::RemoveTags(1) => "remove 1 tag".to_owned(),
         Effect::RemoveTags(tags) => format!("remove up to {tags} tags"),
-        Effect::RemoveBadPublicity(amount) => {
-            format!("the Corp removes {amount} bad publicity")
+        Effect::ClicksNextTurn(side, clicks) => {
+            let who = if *side == by {
+                "you have"
+            } else {
+                match side {
+                    Side::Corp => "the Corp has",
+                    Side::Runner => "the Runner has",
+                }
+            };
+            let compared = if *clicks < 0 { "fewer" } else { "more" };
+            let clicks = count(clicks.unsigned_abs() as usize, "click");
+            format!("{who} {clicks} {compared} next turn")
         }
-        Effect::Pick(pick) => picking(pick, Side::Runner),
+        Effect::LookAtTop { cards, then, deck } => {
+            let top = told_to(by, &top_of(*cards, *deck));
+            let look = format!("look at the top {top}");
+            match first_pick(then) {
+                Some(pick) if pick.then == Do::Arrange => format!("{look} and arrange them"),
+                Some(pick) if pick.then == Do::Reveal => {
+                    format!("{look}, to reveal {}", a(&pick.like))
+                }
+                _ if then[..] == [Effect::RevealLookedAt] => format!("reveal the top {top}"),
+                _ => look,
+            }
+        }
+        Effect::MayPlay(_, like) => format!("play {}", a(like)),
+        Effect::NameType(kind) => format!("choose {}", types_of_card(*kind)),
+        Effect::PayAsMany(up_to, _) => {
+            let of = told_to(by, &each_of(*up_to));
+            format!("pay up to 1 credit for each {of}")
+        }
+        Effect::SetOtherSide(id) => {
+            let side = icebreach_engine::cards::find(id);
+            let title = side.map_or("the other side", |def| def.title);
+            format!("choose {title} in secret")
+        }
+        Effect::TakeDifferentAction => {
+            "take an action you have not taken this turn, for 1 click less".to_owned()
+        }
+        // The Runner cannot remove bad publicity, but some of their cards make
+        // the Corp do it.
+        Effect::RemoveBadPublicity(amount) => match by {
+            Side::Corp => format!("remove {amount} bad publicity"),
+            Side::Runner => format!("the Corp removes {amount} bad publicity"),
+        },
+        Effect::Pick(pick) => told_to(by, &picking(pick, by)),
         Effect::AccessHq => "access a card in HQ at random".to_owned(),
         Effect::GainCredits(amount) => format!("gain {}", number(*amount, "credit")),
         Effect::Dig { like, cards, .. } => format!(
-            "turn over your stack until {} turn up, and install 1 of them for free",
+            "turn over {deck} until {} turn up, and install 1 of them for free",
             kinds(*cards, like)
         ),
-        Effect::Shuffle => "shuffle your stack".to_owned(),
-        Effect::Search(like) => format!("search your stack for {}", a(like)),
+        Effect::Shuffle => format!("shuffle {deck}"),
+        Effect::Search(like) => format!("search {deck} for {}", a(like)),
         Effect::EncounteredBecomes(kind) => format!("make it a {}", kind_of_ice(*kind)),
         Effect::BecomeKind(kind) => format!("become a {}", kind_of_ice(*kind)),
-        Effect::As(Side::Runner, effects) => within(&option(effects)),
+        Effect::As(side, effects) if *side == by => within(&option(effects, by)),
         Effect::AddToScoreArea(points) => {
             let unit = if points.abs() == 1 { "point" } else { "points" };
             format!("add it to your score area as an agenda worth {points} {unit}")
         }
-        Effect::ShuffleThisIn => "shuffle it into your stack".to_owned(),
+        Effect::ShuffleThisIn => format!("shuffle it into {deck}"),
         Effect::RemoveThis => "it is removed from the game".to_owned(),
         Effect::Trash(Which::This) => "trash it".to_owned(),
         Effect::Pay { costs, then } => {
@@ -499,17 +695,41 @@ pub fn option(effects: &[Effect]) -> String {
             if then.is_empty() {
                 costs.join(" and ")
             } else {
-                format!("{} to {}", costs.join(" and "), within(&option(then)))
+                paying_for(&costs.join(" and "), &within(&option(then, by)))
             }
         }
-        other => subroutine(std::slice::from_ref(other)).0,
+        other => told_to(by, &subroutine(std::slice::from_ref(other)).0),
     });
-    let all: Vec<String> = all.collect();
+    let all: Vec<String> = all.map(|one| within(&one)).collect();
     if all.is_empty() {
         "Decline".to_owned()
     } else {
         sentence(&all.join(", then "))
     }
+}
+
+/// "Pay 2 credits to draw 1 card". What comes of it is not always something the
+/// player does.
+fn paying_for(costs: &str, then: &str) -> String {
+    let happens = ["the Runner ", "the Corp ", "you "];
+    if happens.iter().any(|who| then.starts_with(who)) {
+        format!("{costs} so that {then}")
+    } else if then.starts_with(|letter: char| letter.is_ascii_digit()) {
+        format!("{costs} to do {then}")
+    } else {
+        format!("{costs} to {then}")
+    }
+}
+
+/// What is first picked among the cards looked at.
+fn first_pick(effects: &[Effect]) -> Option<&Pick> {
+    effects
+        .iter()
+        .flat_map(Effect::all)
+        .find_map(|effect| match effect {
+            Effect::Pick(pick) => Some(pick),
+            _ => None,
+        })
 }
 
 /// "card of R&D", "3 cards of your stack".
@@ -601,7 +821,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             ..
         } => match first {
             RigType::Event => (
-                "Corp may trash a card of the type it chose".to_owned(),
+                "Corp may trash a card of the chosen type".to_owned(),
                 String::new(),
             ),
             _ => Default::default(),
@@ -633,6 +853,14 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             let kind = kind_of_damage(*kind);
             let of = each_of(*of);
             (format!("{each} {kind} damage for each {of}"), String::new())
+        }
+        Effect::Damage(kind, Amount::AtMost(most, of)) => {
+            let kind = kind_of_damage(*kind);
+            let of = each_of(*of);
+            (
+                format!("1 {kind} damage for each {of}"),
+                format!("up to {most}"),
+            )
         }
         Effect::Damage(kind, amount) => {
             let cards = number(*amount, "card");
@@ -676,7 +904,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         ),
         effect if reading::advances(effect) => (
             "Corp may place 1 advancement counter".to_owned(),
-            "on any card it can advance".to_owned(),
+            "on any card that can be advanced".to_owned(),
         ),
         Effect::Install(install) if install.like == Filter::Ice => {
             let from = place_of(&install.from, Side::Corp);
@@ -757,7 +985,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             ..
         } => (
             format!("Reveal the top {}", top_of(*cards, Side::Runner)),
-            "the Corp adds 1 of them to your grip and gains its cost".to_owned(),
+            "1 of them goes to your grip and the Corp gains its cost".to_owned(),
         ),
         Effect::Place(kind, amount, which) => {
             let on = match which {
@@ -774,7 +1002,10 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             format!("Lose {}", count(*clicks as usize, "click")),
             String::new(),
         ),
-        Effect::As(_, effects) if effects.len() == 1 => match &effects[0] {
+        Effect::As(side, effects) if effects.len() == 1 => match &effects[0] {
+            Effect::GainCredits(amount) if *side == Side::Runner => {
+                plain(&format!("You gain {}", number(*amount, "credit")))
+            }
             Effect::Draw(cards) => (format!("Draw {}", number(*cards, "card")), String::new()),
             effect => subroutine(std::slice::from_ref(effect)),
         },
@@ -903,7 +1134,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
             format!("The ice becomes a {}", kind_of_ice(*kind)),
             "for the rest of this encounter".to_owned(),
         ),
-        Effect::NameType(kind) => plain(&format!("Choose {}s", type_of_card(*kind))),
+        Effect::NameType(kind) => plain(&format!("Choose {}", types_of_card(*kind))),
         Effect::Whenever(watch) => (in_one(&watch.effects), during(watch.until).to_owned()),
         Effect::RepeatWhile(condition, effects) => {
             (in_one(effects), format!("and again {}", when(condition)))
@@ -1117,6 +1348,16 @@ const fn type_of_card(kind: RigType) -> &'static str {
     }
 }
 
+/// "programs", "pieces of hardware".
+const fn types_of_card(kind: RigType) -> &'static str {
+    match kind {
+        RigType::Event => "events",
+        RigType::Hardware => "pieces of hardware",
+        RigType::Program => "programs",
+        RigType::Resource => "resources",
+    }
+}
+
 /// What has to be true, such as "if you are tagged", in words for the Runner.
 fn when(condition: &Condition) -> String {
     match condition {
@@ -1320,6 +1561,52 @@ mod tests {
     use super::*;
     use icebreach_engine::cards;
 
+    #[test]
+    fn what_is_written_to_the_runner_can_be_told_to_the_corp() {
+        for (runner, corp) in [
+            (
+                "The Corp trashes one of your programs.",
+                "You trash one of the Runner's programs.",
+            ),
+            (
+                "You take 2 tags. The run ends.",
+                "The Runner takes 2 tags. The run ends.",
+            ),
+            ("Take 1 tag", "Give the Runner 1 tag"),
+            ("Lose 1 click", "Make the Runner lose 1 click"),
+            ("Corp may rez ice", "You may rez ice"),
+            (
+                "if the Corp has more credits than you",
+                "if you have more credits than the Runner",
+            ),
+            (
+                "unless you pay 3 credits",
+                "unless the Runner pays 3 credits",
+            ),
+            (
+                "3 net damage would flatline you.",
+                "3 net damage would flatline the Runner.",
+            ),
+            (
+                "The Corp took 3 credits from Nico Campaign",
+                "You took 3 credits from Nico Campaign",
+            ),
+            (
+                "Shuffle your grip into your stack",
+                "Shuffle the grip into the stack",
+            ),
+            ("The Corp's turn", "Your turn"),
+            ("Your turn", "The Runner's turn"),
+            (
+                "You lost Your Digital Life",
+                "The Runner lost Your Digital Life",
+            ),
+        ] {
+            assert_eq!(told_to(Side::Corp, runner), corp);
+            assert_eq!(told_to(Side::Runner, runner), runner);
+        }
+    }
+
     /// The page has no lights to draw for a plain gate's subroutines.
     #[test]
     fn all_ice_has_a_place_of_its_own() {
@@ -1334,6 +1621,7 @@ mod tests {
             for effects in def.subroutines() {
                 let (main, more) = subroutine(effects);
                 let all = format!("{main}: {more}");
+                let all = format!("{all} / {}", told_to(Side::Corp, &all));
                 println!("{}: {all}", def.id);
                 assert!(
                     !main.is_empty() && !all.contains(['(', '{']),

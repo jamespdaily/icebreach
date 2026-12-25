@@ -302,13 +302,14 @@ pub fn light_area(
 
 #[cfg(test)]
 mod tests {
+    use icebreach_engine::Side;
 
     use super::*;
 
     #[test]
     fn a_held_card_goes_back_once_the_table_changes() {
         let mut app = App::new();
-        let table = Table::new(icebreach_play::Matchup::STARTER.players(), 1);
+        let table = Table::new(Side::Runner, icebreach_play::Matchup::STARTER.players(), 1);
         app.insert_resource(table)
             .init_resource::<Playback>()
             .init_resource::<Dragging>()
@@ -369,6 +370,7 @@ mod tests {
         let landing = |id: &str, option| Landing {
             option,
             on: Some(id.to_owned()),
+            at: None,
             does: String::new(),
         };
         let landings = [landing("a", 0), landing("b", 1)];

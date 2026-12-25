@@ -1,4 +1,4 @@
-//! What there is to say about a game once it is over: how likely the Runner was
+//! What there is to say about a game once it is over: how likely the player was
 //! to win after every turn, who got which agendas, which turn decided it, and
 //! what became of everyone's credits.
 
@@ -12,34 +12,34 @@ use crate::text::{self, count};
 /// A finished game, turn by turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Story {
-    /// Whether the Runner won.
+    /// Whether the player won.
     pub won: bool,
     /// How it was won, in a sentence, if there is more to say than
     /// [`Ending`](crate::show::Ending) does.
     pub how: Option<String>,
-    /// How likely the Runner was to win when the first turn began, from 0 to 1.
+    /// How likely the player was to win when the first turn began, from 0 to 1.
     pub start: f32,
     /// Every turn. The Corp's and the Runner's after it count as one, because
     /// things always look better for whoever just had theirs.
     pub turns: Vec<Turn>,
     /// Which of those did the most for whoever won.
     pub decided: usize,
-    /// The Runner's agenda points and the Corp's.
+    /// The player's agenda points and their opponent's.
     pub points: (u32, u32),
     /// How many each of them needed.
     pub points_to_win: (u32, u32),
-    /// The Runner's credits over the whole game, and the Corp's.
+    /// The player's credits over the whole game, and their opponent's.
     pub money: (Money, Money),
 }
 
 /// A turn of the Corp, and the Runner's that came after it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Turn {
-    /// How likely the Runner was to win once it was over, from 0 to 1.
+    /// How likely the player was to win once it was over, from 0 to 1.
     pub chance: f32,
-    /// Agenda points the Runner got during it, and the Corp.
+    /// Agenda points the player got during it, and their opponent.
     pub points: (i32, i32),
-    /// How many credits the Runner had once it was over, and the Corp.
+    /// How many credits the player had once it was over, and their opponent.
     pub credits: (u32, u32),
     /// The most important things that happened, in words.
     pub what: String,
@@ -52,7 +52,38 @@ impl Story {
     /// How likely someone was to win is what the network the Corp goes by makes
     /// of it, with every card on the table for it to see.
     #[must_use]
-    pub fn of(replay: Replay, net: &Net) -> Option<Self> {
+    pub fn of(replay: Replay, you: Side, net: &Net) -> Option<Self> {
+        let story = Self::of_runner(replay, net)?;
+        Some(match you {
+            Side::Runner => story,
+            Side::Corp => story.turned_round(),
+        })
+    }
+
+    /// The same game as the Corp would tell it.
+    fn turned_round(self) -> Self {
+        let told = |text: &str| text::told_to(Side::Corp, text);
+        let other_way = |(yours, theirs)| (theirs, yours);
+        let turn = |turn: Turn| Turn {
+            chance: 1.0 - turn.chance,
+            points: (turn.points.1, turn.points.0),
+            credits: other_way(turn.credits),
+            what: told(&turn.what),
+        };
+        Self {
+            won: !self.won,
+            how: self.how.map(|how| told(&how)),
+            start: 1.0 - self.start,
+            turns: self.turns.into_iter().map(turn).collect(),
+            decided: self.decided,
+            points: other_way(self.points),
+            points_to_win: other_way(self.points_to_win),
+            money: (self.money.1, self.money.0),
+        }
+    }
+
+    /// The game as the Runner would tell it.
+    fn of_runner(replay: Replay, net: &Net) -> Option<Self> {
         let decks = net::decks(&replay.setup);
         let chance = |game: &Game| 1.0 - net.chance(&Position::new(game), &decks);
         let (game, _) = Game::new(replay.setup).ok()?;
@@ -131,12 +162,12 @@ impl Story {
         })
     }
 
-    /// How likely the Runner was to win at the start and after every turn.
+    /// How likely the player was to win at the start and after every turn.
     pub fn chances(&self) -> impl Iterator<Item = f32> {
         std::iter::once(self.start).chain(self.turns.iter().map(|turn| turn.chance))
     }
 
-    /// How many credits the Runner and the Corp had at the start and after every
+    /// How many credits the player and their opponent had at the start and after every
     /// turn.
     pub fn credits(&self) -> impl Iterator<Item = (u32, u32)> {
         let start = (self.money.0.start, self.money.1.start);
@@ -327,7 +358,7 @@ mod tests {
             },
         );
         let game = last.expect("it was played");
-        let story = Story::of(game.replay(), &Net::ours()).expect("it is over");
+        let story = Story::of(game.replay(), Side::Runner, &Net::ours()).expect("it is over");
         (story, game)
     }
 
@@ -357,9 +388,28 @@ mod tests {
     }
 
     #[test]
+    fn both_players_tell_of_the_same_game() {
+        let (yours, game) = told(Matchup::STARTER, 3);
+        let theirs = Story::of(game.replay(), Side::Corp, &Net::ours()).expect("it is over");
+        assert_ne!(yours.won, theirs.won);
+        assert_eq!(yours.decided, theirs.decided);
+        assert_eq!(yours.points, (theirs.points.1, theirs.points.0));
+        assert_eq!(yours.money.0, theirs.money.1);
+        for (yours, theirs) in yours.chances().zip(theirs.chances()) {
+            assert!((yours + theirs - 1.0).abs() < 1e-6);
+        }
+        assert!(
+            theirs
+                .turns
+                .iter()
+                .all(|turn| !turn.what.contains("the Corp"))
+        );
+    }
+
+    #[test]
     fn a_game_that_goes_on_has_no_story() {
         let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("a game");
-        assert_eq!(Story::of(game.replay(), &Net::ours()), None);
+        assert_eq!(Story::of(game.replay(), Side::Runner, &Net::ours()), None);
     }
 
     #[test]

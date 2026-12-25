@@ -1855,7 +1855,12 @@ mod tests {
     }
 
     fn app(bench: Bench, library: Library) -> App {
-        let table = Table::empty(Screen::Editor, Matchup::STARTER.players(), false);
+        let table = Table::empty(
+            Screen::Editor,
+            Side::Runner,
+            Matchup::STARTER.players(),
+            false,
+        );
         let mut app = App::new();
         app.insert_resource(bench)
             .insert_resource(library)
