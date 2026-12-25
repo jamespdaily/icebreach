@@ -134,12 +134,17 @@ impl Check {
         self.screen.unwrap_or(usual)
     }
 
-    /// The decks that were asked for.
-    pub fn asked(&self) -> Option<Picked> {
-        (self.decks || self.scripted()).then(|| Picked {
+    /// The decks that were asked for, or else those picked last. Nobody can ask
+    /// for a level, so that stays.
+    pub fn asked(&self, last: Picked) -> Picked {
+        if !self.decks && !self.scripted() {
+            return last;
+        }
+        Picked {
             you: self.side,
+            level: last.level,
             ..self.matchup.into()
-        })
+        }
     }
 
     /// Whether nobody is playing.
@@ -305,5 +310,26 @@ pub fn drive(
             let labels: Vec<&str> = labels.collect();
             warn!("{step:?} is not in {}: {labels:?}", table.asking());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use icebreach_play::Level;
+
+    use super::*;
+
+    #[test]
+    fn asking_for_decks_leaves_the_opponent_as_good_as_it_was() {
+        let last = Picked {
+            level: Level::Easy,
+            ..Picked::default()
+        };
+        let asked = |args: &str| Check::from_args(args.split_whitespace().map(str::to_owned));
+        assert_eq!(asked("").asked(last), last);
+        let decks = Matchup::ALL[5].to_string();
+        let words = asked(&format!("--decks {decks}")).asked(last);
+        assert_ne!(words, last);
+        assert_eq!(words.level, Level::Easy);
     }
 }

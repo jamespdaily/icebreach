@@ -487,7 +487,7 @@ pub fn picked_by(entity: &mut EntityCommands, pick: Pick) {
     });
 }
 
-fn column(across: AlignItems, gap: f32) -> Node {
+pub fn column(across: AlignItems, gap: f32) -> Node {
     Node {
         flex_direction: FlexDirection::Column,
         align_items: across,

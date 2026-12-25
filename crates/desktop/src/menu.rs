@@ -14,7 +14,7 @@ use icebreach_play::text::count;
 use icebreach_play::{Decklist, Level, Matchup, Players};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
-use crate::choices::{Cut, Face, Look, Pen, picked_by};
+use crate::choices::{Cut, Face, Look, Pen, column, picked_by};
 use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed};
@@ -570,13 +570,7 @@ pub fn draw(
 
 /// How good the opponent can be, with the one that is picked lit up.
 fn levels(spot: &mut ChildSpawnerCommands, picked: Level, pen: &mut Pen) {
-    let column = Node {
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        row_gap: px(8),
-        ..default()
-    };
-    spot.spawn((column, Pickable::IGNORE))
+    spot.spawn((column(AlignItems::Center, 8.0), Pickable::IGNORE))
         .with_children(|column| {
             let row = Node {
                 column_gap: px(6),

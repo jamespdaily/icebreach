@@ -57,28 +57,25 @@ fn main() -> AppExit {
     let settings::Remembered {
         backgrounds,
         stops,
-        mut picked,
+        picked,
     } = if check.scripted() {
         settings::Remembered::default()
     } else {
         settings::Remembered::last()
     };
     let backgrounds = check.backgrounds.unwrap_or(backgrounds);
-    if let Some(asked) = check.asked() {
-        picked = asked;
-    }
     let library = library::Library::new(check.folder());
-    picked = picked.settled(&library);
+    let picked = check.asked(picked).settled(&library);
     let mut bench = decks::Bench::default();
     bench.look_through(Screen::Home, picked);
     let players = picked.players(&library);
     let mut table = match check.begins() {
         Screen::Game if check.punishing => {
             let session = Session::punishing(check.matchup, seed);
-            Table::playing(check.matchup.players(), session)
+            Table::playing(check.matchup.players(), picked.level, session)
         }
         Screen::Game => Table::new(picked.you, players, picked.level, seed),
-        Screen::Result => Table::played_out(players, seed),
+        Screen::Result => Table::played_out(players, picked.level, seed),
         lobby => Table::empty(lobby, picked.you, players, picked.surprise),
     };
     table.skip(check.played);

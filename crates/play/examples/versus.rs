@@ -16,12 +16,11 @@
 //! rules of thumb everywhere, which shows whether a new network beats an old one.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::{env, fs, thread};
+use std::{env, fs};
 
-use icebreach_engine::{Setup, Side};
+use icebreach_engine::Side;
 use icebreach_play::net::Net;
-use icebreach_play::scoreboard::{Played, Series, play_and_tell};
+use icebreach_play::scoreboard::{Played, Series, play_and_tell, share};
 use icebreach_play::{DeckPool, Effort, Thinker};
 
 /// No other games have these numbers.
@@ -66,54 +65,45 @@ fn main() {
         turns: number(3, usual),
         ..effort
     };
-    let first = number(4, 0).into();
-    let next = AtomicU64::new(first);
-    let some = || {
-        let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
-        let numbers = numbers.take_while(|number| *number < first + deals);
-        let plays = |number| {
-            let trained = |thinker: Thinker, net: &Option<Arc<Net>>| match net {
-                Some(net) => thinker.trained(Arc::clone(net)),
-                None => thinker,
-            };
-            let effort_of_old = if old.is_some() { effort_of_net } else { effort };
-            let corp = trained(Thinker::corp(effort_of_old), &old);
-            let runner = trained(Thinker::runner(effort_of_old), &old);
-            let net_corp = trained(Thinker::corp(effort_of_net), &net);
-            let net_runner = trained(Thinker::runner(effort_of_net), &net);
-            let play = |mut corp: Thinker, mut runner: Thinker| {
-                play_and_tell(deal(&decks, number), &mut corp, &mut runner, |_, _| {})
-            };
-            let neither = play(corp.clone(), runner.clone());
-            let games = [
-                neither,
-                play(net_corp, runner),
-                // Played as if by the other, so it gains nothing.
-                if only_corp {
-                    neither
-                } else {
-                    play(corp, net_runner)
-                },
-            ];
-            let won = games.map(|game| match game.outcome.winner {
-                Side::Corp => "Corp",
-                Side::Runner => "Runner",
-            });
-            println!("deal {number}: {}", won.join(" "));
-            (number, games)
+    let first = u64::from(number(4, 0));
+    let played: Vec<[Played; 3]> = share(first..first + deals, |number| {
+        let trained = |thinker: Thinker, net: &Option<Arc<Net>>| match net {
+            Some(net) => thinker.trained(Arc::clone(net)),
+            None => thinker,
         };
-        numbers.map(plays).collect::<Vec<_>>()
-    };
-    let mut played: Vec<(u64, [Played; 3])> = thread::scope(|scope| {
-        let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
-        let workers: Vec<_> = (0..cores).map(|_| scope.spawn(some)).collect();
-        let done = workers.into_iter().map(|worker| worker.join());
-        done.flat_map(|done| done.expect("every game ends"))
-            .collect()
+        let effort_of_old = if old.is_some() { effort_of_net } else { effort };
+        let corp = trained(Thinker::corp(effort_of_old), &old);
+        let runner = trained(Thinker::runner(effort_of_old), &old);
+        let net_corp = trained(Thinker::corp(effort_of_net), &net);
+        let net_runner = trained(Thinker::runner(effort_of_net), &net);
+        let play = |mut corp: Thinker, mut runner: Thinker| {
+            play_and_tell(
+                decks.deal(number, FIRST_SEED + number),
+                &mut corp,
+                &mut runner,
+                |_, _| {},
+            )
+        };
+        let neither = play(corp.clone(), runner.clone());
+        let games = [
+            neither,
+            play(net_corp, runner),
+            // Played as if by the other, so it gains nothing.
+            if only_corp {
+                neither
+            } else {
+                play(corp, net_runner)
+            },
+        ];
+        let won = games.map(|game| match game.outcome.winner {
+            Side::Corp => "Corp",
+            Side::Runner => "Runner",
+        });
+        println!("deal {number}: {}", won.join(" "));
+        games
     });
-    played.sort_by_key(|(number, _)| *number);
     let [neither, corp, runner] = [0, 1, 2].map(|at| Series {
-        games: played.iter().map(|(_, games)| games[at]).collect(),
+        games: played.iter().map(|games| games[at]).collect(),
     });
     let other = if old.is_some() {
         "The old network"
@@ -128,17 +118,5 @@ fn main() {
         println!("The network as the Runner\n{runner}");
         let gain = neither.better_than(&runner);
         println!("As the Runner it wins {gain} more games");
-    }
-}
-
-/// Every deck comes up as often as any other, against another each time.
-fn deal(decks: &DeckPool, number: u64) -> Setup {
-    let (corps, runners) = (decks.of(Side::Corp), decks.of(Side::Runner));
-    let number_of_runner = number as usize + number as usize / corps.len();
-    Setup {
-        seed: FIRST_SEED + number,
-        points_to_win: 7,
-        corp: corps[number as usize % corps.len()].clone(),
-        runner: runners[number_of_runner % runners.len()].clone(),
     }
 }

@@ -83,9 +83,7 @@ fn read(text: &str) -> Result<Table> {
     let level = kept["level"].as_str().and_then(Level::named);
     let level = level.unwrap_or_default();
     let session = Session::restore(saved, level.effort()).map_err(Error::other)?;
-    let mut table = Table::playing(players, session);
-    table.level = level;
-    Ok(table)
+    Ok(Table::playing(players, level, session))
 }
 
 /// Writes the game down whenever it has moved on, until its end has been seen.
@@ -161,8 +159,7 @@ pub mod tests {
         );
         let players = Matchup::ALL[3].players();
         let session = Session::between(Matchup::ALL[3], 5);
-        let mut table = Table::playing(players.clone(), session);
-        table.level = Level::Easy;
+        let mut table = Table::playing(players.clone(), Level::Easy, session);
         table.skip(9);
         let credits = table.scene.credits;
         let mut app = playing(folder.shelf(), table);
@@ -189,7 +186,11 @@ pub mod tests {
                 .expect("nothing is wrong")
                 .is_some()
         );
-        app.insert_resource(Table::played_out(Matchup::STARTER.players(), 1));
+        app.insert_resource(Table::played_out(
+            Matchup::STARTER.players(),
+            Level::Hard,
+            1,
+        ));
         app.update();
         assert!(
             folder

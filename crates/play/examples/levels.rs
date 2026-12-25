@@ -8,14 +8,14 @@
 //! first of them is the usual one, which everyone plays from the other side, so
 //! that each plays every deal as the Corp and as the Runner. With `rules` it is
 //! the player that goes by simple rules. Every deal is told as soon as it is
-//! played: + for won and - for lost, as the Corp and then as the Runner. The decks are the game's own.
+//! played: + for won and - for lost, as the Corp and then as the Runner. The decks are the
+//! game's own.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::{env, thread};
+use std::env;
 
-use icebreach_engine::{Choice, Event, Game, Setup, Side};
+use icebreach_engine::Side;
 use icebreach_play::net::Net;
-use icebreach_play::scoreboard::{Played, Player, Series, play_and_tell};
+use icebreach_play::scoreboard::{Played, Player, Series, play_and_tell, share};
 use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
 
 /// No other games have these numbers.
@@ -60,19 +60,6 @@ impl Who {
     }
 }
 
-/// Boxed, so that anyone can sit on either side.
-struct Seat(Box<dyn Player>);
-
-impl Player for Seat {
-    fn answer(&mut self, game: &Game) -> Option<Choice> {
-        self.0.answer(game)
-    }
-
-    fn saw(&mut self, event: &Event) {
-        self.0.saw(event);
-    }
-}
-
 fn main() {
     let mut args = env::args().skip(1);
     let deals: u64 = args.next().and_then(|n| n.parse().ok()).expect("a number");
@@ -80,57 +67,31 @@ fn main() {
     let all: Vec<Who> = names.iter().map(|name| Who::read(name)).collect();
     let usual = *all.first().expect("who to play");
     let decks = DeckPool::built_in(true);
-    let next = AtomicU64::new(0);
-    let some = || {
-        let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
-        let plays = |number| {
-            let play = |corp: Who, runner: Who| {
-                let (mut corp, mut runner) =
-                    (Seat(corp.sits(Side::Corp)), Seat(runner.sits(Side::Runner)));
-                play_and_tell(deal(&decks, number), &mut corp, &mut runner, |_, _| {})
-            };
-            // The usual one against itself is the same game from both sides.
-            let itself = play(usual, usual);
-            let both = |who: &Who| [play(*who, usual), play(usual, *who)];
-            let others = all[1..].iter().map(both);
-            let games: Vec<_> = [[itself; 2]].into_iter().chain(others).collect();
-            let corp_won = |played: &Played| played.outcome.winner == Side::Corp;
-            let won = games.iter().map(|[corp, runner]| {
-                let won = [corp_won(corp), !corp_won(runner)];
-                won.map(|won| if won { '+' } else { '-' })
-            });
-            let won: Vec<String> = won.map(String::from_iter).collect();
-            println!("deal {number}: {}", won.join(" "));
-            (number, games)
+    let played: Vec<Vec<[Played; 2]>> = share(0..deals, |number| {
+        let play = |corp: Who, runner: Who| {
+            let (mut corp, mut runner) = (corp.sits(Side::Corp), runner.sits(Side::Runner));
+            let setup = decks.deal(number, FIRST_SEED + number);
+            play_and_tell(setup, &mut *corp, &mut *runner, |_, _| {})
         };
-        let numbers = numbers.take_while(|number| *number < deals);
-        numbers.map(plays).collect::<Vec<_>>()
-    };
-    let mut played: Vec<(u64, Vec<[Played; 2]>)> = thread::scope(|scope| {
-        let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
-        let workers: Vec<_> = (0..cores).map(|_| scope.spawn(some)).collect();
-        let done = workers.into_iter().map(|worker| worker.join());
-        done.flat_map(|done| done.expect("every game ends"))
-            .collect()
+        // The usual one against itself is the same game from both sides.
+        let itself = play(usual, usual);
+        let both = |who: &Who| [play(*who, usual), play(usual, *who)];
+        let others = all[1..].iter().map(both);
+        let games: Vec<_> = [[itself; 2]].into_iter().chain(others).collect();
+        let corp_won = |played: &Played| played.outcome.winner == Side::Corp;
+        let won = games.iter().map(|[corp, runner]| {
+            let won = [corp_won(corp), !corp_won(runner)];
+            won.map(|won| if won { '+' } else { '-' })
+        });
+        let won: Vec<String> = won.map(String::from_iter).collect();
+        println!("deal {number}: {}", won.join(" "));
+        games
     });
-    played.sort_by_key(|(number, _)| *number);
     for (number, name) in names.iter().enumerate() {
         let series = |side: usize| Series {
-            games: played.iter().map(|(_, all)| all[number][side]).collect(),
+            games: played.iter().map(|all| all[number][side]).collect(),
         };
         println!("{name} as the Corp\n{}", series(0));
         println!("{name} as the Runner\n{}", series(1));
-    }
-}
-
-/// Every deck comes up as often as any other, against another each time.
-fn deal(decks: &DeckPool, number: u64) -> Setup {
-    let (corps, runners) = (decks.of(Side::Corp), decks.of(Side::Runner));
-    let number_of_runner = number as usize + number as usize / corps.len();
-    Setup {
-        seed: FIRST_SEED + number,
-        points_to_win: 7,
-        corp: corps[number as usize % corps.len()].clone(),
-        runner: runners[number_of_runner % runners.len()].clone(),
     }
 }

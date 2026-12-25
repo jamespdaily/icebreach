@@ -2,8 +2,9 @@
 //! whether a change to one of them made it better.
 
 use std::collections::BTreeMap;
-use std::fmt;
-use std::thread;
+use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fmt, iter, thread};
 
 use icebreach_engine::{Choice, Event, Game, Outcome, Setup, Side, WinReason};
 
@@ -93,25 +94,35 @@ pub fn series<C: Player, R: Player>(
     corp: impl Fn() -> C + Sync,
     runner: impl Fn() -> R + Sync,
 ) -> Series {
-    let cores = thread::available_parallelism().map_or(1, |cores| cores.get() as u64);
-    let some = |first: u64| {
-        let seeds = (first..=games).step_by(cores as usize);
-        let play = |seed| (seed, play(matchup, seed, &mut corp(), &mut runner()));
-        seeds.map(play).collect::<Vec<_>>()
+    let play = |number| play(matchup, 1 + number, &mut corp(), &mut runner());
+    Series {
+        games: share(0..games, play),
+    }
+}
+
+/// Does a piece of work for each of these numbers on every core there is, each
+/// core taking the next as soon as it is free. The results are in order.
+///
+/// # Panics
+///
+/// If any of the work does.
+pub fn share<T: Send>(numbers: Range<u64>, work: impl Fn(u64) -> T + Sync) -> Vec<T> {
+    let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
+    let next = AtomicU64::new(numbers.start);
+    let some = || {
+        let mine = iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
+        let mine = mine.take_while(|number| *number < numbers.end);
+        mine.map(|number| (number, work(number)))
+            .collect::<Vec<_>>()
     };
-    let mut played = thread::scope(|scope| {
-        let workers: Vec<_> = (1..=cores)
-            .map(|first| scope.spawn(move || some(first)))
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| worker.join().expect("no game went wrong"))
+    let mut done = thread::scope(|scope| {
+        let workers: Vec<_> = (0..cores).map(|_| scope.spawn(some)).collect();
+        let done = workers.into_iter().map(|worker| worker.join());
+        done.flat_map(|done| done.expect("no game went wrong"))
             .collect::<Vec<_>>()
     });
-    played.sort_by_key(|(seed, _)| *seed);
-    Series {
-        games: played.into_iter().map(|(_, played)| played).collect(),
-    }
+    done.sort_by_key(|(number, _)| *number);
+    done.into_iter().map(|(_, result)| result).collect()
 }
 
 /// The games of a series, by seed.
