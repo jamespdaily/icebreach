@@ -4,7 +4,7 @@
 use icebreach_engine::ability::{Do, Effect, Price, Trigger};
 use icebreach_engine::{
     Ability, Card, CardDef, CardType, Choice, Condition, Counter, Decision, DecisionKind,
-    Destination, Game, InstalledView, ObjectId, ServerId, Side, View, WinReason,
+    Destination, Game, InstalledView, ObjectId, ServerId, Side, Subtype, View, WinReason,
 };
 
 use super::{
@@ -332,14 +332,14 @@ fn install(view: &View, card: ObjectId, at: Destination, faceup: bool) -> Shown 
 }
 
 /// The card this one takes the place of in the root of a server, if there can
-/// only be one of them [8.5.6].
-fn replaced(view: &View, server: ServerId, new: &CardDef) -> Option<&'static CardDef> {
+/// only be one of them [8.5.6], as there can of regions [3.6.5d].
+pub(super) fn replaced(view: &View, server: ServerId, new: &CardDef) -> Option<&'static CardDef> {
     let server = view.servers.iter().find(|it| it.id == server)?;
     let known = server.root.iter().filter_map(|card| card.card.known);
-    let mut others = known
+    let region = |def: &CardDef| def.is(Subtype::Region);
+    known
         .map(|card| card.def)
-        .filter(|def| def.fills_a_remote());
-    others.next().filter(|_| new.fills_a_remote())
+        .find(|old| new.fills_a_remote() && old.fills_a_remote() || region(new) && region(old))
 }
 
 /// How far a card has been advanced, and how far it has to be.

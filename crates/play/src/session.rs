@@ -1,4 +1,6 @@
-use icebreach_engine::ability::{Do, Filter, Pick, Price, Which, Zone};
+use icebreach_engine::ability::{
+    Amount, Do, Duration, Filter, Forbidden, Pick, Price, Which, Zone,
+};
 use icebreach_engine::{
     Ability, Card, CardDef, Choice, Condition, Cost, Counter, DamageKind, Decision, DecisionKind,
     Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError, RunCost,
@@ -844,14 +846,10 @@ fn ends_the_corps_turn(game: &Game) -> bool {
     }
 }
 
-/// Whether the player is picking cards, and may well want to pick more: the
-/// Corp for anything, and the Runner for putting them on another.
+/// Whether the player is picking cards, and may well want to pick more.
 fn picks_more(game: &Game) -> bool {
     let decision = game.decision();
-    decision.is_some_and(|decision| match decision.side {
-        Side::Corp => decision.kind == DecisionKind::Target,
-        Side::Runner => picks_to(decision, Do::Host),
-    })
+    decision.is_some_and(|decision| decision.kind == DecisionKind::Target)
 }
 
 /// The card with this ability waiting.
@@ -1160,30 +1158,10 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
     } else if damage > 0 {
         lines.push(format!("You take {}.", show::list(&kinds)));
     }
-    let trashed = effects.iter().filter_map(|e| reading::trashes_from_rig(e));
-    if trashed.clone().any(|like| reading::in_rig(view, like)) {
-        lines.push("The Corp trashes one of your programs.".to_owned());
-    }
+    let (trashed, mut ends) = losses(&effects, |like| reading::in_rig(view, like));
+    lines.extend(trashed);
     if tags > 0 {
         lines.push(format!("You take {}.", count(tags as usize, "tag")));
-    }
-    let picks = effects.iter().filter_map(|effect| match effect {
-        Effect::OneOf { options, .. } => Some(options),
-        _ => None,
-    });
-    let mut ends = effects.contains(&&Effect::EndRun);
-    for options in picks {
-        let picked = options.iter().flat_map(|option| &option.effects);
-        let trashed = picked.filter_map(reading::trashes_from_rig);
-        match trashed.clone().find(|like| reading::in_rig(view, like)) {
-            Some(Filter::Resource) => {
-                lines.push("The Corp trashes one of your resources or ends the run.".to_owned())
-            }
-            Some(_) => {
-                lines.push("The Corp trashes one of your programs or ends the run.".to_owned());
-            }
-            None => ends = true,
-        }
     }
     lines.extend(effects.iter().filter_map(|effect| match effect {
         Effect::UnlessRunnerPays { costs, effects } => {
@@ -1215,6 +1193,48 @@ fn consequence(game: &Game, view: &View, broken: &[bool]) -> String {
         lines.push("You can't break it now.".to_owned());
     }
     lines.join(" ")
+}
+
+/// What the Corp trashes from the rig, given what there is in it, and whether the
+/// run is sure to end.
+fn losses(effects: &[&Effect], in_rig: impl Fn(&Filter) -> bool) -> (Vec<String>, bool) {
+    let mut lines = Vec::new();
+    let mut ends = effects.contains(&&Effect::EndRun);
+    let mut tell = |line: String| {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    };
+    for effect in effects {
+        if let Some(like) = reading::trashes_from_rig(effect).filter(|like| in_rig(like)) {
+            tell(format!("The Corp trashes {}.", one_of_yours(like)));
+        }
+        let Effect::OneOf { options, .. } = effect else {
+            continue;
+        };
+        let picked = || options.iter().flat_map(|option| &option.effects);
+        let may_end = picked().any(|effect| *effect == Effect::EndRun);
+        let mut trashed = picked().filter_map(reading::trashes_from_rig);
+        match trashed.find(|like| in_rig(like)) {
+            Some(like) if may_end => {
+                let one = one_of_yours(like);
+                tell(format!("The Corp trashes {one} or ends the run."));
+            }
+            Some(like) => tell(format!("The Corp may trash {}.", one_of_yours(like))),
+            None => ends |= may_end,
+        }
+    }
+    (lines, ends)
+}
+
+/// One of the Runner's installed cards, such as "one of your programs".
+fn one_of_yours(like: &Filter) -> String {
+    match like {
+        Filter::Any => "one of your cards".to_owned(),
+        Filter::Program => "one of your programs".to_owned(),
+        Filter::Resource => "one of your resources".to_owned(),
+        like => text::a(like),
+    }
 }
 
 /// What a choice costs whoever makes it now, with every discount counted.
@@ -1559,21 +1579,22 @@ fn if_any(effects: &[Effect]) -> String {
 fn outcome(effects: &[Effect]) -> String {
     match effects {
         [] | [Effect::EndRun] => "the run ends".to_owned(),
-        [Effect::Forbid(..)] => "you can't steal or trash the Corp's cards this run".to_owned(),
-        [Effect::GiveTags(tags)] => {
-            format!("you take {}", count(tags.least() as usize, "tag"))
+        [Effect::Forbid(Duration::Run, Forbidden::StealingAndTrashing)] => {
+            "you can't steal or trash the Corp's cards this run".to_owned()
         }
-        [Effect::Damage(DamageKind::Meat, amount)] => {
-            format!("you take {} meat damage", amount.least())
+        [Effect::GiveTags(Amount::Fixed(tags))] => {
+            format!("you take {}", count(*tags as usize, "tag"))
         }
-        [Effect::Damage(DamageKind::Core, amount)] => {
-            format!("you take {} core damage", amount.least())
+        [Effect::Damage(kind, Amount::Fixed(amount))] => {
+            let kind = match kind {
+                DamageKind::Net => "net",
+                DamageKind::Meat => "meat",
+                DamageKind::Core => "core",
+            };
+            format!("you take {amount} {kind} damage")
         }
-        [Effect::Damage(DamageKind::Net, amount)] => {
-            format!("you take {} net damage", amount.least())
-        }
-        [effect] if reading::trashes_from_rig(effect) == Some(&Filter::Program) => {
-            "the Corp trashes a program".to_owned()
+        [effect] if let Some(like) = reading::trashes_from_rig(effect) => {
+            format!("the Corp trashes {}", one_of_yours(like))
         }
         [Effect::RemoveBadPublicity(amount)] => {
             format!("the Corp removes {amount} bad publicity")
@@ -2091,6 +2112,70 @@ mod tests {
     use icebreach_engine::ability::Constant;
     use icebreach_engine::{Deck, Setup, cards};
 
+    #[test]
+    fn what_unbroken_ice_does_is_told_as_it_is_printed() {
+        let told = |id: &str, rig: &[Filter]| {
+            let def = cards::find(id).expect("it exists");
+            let effects: Vec<&Effect> = def.subroutines().flatten().collect();
+            losses(&effects, |like| rig.contains(like) || *like == Filter::Any)
+        };
+        let line = |line: &str| vec![line.to_owned()];
+        assert_eq!(
+            told("ansel_1_0", &[]),
+            (line("The Corp trashes one of your cards."), false)
+        );
+        assert_eq!(
+            told("ballista", &[Filter::Program]),
+            (
+                line("The Corp trashes one of your programs or ends the run."),
+                false
+            )
+        );
+        assert_eq!(told("ballista", &[]), (vec![], true));
+        // The Corp picks how much to draw, which ends nothing.
+        assert_eq!(told("vampyronassa", &[]), (vec![], false));
+        // Two that do the same are told once.
+        assert_eq!(
+            told("bloop", &[Filter::Program]).0.len(),
+            1,
+            "both of its trashes are of programs"
+        );
+    }
+
+    #[test]
+    fn what_happens_otherwise_is_told_as_it_is_printed() {
+        let run = Effect::Forbid(Duration::Run, Forbidden::StealingAndTrashing);
+        assert!(outcome(&[run]).contains("steal or trash"));
+        let scoring = outcome(&[Effect::Forbid(Duration::Turn, Forbidden::Scoring)]);
+        assert!(!scoring.contains("steal"), "{scoring}");
+        let kind = DamageKind::Net;
+        let two = Effect::Damage(kind, Amount::Fixed(2));
+        assert_eq!(outcome(&[two]), "you take 2 net damage");
+        let each = Amount::Each(1, icebreach_engine::ability::Count::Icebreakers);
+        let each = outcome(&[Effect::Damage(kind, each)]);
+        assert!(!each.contains('0'), "{each}");
+    }
+
+    #[test]
+    fn a_region_takes_the_place_of_another_and_of_nothing_else() {
+        let def = |id: &str| cards::find(id).expect("it exists");
+        let mut view = scenario::start().view(Side::Corp);
+        let hq = view.servers.iter_mut().find(|it| it.id == ServerId::Hq);
+        let hq = hq.expect("there is always an HQ");
+        let ice = hq.ice.first().copied();
+        let ice = ice.or_else(|| view.servers.iter().flat_map(|it| &it.ice).next().copied());
+        let mut there = ice.expect("something is installed");
+        there.card = SeenCard::from(Card {
+            def: def("mahkota_langit_grid"),
+            ..view.own.identity
+        });
+        view.servers[0].root.push(there);
+        let at = view.servers[0].id;
+        let gone = |id| as_corp::replaced(&view, at, def(id)).map(|old| old.id);
+        assert_eq!(gone("tranquility_home_grid"), Some("mahkota_langit_grid"));
+        assert_eq!(gone("manegarm_skunkworks"), None);
+    }
+
     /// A turn with ice to run at: Brân 1.0 behind Karunā on Server 1.
     fn midgame() -> Session {
         Session::from_game(scenario::start(), Side::Runner, Opponent::Corp)
@@ -2264,6 +2349,36 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// Being allowed to stop is no reason to stop for them: Game Over asks which
+    /// cards to save.
+    #[test]
+    fn nobody_stops_picking_cards_for_the_player() {
+        let mut asked = std::collections::BTreeSet::new();
+        for seed in 1..=200 {
+            let mut random = seed * 7_919;
+            let (mut game, _) = Game::new(anything(&mut random)).expect("they can be played");
+            while let Some(decision) = game.decision() {
+                let may_stop = decision.kind == DecisionKind::Target
+                    && decision.options.len() > 1
+                    && decision.options.contains(&Choice::Done);
+                if may_stop {
+                    assert_ne!(
+                        obvious(&game),
+                        Some(Choice::Done),
+                        "{:?}",
+                        decision.asked_by
+                    );
+                    asked.insert(format!("{:?}", decision.side));
+                }
+                random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+                let option = (random >> 33) % decision.options.len() as u64;
+                let choice = decision.options[usize::try_from(option).expect("small")];
+                game.choose(choice).expect("on offer");
+            }
+        }
+        assert_eq!(asked.len(), 2);
     }
 
     #[test]

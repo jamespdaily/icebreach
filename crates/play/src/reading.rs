@@ -370,6 +370,16 @@ pub fn blunts(ability: &Ability) -> Option<IceKind> {
     effects.iter().any(ends).then_some(kind)
 }
 
+/// Whether the Corp has played something that keeps all but icebreakers from
+/// breaking subroutines.
+pub fn only_icebreakers_break(view: &View) -> bool {
+    let mut played = view.play_area.iter().map(|played| played.card.def);
+    played.any(|def| {
+        let mut constants = def.constants();
+        constants.any(|constant| *constant == Constant::OnlyIcebreakersBreak)
+    })
+}
+
 /// The only subtype that can break this ice, if it is so particular.
 pub fn only_broken_by(def: &CardDef) -> Option<Subtype> {
     def.abilities.iter().find_map(|ability| match ability {

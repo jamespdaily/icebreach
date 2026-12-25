@@ -766,7 +766,7 @@ fn use_card(
     mut refused: ResMut<Refused>,
 ) {
     // Letting go of a card where it was picked up is no click.
-    if dragging.0.is_some() {
+    if click.button != PointerButton::Primary || dragging.0.is_some() {
         return;
     }
     let Ok(card) = cards.get(click.entity) else {

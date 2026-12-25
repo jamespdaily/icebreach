@@ -30,7 +30,7 @@ def cut(front, reach):
 out = ASSETS / "portraits"
 out.mkdir(exist_ok=True)
 for file in sorted((ROOT / "crates/engine/data").glob("*.json")):
-    for card in json.loads(file.read_text()):
+    for card in json.loads(file.read_text(encoding="utf-8")):
         front = ASSETS / f"fronts/{card['id']}.jpg"
         if card["kind"].endswith("_identity") and front.exists():
             portrait = cut(Image.open(front).convert("RGB"), REACH[card["side"]])

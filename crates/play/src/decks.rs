@@ -566,11 +566,15 @@ impl Players {
             cards.chain([&deck.identity])
         });
         let found = names.filter_map(|name| cards::find(name));
-        let with_backs = found.flat_map(|def| {
-            let back = def.other_side.and_then(cards::find);
-            [Some(def), back].into_iter().flatten()
-        });
-        with_backs.collect()
+        found
+            .flat_map(|def| {
+                // Some identities have several backs, and each names its front.
+                let sides = cards::all().iter().filter(|other| {
+                    other.other_side == Some(def.id) || def.other_side == Some(other.id)
+                });
+                std::iter::once(def).chain(sides)
+            })
+            .collect()
     }
 
     /// The decks, and the points that win a game between them: 6 for the
@@ -753,6 +757,20 @@ mod tests {
     use icebreach_engine::Side;
 
     use super::*;
+
+    /// The Corp picks one of its three other sides in secret.
+    #[test]
+    fn every_side_of_an_identity_can_turn_up() {
+        let melies = "melies_u_only_the_brightest";
+        let mut all = Matchup::ALL.into_iter();
+        let matchup = all.find(|matchup| matchup.corp().deck.identity == melies);
+        let cards = matchup.expect("there is a deck for it").cards();
+        for side in ["tenure_floors", "subsurface_labs", "disposal_grounds"] {
+            let id = format!("{side}_melies_u");
+            let times = cards.iter().filter(|card| card.id == id).count();
+            assert_eq!(times, 1, "{id}");
+        }
+    }
 
     #[test]
     fn every_deck_keeps_to_the_rules() {

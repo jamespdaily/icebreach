@@ -13,6 +13,7 @@ import pathlib
 import random
 import re
 import sys
+import unicodedata
 
 # How many decks of each side to test with.
 TESTED = 150
@@ -29,28 +30,33 @@ def shared(a, b):
     return both / max(sum(a.values()), sum(b.values()), 1)
 
 
+def plain(title):
+    """The letters and digits of a title, without their accents."""
+    letters = unicodedata.normalize("NFKD", title.lower())
+    return re.sub(r"[^a-z0-9]", "", letters)
+
+
 def held_out(ours):
     """The decks named in `HELD_OUT`, with their cards by id."""
     play = pathlib.Path(__file__).parent.parent / "crates/play"
-    names = re.search(r"HELD_OUT.*?=\s*\[(.*?)\];", (play / "src/decks.rs").read_text(), re.S)
-    plain = lambda title: re.sub(r"[^a-z0-9]", "", title.lower())
+    source = (play / "src/decks.rs").read_text(encoding="utf-8")
+    names = re.search(r"HELD_OUT.*?=\s*\[(.*?)\];", source, re.S)
     ids = {plain(card): card for card in ours}
     for name in re.findall(r'"([^"]+)"', names[1]):
-        text = (play / f"decks/{name}.txt").read_text()
+        text = (play / f"decks/{name}.txt").read_text(encoding="utf-8")
         found = {}
         for copies, title in re.findall(r"^(\d+)x? (.+?)(?: \(.*)?$", text, re.M):
-            card = ids.get(plain(title))
-            if card:
-                found[card] = found.get(card, 0) + int(copies)
+            card = ids[plain(title)]
+            found[card] = found.get(card, 0) + int(copies)
         yield found
 
 
 def main():
     published, known, to = map(pathlib.Path, sys.argv[1:])
-    ours = {card for card, _ in json.loads(known.read_text())["cards"]}
+    ours = {card for card, _ in json.loads(known.read_text(encoding="utf-8"))["cards"]}
     decks = {}
     for file in sorted(published.glob("*.json")):
-        for deck in json.loads(file.read_text()):
+        for deck in json.loads(file.read_text(encoding="utf-8")):
             deck = {
                 "identity": deck["identity_card_id"],
                 "side": deck["side_id"],
@@ -79,7 +85,7 @@ def main():
         picked[name] = [
             {"identity": deck["identity"], "cards": sorted(deck["cards"].items())} for deck in some
         ]
-    to.write_text(json.dumps(picked))
+    to.write_text(json.dumps(picked), encoding="utf-8")
     print(f"{len(picked['practice'])} to practise with, {len(picked['unseen'])} to test with")
     print(f"{left} left out for being much like one to test with")
 

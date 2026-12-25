@@ -482,9 +482,13 @@ pub fn picked_by(entity: &mut EntityCommands, pick: Pick) {
     if let Pick::Option(number) = pick {
         entity.insert(Picks(number));
     }
-    entity.observe(move |_: On<PointerClick>, mut picks: MessageWriter<Pick>| {
-        picks.write(pick);
-    });
+    entity.observe(
+        move |click: On<PointerClick>, mut picks: MessageWriter<Pick>| {
+            if click.button == PointerButton::Primary {
+                picks.write(pick);
+            }
+        },
+    );
 }
 
 pub fn column(across: AlignItems, gap: f32) -> Node {
@@ -922,5 +926,45 @@ pub fn light_subroutines(
         };
         edge.set_if_neq(BorderColor::all(line));
         behind.set_if_neq(fading(dark, 0.94));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::{Location, PointerId};
+
+    use super::*;
+
+    #[test]
+    fn only_the_first_button_picks() {
+        let mut app = App::new();
+        app.add_message::<Pick>();
+        let key = app.world_mut().spawn_empty().id();
+        picked_by(&mut app.world_mut().commands().entity(key), Pick::Option(0));
+        app.world_mut().flush();
+        let mut picked = |button| {
+            let location = Location {
+                target: NormalizedRenderTarget::None {
+                    width: 1,
+                    height: 1,
+                },
+                position: Vec2::ZERO,
+            };
+            app.world_mut().trigger(PointerClick {
+                entity: key,
+                pointer: Pointer::new(PointerId::Mouse, location),
+                button,
+                hit: HitData::new(key, 0.0, None, None),
+                duration: std::time::Duration::ZERO,
+                count: 1,
+            });
+            let mut picks = app.world_mut().resource_mut::<Messages<Pick>>();
+            picks.drain().count()
+        };
+        assert_eq!(picked(PointerButton::Secondary), 0);
+        assert_eq!(picked(PointerButton::Middle), 0);
+        assert_eq!(picked(PointerButton::Primary), 1);
     }
 }

@@ -219,6 +219,9 @@ fn run_on(
     mut picks: MessageWriter<Pick>,
     mut refused: ResMut<Refused>,
 ) {
+    if click.button != PointerButton::Primary {
+        return;
+    }
     let Ok(ServerPad(name)) = pads.get(click.entity) else {
         return;
     };

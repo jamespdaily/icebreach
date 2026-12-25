@@ -11,6 +11,7 @@ use crate::choices::picked_by;
 use crate::game::{Go, Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, light};
 use crate::menu::Picked;
+use crate::saves::write_whole;
 use crate::table::TEAL;
 
 /// Which pictures lie behind the cards.
@@ -139,8 +140,7 @@ impl Remembered {
         let Some(folder) = folder() else {
             return Ok(());
         };
-        std::fs::create_dir_all(&folder)?;
-        std::fs::write(folder.join(FILE), self.written())
+        write_whole(&folder.join(FILE), &self.written())
     }
 }
 

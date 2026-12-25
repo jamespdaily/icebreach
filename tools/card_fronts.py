@@ -45,7 +45,7 @@ def save(name):
 
 
 card_set, *names = sys.argv[1:]
-cards = json.loads((ROOT / f"crates/engine/data/{card_set}.json").read_text())
+cards = json.loads((ROOT / f"crates/engine/data/{card_set}.json").read_text(encoding="utf-8"))
 ice = {card["id"] for card in cards if card["kind"] == "ice"}
 found = json.loads(fetch(f"{API}?filter[card_set_id]={card_set}&page[size]=200"))
 pictures = {

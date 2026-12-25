@@ -2,7 +2,7 @@
 //! server's shaft, and the ice it meets is thrown up large with what it does.
 
 use bevy::prelude::*;
-use icebreach_play::show::{BeatKind, IceShown, Name};
+use icebreach_play::show::{BeatKind, Name};
 
 use crate::cards::{Card, CardArt};
 use crate::game::{Happened, Table};
@@ -237,24 +237,38 @@ pub fn project(
     art: Res<RunArt>,
     cards: Res<CardArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut open: Query<&mut Hologram>,
+    mut open: Query<(Entity, &mut Hologram)>,
+    bars: Query<(&Bar, &ChildOf)>,
 ) {
     if !table.is_changed() {
         return;
     }
     let run = table.scene.run.as_ref().filter(|run| run.at_ice);
     let ice = run.and_then(|run| run.ice.as_ref());
-    let mut standing = false;
-    for mut hologram in &mut open {
+    let mut standing = None;
+    for (entity, mut hologram) in &mut open {
         if ice.is_some_and(|ice| ice.name == hologram.ice) && !hologram.closing {
-            standing = true;
+            standing = Some(entity);
         } else {
             hologram.closing = true;
         }
     }
-    let (Some(run), Some(ice), false) = (run, ice, standing) else {
+    let (Some(run), Some(ice)) = (run, ice) else {
         return;
     };
+    let colour = cards.glow_of(ice.name);
+    let unbroken = (0..ice.subroutines.len()).filter(|&at| run.broken.get(at) != Some(&true));
+    if let Some(hologram) = standing {
+        // Ice may gain subroutines while it is being faced.
+        let stands = |number| {
+            bars.iter()
+                .any(|(bar, of)| of.parent() == hologram && bar.number == number)
+        };
+        for number in unbroken.filter(|&number| !stands(number)) {
+            commands.spawn(bar(hologram, number, colour));
+        }
+        return;
+    }
     let layout = table.layout();
     let Some(lane) = layout.lane_of(&table.scene.board, &run.server) else {
         return;
@@ -268,15 +282,23 @@ pub fn project(
         lane.x - aside - WORDS
     };
     let spot = Vec2::new(x / NEARER, y);
-    raise(
-        &mut commands,
-        &art,
-        &cards,
-        &mut materials,
-        ice,
-        &run.broken,
-        spot,
-    );
+    let hologram = raise(&mut commands, &art, &cards, &mut materials, ice.name, spot);
+    for number in unbroken {
+        commands.spawn(bar(hologram, number, colour));
+    }
+}
+
+/// Where a subroutine stands beside this hologram.
+fn bar(hologram: Entity, number: usize, colour: LinearRgba) -> impl Bundle {
+    (
+        ChildOf(hologram),
+        Bar {
+            number,
+            colour,
+            flash: 0.0,
+        },
+        Transform::from_xyz(BESIDE, 0.0, bar_z(number)),
+    )
 }
 
 fn raise(
@@ -284,16 +306,15 @@ fn raise(
     art: &RunArt,
     cards: &CardArt,
     materials: &mut Assets<StandardMaterial>,
-    ice: &IceShown,
-    broken: &[bool],
+    ice: Name,
     spot: Vec2,
-) {
-    let colour = cards.glow_of(ice.name);
+) -> Entity {
+    let colour = cards.glow_of(ice);
     let edge = materials.add(glow(colour.mix(&LinearRgba::WHITE, 0.2), 1.25));
     let root = commands
         .spawn((
             Hologram {
-                ice: ice.name,
+                ice,
                 open: 0.0,
                 closing: false,
             },
@@ -314,7 +335,7 @@ fn raise(
     commands.spawn((
         ChildOf(root),
         Mesh3d(art.pane.clone()),
-        MeshMaterial3d(cards.front(ice.name)),
+        MeshMaterial3d(cards.front(ice)),
         Transform::from_rotation(turn),
     ));
     commands.spawn((
@@ -323,20 +344,7 @@ fn raise(
         MeshMaterial3d(edge),
         Transform::from_rotation(turn),
     ));
-    for number in 0..ice.subroutines.len() {
-        if broken.get(number) == Some(&true) {
-            continue;
-        }
-        commands.spawn((
-            ChildOf(root),
-            Bar {
-                number,
-                colour,
-                flash: 0.0,
-            },
-            Transform::from_xyz(BESIDE, 0.0, bar_z(number)),
-        ));
-    }
+    root
 }
 
 pub fn unfold(

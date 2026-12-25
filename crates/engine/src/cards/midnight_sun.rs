@@ -108,7 +108,7 @@ fn anarch() -> Vec<CardDef> {
             .when([Installed], [core_damage(1)])
             .always(less(PlayCost, 1).every(Event)),
         card("light_the_fire").action_costing(
-            [Clicks(1), TrashThis, CORE_DAMAGE],
+            [TrashThis, CORE_DAMAGE],
             [Effect::Run(RunPlan {
                 blanks_root: true,
                 if_successful: vec![TrashRoot],

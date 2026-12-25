@@ -170,7 +170,9 @@ fn light_the_fire_burns_a_remote_and_silences_it() {
     rez(&mut game, guard);
     quietly(&mut game, Side::Runner);
     let fire = install(&mut game, "light_the_fire", RIG);
+    let before = clicks(&game, Side::Runner);
     let mut events = act(&mut game, fire);
+    assert_eq!(clicks(&game, Side::Runner), before - 1);
     if offers(&game, Choice::Run(FIRST)) {
         assert!(!offers(&game, Choice::Run(ServerId::Hq)));
         events.extend(choose(&mut game, Choice::Run(FIRST)));

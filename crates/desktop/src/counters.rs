@@ -154,6 +154,9 @@ fn use_control(
     table: Res<Table>,
     mut picks: MessageWriter<Pick>,
 ) {
+    if click.button != PointerButton::Primary {
+        return;
+    }
     let control = controls.get(click.entity).ok();
     if let Some(number) = control.and_then(|control| control.option(&table)) {
         picks.write(Pick::Option(number));

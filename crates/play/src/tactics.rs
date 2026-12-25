@@ -224,7 +224,13 @@ impl Tools {
             let known = view.rig.iter();
             known.filter_map(|installed| Some((installed, installed.card.known?.def)))
         };
-        let abilities = if ice.blank { &[] } else { &def.abilities[..] };
+        let only_icebreakers = reading::only_icebreakers_break(view);
+        // What is on the ice itself is no icebreaker either.
+        let abilities = if ice.blank || only_icebreakers {
+            &[]
+        } else {
+            &def.abilities[..]
+        };
         let mut tools = Self {
             breakers: Vec::new(),
             weaken: (1, 0),
@@ -248,7 +254,10 @@ impl Tools {
         let silenced = |card: ObjectId| run.is_some_and(|run| run.cannot_break.contains(&card));
         let stealth = stealth_credits(view);
         let able = |card: ObjectId| !ice.unbreakable && !silenced(card);
-        for (installed, card) in rig().filter(|(installed, _)| able(installed.card.id)) {
+        for (installed, card) in rig() {
+            if !able(installed.card.id) || only_icebreakers && !card.is(Subtype::Icebreaker) {
+                continue;
+            }
             let mut breaks = None;
             let mut blunts = false;
             // How often it may be used on one piece of ice.
@@ -574,6 +583,31 @@ mod tests {
             compared > 20 && dearer * 20 <= compared,
             "{dearer} of {compared}"
         );
+    }
+
+    #[test]
+    fn nothing_but_icebreakers_is_counted_on_once_the_corp_forbids_it() {
+        let mut view = crate::scenario::start().view(Side::Corp);
+        let bran = |view: &View| {
+            let mut ice = view.servers.iter().flat_map(|server| &server.ice);
+            let is_bran = |ice: &&InstalledView| {
+                let def = ice.card.known.map(|card| card.def.id);
+                def == Some("bran_1_0")
+            };
+            let ice = *ice.find(is_bran).expect("it is rezzed");
+            Tools::of(view, &ice, ice.card.known.expect("it is rezzed").def)
+        };
+        assert!(bran(&view).on_ice.is_some());
+        let def = icebreach_engine::cards::find("next_activation_command");
+        view.play_area.push(icebreach_engine::PlayedCard {
+            card: icebreach_engine::Card {
+                def: def.expect("it exists"),
+                ..view.own.identity
+            },
+            counters: Default::default(),
+            from_discard: false,
+        });
+        assert!(bran(&view).on_ice.is_none());
     }
 
     #[test]

@@ -1760,6 +1760,7 @@ impl Effect {
             | Self::RepeatWhile(_, effects)
             | Self::PayAsMany(_, effects)
             | Self::WhenTurnEnds(effects)
+            | Self::IceGains(effects)
             | Self::AfterRun(effects) => Box::new(effects.iter()),
             Self::Pick(pick) => Box::new(pick.after.iter()),
             Self::Whenever(watch) => Box::new(watch.effects.iter()),
