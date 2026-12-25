@@ -324,8 +324,7 @@ impl Session {
     #[must_use]
     pub fn forecast(&self, server: &str) -> Vec<TollShown> {
         let view = self.game.view(Side::Runner);
-        let mut servers = view.servers.iter().map(|server| server.id);
-        let Some(id) = servers.find(|id| text::server(*id) == server) else {
+        let Some(id) = server_named(&view, server) else {
             return Vec::new();
         };
         let shown = |(ice, plan): (ObjectId, Option<Plan>)| TollShown {
@@ -473,15 +472,13 @@ impl Session {
         }
         let view = self.game.view(self.you);
         let own = own_cards(&view);
-        let mut all = own.iter().map(|card| (*card, true)).chain(
-            show::installed_cards(&view)
-                .chain(&view.rig)
-                .filter_map(|it| Some((it.card.known?.id, false)))
-                .filter(|(id, _)| !own.contains(id)),
-        );
-        let (id, own) = all.find(|(id, _)| show::id(*id) == card)?;
+        let installed = show::installed_cards(&view).chain(&view.rig);
+        let installed = installed.filter_map(|it| Some(it.card.known?.id));
+        let mut all = own.iter().copied().chain(installed);
+        let id = all.find(|id| show::id(*id) == card)?;
+        let own = own.contains(&id);
         if !is_open_question(decision) {
-            return own.then(|| "Answer the question first.".to_owned());
+            return own.then(|| ANSWER_FIRST.to_owned());
         }
         let why = self.game.refusals(self.you, id);
         let why = why.first().map(|why| text::refusal(self.you, why));
@@ -497,11 +494,10 @@ impl Session {
             return None;
         }
         if !is_open_question(decision) {
-            return Some("Answer the question first.".to_owned());
+            return Some(ANSWER_FIRST.to_owned());
         }
         let view = self.game.view(self.you);
-        let mut servers = view.servers.iter().map(|server| server.id);
-        let id = servers.find(|id| text::server(*id) == server)?;
+        let id = server_named(&view, server)?;
         let why = self.game.no_run_on(id)?;
         Some(text::refusal(self.you, &why))
     }
@@ -654,6 +650,15 @@ impl Session {
         self.ask();
         true
     }
+}
+
+/// Why nothing else can be done while the player is asked for one thing.
+const ANSWER_FIRST: &str = "Answer the question first.";
+
+/// The server with this name, if there is one.
+fn server_named(view: &View, name: &str) -> Option<ServerId> {
+    let mut servers = view.servers.iter().map(|server| server.id);
+    servers.find(|id| text::server(*id) == name)
 }
 
 /// Whether the player is free to do what they like, rather than asked for one

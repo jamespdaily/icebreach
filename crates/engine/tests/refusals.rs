@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    advance, choose, corp_deck, face, facing, in_hand, install, offers, pass_to, remote,
-    runner_deck, started_with,
+    advance, choose, corp_deck, face, facing, in_hand, install, offers, pass_to, runner_deck,
+    started_with,
 };
 use icebreach_engine::{Choice, Destination, IceKind, Refusal, ServerId, Side};
 
@@ -79,10 +79,7 @@ fn an_icebreaker_breaks_the_right_ice_if_it_is_strong_enough() {
         let breaker = install(&mut game, breaker, Destination::Rig);
         let refusals = game.refusals(Side::Runner, breaker);
         assert!(refusals.iter().all(|it| *it == Refusal::NoEncounter));
-        let Destination::Server(server) = remote(1) else {
-            unreachable!("it is a server");
-        };
-        face(&mut game, server, ice);
+        face(&mut game, ServerId::Remote(1), ice);
         assert_eq!(game.refusals(Side::Runner, breaker)[0], why);
     }
 }

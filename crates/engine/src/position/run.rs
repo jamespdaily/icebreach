@@ -1,13 +1,12 @@
 //! How a run goes, step by step [6.9], and what cards do during one.
 
 use super::effects::Context;
-use super::refusing::within;
 use super::{Frame, Owed, Pending, Position, WindowKind};
 use crate::ability::{Change, Constant, Do, Filter, Scope, Timing, Zone};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
 use crate::past::Span;
-use crate::refusal::Refusal;
+use crate::refusal::{Refusal, ensure};
 use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
     Ability, Candidate, Card, CardType, Choice, Cost, DecisionKind, Effect, Event, ObjectId,
@@ -814,17 +813,17 @@ impl Position {
             if let Effect::Break {
                 kind: Some(kind), ..
             } = effect
-                && !self.state.is_kind(ice, *kind)
             {
-                return Err(Refusal::WrongIce(*kind));
+                ensure(self.state.is_kind(ice, *kind), Refusal::WrongIce(*kind))?;
             }
         }
-        let (has, needs) = (self.state.strength(card.id), self.state.strength(ice.id));
-        if timing == Timing::Interface && has < needs {
-            let [needs, has] = [needs, has].map(Option::unwrap_or_default);
-            return Err(Refusal::Weak { needs, has });
+        if timing != Timing::Interface {
+            return Ok(());
         }
-        Ok(())
+        let (has, needs) = (self.state.strength(card.id), self.state.strength(ice.id));
+        let strong = has >= needs;
+        let [needs, has] = [needs, has].map(Option::unwrap_or_default);
+        ensure(strong, Refusal::Weak { needs, has })
     }
 
     /// Whether there is anything an effect could be about: subroutines to
@@ -832,11 +831,12 @@ impl Position {
     pub(super) fn check_target(&self, effect: &Effect, context: Context) -> Result<(), Refusal> {
         let state = &self.state;
         let card = context.source;
-        let some = |there_is: bool| there_is.then_some(()).ok_or(Refusal::NothingToDo);
+        let some = |there_is| ensure(there_is, Refusal::NothingToDo);
         let on = match effect {
             Effect::Break { kind, each, .. } => {
                 let has = state.funds(context.side, Spending::Using(card));
-                within(*each, has, |needs, has| Refusal::Credits { needs, has })?;
+                let needs = *each;
+                ensure(needs <= has, Refusal::Credits { needs, has })?;
                 *kind
             }
             Effect::BreakOnHost => None,
@@ -868,8 +868,7 @@ impl Position {
                 },
             ) => {
                 let ice = state.encountered().ok_or(Refusal::NoEncounter)?;
-                let fits = state.is_kind(ice, *kind);
-                return fits.then_some(()).ok_or(Refusal::WrongIce(*kind));
+                return ensure(state.is_kind(ice, *kind), Refusal::WrongIce(*kind));
             }
             _ => return Ok(()),
         };
@@ -878,14 +877,13 @@ impl Position {
             Constant::OnlyBrokenBy(subtype) => Some(*subtype),
             _ => None,
         });
-        if let Some(kind) = on.filter(|kind| !state.is_kind(ice, *kind)) {
-            return Err(Refusal::WrongIce(kind));
+        if let Some(kind) = on {
+            ensure(state.is_kind(ice, kind), Refusal::WrongIce(kind))?;
         }
-        let host = state.host_of(card.id);
         some(
             !state.unbroken(card).is_empty()
                 && only_by.is_none_or(|subtype| card.def.is(subtype))
-                && (*effect != Effect::BreakOnHost || host == Some(ice.id)),
+                && (*effect != Effect::BreakOnHost || state.host_of(card.id) == Some(ice.id)),
         )
     }
 

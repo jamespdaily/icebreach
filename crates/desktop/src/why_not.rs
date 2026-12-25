@@ -120,9 +120,8 @@ pub fn tell(
         }
         Tried::Server(name) => {
             let layout = table.layout();
-            let servers = &table.scene.board.servers;
-            let number = servers.iter().position(|server| server.name == *name)?;
-            Some(at(layout.lane(number, servers.len()).x, layout.names, 0.0))
+            let lane = layout.lane_of(&table.scene.board, name)?;
+            Some(at(lane.x, layout.names, 0.0))
         }
     });
     let says = refusal.filter(|_| spot.is_some());

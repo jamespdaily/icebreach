@@ -5,12 +5,13 @@ mod run;
 use std::mem::discriminant;
 
 use self::effects::Context;
-use self::refusing::{only, within};
 use self::run::{AccessStep, RunStep};
-use crate::ability::{Constant, Cost, Counter, Duration, Filter, Forbidden, Install, Pick, Price};
+use crate::ability::{
+    Constant, Cost, Counter, Duration, Filter, Forbidden, Install, Pick, Price, Users,
+};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
-use crate::refusal::{Often, Refusal};
+use crate::refusal::{Often, Refusal, ensure};
 use crate::run::{Detour, Encounter, Promise, RunPlan};
 use crate::server::Installed;
 use crate::setup::ResolvedDeck;
@@ -819,24 +820,24 @@ impl Position {
         let state = &self.state;
         let player = &state.players[side];
         let mut actions = vec![Choice::GainCredit, Choice::Draw];
-        if side == Side::Runner {
-            let servers = state.affordable_runs(Servers::Any, 1);
-            actions.extend(servers.into_iter().map(Choice::Run));
-        }
-        if side == Side::Corp && player.clicks >= PURGE_CLICKS {
-            actions.push(Choice::Purge);
-        }
-        if state.tags > 0 && player.credits >= TAG_ACTION_COST {
-            match side {
-                Side::Runner => actions.push(Choice::RemoveTag),
-                Side::Corp => {
-                    let cards = state.rig.iter().map(|installed| installed.card);
-                    let resources = cards.filter(|card| {
-                        card.def.card_type == CardType::Resource
-                            && state.trashing_tax(*card) <= player.hand.len()
-                    });
-                    actions.extend(resources.map(|card| Choice::TrashResource(card.id)));
+        match side {
+            Side::Runner => {
+                let servers = state.affordable_runs(Servers::Any, 1);
+                actions.extend(servers.into_iter().map(Choice::Run));
+                if state.tags > 0 && player.credits >= TAG_ACTION_COST {
+                    actions.push(Choice::RemoveTag);
                 }
+            }
+            Side::Corp => {
+                if player.clicks >= PURGE_CLICKS {
+                    actions.push(Choice::Purge);
+                }
+                let cards = state.rig.iter().map(|installed| installed.card);
+                let resources = cards.filter(|card| {
+                    card.def.card_type == CardType::Resource
+                        && self.check_trash_resource(*card).is_ok()
+                });
+                actions.extend(resources.map(|card| Choice::TrashResource(card.id)));
             }
         }
         let from_hand = player.hand.iter();
@@ -863,19 +864,16 @@ impl Position {
             .into_iter()
             .flat_map(|owner| state.installed(owner))
         {
-            let own = installed.card.def.side == side;
-            let id = installed.card.id;
-            let blank = state.is_blank(id);
-            if installed.is_faceup() && !blank {
-                actions.extend(self.actions_on(installed.card, side));
+            let card = installed.card;
+            if installed.is_faceup() && !state.is_blank(card.id) {
+                actions.extend(self.actions_on(card, side));
             }
-            if own
-                && side == Side::Corp
-                && player.credits > 0
-                && installed.card.def.is_advanceable()
-                && !(blank && installed.card.def.is_ice())
+            if side == Side::Corp
+                && card.def.side == side
+                && card.def.is_advanceable()
+                && self.check_advance(card).is_ok()
             {
-                actions.push(Choice::Advance(id));
+                actions.push(Choice::Advance(card.id));
             }
         }
         actions
@@ -884,45 +882,79 @@ impl Position {
     /// The actions on an active card, or one in hand, that a player can take
     /// with a click to spend.
     fn actions_on(&self, card: Card, side: Side) -> Vec<Choice> {
-        let actions = self.actions_of(card, side);
-        let usable = actions.filter(|ability| self.check_action(card, side, *ability).is_ok());
+        let abilities = 0..card.def.abilities.len();
+        let usable = abilities.filter(|it| self.check_action(card, side, *it) == Some(Ok(())));
         let card = card.id;
         let choices = usable.map(|ability| Choice::Use { card, ability });
         choices.collect()
     }
 
-    /// Whether a player with a click to spend can take this action, which is one
-    /// of [`Position::actions_of`] the card.
-    fn check_action(&self, card: Card, side: Side, ability: usize) -> Result<(), Refusal> {
+    /// Whether a player with a click to spend can take the action with this
+    /// number on a card. Nothing if it is not one they may ever take from where
+    /// the card is.
+    fn check_action(&self, card: Card, side: Side, index: usize) -> Option<Result<(), Refusal>> {
         let Ability::Action {
             costs,
             once_per_turn,
+            users,
             only_if,
+            from_hand,
             effects,
-            ..
-        } = &card.def.abilities[ability]
+        } = &card.def.abilities[index]
         else {
-            unreachable!("only actions are asked about");
+            return None;
         };
-        if let Some(condition) = only_if {
-            only(self.state.holds(condition, card.id), condition)?;
+        let may_use = match users {
+            Users::Controller => card.def.side == side,
+            Users::Opponent => card.def.side != side,
+            Users::Either => true,
+        };
+        let player = &self.state.players[side];
+        if !may_use || *from_hand != player.hand.contains(&card) {
+            return None;
         }
-        if *once_per_turn && self.state.used.contains(&(card.id, ability)) {
-            return Err(Refusal::Used(Often::OncePerTurn));
-        }
-        let context = Context::new(side, card);
-        self.check_costs(costs, context)?;
-        let more = costs.iter().map(|cost| match cost {
-            Cost::Clicks(clicks) => *clicks,
-            _ => 0,
-        });
-        let clicks = 1 + more.sum::<u32>();
-        within(clicks, self.state.players[side].clicks, |needs, has| {
-            Refusal::Clicks { needs, has }
-        })?;
-        effects
-            .iter()
-            .try_for_each(|effect| self.check_target(effect, context))
+        let check = || {
+            if let Some(condition) = only_if {
+                let holds = self.state.holds(condition, card.id);
+                ensure(holds, Refusal::Only(condition))?;
+            }
+            let used = *once_per_turn && self.state.used.contains(&(card.id, index));
+            ensure(!used, Refusal::Used(Often::OncePerTurn))?;
+            let context = Context::new(side, card);
+            self.check_costs(costs, context)?;
+            let more = costs.iter().map(|cost| match cost {
+                Cost::Clicks(clicks) => *clicks,
+                _ => 0,
+            });
+            let (needs, has) = (1 + more.sum::<u32>(), player.clicks);
+            ensure(needs <= has, Refusal::Clicks { needs, has })?;
+            effects
+                .iter()
+                .try_for_each(|effect| self.check_target(effect, context))
+        };
+        Some(check())
+    }
+
+    /// Whether the Corp can spend a click to trash this resource.
+    fn check_trash_resource(&self, resource: Card) -> Result<(), Refusal> {
+        ensure(self.state.tags > 0, Refusal::NotTagged)?;
+        let player = &self.state.players[Side::Corp];
+        let (needs, has) = (TAG_ACTION_COST, player.credits);
+        ensure(needs <= has, Refusal::Credits { needs, has })?;
+        let tax = self.state.trashing_tax(resource);
+        ensure(
+            tax <= player.hand.len(),
+            Refusal::Cost(Cost::TrashFromHand(tax)),
+        )
+    }
+
+    /// Whether the Corp can spend a click to advance this card, which is one
+    /// that can be advanced.
+    fn check_advance(&self, card: Card) -> Result<(), Refusal> {
+        let blank = card.def.is_ice() && self.state.is_blank(card.id);
+        ensure(!blank, Refusal::Barred)?;
+        let (needs, has) = (1, self.state.players[Side::Corp].credits);
+        ensure(needs <= has, Refusal::Credits { needs, has })
     }
 
     fn can_play(&self, card: Card, clicks: u32) -> bool {
@@ -938,38 +970,46 @@ impl Position {
         for constant in card.def.constants() {
             match constant {
                 Constant::PlayOnlyIf(condition) => {
-                    only(state.holds(condition, card.id), condition)?
+                    ensure(state.holds(condition, card.id), Refusal::Only(condition))?;
                 }
                 Constant::PlayAlsoCosts(Cost::Clicks(more)) => {
                     let needs = clicks + more - spared;
-                    within(needs, state.players[side].clicks, |needs, has| {
-                        Refusal::Clicks { needs, has }
-                    })?;
+                    let has = state.players[side].clicks;
+                    ensure(needs <= has, Refusal::Clicks { needs, has })?;
                 }
                 Constant::PlayAlsoCosts(cost) => {
                     // The card itself is no longer in hand to pay with.
                     let hand = &state.players[side].hand;
                     let others = hand.iter().filter(|it| it.id != card.id).count();
-                    if cost.cards_from_hand() > others || !state.can_pay(side, *cost, card.id) {
-                        return Err(Refusal::Cost(*cost));
-                    }
+                    let can_pay =
+                        cost.cards_from_hand() <= others && state.can_pay(side, *cost, card.id);
+                    ensure(can_pay, Refusal::Cost(*cost))?;
                 }
                 _ => {}
             }
         }
-        let funds = state.funds(side, Spending::Playing(card));
-        within(state.play_cost(card), funds, |needs, has| {
-            Refusal::Credits { needs, has }
-        })
+        let needs = state.play_cost(card);
+        let has = state.funds(side, Spending::Playing(card));
+        ensure(needs <= has, Refusal::Credits { needs, has })
+    }
+
+    /// Whether a card can be installed now, wherever it goes and whatever it
+    /// costs.
+    fn check_installable(&self, card: Card) -> Result<(), Refusal> {
+        card.def
+            .constants()
+            .try_for_each(|constant| match constant {
+                Constant::InstallOnlyIf(condition) => {
+                    let holds = self.state.holds(condition, card.id);
+                    ensure(holds, Refusal::Only(condition))
+                }
+                _ => Ok(()),
+            })
     }
 
     /// Every way to install a card at this price.
     fn ways_to_install(&self, card: Card, price: Price) -> Vec<Choice> {
-        let allowed = card.def.constants().all(|constant| match constant {
-            Constant::InstallOnlyIf(condition) => self.state.holds(condition, card.id),
-            _ => true,
-        });
-        if !allowed {
+        if self.check_installable(card).is_err() {
             return Vec::new();
         }
         let identity = self.state.players[card.def.side].identity;
@@ -1304,7 +1344,7 @@ impl Position {
     /// Every way the Corp could pay to rez a card for so many credits less.
     fn ways_to_rez(&self, card: Card, less: u32) -> Vec<Choice> {
         let side = Side::Corp;
-        if !self.state.may_be_rezzed(card) {
+        if self.state.check_rezzable(card).is_err() {
             return Vec::new();
         }
         let price = self.state.rez_cost(card).saturating_sub(less);
@@ -1950,17 +1990,15 @@ impl Position {
     fn check_score(&self, agenda: &Installed) -> Result<(), Refusal> {
         let card = agenda.card;
         let needs = self.state.requirement(card).ok_or(Refusal::NotNow)?;
-        within(
-            needs,
-            agenda.counters[Counter::Advancement],
-            |needs, has| Refusal::Advancements { needs, has },
-        )?;
-        if self.state.is_forbidden(Forbidden::Scoring) || self.state.unscorable.contains(&card.id) {
-            return Err(Refusal::Barred);
-        }
+        let has = agenda.counters[Counter::Advancement];
+        ensure(needs <= has, Refusal::Advancements { needs, has })?;
+        let barred =
+            self.state.is_forbidden(Forbidden::Scoring) || self.state.unscorable.contains(&card.id);
+        ensure(!barred, Refusal::Barred)?;
         for constant in card.def.constants() {
             if let Constant::ScoreOnlyIf(condition) = constant {
-                only(self.state.holds(condition, card.id), condition)?;
+                let holds = self.state.holds(condition, card.id);
+                ensure(holds, Refusal::Only(condition))?;
             }
         }
         self.check_costs(&scoring_costs(card), Context::new(Side::Corp, card))

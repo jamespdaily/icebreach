@@ -83,6 +83,11 @@ pub enum Often {
     OncePerEncounter,
 }
 
+/// Refuses something for this reason unless it holds.
+pub(crate) const fn ensure(holds: bool, why: Refusal) -> Result<(), Refusal> {
+    if holds { Ok(()) } else { Err(why) }
+}
+
 impl Refusal {
     /// How much this tells about a card that has several, from the least: when
     /// it can be used at all, then what is missing now.

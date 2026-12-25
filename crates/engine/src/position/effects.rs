@@ -1,6 +1,5 @@
 //! How instructions on cards are carried out, and how abilities are paid for.
 
-use super::refusing::only;
 use super::run::{AccessStep, RunStep};
 use super::{Frame, Pending, Position, Threat, TurnStep};
 use crate::ability::{
@@ -11,7 +10,7 @@ use crate::happening::Happening;
 use crate::ongoing::{Spending, is_gear};
 use crate::past::Span;
 use crate::place::Place;
-use crate::refusal::{Often, Refusal};
+use crate::refusal::{Often, Refusal, ensure};
 use crate::run::Promise;
 use crate::server::Installed;
 use crate::state::{Looking, State};
@@ -2551,22 +2550,19 @@ impl Position {
         let check = || {
             self.check_time(*timing, card, side, effects)?;
             if let Some(condition) = only_if {
-                only(state.holds(condition, card.id), condition)?;
+                ensure(state.holds(condition, card.id), Refusal::Only(condition))?;
             }
             let key = (card.id, index);
-            let used = match limit {
-                Limit::OncePerTurn => (state.used.contains(&key), Often::OncePerTurn),
-                Limit::OncePerRun => (state.used_this_run.contains(&key), Often::OncePerRun),
-                Limit::OncePerEncounter => (
-                    state.used_this_encounter.contains(&key),
-                    Often::OncePerEncounter,
-                ),
-                Limit::None | Limit::FirstEachTurn | Limit::FirstEachRun => {
-                    (false, Often::OncePerTurn)
+            let limit = match limit {
+                Limit::OncePerTurn => Some((&state.used, Often::OncePerTurn)),
+                Limit::OncePerRun => Some((&state.used_this_run, Often::OncePerRun)),
+                Limit::OncePerEncounter => {
+                    Some((&state.used_this_encounter, Often::OncePerEncounter))
                 }
+                Limit::None | Limit::FirstEachTurn | Limit::FirstEachRun => None,
             };
-            if let (true, often) = used {
-                return Err(Refusal::Used(often));
+            if let Some((used, often)) = limit {
+                ensure(!used.contains(&key), Refusal::Used(often))?;
             }
             // The program trashed to pay may be the one to install.
             let trades = costs.contains(&Cost::TrashProgram);
