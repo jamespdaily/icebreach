@@ -230,7 +230,7 @@ pub fn choose(
 mod tests {
     use std::path::Path;
 
-    use icebreach_play::Matchup;
+    use icebreach_play::{Level, Matchup};
 
     use super::*;
 
@@ -240,12 +240,19 @@ mod tests {
         let anarch = theme(&Table::new(
             Side::Runner,
             Matchup::ANARCH_AGAINST_WEYLAND.players(),
+            Level::Hard,
             1,
         ));
         assert!(anarch.runner == &ANARCH && anarch.corp == &WEYLAND);
-        let starter = theme(&Table::new(Side::Runner, Matchup::STARTER.players(), 1));
+        let starter = theme(&Table::new(
+            Side::Runner,
+            Matchup::STARTER.players(),
+            Level::Hard,
+            1,
+        ));
         assert!(starter.runner == &LONER && starter.corp == &MEGACORP);
-        let tables = Matchup::ALL.map(|matchup| Table::new(Side::Runner, matchup.players(), 1));
+        let tables =
+            Matchup::ALL.map(|matchup| Table::new(Side::Runner, matchup.players(), Level::Hard, 1));
         let all = tables.each_ref().map(|table| {
             let faction = faction(table.scene.board.identity);
             (faction, theme(table))
@@ -271,7 +278,7 @@ mod tests {
     fn the_city_is_the_same_whoever_is_playing() {
         for matchup in Matchup::ALL {
             let theme = Theme::new(
-                &Table::new(Side::Runner, matchup.players(), 1),
+                &Table::new(Side::Runner, matchup.players(), Level::Hard, 1),
                 Backgrounds::City,
             );
             assert!(theme.runner_place == &places::RUNNER_CITY);

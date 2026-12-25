@@ -2551,6 +2551,7 @@ mod tests {
             rounds: 1,
             turns: 1,
             threads: 1,
+            misjudges: 0.0,
         };
         for (number, matchup) in Matchup::ALL.into_iter().enumerate().step_by(5) {
             let mut session = Session::thinking(matchup.setup(number as u64), Side::Runner, effort);

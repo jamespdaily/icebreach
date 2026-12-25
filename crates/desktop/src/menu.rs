@@ -11,13 +11,13 @@ use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_engine::{CardType, Faction, Side, cards};
 use icebreach_play::show::{Name, title};
 use icebreach_play::text::count;
-use icebreach_play::{Decklist, Matchup, Players};
+use icebreach_play::{Decklist, Level, Matchup, Players};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::choices::{Cut, Face, Look, Pen, picked_by};
 use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
+use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed};
 use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::settings::Open;
@@ -38,6 +38,8 @@ pub struct Picked {
     pub you: Side,
     /// The opponent is only decided when the game begins.
     pub surprise: bool,
+    /// How good the opponent is.
+    pub level: Level,
 }
 
 impl Default for Picked {
@@ -53,6 +55,7 @@ impl From<Matchup> for Picked {
             runner: DeckId::BuiltIn(matchup.file(Side::Runner)),
             you: Side::Runner,
             surprise: false,
+            level: Level::default(),
         }
     }
 }
@@ -72,6 +75,7 @@ impl Picked {
             runner: DeckId::named(runner)?,
             you: Side::Runner,
             surprise: false,
+            level: Level::default(),
         })
     }
 
@@ -224,6 +228,10 @@ pub fn go(
                 *picked = picked.picking(Side::Runner, deck);
                 *table = picked.table(Screen::Matchup, &library);
             }
+            Go::Level(level) => {
+                picked.level = level;
+                *table = picked.table(Screen::Matchup, &library);
+            }
             Go::SwitchSides => {
                 picked.you = picked.you.opponent();
                 picked.surprise = false;
@@ -251,7 +259,12 @@ pub fn go(
                 let seed = seed_from_clock();
                 *left = Left::default();
                 *playback = Playback::default();
-                *table = Table::new(picked.you, picked.decided(seed, &library), seed);
+                *table = Table::new(
+                    picked.you,
+                    picked.decided(seed, &library),
+                    picked.level,
+                    seed,
+                );
             }
             Go::Continue => {
                 if let Some((game, shown)) = left.game.take() {
@@ -531,6 +544,9 @@ pub fn draw(
             pen.wide_key(spot, words, warning, size, Pick::Go(Go::Start));
         });
     commands
+        .spawn(centred(at(-3.75, -0.06, 0.0)))
+        .with_children(|spot| levels(spot, picked.level, &mut pen));
+    commands
         .spawn(centred(at(-6.2, 3.55, 0.0)))
         .with_children(|spot| {
             pen.key(spot, "Back", &[], Look::Dark, Some(Pick::Go(Go::Home)));
@@ -550,6 +566,43 @@ pub fn draw(
             let switch = Some(Pick::Go(Go::SwitchSides));
             pen.key(spot, words, &[], Look::Dark, switch);
         });
+}
+
+/// How good the opponent can be, with the one that is picked lit up.
+fn levels(spot: &mut ChildSpawnerCommands, picked: Level, pen: &mut Pen) {
+    let column = Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        row_gap: px(8),
+        ..default()
+    };
+    spot.spawn((column, Pickable::IGNORE))
+        .with_children(|column| {
+            let row = Node {
+                column_gap: px(6),
+                ..default()
+            };
+            column.spawn((row, Pickable::IGNORE)).with_children(|row| {
+                for level in Level::ALL {
+                    let (name, _) = about(level);
+                    pen.one_of(row, name, level == picked, Pick::Go(Go::Level(level)));
+                }
+            });
+            let l = pen.letters;
+            let (_, says) = about(picked);
+            column
+                .spawn(backed())
+                .with_child(l.text(says, Size::Small, INK));
+        });
+}
+
+/// What a level is called, and what to expect of it.
+const fn about(level: Level) -> (&'static str, &'static str) {
+    match level {
+        Level::Easy => ("Easy", "Your opponent makes plenty of mistakes"),
+        Level::Normal => ("Normal", "Your opponent slips up now and then"),
+        Level::Hard => ("Hard", "Your opponent plays its best"),
+    }
 }
 
 /// Something whose middle is on a point of the table.
@@ -977,7 +1030,7 @@ mod tests {
         let mut app = App::new();
         let picked = Picked::default();
         let library = Library::new(None);
-        let mut table = Table::new(Side::Runner, picked.players(&library), 5);
+        let mut table = Table::new(Side::Runner, picked.players(&library), Level::Hard, 5);
         table.skip(6);
         let credits = table.scene.credits;
         app.insert_resource(table)

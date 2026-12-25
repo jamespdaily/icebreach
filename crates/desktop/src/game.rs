@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use icebreach_engine::{Side, cards};
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{Beat, CardShown, Name, RunShown, Scene, Shown, TollShown};
-use icebreach_play::{Decklist, Effort, Landing, Players, Runner, Scripted, Session, Story};
+use icebreach_play::{Decklist, Landing, Level, Players, Runner, Scripted, Session, Story};
 
 use crate::decks::Act;
 use crate::drag::Dropped;
@@ -47,6 +47,8 @@ pub enum Chart {
 pub struct Table {
     pub on: Screen,
     pub players: Players,
+    /// How good the opponent is.
+    pub level: Level,
     /// The game, once there is one.
     session: Option<Session>,
     pub scene: Scene,
@@ -115,6 +117,8 @@ pub enum Go {
     /// This deck for the Corp, or a surprise if that is the opponent.
     Corp(Option<DeckId>),
     Runner(Option<DeckId>),
+    /// An opponent this good.
+    Level(Level),
     /// The player takes the other side.
     SwitchSides,
     /// A new game with the decks that were picked.
@@ -185,17 +189,20 @@ impl Playback {
 
 impl Table {
     /// A new game with the player on this side, against an opponent that thinks
-    /// ahead.
-    pub fn new(you: Side, players: Players, seed: u64) -> Self {
-        let effort = Effort::at_the_table();
-        let session = Session::thinking(players.setup(seed), you, effort);
-        Self::playing(players, session)
+    /// ahead and is this good.
+    pub fn new(you: Side, players: Players, level: Level, seed: u64) -> Self {
+        let session = Session::thinking(players.setup(seed), you, level.effort());
+        Self {
+            level,
+            ..Self::playing(players, session)
+        }
     }
 
     pub fn playing(players: Players, session: Session) -> Self {
         Self {
             on: Screen::Game,
             players,
+            level: Level::default(),
             scene: session.scene(),
             session: Some(session),
             story: None,
@@ -235,6 +242,7 @@ impl Table {
             on,
             scene: Scene::empty(you, runner, corp),
             players,
+            level: Level::default(),
             session: None,
             story: None,
             chart: Chart::default(),
@@ -889,7 +897,12 @@ pub fn pick(
                 }
             }
             Pick::Rematch => {
-                *table = Table::new(table.you(), table.players.clone(), seed_from_clock());
+                *table = Table::new(
+                    table.you(),
+                    table.players.clone(),
+                    table.level,
+                    seed_from_clock(),
+                );
             }
             // The lobby sees to it.
             Pick::Go(_) | Pick::Deck(_) => {}

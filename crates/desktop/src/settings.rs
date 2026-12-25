@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use icebreach_engine::Side;
+use icebreach_play::Level;
 
 use crate::check::Check;
 use crate::choices::picked_by;
@@ -109,6 +110,7 @@ impl Remembered {
             stops: stops.unwrap_or(usual.stops),
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
+                level: value("level").and_then(Level::named).unwrap_or_default(),
                 you: match value("side") {
                     Some("corp") => Side::Corp,
                     _ => Side::Runner,
@@ -120,7 +122,7 @@ impl Remembered {
 
     fn written(self) -> String {
         format!(
-            "backgrounds = {}\nstops = {}\ndecks = {}\nside = {}\nsurprise = {}\n",
+            "backgrounds = {}\nstops = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\n",
             self.backgrounds.word(),
             self.stops.word(),
             self.picked,
@@ -129,6 +131,7 @@ impl Remembered {
                 Side::Runner => "runner",
             },
             if self.picked.surprise { "yes" } else { "no" },
+            self.picked.level.word(),
         )
     }
 
@@ -349,6 +352,7 @@ mod tests {
                 runner: DeckId::Own(3),
                 you: Side::Corp,
                 surprise: true,
+                level: Level::Easy,
             };
             for picked in [Matchup::STARTER.into(), Matchup::ALL[5].into(), own] {
                 let chosen = Remembered {

@@ -16,7 +16,7 @@ use crate::game::{Go, Pick, Playback, Preview, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed, light, plate};
 use crate::layout::Grip;
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram, bar_z};
-use crate::table::{at, seen};
+use crate::table::{TEAL, at, seen};
 use crate::theme::Theme;
 
 /// More lines than this stand in several columns.
@@ -148,6 +148,15 @@ pub struct Line {
 #[derive(Component)]
 pub struct Picks(usize);
 
+fn can_be_picked(parent: &mut ChildSpawnerCommands, key: Entity, pick: Pick) {
+    let commands = parent.commands_mut();
+    let mut key = commands.entity(key);
+    key.insert(Hovered(false))
+        .observe(pointed_at)
+        .observe(left_alone);
+    picked_by(&mut key, pick);
+}
+
 /// Draws lines and keys.
 pub struct Pen<'a> {
     pub letters: &'a Letters,
@@ -233,12 +242,27 @@ impl Pen<'_> {
                     }
                 });
         });
-        let commands = parent.commands_mut();
-        let mut key = commands.entity(key);
-        key.insert(Hovered(false))
-            .observe(pointed_at)
-            .observe(left_alone);
-        picked_by(&mut key, pick);
+        can_be_picked(parent, key, pick);
+    }
+
+    /// A small key for one of several things of which one is chosen.
+    pub fn one_of(
+        &mut self,
+        parent: &mut ChildSpawnerCommands,
+        words: &str,
+        chosen: bool,
+        pick: Pick,
+    ) {
+        let (look, colour) = if chosen {
+            (Look::Plain(TEAL * 0.35), Color::WHITE)
+        } else {
+            (Look::Dark, SOFT)
+        };
+        let size = Vec2::new(150.0, 46.0);
+        let key = self.around(parent, look, Cut::Pointed, size, |inside, l| {
+            inside.spawn(l.text(words, Size::Words, colour));
+        });
+        can_be_picked(parent, key, pick);
     }
 
     /// The shape of a key around whatever is put in it, which can be a control.

@@ -21,6 +21,7 @@ fn main() {
             rounds,
             turns,
             threads: 1,
+            misjudges: 0.0,
         },
         _ => Effort::default(),
     };

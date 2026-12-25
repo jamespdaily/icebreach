@@ -439,11 +439,17 @@ fn label<'a>(commands: &'a mut Commands, spot: Vec2) -> EntityCommands<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use icebreach_play::Level;
 
     #[test]
     fn a_held_card_goes_back_once_the_table_changes() {
         let mut app = App::new();
-        let table = Table::new(Side::Runner, icebreach_play::Matchup::STARTER.players(), 1);
+        let table = Table::new(
+            Side::Runner,
+            icebreach_play::Matchup::STARTER.players(),
+            Level::Hard,
+            1,
+        );
         app.insert_resource(table)
             .init_resource::<Playback>()
             .init_resource::<Dragging>()
