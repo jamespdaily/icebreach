@@ -332,7 +332,7 @@ fn credits(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, brush: &
 }
 
 /// What a side is called.
-const fn name_of(side: Side) -> &'static str {
+pub const fn name_of(side: Side) -> &'static str {
     match side {
         Side::Runner => "Runner",
         Side::Corp => "Corp",

@@ -4,11 +4,11 @@
 
 use icebreach_engine::{Card, DamageKind, Event, Game, Replay, Side, WinReason};
 
-use crate::log::Log;
+use crate::log::{Log, Writer};
 use crate::money::{Ledger, Money};
 use crate::net::{self, Net, Position};
 use crate::show::list;
-use crate::text::{self, count};
+use crate::text::{self, count, damage};
 
 /// A finished game, turn by turn.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,13 +56,11 @@ impl Story {
     /// of it, with every card on the table for it to see.
     #[must_use]
     pub fn of(replay: Replay, you: Side, net: &Net) -> Option<Self> {
-        let log = Log::revealed(replay.clone(), you).ok()?;
-        let story = Self::of_runner(replay, net)?;
-        let story = match you {
+        let story = Self::of_runner(replay, you, net)?;
+        Some(match you {
             Side::Runner => story,
             Side::Corp => story.turned_round(),
-        };
-        Some(Self { log, ..story })
+        })
     }
 
     /// The same game as the Corp would tell it.
@@ -88,29 +86,28 @@ impl Story {
         }
     }
 
-    /// The game as the Runner would tell it.
-    fn of_runner(replay: Replay, net: &Net) -> Option<Self> {
+    /// The game as the Runner would tell it, with a log for this player.
+    fn of_runner(replay: Replay, you: Side, net: &Net) -> Option<Self> {
         let decks = net::decks(&replay.setup);
         let chance = |game: &Game| 1.0 - net.chance(&Position::new(game), &decks);
-        let (game, _) = Game::new(replay.setup).ok()?;
-        // Nothing here has to be taken back.
-        let mut game = game.clone();
+        let (game, _) = Game::new(replay.setup.clone()).ok()?;
         let view = game.view(Side::Runner);
         let mut ledger = Ledger::new(view.own.credits, view.opponent.credits);
         let mut start = None;
         let mut turns: Vec<Turn> = Vec::new();
         let mut now = Notes::default();
         let mut last_damage = None;
-        for choice in replay.choices {
-            for event in game.choose(choice).ok()? {
-                ledger.take(&event);
-                match &event {
+        let writer = Writer::revealing(you);
+        let played = writer.play_back(replay, |game, events| {
+            for event in events {
+                ledger.take(event);
+                match event {
                     Event::TurnBegan { side, .. } => {
                         now.yours = *side == Side::Runner;
                         if now.yours {
                             continue;
                         }
-                        let chance = chance(&game);
+                        let chance = chance(game);
                         if start.is_none() {
                             start = Some(chance);
                         } else {
@@ -123,12 +120,13 @@ impl Story {
                         cards,
                     } => {
                         last_damage = Some((damage(*kind, *amount), cards.len()));
-                        now.take(&event);
+                        now.take(event);
                     }
-                    _ => now.take(&event),
+                    _ => now.take(event),
                 }
             }
-        }
+        });
+        let (game, writer) = played.ok()?;
         let outcome = game.outcome()?;
         let won = outcome.winner == Side::Runner;
         turns.push(now.end(if won { 1.0 } else { 0.0 }, ledger.left()));
@@ -165,7 +163,7 @@ impl Story {
             points,
             points_to_win: (view.own.points_to_win, view.opponent.points_to_win),
             money: ledger.end(),
-            log: Log::default(),
+            log: writer.log().clone(),
         })
     }
 
@@ -191,11 +189,6 @@ fn decided(start: f32, turns: &[Turn], won: bool) -> usize {
     });
     let most = gained.enumerate().max_by(|(_, a), (_, b)| a.total_cmp(b));
     most.map_or(0, |(number, _)| number)
-}
-
-/// "3 net damage".
-fn damage(kind: DamageKind, amount: u32) -> String {
-    format!("{amount} {} damage", text::kind_of_damage(kind))
 }
 
 /// What is worth telling about a turn, as it goes on.

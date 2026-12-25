@@ -187,13 +187,18 @@ impl Grid {
     }
 }
 
-/// Turns the wheel.
-pub fn scroll(time: Res<Time>, mut wheel: MessageReader<MouseWheel>, mut grid: ResMut<Grid>) {
+/// How far the wheel was turned, if one notch of it goes this far.
+pub fn turned(wheel: &mut MessageReader<MouseWheel>, notch: f32) -> f32 {
     let turned = wheel.read().map(|turn| match turn.unit {
-        MouseScrollUnit::Line => turn.y * NOTCH,
+        MouseScrollUnit::Line => turn.y * notch,
         MouseScrollUnit::Pixel => turn.y,
     });
-    let turned: f32 = turned.sum();
+    turned.sum()
+}
+
+/// Turns the wheel.
+pub fn scroll(time: Res<Time>, mut wheel: MessageReader<MouseWheel>, mut grid: ResMut<Grid>) {
+    let turned = turned(&mut wheel, NOTCH);
     if grid.cells.is_empty() {
         return;
     }
@@ -721,7 +726,7 @@ pub fn read(
         (middle - half, middle + half),
         screen,
         // Never over the deck.
-        PANEL_LEFT,
+        middle.x > PANEL_LEFT / 2.0,
         &[],
         &letters,
     );

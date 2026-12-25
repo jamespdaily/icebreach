@@ -3,20 +3,24 @@
 
 use std::sync::Arc;
 
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::text::{Underline, UnderlineColor};
 use bevy::window::PrimaryWindow;
-use icebreach_engine::{DecisionKind, Side};
+use icebreach_engine::{Counter, DecisionKind, Side};
 use icebreach_play::show::{Name, Scene};
-use icebreach_play::text::count;
+use icebreach_play::text::{count, counter};
 use icebreach_play::{Line, LogTurn, Story, Word};
 
 use crate::choices::fading;
 use crate::game::{Screen, Table};
-use crate::hud::{INK, LIME, Letters, More, PANEL, PINK, SOFT, Size, light, say_card};
+use crate::grid::turned;
+use crate::hud::{
+    HEIGHT, INK, LIME, Letters, More, PANEL, PINK, SOFT, Size, corner_key, key_bar, light, say_card,
+};
 use crate::menu::spot;
-use crate::table::{TEAL, seen};
+use crate::result::name_of;
+use crate::table::{TEAL, VIEW, ease, seen};
 use crate::theme::Theme;
 
 /// A card the player could not see at the time.
@@ -24,8 +28,11 @@ const SECRET: Color = Color::srgb(1.0, 0.87, 0.50);
 /// How far one notch of the wheel goes.
 const NOTCH: f32 = 100.0;
 
-/// How far across the table the panel reaches.
-pub const EDGE: f32 = -4.07;
+/// How far the panel is from the left of the screen, and how wide it is.
+const LEFT: f32 = 18.0;
+const WIDE: f32 = 392.0;
+/// How far across the table it reaches.
+pub const EDGE: f32 = (LEFT + WIDE) / HEIGHT * VIEW.y - VIEW.x / 2.0;
 
 /// Whether the panel is open.
 #[derive(Resource, Default)]
@@ -84,9 +91,7 @@ pub fn draw(
     mut drawn: Local<Drawn>,
     mut was_playing: Local<bool>,
 ) {
-    let turns = table.log.turns.iter();
-    let turns = turns.filter(|turn| turn.round > 0 || !turn.lines.is_empty());
-    let turns: Vec<_> = turns.enumerate().collect();
+    let turns: Vec<_> = table.log.shown().enumerate().collect();
     // The opening hand is laid out where the panel would be.
     let laid = table.asking() == Some(DecisionKind::Mulligan);
     let playing = table.on == Screen::Game && !laid && !turns.is_empty();
@@ -109,11 +114,10 @@ pub fn draw(
     }
     let Some(list) = *list else { return };
     let last = turns.len().saturating_sub(1);
-    let same =
-        |((_, turn, was_last), (number, now)): &(
-            &(Entity, Arc<LogTurn>, bool),
-            &(usize, &Arc<LogTurn>),
-        )| { *was_last == (*number == last) && (Arc::ptr_eq(turn, now) || turn == *now) };
+    let same = |((_, turn, was_last), (number, now)): &(
+        &(Entity, Arc<LogTurn>, bool),
+        &(usize, &Arc<LogTurn>),
+    )| { *was_last == (*number == last) && turn == *now };
     let kept = drawn.iter().zip(&turns).take_while(same).count();
     for (entity, ..) in drawn.drain(kept..) {
         commands.entity(entity).despawn();
@@ -133,33 +137,8 @@ fn button(commands: &mut Commands, opened: bool) {
     } else {
         (PANEL.with_alpha(0.62), INK)
     };
-    let bar = |wide: f32| {
-        (
-            Node {
-                width: px(wide),
-                height: px(3),
-                ..default()
-            },
-            BackgroundColor(colour),
-            Pickable::IGNORE,
-        )
-    };
     commands
-        .spawn((
-            Button,
-            Node {
-                width: px(46),
-                height: px(46),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: px(5),
-                border_radius: BorderRadius::all(px(8)),
-                ..spot(74.0, 18.0)
-            },
-            BackgroundColor(back),
-            GlobalZIndex(12),
-        ))
+        .spawn(corner_key(Button, 74.0, back))
         .with_children(|button| {
             for _ in 0..3 {
                 button.spawn((
@@ -168,7 +147,7 @@ fn button(commands: &mut Commands, opened: bool) {
                         ..default()
                     },
                     Pickable::IGNORE,
-                    children![bar(4.0), bar(16.0)],
+                    children![key_bar(4.0, colour), key_bar(16.0, colour)],
                 ));
             }
         })
@@ -181,7 +160,7 @@ fn button(commands: &mut Commands, opened: bool) {
 
 /// The empty panel. Returns what the turns go into.
 fn panel(commands: &mut Commands, l: &Letters) -> Entity {
-    const SIZE: Vec2 = Vec2::new(392.0, 760.0);
+    const SIZE: Vec2 = Vec2::new(WIDE, 760.0);
     const TOP: f32 = 54.0;
     let mut list = Entity::PLACEHOLDER;
     commands
@@ -191,7 +170,7 @@ fn panel(commands: &mut Commands, l: &Letters) -> Entity {
                 width: px(SIZE.x),
                 height: px(SIZE.y),
                 border: UiRect::left(px(4)),
-                ..spot(18.0, 76.0)
+                ..spot(LEFT, 76.0)
             },
             BackgroundColor(PANEL.with_alpha(0.985)),
             BorderColor::all(light(TEAL)),
@@ -269,11 +248,7 @@ fn scrolled(parent: &mut ChildSpawnerCommands, at: Vec2, size: Vec2, follows: bo
 
 /// What a player is called in the log.
 fn called(side: Side, you: Side) -> &'static str {
-    match side {
-        side if side == you => "You",
-        Side::Corp => "Corp",
-        Side::Runner => "Runner",
-    }
+    if side == you { "You" } else { name_of(side) }
 }
 
 fn one_turn(
@@ -432,15 +407,7 @@ fn one_line(parent: &mut ChildSpawnerCommands, line: &Line, l: &Letters, theme: 
 }
 
 fn one_word(line: &mut ChildSpawnerCommands, word: &Word, size: Size, soft: bool, l: &Letters) {
-    let font = TextFont {
-        font: l.normal.clone().into(),
-        font_size: FontSize::Px(size.px()),
-        ..default()
-    };
-    let span = |words: &str, colour: Color| {
-        let words = TextSpan::new(words);
-        (words, font.clone(), TextColor(colour), Pickable::IGNORE)
-    };
+    let span = |words: &str, colour| l.span(words, size, colour);
     match word {
         Word::Plain(words) => {
             // The number of a server stays on its line.
@@ -496,16 +463,11 @@ pub fn scroll(
         &ComputedNode,
         &UiGlobalTransform,
     )>,
-    start: Query<&UiGlobalTransform, Added<StartsHere>>,
-    starts: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<StartsHere>>,
+    starts: Query<(Entity, Ref<StartsHere>, &ComputedNode, &UiGlobalTransform)>,
     mut marks: Query<(&mut Node, &mut Visibility)>,
     mut commands: Commands,
 ) {
-    let turned = wheel.read().map(|turn| match turn.unit {
-        MouseScrollUnit::Line => turn.y * NOTCH,
-        MouseScrollUnit::Pixel => turn.y,
-    });
-    let turned: f32 = turned.sum();
+    let turned = turned(&mut wheel, NOTCH);
     for (mut scroll, mut position, node, place) in &mut lists {
         let scale = node.inverse_scale_factor;
         let (high, all) = (node.size.y * scale, node.content_size.y * scale);
@@ -514,7 +476,8 @@ pub fn scroll(
         }
         let furthest = (all - high).max(0.0);
         // It has only just been laid out.
-        for (entity, there, middle) in starts.iter().filter(|_| start.is_empty()) {
+        let starts = starts.iter().filter(|(_, mark, ..)| !mark.is_added());
+        for (entity, _, there, middle) in starts {
             let top = |node: &ComputedNode, at: &UiGlobalTransform| {
                 at.transform_point2(Vec2::ZERO).y - node.size.y / 2.0
             };
@@ -531,7 +494,7 @@ pub fn scroll(
         }
         let left = scroll.to.min(furthest) - scroll.at;
         scroll.at = if left.abs() > 0.5 {
-            scroll.at + left * (1.0 - (-18.0 * time.delta_secs()).exp())
+            scroll.at + left * ease(&time, 18.0)
         } else {
             scroll.at + left
         };
@@ -591,15 +554,13 @@ pub fn tell(
         .map(More::note)
         .into_iter()
         .collect();
-    // The log is always on the left.
-    let room = screen.x * 2.0;
     say_card(
         &mut commands,
         Told,
         name,
         beside,
         screen,
-        room,
+        false,
         &more,
         &letters,
     );
@@ -615,9 +576,9 @@ fn on_it(scene: &Scene, name: Name) -> Option<String> {
         .or(rig.map(|card| (card.credits, card.virus, card.power)));
     let (credits, virus, power) = counters?;
     let on = [
-        (credits, "credit"),
-        (virus, "virus counter"),
-        (power, "power counter"),
+        (credits, counter(Counter::Credit)),
+        (virus, counter(Counter::Virus)),
+        (power, counter(Counter::Power)),
     ];
     let on = on.iter().filter(|(amount, _)| *amount > 0);
     let on: Vec<String> = on
@@ -662,16 +623,10 @@ pub fn rounds(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, theme
         list = Some(scrolled(panel, Vec2::new(0.0, TOP), size, false));
     });
     let Some(list) = list else { return };
-    let last = story.log.turns.last().map_or(0, |turn| turn.round);
-    let first = u32::from(
-        story
-            .log
-            .turns
-            .iter()
-            .all(|it| it.round > 0 || it.lines.is_empty()),
-    );
+    let turns: Vec<_> = story.log.shown().collect();
     page.commands_mut().entity(list).with_children(|list| {
-        for round in first..=last {
+        for turns in turns.chunk_by(|a, b| a.round == b.round) {
+            let round = turns[0].round;
             let decided = round as usize == story.decided + 1;
             let shade = if decided { 0.012 } else { 0.0 };
             let mut row = list.spawn((
@@ -699,8 +654,7 @@ pub fn rounds(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, theme
                 for side in sides {
                     row.spawn((cell(COLUMN), Pickable::IGNORE))
                         .with_children(|column| {
-                            let turns = story.log.turns.iter();
-                            for turn in turns.filter(|it| it.round == round && it.side == side) {
+                            for turn in turns.iter().filter(|turn| turn.side == side) {
                                 lines(column, turn, l, theme);
                             }
                         });
@@ -713,16 +667,11 @@ pub fn rounds(page: &mut ChildSpawnerCommands, story: &Story, l: &Letters, theme
             .with_children(|note| {
                 note.spawn(l.text("", Size::Small, SOFT))
                     .with_children(|note| {
-                        let font = TextFont {
-                            font: l.normal.clone().into(),
-                            font_size: FontSize::Px(Size::Small.px()),
-                            ..default()
-                        };
                         for (words, colour) in [
                             ("Yellow", SECRET),
                             (" cards were hidden from you at the time.", SOFT),
                         ] {
-                            note.spawn((TextSpan::new(words), font.clone(), TextColor(colour)));
+                            note.spawn(l.span(words, Size::Small, colour));
                         }
                     });
             });

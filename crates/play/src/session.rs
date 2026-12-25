@@ -1,6 +1,8 @@
 use icebreach_engine::ability::{
     Amount, Do, Duration, Filter, Forbidden, Pick, Price, Which, Zone,
 };
+use std::sync::Arc;
+
 use icebreach_engine::{
     Ability, Card, CardDef, Choice, Condition, Cost, Counter, DamageKind, Decision, DecisionKind,
     Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError, RunCost,
@@ -763,11 +765,11 @@ impl<'a> Step<'a> {
         let Ok(events) = game.choose(choice) else {
             unreachable!("only choices on offer are taken")
         };
-        let view = game.view(self.you);
+        let view = Arc::new(game.view(self.you));
         self.settled |= events.iter().any(Event::prevents_undo);
         let hand: Vec<_> = view.own.hand.iter().copied().map(show::card).collect();
         let mut beats = Vec::new();
-        log.begin(game, choice);
+        log.begin(vec![Arc::clone(&view)], choice);
         for event in &events {
             log.take(event);
             if let Some(mut beat) = show::beat(&event.seen_by(self.you), &view) {
@@ -811,7 +813,6 @@ impl<'a> Step<'a> {
                 maximum_hand_size: view.own.maximum_hand_size,
                 board: Some(show::board(&view)),
                 rig: Some(show::rig(&view)),
-                log: log.log().clone(),
                 ..Beat::default()
             });
         }

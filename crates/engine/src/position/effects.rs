@@ -1421,7 +1421,11 @@ impl Position {
         if trash_first {
             self.do_to(Do::Trash, &[ice], context, events);
         }
-        events.push(Event::SubroutineResolved { card, index });
+        events.push(Event::SubroutineResolved {
+            card,
+            index,
+            effects,
+        });
         self.state.note_subroutine(events);
     }
 

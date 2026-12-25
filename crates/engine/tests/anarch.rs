@@ -63,10 +63,8 @@ fn a_trojan_goes_only_on_ice_and_breaks_only_that_ice() {
     meet(&mut game, inner);
     let ability = paid(&game, botulus).expect("strength does not matter");
     let events = choose(&mut game, ability);
-    assert!(events.contains(&Event::SubroutineBroken {
-        card: inner,
-        index: 0
-    }));
+    let broken = |event: &Event| matches!(event, Event::SubroutineBroken { card, index: 0, by } if *card == inner && by.id == botulus);
+    assert!(events.iter().any(broken));
     assert_eq!(virus(&game, botulus), 0);
 }
 

@@ -637,22 +637,33 @@ pub fn printed(reader: Side, def: &CardDef) -> Vec<(String, String)> {
     told(reader, def.subroutines())
 }
 
-/// What one subroutine of ice that is in play does, for whoever is looking.
-pub(crate) fn subroutine(view: &View, ice: Card, index: usize) -> Option<(String, String)> {
-    let effects = *subroutines(view, ice).get(index)?;
-    told(reader(view), [effects]).pop()
-}
-
 /// What subroutines do, in words for this reader.
 fn told<'a>(
     reader: Side,
     subroutines: impl IntoIterator<Item = &'a [Effect]>,
 ) -> Vec<(String, String)> {
-    let subroutines = subroutines.into_iter().map(|effects| {
-        let (main, more) = text::subroutine(effects);
-        (text::told_to(reader, &main), text::told_to(reader, &more))
-    });
-    subroutines.collect()
+    let subroutines = subroutines.into_iter();
+    subroutines
+        .map(|effects| subroutine(reader, effects))
+        .collect()
+}
+
+/// What one subroutine does, and more about it, in words for this reader.
+pub(crate) fn subroutine(reader: Side, effects: &[Effect]) -> (String, String) {
+    let (main, more) = text::subroutine(effects);
+    (text::told_to(reader, &main), text::told_to(reader, &more))
+}
+
+/// What to call an installed card that may not be named.
+pub(crate) fn unnamed(view: &View, card: ObjectId) -> Option<String> {
+    let place = holding(view, card)?;
+    let mut ices = view.servers.iter().flat_map(|server| &server.ice);
+    let what = if ices.any(|ice| ice.card.id == card) {
+        "the ice protecting"
+    } else {
+        "the card in"
+    };
+    Some(format!("{what} {place}"))
 }
 
 /// The Corp's side, as the player sees it.
@@ -1031,16 +1042,10 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             counter: Counter::Advancement,
             ..
         } => {
-            let place = holding(view, *card).unwrap_or_default();
-            let mut ices = view.servers.iter().flat_map(|server| &server.ice);
-            let what = if ices.any(|ice| ice.card.id == *card) {
-                "the ice protecting"
-            } else {
-                "the card in"
-            };
+            let what = unnamed(view, *card).unwrap_or_default();
             Beat {
-                say: format!("The Corp advanced {what} {place}"),
-                server: place,
+                say: format!("The Corp advanced {what}"),
+                server: holding(view, *card).unwrap_or_default(),
                 ..plain(BeatKind::Advanced, Side::Corp, 1)
             }
         }
@@ -1132,12 +1137,9 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             index: *index,
             ..plain(BeatKind::SubroutineBroken, Side::Runner, 0)
         },
-        Event::SubroutineResolved { card, index } => Beat {
+        Event::SubroutineResolved { index, effects, .. } => Beat {
             index: *index,
-            say: subroutines(view, *card)
-                .get(*index)
-                .map(|effects| text::subroutine(effects).0)
-                .unwrap_or_default(),
+            say: text::subroutine(effects).0,
             ..plain(BeatKind::SubroutineFired, Side::Corp, 0)
         },
         Event::IcePassed { rezzed } => Beat {

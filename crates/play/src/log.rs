@@ -76,6 +76,12 @@ impl Line {
         words.collect()
     }
 
+    /// Takes over what an older line cost, or brought.
+    fn absorb(&mut self, old: &Self) {
+        self.clicks += old.clicks;
+        self.credits += old.credits;
+    }
+
     fn names(&self, card: Name) -> bool {
         let mut words = self.words.iter();
         words.any(|word| matches!(word, Word::Card { name, .. } if *name == card))
@@ -86,10 +92,14 @@ impl Log {
     /// The log of a game that was played before, with every card in it named,
     /// including those this player could not see.
     pub fn revealed(replay: Replay, you: Side) -> Result<Self, ReplayError> {
-        let mut writer = Writer::new(you);
-        writer.reveals = true;
-        let (_, writer) = writer.play_back(replay, |_, _| ())?;
+        let (_, writer) = Writer::revealing(you).play_back(replay, |_, _| ())?;
         Ok(writer.log)
+    }
+
+    /// The turns there is something to say about.
+    pub fn shown(&self) -> impl Iterator<Item = &Arc<LogTurn>> {
+        let turns = self.turns.iter();
+        turns.filter(|turn| turn.round > 0 || !turn.lines.is_empty())
     }
 
     /// Whether any card in it was hidden from the player at the time.
@@ -141,7 +151,7 @@ pub(crate) struct Writer {
     reveals: bool,
     /// How things stood after the last choice, as both players see them. The
     /// second is only kept if everything is named.
-    views: Vec<View>,
+    views: Vec<Arc<View>>,
     /// The card whose ability was just paid for.
     using: Option<Named>,
     /// Whether that has been written down.
@@ -153,14 +163,11 @@ pub(crate) struct Writer {
     clicks: u32,
     paid: Option<(Side, u32, SpentOn)>,
     /// The ice the Runner is at, once they have come up to it.
-    ice: Option<Named>,
+    ice: Option<ObjectId>,
+    /// What the last line says of them, if that is what it is about.
     breaking: Option<Breaking>,
-    /// The card used last during this encounter.
-    used: Option<Named>,
     /// Who did what the last line says, unless something else has begun since.
     last: Option<(Side, Last)>,
-    /// The card being played. It is trashed without a word.
-    played: Option<Name>,
 }
 
 impl Writer {
@@ -185,9 +192,15 @@ impl Writer {
             paid: None,
             ice: None,
             breaking: None,
-            used: None,
             last: None,
-            played: None,
+        }
+    }
+
+    /// One that names every card, whether or not the player could see it.
+    pub fn revealing(you: Side) -> Self {
+        Self {
+            reveals: true,
+            ..Self::new(you)
         }
     }
 
@@ -204,7 +217,11 @@ impl Writer {
     ) -> Result<(Game, Self), ReplayError> {
         let choices = replay.choices.clone();
         let game = Game::from_replay_telling(replay, |game, events| {
-            self.begin(game, choices[game.choices_made() - 1]);
+            let mut views = vec![Arc::new(game.view(self.you))];
+            if self.reveals {
+                views.push(Arc::new(game.view(self.you.opponent())));
+            }
+            self.begin(views, choices[game.choices_made() - 1]);
             for event in events {
                 self.take(event);
             }
@@ -213,18 +230,15 @@ impl Writer {
         Ok((game, self))
     }
 
-    /// Gets ready for what this choice led to. `game` is how things stand now.
-    pub fn begin(&mut self, game: &Game, choice: Choice) {
+    /// Gets ready for what this choice led to. `views` is how things stand now.
+    pub fn begin(&mut self, views: Vec<Arc<View>>, choice: Choice) {
         let used = match choice {
             Choice::Use { card, .. } | Choice::UsePaid { card, .. } => Some(card),
             _ => None,
         };
         // It may have been trashed for it.
         let before = used.and_then(|card| self.find(card));
-        self.views = vec![game.view(self.you)];
-        if self.reveals {
-            self.views.push(game.view(self.you.opponent()));
-        }
+        self.views = views;
         self.using = before.or_else(|| self.find(used?));
         self.said_so = false;
     }
@@ -304,7 +318,6 @@ impl Writer {
                 let what = format!("played {}", card.def.title);
                 self.act(*side, &what, &[named(card.def)]);
                 self.now(Last::Played);
-                self.played = Some(card.def.id);
             }
             Event::Installed {
                 side,
@@ -313,25 +326,21 @@ impl Writer {
                 ice,
                 ..
             } => {
-                let place = server.map(text::server).unwrap_or_default();
-                let place = match (server, ice) {
-                    (None, _) => String::new(),
-                    (Some(_), true) => format!(" protecting {place}"),
-                    (Some(_), false) => format!(" in {place}"),
-                };
+                let place = server.map(|server| {
+                    let how = if *ice { "protecting" } else { "in" };
+                    format!(" {how} {}", text::server(server))
+                });
+                let place = place.unwrap_or_default();
                 let what = match card.known {
                     Some(card) => card.def.title,
                     None if *ice => "ice",
                     None => "a card",
                 };
-                let card: Vec<Named> = known(card).into_iter().collect();
-                self.act(*side, &format!("installed {what}{place}"), &card);
+                let what = format!("installed {what}{place}");
+                self.act(*side, &what, known(card).as_slice());
                 self.now(Last::Arrived);
             }
             Event::Rezzed { card } => {
-                if self.ice.is_some() {
-                    self.ice = Some(named(card.def));
-                }
                 let what = format!("rezzed {}", card.def.title);
                 self.act(Side::Corp, &what, &[named(card.def)]);
                 self.now(Last::Arrived);
@@ -363,6 +372,10 @@ impl Writer {
                 self.act(Side::Runner, &what, &[named(card.def)]);
                 self.points(Side::Runner, *points);
             }
+            // That goes without saying, but it is over.
+            Event::Trashed {
+                from_play: true, ..
+            } => self.last = None,
             Event::Trashed { side, card, .. } => self.trashed(*side, known(card)),
             Event::TrashedFromHand { side, cards, .. } => {
                 let from = match (cards, side) {
@@ -376,24 +389,20 @@ impl Writer {
                 self.act(*side, &format!("discarded {}", some(cards)), &all(cards));
             }
             Event::RunBegan { server, .. } => {
-                let what = format!("You ran {}", text::server(*server));
-                self.write(Side::Runner, &text::told_to(self.you, &what), &[]);
+                self.act(Side::Runner, &format!("ran {}", text::server(*server)), &[]);
                 self.in_run = true;
                 self.ice = None;
-                self.breaking = None;
                 self.last = None;
             }
             Event::IceApproached { card } => {
                 self.settle();
-                self.ice = self.find(*card);
+                self.ice = Some(*card);
             }
             Event::IceEncountered { card } => {
                 self.settle();
                 self.breaking = None;
-                self.used = None;
-                self.ice = Some(named(card.def));
-                let rezzed = |line: &Line| line.names(card.def.id);
-                if !self.last_line().is_some_and(rezzed) {
+                // It may have been rezzed for this just now.
+                if !self.just(Last::Arrived, card.def.id) {
                     let what = format!("encountered {}", card.def.title);
                     self.act(Side::Runner, &what, &[named(card.def)]);
                 }
@@ -402,35 +411,33 @@ impl Writer {
                 let with = self.find(*card);
                 self.broke(with, *amount, 0);
             }
-            Event::SubroutineBroken { .. } => {
-                let with = self.using.or(self.used);
-                let with = with.filter(|with| !with.def.is_ice());
+            Event::SubroutineBroken { by, .. } => {
+                let with = (!by.def.is_ice()).then(|| named(by.def));
                 self.broke(with, 0, 1);
             }
-            Event::SubroutineResolved { card, index } => {
+            Event::SubroutineResolved { card, effects, .. } => {
                 self.settle();
-                let said = show::subroutine(&self.views[0], *card, *index);
-                if let Some((main, more)) = said.filter(|(main, _)| !main.is_empty()) {
+                let (main, more) = show::subroutine(self.you, effects);
+                if !main.is_empty() {
                     let mut said = format!("{}: {}", card.def.title, text::within(&main));
                     // It may well have done nothing.
                     if ["if ", "unless "].iter().any(|it| more.starts_with(it)) {
                         said = format!("{said}, {more}");
                     }
-                    self.write_told(Side::Corp, &said, &[named(card.def)]);
+                    self.write(Side::Corp, &said, &[named(card.def)]);
                 }
             }
             Event::IcePassed { rezzed } => {
                 self.settle();
-                let ice = self.ice.take();
-                self.breaking = None;
+                let ice = self.ice.take().and_then(|ice| self.find(ice));
                 if !rezzed {
-                    let what = ice.map_or("its ice", |ice| ice.def.title);
+                    let what = ice.map_or("the ice", |ice| ice.def.title);
                     let what = format!("didn\u{2019}t rez {what}");
                     self.act(Side::Corp, &what, ice.as_slice());
                 }
             }
-            Event::IceBypassed { .. } => {
-                let ice = self.ice;
+            Event::IceBypassed { card } => {
+                let ice = self.find(*card);
                 let what = ice.map_or("the ice", |ice| ice.def.title);
                 self.act(Side::Runner, &format!("bypassed {what}"), ice.as_slice());
             }
@@ -457,15 +464,15 @@ impl Writer {
             Event::ArchivesTurnedUp { .. } => {}
             Event::Accessed { card, .. } => {
                 let what = card.known.map_or("a card", |card| card.def.title);
-                let card: Vec<Named> = known(card).into_iter().collect();
-                self.act(Side::Runner, &format!("accessed {what}"), &card);
+                let what = format!("accessed {what}");
+                self.act(Side::Runner, &what, known(card).as_slice());
             }
             Event::Damaged {
                 kind,
                 amount,
                 cards,
             } => {
-                let mut what = format!("{amount} {} damage", text::kind_of_damage(*kind));
+                let mut what = text::damage(*kind, *amount);
                 if !cards.is_empty() {
                     what = format!("{what} trashed {}", list(&show::titles(cards)));
                 }
@@ -499,7 +506,7 @@ impl Writer {
             }
             _ => {
                 if matches!(event, Event::Removed { .. }) {
-                    self.played = None;
+                    self.last = None;
                 }
                 let Some(beat) = show::beat(event, &self.views[0]) else {
                     return;
@@ -517,7 +524,7 @@ impl Writer {
                 } else {
                     Side::Corp
                 };
-                self.write_told(side, &beat.say, &cards.collect::<Vec<_>>());
+                self.tell(side, &beat.say, &cards.collect::<Vec<_>>());
             }
         }
     }
@@ -541,7 +548,6 @@ impl Writer {
         }));
         self.over = false;
         self.last = None;
-        self.played = None;
     }
 
     fn lines(&mut self) -> &mut Vec<Line> {
@@ -572,8 +578,7 @@ impl Writer {
 
     /// Whether a card was just played and nothing has come of it yet.
     fn is_playing(&self) -> bool {
-        self.played
-            .is_some_and(|card| self.just(Last::Played, card))
+        matches!(self.last, Some((_, Last::Played)))
     }
 
     /// Whether the Runner is using the ice they are encountering.
@@ -581,67 +586,80 @@ impl Writer {
         self.in_run && self.using.is_some_and(|used| used.def.is_ice())
     }
 
-    /// An installed card, if it may be named.
+    /// A card that is in play, if it may be named.
     fn find(&self, id: ObjectId) -> Option<Named> {
         let mut views = self.views.iter().enumerate();
         views.find_map(|(number, view)| {
             let mut all = view.in_servers().chain(&view.rig);
-            let card = all.find(|installed| installed.card.id == id)?;
+            let installed = all.find(|installed| installed.card.id == id);
+            let known = installed.and_then(|installed| installed.card.known);
+            // Nobody hides the others.
+            let scored = view.own.score_area.iter().chain(&view.opponent.score_area);
+            let played = view.play_area.iter().map(|played| &played.card);
+            let mut others = [&view.own.identity, &view.opponent.identity]
+                .into_iter()
+                .chain(scored)
+                .chain(played);
+            let card = known.or_else(|| others.find(|card| card.id == id).copied())?;
             Some(Named {
-                def: card.card.known?.def,
+                def: card.def,
                 hidden: number > 0,
             })
         })
     }
 
-    /// What to call an installed card, whether or not it may be named.
+    /// What to call a card that is in play, whether or not it may be named.
     fn installed(&self, id: ObjectId) -> (String, Vec<Named>) {
         if let Some(card) = self.find(id) {
             return (card.def.title.to_owned(), vec![card]);
         }
-        let mut servers = self.views.iter().flat_map(|view| &view.servers);
-        let Some(server) = servers.find(|server| server.holds(id)) else {
-            return ("a card".to_owned(), Vec::new());
-        };
-        let what = if server.ice.iter().any(|ice| ice.card.id == id) {
-            "the ice protecting"
-        } else {
-            "the card in"
-        };
-        (format!("{what} {}", text::server(server.id)), Vec::new())
+        let what = show::unnamed(&self.views[0], id);
+        (what.unwrap_or_else(|| "a card".to_owned()), Vec::new())
     }
 
     /// Writes that someone did something, in the past tense.
     fn act(&mut self, side: Side, did: &str, cards: &[Named]) {
-        let who = match side {
-            Side::Runner => "You",
-            Side::Corp => "The Corp",
+        self.go_on();
+        // Whoever's turn it is did whatever nobody is named for.
+        let words = if side == self.turn() {
+            text::sentence(did)
+        } else {
+            format!("{} {did}", self.called(side))
         };
-        self.write(side, &format!("{who} {did}"), cards);
+        self.write(side, &words, cards);
     }
 
-    /// Writes a line that this side is behind, as it would be told to the
-    /// Runner.
-    fn write(&mut self, side: Side, told: &str, cards: &[Named]) {
-        self.write_told(side, &text::told_to(self.you, told), cards);
+    /// Writes a sentence that is made for the player already.
+    fn tell(&mut self, side: Side, told: &str, cards: &[Named]) {
+        self.go_on();
+        let did = told.strip_prefix(self.called(self.turn()));
+        let did = did.and_then(|did| did.strip_prefix(' '));
+        let words = did.map_or_else(|| told.to_owned(), text::sentence);
+        self.write(side, &words, cards);
     }
 
-    /// Writes a line in words for the player.
-    fn write_told(&mut self, side: Side, told: &str, cards: &[Named]) {
+    /// What the player calls this side.
+    fn called(&self, side: Side) -> &'static str {
+        match side {
+            side if side == self.you => "You",
+            Side::Corp => "The Corp",
+            Side::Runner => "The Runner",
+        }
+    }
+
+    /// Goes on to the next turn if the last one is over.
+    fn go_on(&mut self) {
         if self.over {
             self.next_turn(self.turn().opponent());
         }
-        // Whoever's turn it is did whatever nobody is named for.
-        let who = match self.turn() {
-            turn if turn == self.you => "You ",
-            Side::Corp => "The Corp ",
-            Side::Runner => "The Runner ",
-        };
-        let words = told
-            .strip_prefix(who)
-            .map_or_else(|| told.to_owned(), text::sentence);
+    }
+
+    /// Writes a line that this side is behind.
+    fn write(&mut self, side: Side, words: &str, cards: &[Named]) {
+        self.go_on();
+        self.breaking = None;
         let mut line = Line {
-            words: words_of(&words, cards),
+            words: words_of(words, cards),
             clicks: std::mem::take(&mut self.clicks),
             credits: 0,
             in_run: self.in_run,
@@ -654,8 +672,7 @@ impl Writer {
         let used = named.any(|name| self.just(Last::Used, name));
         let lines = self.lines();
         if let Some(before) = lines.pop_if(|_| used) {
-            line.clicks += before.clicks;
-            line.credits += before.credits;
+            line.absorb(&before);
         }
         lines.push(line);
         self.last = Some((side, Last::Other));
@@ -708,16 +725,16 @@ impl Writer {
         if on == SpentOn::Playing && self.is_playing() {
             return self.add(-signed(amount));
         }
-        let (already, on) = match self.paid.take() {
-            Some((who, already, before)) if who == side && before == on => (already, on),
+        let already = match self.paid.take() {
+            Some((who, already, before)) if who == side && before == on => already,
             other => {
                 self.paid = other;
                 self.settle();
-                (0, on)
+                0
             }
         };
         self.paid = Some((side, already + amount, on));
-        if matches!(on, SpentOn::Taxes | SpentOn::Other) {
+        if on == SpentOn::Other || (on == SpentOn::Taxes && self.in_run) {
             self.settle();
         }
     }
@@ -767,11 +784,14 @@ impl Writer {
 
     /// Writes that a card was used, unless that is just what was written.
     fn used(&mut self, side: Side, card: Named) {
-        self.used = Some(card);
         let is_it = self.using.is_some_and(|used| used.def.id == card.def.id);
         if !(is_it && self.said_so) {
+            let breaking = self.breaking.take();
             self.act(side, &format!("used {}", card.def.title), &[card]);
             self.now(Last::Used);
+            // It may be to break more.
+            let more = |it: &Breaking| it.with.is_some_and(|with| with.def.id == card.def.id);
+            self.breaking = breaking.filter(more);
             self.said_so = is_it;
         }
     }
@@ -779,15 +799,14 @@ impl Writer {
     /// Somebody paid to trash it, or it went by itself.
     fn trashed(&mut self, side: Side, card: Option<Named>) {
         if let Some(card) = card {
-            if self.played == Some(card.def.id) {
-                self.played = None;
-                return;
+            let is_it = self.using.is_some_and(|used| used.def.id == card.def.id);
+            if is_it && !self.said_so {
+                self.used(side, card);
             }
-            let used = self.just(Last::Used, card.def.id);
-            if used || self.using.is_some_and(|used| used.def.id == card.def.id) {
-                if !used {
-                    self.used(side, card);
-                }
+            if self.just(Last::Used, card.def.id) {
+                // Whatever comes of it now must not take the place of this.
+                self.now(Last::Other);
+                self.breaking = None;
                 if let Some(line) = self.last_line_mut() {
                     line.words.push(Word::Plain(" and trashed it".to_owned()));
                 }
@@ -808,11 +827,15 @@ impl Writer {
     /// One line says everything one card did to a piece of ice.
     fn broke(&mut self, with: Option<Named>, strength: u32, subroutines: usize) {
         let name = |card: Option<Named>| card.map(|card| card.def.id);
-        let goes_on = self.last.is_some_and(|(who, _)| who == Side::Runner);
         let before = self.breaking.take();
-        let before = before.filter(|before| goes_on && name(before.with) == name(with));
-        // The line is written anew, with more in it.
-        let old = before.as_ref().and_then(|_| self.lines().pop());
+        let before = before.filter(|before| name(before.with) == name(with));
+        // The line is written anew, with more in it. So is one that only says that
+        // the card was used once more.
+        let again = with.is_some_and(|with| self.just(Last::Used, with.def.id));
+        let mut old = Line::default();
+        for _ in 0..before.as_ref().map_or(0, |_| 1 + usize::from(again)) {
+            old.absorb(&self.lines().pop().unwrap_or_default());
+        }
         let mut now = before.unwrap_or(Breaking {
             with,
             strength: 0,
@@ -821,15 +844,17 @@ impl Writer {
         now.strength += strength;
         now.broken += subroutines;
         let broken = count(now.broken, "subroutine");
-        let what = match (with, now.broken) {
-            (Some(with), 0) => format!("{} got +{} strength", with.def.title, now.strength),
-            (Some(with), _) => format!("{} broke {broken}", with.def.title),
-            (None, _) => format!("You broke {broken}"),
-        };
-        self.write(Side::Runner, &what, with.as_slice());
-        if let (Some(old), Some(new)) = (old, self.last_line_mut()) {
-            new.credits += old.credits;
-            new.clicks += old.clicks;
+        if let Some(with) = with {
+            let what = match now.broken {
+                0 => format!("got +{} strength", now.strength),
+                _ => format!("broke {broken}"),
+            };
+            self.write(Side::Runner, &format!("{} {what}", with.def.title), &[with]);
+        } else {
+            self.act(Side::Runner, &format!("broke {broken}"), &[]);
+        }
+        if let Some(new) = self.last_line_mut() {
+            new.absorb(&old);
         }
         self.breaking = Some(now);
     }
@@ -932,6 +957,65 @@ mod tests {
             assert_eq!(total, gained);
             let said: u32 = lines(&log).map(|(_, line)| line.clicks).sum();
             assert!(said >= clicks, "{said} of {clicks} clicks");
+        }
+    }
+
+    #[test]
+    fn everything_is_told_once_and_of_the_right_card() {
+        let naming = |log: &Log, what: &str, title: &str| {
+            let said = lines(log).map(|(_, line)| line.text());
+            said.filter(|said| said.contains(what) && said.contains(title))
+                .count()
+        };
+        for replay in games() {
+            let mut broken = 0;
+            let mut resolved = 0;
+            let mut trashed: Vec<&str> = Vec::new();
+            let (_, writer) = Writer::revealing(Side::Corp)
+                .play_back(replay, |_, events| {
+                    for event in events {
+                        match event {
+                            Event::SubroutineBroken { .. } => broken += 1,
+                            Event::SubroutineResolved { effects, .. } => {
+                                resolved += usize::from(!text::subroutine(effects).0.is_empty());
+                            }
+                            Event::Trashed {
+                                card,
+                                from_play: false,
+                                ..
+                            } => trashed.extend(card.known.map(|card| card.def.title)),
+                            _ => {}
+                        }
+                    }
+                })
+                .expect("it was just played");
+            let log = writer.log();
+            let mut said = (0, 0);
+            for (_, line) in lines(log) {
+                let line = line.text();
+                assert!(!line.contains("A card got"), "{line}");
+                if let Some((_, what)) = line.split_once("roke ") {
+                    let number = what.split_once(" subroutine").map(|(number, _)| number);
+                    said.0 += number.map_or(0, |it| it.parse::<usize>().expect("a number"));
+                }
+                if let Some((title, _)) = line.split_once(": ") {
+                    let ice = icebreach_engine::cards::all()
+                        .iter()
+                        .find(|def| def.title == title);
+                    said.1 += usize::from(ice.is_some_and(|def| def.is_ice()));
+                }
+                if let Some(title) = line.strip_prefix("You didn\u{2019}t rez ") {
+                    let def = icebreach_engine::cards::all()
+                        .iter()
+                        .find(|def| def.title == title);
+                    assert!(def.is_some_and(|def| def.is_ice()), "{line}");
+                }
+            }
+            assert_eq!(said, (broken, resolved));
+            for title in &trashed {
+                let times = trashed.iter().filter(|other| *other == title).count();
+                assert!(naming(log, "rashed", title) >= times, "{title}");
+            }
         }
     }
 

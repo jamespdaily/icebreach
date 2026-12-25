@@ -224,6 +224,14 @@ pub fn drive(
         exit.write(AppExit::Success);
         return;
     };
+    let key = |key_code, logical_key, state| KeyboardInput {
+        key_code,
+        logical_key,
+        state,
+        text: None,
+        repeat: false,
+        window: *window,
+    };
     if let Some(folder) = step.strip_prefix("film ") {
         check.film = Some((PathBuf::from(folder), 0));
     } else if step == "cut" {
@@ -277,14 +285,8 @@ pub fn drive(
         }
         check.wait = 0.2;
     } else if step == "log" {
-        commands.write_message(KeyboardInput {
-            key_code: KeyCode::KeyL,
-            logical_key: Key::Character("l".into()),
-            state: ButtonState::Pressed,
-            text: None,
-            repeat: false,
-            window: *window,
-        });
+        let letter = Key::Character("l".into());
+        commands.write_message(key(KeyCode::KeyL, letter, ButtonState::Pressed));
         check.wait = 0.2;
     } else if step == "ctrl" || step == "ctrl up" {
         let state = if step == "ctrl" {
@@ -292,14 +294,7 @@ pub fn drive(
         } else {
             ButtonState::Released
         };
-        commands.write_message(KeyboardInput {
-            key_code: KeyCode::ControlLeft,
-            logical_key: Key::Control,
-            state,
-            text: None,
-            repeat: false,
-            window: *window,
-        });
+        commands.write_message(key(KeyCode::ControlLeft, Key::Control, state));
         check.wait = 0.2;
     } else if let Some(file) = step.strip_prefix("copy ") {
         let text = std::fs::read_to_string(file).unwrap_or_default();

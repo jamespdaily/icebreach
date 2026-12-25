@@ -13,6 +13,7 @@ use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
+use crate::menu::spot;
 use crate::result;
 use crate::shafts::ServerPad;
 use crate::table::{CAMERA, TEAL, VIEW, at};
@@ -21,7 +22,7 @@ use crate::why_not::Refused;
 use crate::words::{Look, Piece, text_of};
 
 /// The screen height everything is sized for.
-const HEIGHT: f32 = 1080.0;
+pub const HEIGHT: f32 = 1080.0;
 pub const INK: Color = Color::srgb(0.93, 0.96, 1.0);
 pub const SOFT: Color = Color::srgb(0.72, 0.86, 0.95);
 pub const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
@@ -75,7 +76,7 @@ impl Size {
 
 #[derive(Resource)]
 pub struct Letters {
-    pub normal: Handle<Font>,
+    normal: Handle<Font>,
     bold: Handle<Font>,
     pub credit: Handle<Image>,
     pub click: Handle<Image>,
@@ -152,6 +153,20 @@ impl Letters {
                 offset: Vec2::splat(1.5),
                 color: Color::srgba(0.0, 0.0, 0.05, 0.8),
             },
+            Pickable::IGNORE,
+        )
+    }
+
+    /// More words for a text that was made with [`Letters::text`].
+    pub fn span(&self, words: &str, size: Size, colour: Color) -> impl Bundle + use<> {
+        (
+            TextSpan::new(words),
+            TextFont {
+                font: self.normal.clone().into(),
+                font_size: FontSize::Px(size.px()),
+                ..default()
+            },
+            TextColor(colour),
             Pickable::IGNORE,
         )
     }
@@ -791,7 +806,7 @@ pub fn look_closer(
         name,
         card,
         screen,
-        screen.x,
+        card.0.x + card.1.x > screen.x,
         &more,
         &letters,
     );
@@ -869,22 +884,53 @@ fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
     all
 }
 
-/// Writes what a card says beside it, on the side with more room. `from` and `to`
-/// are the corners of the card on a screen of this size, of which this much of the
-/// width is free.
+/// A key in the top left corner, this far from the side, for the bars that go on
+/// it.
+pub fn corner_key(marker: impl Component, left: f32, back: Color) -> impl Bundle {
+    (
+        marker,
+        Node {
+            width: px(46),
+            height: px(46),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            row_gap: px(5),
+            border_radius: BorderRadius::all(px(8)),
+            ..spot(left, 18.0)
+        },
+        BackgroundColor(back),
+        GlobalZIndex(12),
+    )
+}
+
+/// A bar on such a key.
+pub fn key_bar(wide: f32, colour: Color) -> impl Bundle {
+    (
+        Node {
+            width: px(wide),
+            height: px(3),
+            ..default()
+        },
+        BackgroundColor(colour),
+        Pickable::IGNORE,
+    )
+}
+
+/// Writes what a card says beside it, on its left or its right. `from` and `to`
+/// are the corners of the card on a screen of this size.
 pub fn say_card(
     commands: &mut Commands,
     marker: impl Component,
     name: Name,
     (from, to): (Vec2, Vec2),
     screen: Vec2,
-    room: f32,
+    on_left: bool,
     more: &[More],
     l: &Letters,
 ) {
     let middle = (from + to) / 2.0;
     // It grows towards the middle.
-    let on_left = middle.x > room / 2.0;
     let below = middle.y < screen.y / 2.0;
     commands
         .spawn((

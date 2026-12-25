@@ -334,6 +334,11 @@ pub const fn kind_of_damage(kind: DamageKind) -> &'static str {
     }
 }
 
+/// "3 net damage".
+pub fn damage(kind: DamageKind, amount: u32) -> String {
+    format!("{amount} {} damage", kind_of_damage(kind))
+}
+
 /// What paying something is, such as "pay 2 credits".
 pub fn cost(cost: Cost) -> String {
     match cost {
