@@ -14,9 +14,12 @@ and not agreed on.
    61%. Thinking longer, it was 68% to 63% over 240 deals, which could still be
    luck. As the Runner it is no better for certain.
 3. **A Runner worth beating.** Measure the one that thinks ahead with the network
-   and improve it. The player meets it once they can play the Corp. It mostly
-   dies: 101 of 240 games ended in a flatline. 57 of those were in the
-   Corp's turn, and in 48 of them the Runner began it with 3 cards or fewer in the grip.
+   and improve it. The player meets it once they can play the Corp. Against a
+   Corp that thinks as hard, it wins about 1 game in 3 (83 of 239). Thinking 4
+   times as hard, as it does at the table, it won 86 of 200, too few games to be
+   sure that is better. Neither a safer grip nor learning from games where both
+   sides think harder won it more. It runs itself out of credits: in the 10
+   flatlines by Measured Response looked at, it had 7 or fewer and needed 8.
 4. **Self-play.** The network also suggests moves, and learns from what the
    search makes of them, against a pool of its older versions. The Corp comes
    first, since that is who the player meets.
