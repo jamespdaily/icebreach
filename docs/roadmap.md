@@ -8,16 +8,20 @@ and not agreed on.
 
 1. **A Corp that judges with the network.** In the game. On 509 deals with decks
    it never saw it won 62%, where the one before it won 54%.
-2. **Learn from real decks.** Fetch published decks from NetrunnerDB and train
-   on those that use only cards we have. The site has agreed to this.
-3. **Self-play.** The network also suggests moves, and learns from what the
+2. **Learn from real decks**, for both sides. Under way, with 3,418 published
+   decks that use only cards we have, and 300 more kept apart to test with. The
+   site has agreed to this. A new network replaces the one in the game only if
+   it wins more.
+3. **A Runner worth beating.** Measure the one that thinks ahead with the network
+   and improve it. The player meets it once they can play the Corp.
+4. **Self-play.** The network also suggests moves, and learns from what the
    search makes of them, against a pool of its older versions. The Corp comes
    first, since that is who the player meets.
-4. **A small transformer**, against the simple network at equal thinking time.
+5. **A small transformer**, against the simple network at equal thinking time.
    It stays only if it wins. If a big one is better still, it teaches a small one.
-5. **Difficulty levels.**
-6. **Deck helper.** Suggests cards and finds synergies while a deck is built.
-7. **Balance pass** over the decks that come with the game.
+6. **Difficulty levels.**
+7. **Deck helper.** Suggests cards and finds synergies while a deck is built.
+8. **Balance pass** over the decks that come with the game.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.
@@ -29,9 +33,14 @@ need no graphics card or connection for it.
 3. **Design pass: from launch to a game.** Pictures first, then building. See
    below.
 4. **Deck screen and editor.** Built, for decks of your own and those that come
-   with the game. Decks from NetrunnerDB are next.
-5. **Sound, and bigger moments for steals and scores.** *Idea.*
-6. **Boards for the other factions, playing as the Corp, a web version.** *Ideas.*
+   with the game, and those from NetrunnerDB.
+5. **Playing as the Corp.** After the Runner is a decent opponent. Pictures
+   first. The rules are there, but the table takes the player for the Runner. It
+   needs hidden cards the other way round, installing into servers and advancing
+   by dragging, runs that can be followed, and a way to offer rezzing in the
+   Runner's turn that does not stop the game all the time.
+6. **Sound, and bigger moments for steals and scores.** *Idea.*
+7. **Boards for the other factions, a web version.** *Ideas.*
 
 ## Features to come
 
