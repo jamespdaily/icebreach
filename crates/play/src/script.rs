@@ -93,14 +93,8 @@ pub fn offered(game: &Game, card: &str, choice: impl Fn(ObjectId) -> Choice) -> 
 /// Rezzing the ice the Runner has come to, if the Corp is asked about it.
 fn rez_ice(game: &Game) -> Option<Choice> {
     let decision = game.decision().filter(|it| it.side == Side::Corp)?;
-    let view = game.view(Side::Corp);
-    view.run.as_ref()?;
-    let ice = |id: ObjectId| {
-        let mut there = view.in_servers().filter_map(|it| it.card.known);
-        there.any(|it| it.id == id && it.def.is_ice())
-    };
-    let mut options = decision.options.iter().copied();
-    options.find(|choice| matches!(choice, Choice::Rez(id) if ice(*id)))
+    let rez = Choice::Rez(game.view(Side::Corp).ice_here()?.card.id);
+    decision.options.contains(&rez).then_some(rez)
 }
 
 /// An opponent that only takes credits, so that the player can take their time.
@@ -132,7 +126,7 @@ pub fn raids(game: &Game) -> Choice {
 /// are several.
 fn bait(view: &View) -> Option<ServerId> {
     let remotes = view.servers.iter().rev();
-    let remotes = remotes.filter(|server| matches!(server.id, ServerId::Remote(_)));
+    let remotes = remotes.filter(|server| server.id.is_remote());
     let looks = remotes.filter_map(|server| {
         let counters = server.root.iter();
         let most = counters.map(|card| card.counters[Counter::Advancement]);

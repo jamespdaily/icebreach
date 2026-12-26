@@ -6,7 +6,7 @@ use icebreach_engine::{Choice, Game, Side};
 use crate::decks::{Matchup, Players};
 use crate::script::{Move, follow};
 use crate::session::Session;
-use crate::show::{Scene, ServerShown, Standing};
+use crate::show::{CardShown, Prompt, Scene, ServerShown, Standing};
 
 mod bluff_and_defend;
 mod build_and_score;
@@ -95,7 +95,7 @@ struct Info {
     /// What the other side does from then on.
     other: fn(&Game) -> Choice,
     /// What to say while the player can do something and it is not over.
-    step: fn(&Scene) -> Option<Step>,
+    step: fn(&Scene, &Prompt) -> Option<Step>,
     /// What there is to say once it is over.
     outcome: fn(&Scene) -> Option<Outcome>,
 }
@@ -205,7 +205,7 @@ impl Lesson {
         if self.outcome(scene).is_some() {
             return None;
         }
-        (self.info().step)(scene).or_else(|| {
+        (self.info().step)(scene, prompt).or_else(|| {
             let mut options = prompt.options.iter();
             let ends = options.any(|option| option.standing == Some(Standing::EndTurn));
             ends.then(|| end_of_turn(scene))
@@ -262,36 +262,52 @@ fn end_of_turn(scene: &Scene) -> Step {
         Side::Runner => "End your turn. You get four new ones when the Corp is done.",
         Side::Corp => "End your turn. You get three new ones when the Runner is done.",
     };
+    tip(Beside::EndTurn, "You are out of clicks", other)
+}
+
+fn tip(beside: Beside, title: &str, text: impl Into<String>) -> Step {
     Step {
-        beside: Beside::EndTurn,
-        hints: vec![hint("You are out of clicks", other)],
+        beside,
+        hints: vec![hint(title, text)],
     }
 }
 
 /// Says this about a server.
 fn at(server: &str, title: &str, text: impl Into<String>) -> Option<Step> {
-    Some(Step {
-        beside: Beside::Server(server.to_owned()),
-        hints: vec![hint(title, text)],
-    })
+    Some(tip(Beside::Server(server.to_owned()), title, text))
 }
 
-/// Says this about a card in the player's hand, if they have it.
+/// Says this about a card in the player's hand, if they can use it now.
 fn holding(scene: &Scene, card: &str, title: &str, text: impl Into<String>) -> Option<Step> {
-    let mut hand = scene.hand.iter();
+    let options = &scene.prompt.as_ref()?.options;
+    let usable = |held: &&CardShown| options.iter().any(|option| option.is_about(&held.id));
+    let mut hand = scene.hand.iter().filter(usable);
     let card = hand.find(|held| held.name == card)?;
-    Some(Step {
-        beside: Beside::Card(card.id.clone()),
-        hints: vec![hint(title, text)],
-    })
+    Some(tip(Beside::Card(card.id.clone()), title, text))
 }
 
 /// Tells the player to take credits, for this.
 fn earn(text: impl Into<String>) -> Option<Step> {
-    Some(Step {
-        beside: Beside::Credits,
-        hints: vec![hint("Take credits", text)],
-    })
+    Some(tip(Beside::Credits, "Take credits", text))
+}
+
+/// Tells the Runner to play Sure Gamble if they can, and to take credits if not.
+fn raise(scene: &Scene, gamble: impl Into<String>, otherwise: impl Into<String>) -> Option<Step> {
+    holding(scene, "sure_gamble", "Get money first", gamble).or_else(|| earn(otherwise))
+}
+
+/// What the Corp needs credits for once an agenda is installed.
+fn earn_to_advance() -> Option<Step> {
+    earn("Advancing costs a credit too. Click your credits to gain 1.")
+}
+
+/// Where the counters of Seamless Launch go.
+fn onto_the_agenda(server: &str) -> Option<Step> {
+    at(
+        server,
+        "Put them on the agenda",
+        "Click Offworld Office. The counters do nothing for ice.",
+    )
 }
 
 fn server<'a>(scene: &'a Scene, name: &str) -> Option<&'a ServerShown> {
@@ -304,10 +320,18 @@ fn installed(scene: &Scene, card: &str) -> bool {
     scene.rig.iter().any(|it| it.name == card)
 }
 
+/// Whether something that begins like this is on offer.
+fn offers(prompt: &Prompt, start: &str) -> bool {
+    let mut options = prompt.options.iter();
+    options.any(|option| option.label.starts_with(start))
+}
+
 /// Whether the player can break any subroutine now.
-fn can_break(scene: &Scene) -> bool {
-    let options = scene.prompt.iter().flat_map(|prompt| &prompt.options);
-    let mut breaks = options.filter_map(|option| option.breaks.as_ref());
+fn can_break(prompt: &Prompt) -> bool {
+    let mut breaks = prompt
+        .options
+        .iter()
+        .filter_map(|option| option.breaks.as_ref());
     breaks.any(|broken| broken.contains(&true))
 }
 
@@ -531,6 +555,9 @@ mod tests {
     fn an_agenda_without_ice_is_stolen() {
         let mut session = Lesson::BuildAndScore.start();
         let bare = "Install Offworld Office in a new server";
+        let scene = play(&mut session, &["Play Hedge Fund", bare]);
+        assert_eq!(said(Lesson::BuildAndScore, &scene), ["Protect the server"]);
+        let mut session = Lesson::BuildAndScore.start();
         let mut scene = play(
             &mut session,
             &[bare, "Gain 1 credit", "Gain 1 credit", "End turn"],

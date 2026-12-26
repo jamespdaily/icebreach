@@ -5,7 +5,7 @@ use icebreach_engine::{Choice, DecisionKind, Destination, Game, ServerId, Side};
 use super::{Info, Outcome, Step, at, learned};
 use crate::corp;
 use crate::script::{Move, waits};
-use crate::show::Scene;
+use crate::show::{Prompt, Scene};
 use crate::text::count;
 
 pub static INFO: Info = Info {
@@ -69,8 +69,8 @@ fn other(game: &Game) -> Choice {
     corp::answer(game).unwrap_or_else(|| waits(game))
 }
 
-fn step(scene: &Scene) -> Option<Step> {
-    if scene.run.is_some() || scene.prompt.as_ref()?.kind != DecisionKind::Action {
+fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
+    if scene.run.is_some() || prompt.kind != DecisionKind::Action {
         return None;
     }
     // Once a turn, before anything is spent.

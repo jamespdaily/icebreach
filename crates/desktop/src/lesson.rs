@@ -282,19 +282,15 @@ const fn went(outcome: &Outcome) -> Color {
 pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool, pen: &mut Pen) {
     let (goal, wants) = lesson.goal();
     let l = pen.letters;
+    let layout = table.layout();
     let outcome = table.outcome().filter(|_| !busy);
-    let left = match table.you() {
-        Side::Runner => 18.0,
-        // Past the stack and the heap.
-        Side::Corp => 342.0,
-    };
     commands
         .spawn((Redrawn, page(Vec2::new(800.0, 1080.0), 7)))
         .with_children(|page| {
             page.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(left),
+                    left: px(layout.goal),
                     top: px(84),
                     ..column(AlignItems::Start, 12.0)
                 },
@@ -343,10 +339,7 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
             });
         });
     if let Some(outcome) = outcome {
-        let spot = match table.you() {
-            Side::Runner => Vec2::new(1.75, -0.5),
-            Side::Corp => Vec2::new(3.1, LOW),
-        };
+        let spot = layout.outcome;
         commands
             .spawn(hung(at(spot.x, spot.y, 0.0), Vec2::ZERO, AlignItems::Start))
             .with_children(|list| {
@@ -374,24 +367,19 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
         });
 }
 
-/// How far up the tops of hints about servers are, for the Runner and the Corp.
-const HIGH: f32 = 2.33;
-const LOW: f32 = -1.5;
-
 /// Where hints about something stand, and how much of their own size they are
 /// moved by.
 fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
     const GAP: f32 = 0.08;
+    /// How far up the top of a hint about a server is.
+    const HIGH: f32 = 2.33;
     const ABOVE: Vec2 = Vec2::new(0.0, -1.0);
     /// Half as wide as they are.
     const HALF: f32 = 1.4;
     let layout = table.layout();
     let scene = &table.scene;
     Some(match what {
-        // The only place on this side that nothing else needs.
-        Beside::Server(_) | Beside::Card(_) if layout.you == Side::Corp => {
-            (Vec2::new(3.5, LOW), Vec2::ZERO)
-        }
+        Beside::Server(_) | Beside::Card(_) if let Some(spot) = layout.hints => (spot, Vec2::ZERO),
         // Next to all of them, so that none is covered.
         Beside::Server(name) => {
             layout.lane_of(&scene.board, name)?;
@@ -421,14 +409,7 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
                 ABOVE,
             )
         }
-        Beside::EndTurn => {
-            let left = layout.key - Vec2::new(1.1, 0.0);
-            match layout.you {
-                Side::Runner => (left, Vec2::new(-1.0, -0.5)),
-                // Above the names of the servers.
-                Side::Corp => (left - Vec2::new(0.0, GAP), Vec2::new(-1.0, -1.0)),
-            }
-        }
+        Beside::EndTurn => layout.turn_hint,
     })
 }
 

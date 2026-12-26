@@ -2,9 +2,10 @@
 
 use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
-use super::{Info, Outcome, Step, at, can_break, earn, holding, installed, learned, server};
+use super::{Info, Outcome, Step, at, can_break, holding, installed, learned, raise, server};
 use crate::script::{Move, rezzes};
-use crate::show::Scene;
+use crate::show::{Prompt, Scene};
+use crate::text::count;
 
 const PRIZE: &str = "offworld_office";
 const REMOTE: &str = "Server 1";
@@ -53,14 +54,14 @@ pub static INFO: Info = Info {
     outcome,
 };
 
-fn step(scene: &Scene) -> Option<Step> {
-    let kind = scene.prompt.as_ref()?.kind;
+fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
+    let kind = prompt.kind;
     if let Some(run) = &scene.run {
         if run.server != REMOTE {
             return None;
         }
         return if run.encountering && installed(scene, "cleaver") {
-            if can_break(scene) {
+            if can_break(prompt) {
                 at(
                     REMOTE,
                     "Break the subroutine",
@@ -110,25 +111,17 @@ fn step(scene: &Scene) -> Option<Step> {
             CLEAVER
         };
     if scene.credits < needed {
-        let short = "You have {} credits. Installing Cleaver and breaking Palisade takes";
-        let money = "Sure Gamble costs 5 credits and gives you 9.";
-        let first = format!(
-            "{} {needed}.",
-            short.replace("{}", &scene.credits.to_string())
+        return raise(
+            scene,
+            format!(
+                "You have {}. Installing Cleaver and breaking Palisade takes {needed}. Sure Gamble \
+                 costs 5 credits and gives you 9. Click it to play it.",
+                count(scene.credits as usize, "credit")
+            ),
+            format!(
+                "Getting past Palisade takes {needed} credits in all. Click your credits to gain 1."
+            ),
         );
-        if scene.credits >= 5
-            && let Some(step) = holding(
-                scene,
-                "sure_gamble",
-                "Get money first",
-                format!("{first} {money} Click it to play it."),
-            )
-        {
-            return Some(step);
-        }
-        return earn(format!(
-            "Getting past Palisade takes {needed} credits in all. Click your credits to gain 1."
-        ));
     }
     if installed(scene, "cleaver") {
         return at(

@@ -2,9 +2,9 @@
 
 use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
-use super::{Beside, Info, Outcome, Step, at, failed, hint, learned, server};
+use super::{Beside, Info, Outcome, Step, at, failed, learned, server, tip};
 use crate::script::{Move, rezzes};
-use crate::show::Scene;
+use crate::show::{Prompt, Scene};
 use crate::text::count;
 
 const PRIZE: &str = "offworld_office";
@@ -61,8 +61,8 @@ pub static INFO: Info = Info {
     outcome,
 };
 
-fn step(scene: &Scene) -> Option<Step> {
-    let kind = scene.prompt.as_ref()?.kind;
+fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
+    let kind = prompt.kind;
     let few = scene.grip;
     let cards = count(few, "card");
     if let Some(run) = &scene.run {
@@ -76,23 +76,19 @@ fn step(scene: &Scene) -> Option<Step> {
                 ),
             ),
             SAFE if run.encountering && kind == DecisionKind::JackOut => {
-                if few < DAMAGE / 2 {
-                    at(
-                        SAFE,
-                        "Jack out!",
-                        format!(
-                            "This sentry has done 2 net damage and is about to do 2 more. You have {cards} in your grip. Leave now, draw, and come back."
-                        ),
-                    )
+                let (title, then) = if few < DAMAGE / 2 {
+                    ("Jack out!", "in your grip. Leave now, draw, and come back.")
                 } else {
-                    at(
-                        SAFE,
+                    (
                         "You can take 2 more",
-                        format!(
-                            "This sentry has done 2 net damage and is about to do 2 more. You have {cards} left, so carry on and you are past it."
-                        ),
+                        "left, so carry on and you are past it.",
                     )
-                }
+                };
+                let text = format!(
+                    "This sentry has done 2 net damage and is about to do 2 more. You have \
+                     {cards} {then}"
+                );
+                at(SAFE, title, text)
             }
             SAFE if kind == DecisionKind::JackOut => at(
                 SAFE,
@@ -106,26 +102,22 @@ fn step(scene: &Scene) -> Option<Step> {
         return None;
     }
     if !sprung(scene) {
-        return Some(Step {
-            beside: Beside::Server(TRAP.to_owned()),
-            hints: vec![hint(
-                "Agenda or trap?",
-                "The Corp has advanced this card. That is how agendas are scored, but some traps \
-                 can be advanced too. With 5 cards in your grip you can afford to find out.",
-            )],
-        });
+        return at(
+            TRAP,
+            "Agenda or trap?",
+            "The Corp has advanced this card. That is how agendas are scored, but some traps can \
+             be advanced too. With 5 cards in your grip you can afford to find out.",
+        );
     }
     if few <= DAMAGE {
-        return Some(Step {
-            beside: Beside::Deck,
-            hints: vec![hint(
-                "Draw before you run",
-                format!(
-                    "You have {cards} in your grip, and something protects Server 2. Your \
-                     cards are all that keeps you alive. Click your stack to draw."
-                ),
-            )],
-        });
+        return Some(tip(
+            Beside::Deck,
+            "Draw before you run",
+            format!(
+                "You have {cards} in your grip, and something protects Server 2. Your cards are \
+                 all that keeps you alive. Click your stack to draw."
+            ),
+        ));
     }
     at(
         SAFE,

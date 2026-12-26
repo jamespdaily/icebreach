@@ -2,9 +2,12 @@
 
 use icebreach_engine::{DecisionKind, Side};
 
-use super::{Info, Outcome, Step, at, earn, failed, holding, learned, server};
+use super::{
+    Info, Outcome, Step, at, earn_to_advance, failed, holding, learned, offers, onto_the_agenda,
+    server,
+};
 use crate::script::raids;
-use crate::show::{Scene, ServerShown};
+use crate::show::{Prompt, Scene, ServerShown};
 
 const PRIZE: &str = "offworld_office";
 const REMOTE: &str = "Server 1";
@@ -45,26 +48,21 @@ pub static INFO: Info = Info {
     outcome,
 };
 
-fn step(scene: &Scene) -> Option<Step> {
-    let prompt = scene.prompt.as_ref()?;
+fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     let remote = server(scene, REMOTE);
     if scene.run.is_some() {
-        let rez = prompt
-            .options
-            .iter()
-            .any(|option| option.label.starts_with("Rez "));
-        return if rez {
-            at(
-                REMOTE,
-                "The Runner is here. Rez your ice",
-                "Your ice does nothing while it is facedown. Pay for it now, and it ends the run.",
-            )
-        } else {
-            None
-        };
+        return offers(prompt, "Rez ")
+            .then(|| {
+                at(
+                    REMOTE,
+                    "The Runner is here. Rez your ice",
+                    "Your ice does nothing while it is facedown. Pay for it now, and it ends the \
+                     run.",
+                )
+            })
+            .flatten();
     }
-    let score = |label: &str| label.starts_with("Score ");
-    if prompt.options.iter().any(|option| score(&option.label)) {
+    if offers(prompt, "Score ") {
         return at(
             REMOTE,
             "Score it",
@@ -72,11 +70,7 @@ fn step(scene: &Scene) -> Option<Step> {
         );
     }
     if prompt.kind == DecisionKind::Target {
-        return at(
-            REMOTE,
-            "Put them on the agenda",
-            "Click Offworld Office. The counters do nothing for ice.",
-        );
+        return onto_the_agenda(REMOTE);
     }
     if prompt.kind != DecisionKind::Action {
         return None;
@@ -89,15 +83,21 @@ fn step(scene: &Scene) -> Option<Step> {
             "Start with money",
             "Hedge Fund costs 5 credits and gives you 9. Click it to play it.",
         )
-        .filter(|_| scene.board.clicks == 3 && scene.board.credits >= 5)
+        .filter(|_| scene.board.clicks == 3)
         .or_else(|| {
-            holding(
-                scene,
-                "palisade",
-                "Build a remote server",
-                "Agendas are scored in remote servers. Drag this ice to an empty place, to protect \
-                 a new one.",
-            )
+            let (title, text) = if remote.is_some() {
+                (
+                    "Protect the server",
+                    "Nothing keeps the Runner out of Server 1. Drag this ice in front of it.",
+                )
+            } else {
+                (
+                    "Build a remote server",
+                    "Agendas are scored in remote servers. Drag this ice to an empty place, to \
+                     protect a new one.",
+                )
+            };
+            holding(scene, "palisade", title, text)
         });
     };
     let Some(agenda) = remote.root.iter().find(|card| card.name == Some(PRIZE)) else {
@@ -110,7 +110,7 @@ fn step(scene: &Scene) -> Option<Step> {
     };
     let left = agenda.requirement? - agenda.advancement;
     if scene.board.credits == 0 {
-        return earn("Advancing costs a credit too. Click your credits to gain 1.");
+        return earn_to_advance();
     }
     // It can do nothing for what was installed this turn.
     if left >= 2

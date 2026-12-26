@@ -2,9 +2,10 @@
 
 use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
-use super::{Info, Outcome, Step, at, can_break, earn, holding, installed, learned};
+use super::{Info, Outcome, Step, at, can_break, holding, installed, learned, raise};
 use crate::script::{Move, rezzes};
-use crate::show::Scene;
+use crate::show::{Prompt, Scene};
+use crate::text::count;
 
 const PRIZE: &str = "offworld_office";
 const REMOTE: &str = "Server 1";
@@ -56,8 +57,8 @@ pub static INFO: Info = Info {
     outcome,
 };
 
-fn step(scene: &Scene) -> Option<Step> {
-    let kind = scene.prompt.as_ref()?.kind;
+fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
+    let kind = prompt.kind;
     if let Some(run) = &scene.run {
         if run.server != REMOTE {
             return None;
@@ -70,9 +71,9 @@ fn step(scene: &Scene) -> Option<Step> {
                     REMOTE,
                     "One more piece of ice",
                     format!(
-                        "You have {} credits left. You can jack out here, or carry on and see \
+                        "You have {} left. You can jack out here, or carry on and see \
                          what it is.",
-                        scene.credits
+                        count(scene.credits as usize, "credit")
                     ),
                 )
             } else {
@@ -84,7 +85,7 @@ fn step(scene: &Scene) -> Option<Step> {
             };
         }
         return match run.ice.as_ref()?.name {
-            "whitespace" if can_break(scene) => at(
+            "whitespace" if can_break(prompt) => at(
                 REMOTE,
                 "Break the code gate",
                 "Unity is already stronger than Whitespace. Each subroutine takes 1 credit, and \
@@ -96,7 +97,7 @@ fn step(scene: &Scene) -> Option<Step> {
                 "Whitespace is a code gate. It takes 3 credits, and ends the run if that leaves \
                  you with 6 or fewer.",
             ),
-            "palisade" if can_break(scene) => at(
+            "palisade" if can_break(prompt) => at(
                 REMOTE,
                 "This one is a barrier",
                 "That is what Cleaver is for. It has to be as strong as the ice before it can \
@@ -114,13 +115,11 @@ fn step(scene: &Scene) -> Option<Step> {
     }
     let needed = BOTH + if installed(scene, "unity") { 0 } else { UNITY };
     if scene.credits < needed {
-        let sure = "Sure Gamble costs 5 credits and gives you 9. You will need some to break ice.";
-        let gamble = (scene.credits >= 5)
-            .then(|| holding(scene, "sure_gamble", "Get money first", sure))
-            .flatten();
-        return gamble.or_else(|| {
-            earn("You need more to break what is in Server 1. Click your credits to gain 1.")
-        });
+        return raise(
+            scene,
+            "Sure Gamble costs 5 credits and gives you 9. You will need some to break ice.",
+            "You need more to break what is in Server 1. Click your credits to gain 1.",
+        );
     }
     if installed(scene, "unity") {
         return at(

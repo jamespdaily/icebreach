@@ -4,7 +4,7 @@ use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
 use super::{Beside, Info, Outcome, Step, at, hint, learned};
 use crate::script::{Move, waits};
-use crate::show::{Scene, Shown};
+use crate::show::{Prompt, Scene, Shown};
 
 /// The agenda to steal, and where it is.
 const PRIZE: &str = "superconducting_hub";
@@ -52,8 +52,7 @@ pub static INFO: Info = Info {
     outcome,
 };
 
-fn step(scene: &Scene) -> Option<Step> {
-    let prompt = scene.prompt.as_ref()?;
+fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     if let Some(run) = &scene.run {
         if prompt.kind != DecisionKind::JackOut {
             return None;

@@ -2,9 +2,12 @@
 
 use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
-use super::{Info, Outcome, Step, at, earn, failed, holding, learned, server};
+use super::{
+    Info, Outcome, Step, at, earn_to_advance, failed, holding, learned, offers, onto_the_agenda,
+    server,
+};
 use crate::script::{Move, raids};
-use crate::show::{Scene, Shown};
+use crate::show::{Prompt, Scene};
 
 const PRIZE: &str = "offworld_office";
 const TRAP: &str = "urtica_cipher";
@@ -74,12 +77,7 @@ pub static INFO: Info = Info {
     outcome,
 };
 
-fn step(scene: &Scene) -> Option<Step> {
-    let prompt = scene.prompt.as_ref()?;
-    let offers = |start: &str| {
-        let begins = |option: &Shown| option.label.starts_with(start);
-        prompt.options.iter().any(begins)
-    };
+fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     if let Some(run) = &scene.run {
         let mut root = server(scene, &run.server)?.root.iter();
         if root.any(|card| card.name == Some(TRAP)) {
@@ -89,15 +87,16 @@ fn step(scene: &Scene) -> Option<Step> {
                 "Don\u{2019}t rez the trap. It goes off when they access it, so let them in.",
             );
         }
-        return offers("Rez ").then(|| {
+        return offers(prompt, "Rez ")
+        .then(|| {
             at(
                 &run.server,
                 "Make them pay",
                 "Ice they can break still costs them credits. Rez it if you can spare the money.",
             )
-        })?;
+        }).flatten();
     }
-    if offers("Score ") {
+    if offers(prompt, "Score ") {
         return at(
             REMOTE,
             "Score it",
@@ -105,11 +104,7 @@ fn step(scene: &Scene) -> Option<Step> {
         );
     }
     if prompt.kind == DecisionKind::Target {
-        return at(
-            REMOTE,
-            "Put them on the agenda",
-            "Click Offworld Office. The counters do nothing for ice.",
-        );
+        return onto_the_agenda(REMOTE);
     }
     if prompt.kind != DecisionKind::Action {
         return None;
@@ -131,20 +126,20 @@ fn step(scene: &Scene) -> Option<Step> {
     };
     let left = agenda.requirement? - agenda.advancement;
     // What can be done this turn: Seamless Launch is worth two.
-    let launch = offers("Play Seamless Launch");
-    let reach = scene.board.clicks + u32::from(launch);
+    let launch = holding(
+        scene,
+        "seamless_launch",
+        "Now finish it",
+        "Seamless Launch puts 2 counters on the agenda at once. With two more clicks you can \
+         score it before the Runner gets another turn.",
+    );
+    let reach = scene.board.clicks + u32::from(launch.is_some());
     if left <= reach {
         if scene.board.credits == 0 {
-            return earn("Advancing costs a credit too. Click your credits to gain 1.");
+            return earn_to_advance();
         }
-        if launch && left >= 2 {
-            return holding(
-                scene,
-                "seamless_launch",
-                "Now finish it",
-                "Seamless Launch puts 2 counters on the agenda at once. With two more clicks you \
-                 can score it before the Runner gets another turn.",
-            );
+        if left >= 2 && launch.is_some() {
+            return launch;
         }
         return at(
             &home.name,
