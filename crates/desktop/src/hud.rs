@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use icebreach_engine::{DecisionKind, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
-use icebreach_play::text::{count, type_line};
+use icebreach_play::text::{count, numbers_line, type_line};
 
 use crate::cards::{Card, CardArt, Hovered};
 use crate::choices::{self, Face, Pen, column};
@@ -787,8 +787,8 @@ pub fn look_closer(
             detail: String::new(),
             kind: Kind::Refusal,
         }));
-        let strength = table.scene.strength(&place.key);
-        Some((place.name?, place.clone(), strength, more))
+        let now = table.scene.number_now(&place.key);
+        Some((place.name?, place.clone(), now, more))
     });
     if reading == *shown {
         return;
@@ -797,7 +797,7 @@ pub fn look_closer(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let Some((name, place, strength, more)) = reading else {
+    let Some((name, place, now, more)) = reading else {
         return;
     };
     let tall = if place.zone == Zone::Ice { ICE } else { CARD };
@@ -814,7 +814,7 @@ pub fn look_closer(
     say_card(
         &mut commands,
         Closer,
-        (name, strength),
+        (name, now),
         card,
         screen,
         card.0.x + card.1.x > screen.x,
@@ -928,13 +928,13 @@ pub fn key_bar(wide: f32, colour: Color) -> impl Bundle {
     )
 }
 
-/// Writes what a card says beside it, on its left or its right. Its strength is
-/// what it is on the table now, if it is there. `from` and `to` are the corners
-/// of the card on a screen of this size.
+/// Writes what a card says beside it, on its left or its right. `now` is its
+/// [`number_now`](icebreach_play::show::Scene::number_now), if it is on the table.
+/// `from` and `to` are the corners of the card on a screen of this size.
 pub fn say_card(
     commands: &mut Commands,
     marker: impl Component,
-    (name, strength): (Name, Option<u32>),
+    (name, now): (Name, Option<u32>),
     (from, to): (Vec2, Vec2),
     screen: Vec2,
     on_left: bool,
@@ -978,7 +978,7 @@ pub fn say_card(
                 .spawn((column(AlignItems::Stretch, 2.0), Pickable::IGNORE))
                 .with_children(|top| {
                     top.spawn(l.text(title(name), Size::Figure, INK));
-                    kind_and_strength(top, name, strength, l);
+                    kind_and_numbers(top, name, now, l);
                 });
             for line in text_of(name) {
                 let row = Node {
@@ -1038,21 +1038,19 @@ pub fn say_card(
 }
 
 /// The line under a card's name.
-fn kind_and_strength(panel: &mut ChildSpawnerCommands, name: Name, now: Option<u32>, l: &Letters) {
+fn kind_and_numbers(panel: &mut ChildSpawnerCommands, name: Name, now: Option<u32>, l: &Letters) {
     let Some(def) = cards::find(name) else {
         return;
     };
     let line = Node {
         justify_content: JustifyContent::SpaceBetween,
+        // Long ones each get a line of their own.
+        flex_wrap: FlexWrap::Wrap,
         ..default()
     };
     panel.spawn(side_by_side(14.0, line)).with_children(|line| {
         line.spawn(l.text(&type_line(def), Size::Words, SOFT));
-        if let Some(printed) = def.strength() {
-            let says = match now {
-                Some(now) if now != printed => format!("Strength {now}, printed {printed}"),
-                _ => format!("Strength {printed}"),
-            };
+        if let Some(says) = numbers_line(def, now) {
             line.spawn(l.text(&says, Size::Words, INK));
         }
     });

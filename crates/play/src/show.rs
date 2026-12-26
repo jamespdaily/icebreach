@@ -64,13 +64,18 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// How strong the ice or icebreaker with this id is now, if the player can
-    /// see it on the table.
+    /// How strong the ice or icebreaker with this id is now, or how many
+    /// advancements the agenda needs, if the player can see it on the table.
     #[must_use]
-    pub fn strength(&self, id: &str) -> Option<u32> {
-        let mut ice = self.board.servers.iter().flat_map(|server| &server.ice);
+    pub fn number_now(&self, id: &str) -> Option<u32> {
+        let servers = &self.board.servers;
+        let mut ice = servers.iter().flat_map(|server| &server.ice);
         if let Some(piece) = ice.find(|piece| piece.id == id) {
             return piece.ice.as_ref().map(|ice| ice.strength);
+        }
+        let mut root = servers.iter().flat_map(|server| &server.root);
+        if let Some(card) = root.find(|card| card.id == id) {
+            return card.requirement;
         }
         self.rig.iter().find(|card| card.id == id)?.strength
     }

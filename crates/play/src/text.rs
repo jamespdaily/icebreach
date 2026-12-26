@@ -251,6 +251,29 @@ pub fn type_line(def: &CardDef) -> String {
     format!("{kind}: {}", subtypes.join(", "))
 }
 
+/// The strength of ice or an icebreaker, or what an agenda is worth and how many
+/// advancements it needs. `now` is the strength or the advancements at the
+/// moment, if they can be other than printed.
+#[must_use]
+pub fn numbers_line(def: &CardDef, now: Option<u32>) -> Option<String> {
+    let (printed, says): (u32, &dyn Fn(u32) -> String) = match def.card_type {
+        CardType::Agenda {
+            requirement,
+            points,
+        } => (requirement, &move |needs| {
+            let worth = count(points as usize, "point");
+            format!("{worth} for {}", count(needs as usize, "advancement"))
+        }),
+        _ => (def.strength()?, &|strength| format!("Strength {strength}")),
+    };
+    let now = now.unwrap_or(printed);
+    let mut line = says(now);
+    if now != printed {
+        line += &format!(", printed {printed}");
+    }
+    Some(line)
+}
+
 /// Where a player picks cards from. Nothing if it is plain to see.
 fn place_of(zones: &[Zone], by: Side) -> String {
     let places = zones.iter().map(|zone| match (zone, by) {
@@ -1629,6 +1652,24 @@ mod tests {
             ("sure_gamble", "Event"),
         ] {
             assert_eq!(type_line(cards::find(card).expect("a card")), line);
+        }
+    }
+
+    #[test]
+    fn a_card_says_its_strength_or_its_points() {
+        for (card, now, line) in [
+            ("bran_1_0", None, Some("Strength 6")),
+            ("bran_1_0", Some(4), Some("Strength 4, printed 6")),
+            ("offworld_office", None, Some("2 points for 4 advancements")),
+            (
+                "offworld_office",
+                Some(5),
+                Some("2 points for 5 advancements, printed 4"),
+            ),
+            ("nico_campaign", None, None),
+        ] {
+            let def = cards::find(card).expect("a card");
+            assert_eq!(numbers_line(def, now).as_deref(), line);
         }
     }
 
