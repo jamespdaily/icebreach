@@ -36,7 +36,7 @@ pub struct Memory {
     /// The ice being approached.
     approaching: Option<ObjectId>,
     left_alone: HashMap<ObjectId, LeftAlone>,
-    /// The most copies of each of the opponent's cards seen at the same time.
+    /// The most copies of each card seen at the same time.
     most_seen: HashMap<&'static str, usize>,
 }
 
@@ -67,6 +67,19 @@ impl Memory {
                     self.known.insert(card.id, card.def);
                 }
             }
+            // It keeps being the same card for as long as it stays there.
+            Event::Revealed { cards, .. } => {
+                self.known
+                    .extend(cards.iter().map(|card| (card.id, card.def)));
+                self.saw_together(cards.iter().map(|card| card.def));
+            }
+            Event::Found { card, .. } => self.saw_together([card.def].into_iter()),
+            Event::SwappedIn { card, .. } => {
+                self.installed.insert(card.id, self.turn);
+                if let Some(card) = card.known {
+                    self.known.insert(card.id, card.def);
+                }
+            }
             Event::Rezzed { card } | Event::Derezzed { card } => {
                 self.known.insert(card.id, card.def);
             }
@@ -85,10 +98,15 @@ impl Memory {
     /// Takes note of what is on the table when the player has to decide.
     pub fn looked(&mut self, view: &View) {
         self.credits = view.opponent.credits;
-        let mut copies: HashMap<&str, usize> = HashMap::new();
         let facedown = self.facedown(view);
         let facedown = facedown.iter().filter_map(|card| card.known);
-        for def in in_sight(view).into_iter().chain(facedown) {
+        self.saw_together(in_sight(view).into_iter().chain(facedown));
+    }
+
+    /// Takes note of cards that could all be seen at the same time.
+    fn saw_together(&mut self, cards: impl Iterator<Item = &'static CardDef>) {
+        let mut copies: HashMap<&str, usize> = HashMap::new();
+        for def in cards {
             *copies.entry(def.id).or_default() += 1;
         }
         for (card, copies) in copies {
@@ -324,6 +342,55 @@ mod tests {
             }
         });
         assert!(remembered > 0, "nothing was ever remembered");
+    }
+
+    /// Whatever the Corp shows of a card stays with it.
+    #[test]
+    fn it_remembers_what_it_is_shown() {
+        let mut shown = 0;
+        watch(0..3, |game, memory| {
+            let corp = game.view(Side::Corp);
+            let view = game.view(Side::Runner);
+            for unknown in memory
+                .facedown(&view)
+                .iter()
+                .filter(|it| it.known.is_none())
+            {
+                let there = corp.in_servers().find(|there| there.card.id == unknown.id);
+                let card = there.expect("the Corp sees it").card;
+                let known = card.known.expect("the Corp knows");
+                let is_known = |memory: &Memory| {
+                    let facedown = memory.facedown(&view);
+                    let mut same = facedown.iter().filter(|it| it.id == unknown.id);
+                    same.any(|it| it.known.is_some_and(|def| def.id == known.def.id))
+                };
+                let revealed = Event::Revealed {
+                    side: Side::Corp,
+                    cards: vec![known],
+                };
+                let swapped = Event::SwappedIn {
+                    card,
+                    seen: true,
+                    old: card.id,
+                    back: card,
+                    faceup: false,
+                    to_archives: false,
+                };
+                for event in [revealed, swapped] {
+                    let mut memory = memory.clone();
+                    memory.saw(&event);
+                    assert!(is_known(&memory), "{event:?}");
+                    shown += 1;
+                }
+                let mut memory = memory.clone();
+                memory.saw(&Event::Found {
+                    side: Side::Corp,
+                    card: known,
+                });
+                assert!(memory.most_seen(known.def) > 0);
+            }
+        });
+        assert!(shown > 0, "nothing was ever face down");
     }
 
     #[test]

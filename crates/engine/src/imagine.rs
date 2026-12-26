@@ -2,7 +2,7 @@
 
 use crate::rng::Rng;
 use crate::state::State;
-use crate::{Card, CardDef, Counter, ObjectId, Side, cards};
+use crate::{Card, CardDef, Counter, ObjectId, ServerId, Side, cards};
 
 /// A player's own idea of what the cards it cannot see are, for one imagined
 /// game. `dice` gives another number from 0 up to 1 each time.
@@ -29,18 +29,22 @@ struct Facedown<'a> {
     card: &'a mut Card,
     ice: bool,
     advanced: bool,
-    central: bool,
+    server: ServerId,
 }
 
 impl Facedown<'_> {
     fn could_be(&self, def: &CardDef) -> bool {
-        def.can_be_in_server(self.ice, self.central)
+        def.goes_there(self.ice, !self.server.is_remote())
+    }
+
+    fn is_allowed(&self, def: &CardDef) -> bool {
+        def.can_be_in_server(self.ice, self.server)
     }
 
     /// Few cards that cannot be advanced have counters on them, but Seamless
     /// Launch puts them on anything.
     fn is_likely(&self, def: &CardDef) -> bool {
-        self.could_be(def) && (!self.advanced || def.is_advanceable())
+        self.is_allowed(def) && (!self.advanced || def.is_advanceable())
     }
 }
 
@@ -85,19 +89,20 @@ impl State {
         let mut table = Vec::new();
         if viewer == Side::Runner {
             for server in &mut self.servers {
-                let central = !server.id.is_remote();
+                let id = server.id;
                 let ice = server.ice.iter_mut().map(|installed| (installed, true));
                 let root = server.root.iter_mut().map(|installed| (installed, false));
                 for (installed, ice) in ice.chain(root) {
-                    let id = installed.card.id;
-                    if installed.is_faceup() || accessed.contains(&id) || revealed.contains(&id) {
+                    let card = installed.card.id;
+                    let shown = accessed.contains(&card) || revealed.contains(&card);
+                    if installed.is_faceup() || shown {
                         continue;
                     }
                     table.push(Facedown {
                         advanced: installed.counters[Counter::Advancement] > 0,
                         card: &mut installed.card,
                         ice,
-                        central,
+                        server: id,
                     });
                 }
             }
@@ -130,7 +135,7 @@ fn deal_by_hunch(
         let any_likely = cards::all().iter().any(|def| place.is_likely(def));
         let suits = |def: &CardDef| match any_likely {
             true => place.is_likely(def),
-            false => place.could_be(def),
+            false => place.is_allowed(def),
         };
         place.card.def = hunch.facedown(id, &suits, &mut || rng.fraction());
     }
@@ -151,7 +156,7 @@ fn deal(rng: &mut Rng, mut table: Vec<Facedown>, anywhere: Vec<&mut Card>) {
     // Sorted first, so that where the cards really are leaves no trace.
     pool.sort_by_key(|def| def.id);
     rng.shuffle(&mut pool);
-    table.sort_by_key(|place| (place.ice || !place.central, !place.advanced));
+    table.sort_by_key(|place| (place.ice || place.server.is_remote(), !place.advanced));
     for place in table {
         let likely = pool.iter().position(|def| place.is_likely(def));
         let suits = likely.or_else(|| pool.iter().position(|def| place.could_be(def)));

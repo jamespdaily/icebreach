@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use icebreach_engine::{CardDef, CardType, Hunch, ObjectId, Side, View, agenda_points_for, cards};
+use icebreach_engine::{
+    CardDef, CardType, Faction, Hunch, ObjectId, Side, View, agenda_points_for, cards,
+};
 use serde::Deserialize;
 
 use crate::guess::{Guesser, Memory};
@@ -103,6 +105,10 @@ pub struct DeckGuess<'a> {
     added: usize,
     /// How many cards are out of sight altogether.
     hidden: usize,
+    /// The identity's faction, and how many different agendas it may have from
+    /// each of the others.
+    faction: Faction,
+    from_each: Option<usize>,
     /// Agenda points the deck still needs.
     points: u32,
     /// What there is to go by for each facedown card, by candidate.
@@ -168,6 +174,8 @@ impl<'a> DeckGuess<'a> {
             net,
             hidden: size.saturating_sub(in_sight.len()).max(1),
             points: needed.saturating_sub(points),
+            faction: identity.faction,
+            from_each: identity.agendas_from_each(),
             facedown: unknown
                 .map(|card| (card.id, Guesser::ours().weights(card, &defs)))
                 .collect(),
@@ -208,7 +216,21 @@ impl<'a> DeckGuess<'a> {
     fn has_room(&self, card: &Candidate) -> bool {
         // It may have one more point than it needs [1.4.6a].
         let points = card.points == 0 || self.points > 0 && card.points <= self.points + 1;
-        card.copies < card.limit && points
+        card.copies < card.limit && points && self.may_be_from_there(card)
+    }
+
+    /// Whether there are not enough other agendas from its faction yet.
+    fn may_be_from_there(&self, card: &Candidate) -> bool {
+        let faction = card.def.faction;
+        let foreign = faction != self.faction && !faction.is_neutral();
+        if card.points == 0 || card.copies > 0 || !foreign {
+            return true;
+        }
+        let others = self
+            .candidates
+            .iter()
+            .filter(|other| other.points > 0 && other.copies > 0 && other.def.faction == faction);
+        self.from_each.is_some_and(|most| others.count() < most)
     }
 
     fn add(&mut self, at: usize) {
@@ -338,7 +360,6 @@ pub fn in_sight(view: &View) -> Vec<&'static CardDef> {
         &opponent.score_area,
         &view.own.score_area,
         &view.own.searching,
-        &view.revealed,
     ];
     let piles = piles.into_iter().flatten().copied();
     let table = view
@@ -346,11 +367,10 @@ pub fn in_sight(view: &View) -> Vec<&'static CardDef> {
         .chain(&view.rig)
         .map(|installed| installed.card);
     let hosted = view.hosted.iter().map(|hosted| hosted.card);
-    let run = view
-        .run
-        .iter()
-        .flat_map(|run| run.left_there.iter().copied());
-    let seen = table.chain(hosted).chain(run).chain(view.accessing);
+    let seen = table
+        .chain(hosted)
+        .chain(view.left_there.iter().copied())
+        .chain(view.accessing);
     let seen = seen.chain(view.installing.map(|installing| installing.card));
     let seen = seen.filter_map(|card| card.known);
     let played = view.play_area.iter().map(|played| played.card);
@@ -398,6 +418,39 @@ mod tests {
         }
     }
 
+    /// Ampere may have agendas from every faction, but only so many.
+    #[test]
+    fn it_keeps_to_the_rules_of_the_identity() {
+        let ampere = cards::find("ampere_cybernetics_for_anyone").expect("it is in the game");
+        let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(1);
+        let (game, _) = Game::new(setup).expect("the decks can be played");
+        let view = game.view(Side::Runner);
+        let guess = DeckGuess::new(DeckNet::ours(), &Memory::default(), &view, ampere, 45);
+        for seed in 0..200_u32 {
+            let mut guess = guess.clone();
+            let mut dice = seed;
+            guess.elsewhere(45, &mut || {
+                dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (dice >> 8) as f32 / (1 << 24) as f32
+            });
+            let deck = Deck {
+                identity: ampere.id.to_owned(),
+                cards: guess.decklist(),
+                on_top: Vec::new(),
+            };
+            assert_eq!(broken(&deck), [], "{seed}");
+        }
+    }
+
+    /// Its cards may cost more influence than there is: that only makes the
+    /// guess a little less likely.
+    fn broken(deck: &Deck) -> Vec<DeckProblem> {
+        let problems = deck.problems().into_iter();
+        problems
+            .filter(|problem| !matches!(problem, DeckProblem::TooMuchInfluence { .. }))
+            .collect()
+    }
+
     fn deck_of(game: &Game, side: Side) -> &Deck {
         match side {
             Side::Corp => &game.setup().corp,
@@ -420,13 +473,7 @@ mod tests {
             for def in in_sight(view) {
                 assert!(deck.cards.iter().any(|(card, _)| card == def.id));
             }
-            // Its cards may cost more influence than there is: that only makes
-            // the guess a little less likely.
-            let problems = deck.problems().into_iter();
-            let problems: Vec<_> = problems
-                .filter(|problem| !matches!(problem, DeckProblem::TooMuchInfluence { .. }))
-                .collect();
-            assert!(problems.is_empty(), "{side:?}: {problems:?}");
+            assert_eq!(broken(deck), [], "{side:?}");
         }
     }
 }

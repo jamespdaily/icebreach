@@ -571,10 +571,14 @@ impl CardDef {
         )
     }
 
-    /// Whether the rules allow it to be installed there: as `ice` or in the root
-    /// of a server, which may be a `central` one.
+    /// Whether it can be installed there, as `ice` or in the root of a server.
     #[must_use]
-    pub const fn can_be_in_server(&self, ice: bool, central: bool) -> bool {
+    pub fn can_be_in_server(&self, ice: bool, server: crate::ServerId) -> bool {
+        self.goes_there(ice, !server.is_remote()) && self.can_be_in(server)
+    }
+
+    /// Whether cards of its type can, whatever this one says of itself.
+    pub(crate) const fn goes_there(&self, ice: bool, central: bool) -> bool {
         match self.card_type {
             CardType::Ice { .. } => ice,
             CardType::Agenda { .. } | CardType::Asset { .. } => !ice && !central,

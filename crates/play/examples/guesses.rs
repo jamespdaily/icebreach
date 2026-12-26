@@ -171,5 +171,5 @@ fn fits(view: &View, installed: &InstalledView, def: &CardDef) -> bool {
         .iter()
         .any(|ice| ice.card.id == installed.card.id);
     let advanced = installed.counters[Counter::Advancement] > 0;
-    def.can_be_in_server(ice, !server.id.is_remote()) && (!advanced || def.is_advanceable())
+    def.can_be_in_server(ice, server.id) && (!advanced || def.is_advanceable())
 }
