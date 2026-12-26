@@ -67,7 +67,10 @@ first four are any good.
 - **Game review.** Step back through a game and see the turns that decided it.
 - **Advice.** Ask what the network would do and how much better it is. It only
   goes by what the player can see, and can be turned off.
-- **Tutorial.** A few short guided games. Wanted before a public release.
+- **Tutorial.** Seven short lessons, five as the Runner and two as the Corp. The
+  list and the first lesson are in the game. The others are named in
+  `crates/play/src/lesson.rs` and still have to be made. Wanted before a public
+  release.
 - **Deck statistics.** How often each deck wins, against what, and with which
   cards.
 - **A run of games.** Start with a small deck, beat one rival after another and

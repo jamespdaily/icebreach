@@ -492,6 +492,18 @@ impl State {
         events.push(Event::Shuffled { side });
     }
 
+    /// Moves these cards to the top of a deck they are in, the first of them
+    /// topmost.
+    pub fn stack(&mut self, side: Side, cards: &[&'static CardDef]) {
+        let deck = &mut self.players[side].deck;
+        for def in cards.iter().rev() {
+            // From the bottom, where none have been moved to yet.
+            let at = deck.iter().position(|card| card.def.id == def.id);
+            let card = deck.remove(at.expect("the setup was checked"));
+            deck.push(card);
+        }
+    }
+
     pub fn return_hand_to_deck(&mut self, side: Side, events: &mut Vec<Event>) {
         let player = &mut self.players[side];
         let cards = player.hand.len();

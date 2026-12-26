@@ -3,6 +3,7 @@
 
 mod corp;
 mod decks;
+mod lesson;
 mod level;
 mod log;
 pub mod money;
@@ -13,6 +14,7 @@ mod runner;
 #[cfg(test)]
 mod scenario;
 pub mod scoreboard;
+mod script;
 mod session;
 pub mod show;
 mod story;
@@ -27,6 +29,7 @@ pub use decks::{
     DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Pasted, Players, PoolError, Source, all_decks,
     kind_of, simplified,
 };
+pub use lesson::{Beside, Hint, Lesson, Step};
 pub use level::Level;
 pub use log::{Line, Log, LogTurn, Word};
 pub use runner::Runner;

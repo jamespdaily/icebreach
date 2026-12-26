@@ -1696,7 +1696,7 @@ fn large_key(panel: &mut ChildSpawnerCommands, words: &str, pick: Pick, pen: &mu
     let large = Vec2::new(INSIDE, 92.0);
     panel
         .spawn(side_by_side(0.0, spot(22.0, 862.0)))
-        .with_children(|keys| pen.wide_key(keys, words, None, large, pick));
+        .with_children(|keys| pen.wide_key(keys, words, None, Look::Main, large, pick));
 }
 
 /// A key no wider than its words, as there can be four beside each other.

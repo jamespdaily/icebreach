@@ -194,8 +194,11 @@ pub fn light(
             }
             _ => {}
         }
-        visible.set_if_neq(seen(usable(outline.0)));
-        let colour = if pointed(outline.0) {
+        let pointed = pointed(outline.0);
+        // Not to draw the eye away from what a lesson is about.
+        let told = pointed || table.lesson.is_none();
+        visible.set_if_neq(seen(told && usable(outline.0)));
+        let colour = if pointed {
             &cards.pointed
         } else {
             &cards.ready

@@ -13,6 +13,7 @@ use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
+use crate::lesson;
 use crate::menu::spot;
 use crate::result;
 use crate::shafts::ServerPad;
@@ -421,10 +422,18 @@ pub fn draw(
         faces: &mut faces,
     };
     console::draw(&mut commands, &table, busy, &mut pen);
-    if scene.ending.is_none() || busy {
+    let over = !busy && (scene.ending.is_some() || table.learned().is_some());
+    if let Some(taking) = table.taking() {
+        lesson::guide(&mut commands, &table, taking, busy, &mut pen);
+        if over {
+            lesson::go_on(&mut commands, taking, &mut pen);
+            return;
+        }
+    }
+    if !over {
         choices::draw(&mut commands, &table, busy, &mut pen);
     }
-    if scene.ending.is_some() && !busy {
+    if over {
         result::way_back(&mut commands, &mut pen);
     }
 }
@@ -495,20 +504,26 @@ pub fn backed() -> impl Bundle {
 #[derive(Component)]
 pub struct OnCard;
 
-/// Hides what lies on installed cards where a card raised from the hand covers
-/// them.
+/// Hides what lies on installed cards where a card raised from the hand, or held
+/// up for everyone to see, covers them.
 pub fn cover(
     raised: Res<Raised>,
     cards: Query<(&Card, &Transform)>,
     mut chips: Query<(&Pin, &mut Visibility), With<OnCard>>,
 ) {
-    let raised = raised.0.as_ref();
-    let raised = raised.and_then(|key| cards.iter().find(|(card, _)| card.place.key == *key));
-    let raised = raised.map(|(_, place)| {
+    let above = cards.iter().filter(|(card, _)| {
+        card.place.zone == Zone::Show || raised.0.as_ref() == Some(&card.place.key)
+    });
+    let above = above.map(|(_, place)| {
         let size = Vec2::new(place.scale.x, place.scale.z * CARD);
         (place.translation, size)
     });
-    let covers = |spot| raised.is_some_and(|(middle, size)| hides(middle, size, spot));
+    let above: Vec<_> = above.collect();
+    let covers = |spot| {
+        above
+            .iter()
+            .any(|(middle, size)| hides(*middle, *size, spot))
+    };
     for (pin, mut seen) in &mut chips {
         seen.set_if_neq(if covers(pin.0) {
             Visibility::Hidden

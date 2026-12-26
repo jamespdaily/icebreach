@@ -4,12 +4,13 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use icebreach_engine::Side;
-use icebreach_play::Level;
+use icebreach_play::{Lesson, Level};
 
 use crate::check::Check;
 use crate::choices::picked_by;
 use crate::game::{Go, Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light};
+use crate::lesson::Learned;
 use crate::menu::Picked;
 use crate::saves::write_whole;
 use crate::table::TEAL;
@@ -76,7 +77,8 @@ impl Stops {
 
 /// Tells the game when to stop. It may have just begun, or been picked up again.
 pub fn heed(stops: Res<Stops>, mut table: ResMut<Table>) {
-    let every = *stops == Stops::Every;
+    // A lesson only stops where there is something to learn.
+    let every = *stops == Stops::Every && table.lesson.is_none();
     table.bypass_change_detection().stop_at_every_window(every);
 }
 
@@ -86,6 +88,7 @@ pub struct Remembered {
     pub backgrounds: Backgrounds,
     pub stops: Stops,
     pub picked: Picked,
+    pub learned: Learned,
 }
 
 impl Remembered {
@@ -118,12 +121,19 @@ impl Remembered {
                 },
                 ..decks.unwrap_or(usual.picked)
             },
+            learned: Learned::new(
+                value("lessons").map_or_else(Vec::new, |words| {
+                    let words = words.split(',').map(str::trim);
+                    words.filter_map(Lesson::named).collect()
+                }),
+                value("played") == Some("yes"),
+            ),
         }
     }
 
     fn written(self) -> String {
         format!(
-            "backgrounds = {}\nstops = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\n",
+            "backgrounds = {}\nstops = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
             self.backgrounds.word(),
             self.stops.word(),
             self.picked,
@@ -133,6 +143,8 @@ impl Remembered {
             },
             if self.picked.surprise { "yes" } else { "no" },
             self.picked.level.word(),
+            self.learned.words(),
+            if self.learned.played { "yes" } else { "no" },
         )
     }
 
@@ -247,7 +259,12 @@ pub fn draw(
                 ));
                 home.with_children(|line| {
                     line.spawn(l.text("Home", Size::Words, INK));
-                    line.spawn(l.text("This game waits for you there", Size::Small, SOFT));
+                    let about = if table.lesson.is_some() {
+                        "You can take this lesson again"
+                    } else {
+                        "This game waits for you there"
+                    };
+                    line.spawn(l.text(about, Size::Small, SOFT));
                 });
                 picked_by(&mut home, Pick::Go(Go::Home));
             }
@@ -296,9 +313,11 @@ pub fn keep(
     backgrounds: Res<Backgrounds>,
     stops: Res<Stops>,
     picked: Res<Picked>,
+    learned: Res<Learned>,
     check: Res<Check>,
 ) {
-    let new = backgrounds.is_changed() || stops.is_changed() || picked.is_changed();
+    let new = backgrounds.is_changed() || stops.is_changed();
+    let new = new || picked.is_changed() || learned.is_changed();
     if !new || backgrounds.is_added() || check.scripted() {
         return;
     }
@@ -306,6 +325,7 @@ pub fn keep(
         backgrounds: *backgrounds,
         stops: *stops,
         picked: *picked,
+        learned: *learned,
     };
     if let Err(error) = chosen.remember() {
         warn!("The settings could not be saved: {error}");
@@ -334,6 +354,7 @@ mod tests {
                     backgrounds,
                     stops,
                     picked,
+                    learned: Learned::new(vec![Lesson::FirstRun, Lesson::Danger], true),
                 };
                 assert_eq!(Remembered::read(&chosen.written()), chosen);
             }

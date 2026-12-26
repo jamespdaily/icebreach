@@ -142,9 +142,9 @@ pub fn keep(table: Res<Table>, shelf: Res<Shelf>, mut last: Local<Option<Saved>>
     if !table.is_changed() || shelf.0.is_none() {
         return;
     }
-    let Some(session) = table.session() else {
-        return;
-    };
+    // Lessons are short enough to begin again.
+    let session = table.session().filter(|_| table.lesson.is_none());
+    let Some(session) = session else { return };
     let done = if session.is_over() {
         if table.story.is_none() || last.take().is_none() {
             return;

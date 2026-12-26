@@ -20,6 +20,7 @@ use crate::plan::{self, Plan};
 use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
+use crate::script;
 use crate::show::{
     self, Beat, BeatKind, CardShown, Ending, Prompt, RunShown, Scene, Shown, Spot, Standing,
     TollShown,
@@ -77,6 +78,9 @@ enum Opponent {
     Runner(Runner),
     /// One that thinks ahead.
     Thinking(Thinker),
+    /// One that only takes credits, so that a player on the other side can take
+    /// their time.
+    Still(Side),
 }
 
 impl Opponent {
@@ -104,12 +108,16 @@ impl Player for Opponent {
             Self::Corp => corp::answer(game),
             Self::Runner(runner) => runner.answer(game),
             Self::Thinking(thinker) => thinker.answer(game),
+            Self::Still(side) => {
+                let decision = game.decision().filter(|decision| decision.side == *side);
+                decision.map(|decision| script::quiet(&decision.options))
+            }
         }
     }
 
     fn saw(&mut self, event: &Event) {
         match self {
-            Self::Corp => {}
+            Self::Corp | Self::Still(_) => {}
             Self::Runner(runner) => runner.saw(event),
             Self::Thinking(thinker) => thinker.saw(event),
         }
@@ -230,10 +238,15 @@ impl Session {
     /// Picks up a saved game, unless it was played under other rules.
     #[must_use]
     pub fn resume(replay: Replay) -> Option<Self> {
-        let log = Writer::new(Side::Runner);
-        let (game, log) = log.play_back(replay, |_, _| ()).ok()?;
-        let session = Self::unasked(game, Side::Runner, Opponent::Corp);
-        Some(Self { log, ..session }.begun())
+        let session = Self::played_back(replay, Side::Runner, Opponent::Corp, None);
+        Some(session.ok()?.begun())
+    }
+
+    /// Lets the player go on from this position, against an opponent that only
+    /// takes credits.
+    pub(crate) fn against_nobody(game: &Game, you: Side) -> Self {
+        let session = Self::played_back(game.replay(), you, Opponent::Still(you.opponent()), None);
+        session.expect("it was just played").begun()
     }
 
     /// Everything it takes to go on from here another time. The one thing that is
@@ -253,27 +266,11 @@ impl Session {
     /// thinks ahead and still knows whatever it knew.
     pub fn restore(saved: Saved, effort: Effort) -> Result<Self, RestoreError> {
         let you = saved.you;
-        let mut opponent = Opponent::thinking(you, effort);
-        let mut window = None;
-        let mut progress = Progress::default();
-        let log = Writer::new(you);
-        let (game, log) = log.play_back(saved.replay, |game, events| {
-            for event in events {
-                opponent.saw(&event.seen_by(you.opponent()));
-                if let Event::TurnBegan { turn, .. } = event {
-                    progress.begun = *turn;
-                }
-            }
-            if saved.window == Some(game.choices_made()) {
-                window = Some(game.clone());
-            }
-        })?;
+        let opponent = Opponent::thinking(you, effort);
+        let session = Self::played_back(saved.replay, you, opponent, saved.window)?;
         let mut session = Self {
-            window,
             asked_in: saved.asked_in,
-            progress,
-            log,
-            ..Self::unasked(game, you, opponent)
+            ..session
         };
         session.ask();
         let stuck = session.options.is_empty() && !session.is_over();
@@ -281,6 +278,36 @@ impl Session {
             return Err(RestoreError::Changed);
         }
         Ok(session)
+    }
+
+    /// Where a game had come to, before anybody is asked anything. The player had
+    /// passed by the window with that many choices before it.
+    fn played_back(
+        replay: Replay,
+        you: Side,
+        mut opponent: Opponent,
+        passed: Option<usize>,
+    ) -> Result<Self, ReplayError> {
+        let mut window = None;
+        let mut progress = Progress::default();
+        let log = Writer::new(you);
+        let (game, log) = log.play_back(replay, |game, events| {
+            for event in events {
+                opponent.saw(&event.seen_by(you.opponent()));
+                if let Event::TurnBegan { turn, .. } = event {
+                    progress.begun = *turn;
+                }
+            }
+            if passed == Some(game.choices_made()) {
+                window = Some(game.clone());
+            }
+        })?;
+        Ok(Self {
+            window,
+            progress,
+            log,
+            ..Self::unasked(game, you, opponent)
+        })
     }
 
     /// Sets whether to stop wherever the player could use something, and not only

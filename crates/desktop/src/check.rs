@@ -12,6 +12,7 @@
 //! shows all the decks. `--folder somewhere`
 //! keeps the game that is being played there: a script leaves the player's own
 //! alone. `--game some.json` shows how a game went that was saved to a file.
+//! `--lesson first-run` begins that lesson, and `--screen learn` lists them all.
 //! `--script` takes steps separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
@@ -46,7 +47,7 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorMoved, WindowEvent};
 
 use icebreach_engine::Side;
-use icebreach_play::Matchup;
+use icebreach_play::{Lesson, Matchup};
 
 use crate::game::{Pick, Playback, Screen, Table};
 use crate::menu::Picked;
@@ -65,6 +66,8 @@ pub struct Check {
     pub backgrounds: Option<Backgrounds>,
     /// Where to begin.
     pub screen: Option<Screen>,
+    /// A lesson to begin.
+    pub lesson: Option<Lesson>,
     /// The decks were asked for.
     decks: bool,
     folder: Option<PathBuf>,
@@ -87,6 +90,7 @@ impl Check {
             side: Side::Runner,
             backgrounds: None,
             screen: None,
+            lesson: None,
             decks: false,
             folder: None,
             game: None,
@@ -112,10 +116,12 @@ impl Check {
                         "home" => Some(Screen::Home),
                         "matchup" => Some(Screen::Matchup),
                         "decks" => Some(Screen::Decks),
+                        "learn" => Some(Screen::Learn),
                         "result" => Some(Screen::Result),
                         _ => Some(Screen::Game),
                     }
                 }
+                "--lesson" => check.lesson = Lesson::named(&value),
                 "--side" if value == "corp" => check.side = Side::Corp,
                 "--backgrounds" => check.backgrounds = Backgrounds::named(&value),
                 "--game" => check.game = Some(value.into()),

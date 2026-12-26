@@ -23,6 +23,10 @@ pub struct Deck {
     pub identity: String,
     /// Card ids and how many copies of each.
     pub cards: Vec<(String, usize)>,
+    /// Those of its cards that are on top once it has been shuffled at the start,
+    /// the topmost first. Only games that are not left to chance have any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_top: Vec<String>,
 }
 
 impl Deck {
@@ -31,6 +35,7 @@ impl Deck {
         Self {
             identity: identity.into(),
             cards: Vec::new(),
+            on_top: Vec::new(),
         }
     }
 
@@ -38,6 +43,13 @@ impl Deck {
     #[must_use]
     pub fn with(mut self, card: impl Into<String>, copies: usize) -> Self {
         self.cards.push((card.into(), copies));
+        self
+    }
+
+    /// Has these of its cards on top at the start, the topmost first.
+    #[must_use]
+    pub fn topped(mut self, cards: &[&str]) -> Self {
+        self.on_top = cards.iter().map(|&card| card.to_owned()).collect();
         self
     }
 
@@ -66,9 +78,17 @@ impl Deck {
                 minimum: minimum_deck_size,
             });
         }
+        let mut left = deck.clone();
+        let mut on_top = Vec::new();
+        for id in &self.on_top {
+            let at = left.iter().position(|card| card.id == id);
+            let at = at.ok_or_else(|| SetupError::NotInDeck(id.clone()))?;
+            on_top.push(left.swap_remove(at));
+        }
         Ok(ResolvedDeck {
             identity,
             cards: deck,
+            on_top,
         })
     }
 }
@@ -76,6 +96,7 @@ impl Deck {
 pub(crate) struct ResolvedDeck {
     pub identity: &'static CardDef,
     pub cards: Vec<&'static CardDef>,
+    pub on_top: Vec<&'static CardDef>,
 }
 
 fn find(id: &str, side: Side) -> Result<&'static CardDef, SetupError> {
@@ -113,6 +134,9 @@ pub enum SetupError {
     /// An identity is listed among the deck's cards.
     #[error("identity `{0}` cannot be a card in a deck")]
     IdentityInDeck(String),
+    /// A card that should be on top of the deck is not in it that often.
+    #[error("there are not enough copies of `{0}` in the deck to put on top")]
+    NotInDeck(String),
     /// The deck has fewer cards than its identity allows.
     #[error("the {side:?}'s deck has {size} cards and needs {minimum}")]
     DeckTooSmall {

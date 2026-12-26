@@ -3,6 +3,7 @@
 use icebreach_engine::{Choice, DecisionKind, Destination, Game, ServerId, Setup, Side};
 
 use crate::decks::Matchup;
+use crate::script::{install, offered};
 
 /// The deal where the script below leads to a turn worth playing.
 const SEED: u64 = 81_423;
@@ -74,22 +75,4 @@ fn runner_action(game: &Game) -> Choice {
 
 fn play(game: &Game, card: &str) -> Option<Choice> {
     offered(game, card, Choice::Play)
-}
-
-fn install(game: &Game, card: &str, at: Destination) -> Option<Choice> {
-    offered(game, card, |card| Choice::Install { card, at })
-}
-
-fn offered(
-    game: &Game,
-    card: &str,
-    choice: impl Fn(icebreach_engine::ObjectId) -> Choice,
-) -> Option<Choice> {
-    let decision = game.decision()?;
-    let hand = game.view(decision.side).own.hand;
-    let mut copies = hand.iter().filter(|c| c.def.id == card);
-    copies
-        .next()
-        .map(|card| choice(card.id))
-        .filter(|choice| decision.options.contains(choice))
 }

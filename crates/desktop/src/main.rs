@@ -22,6 +22,7 @@ mod game;
 mod grid;
 mod hud;
 mod layout;
+mod lesson;
 mod library;
 mod log;
 mod menu;
@@ -60,6 +61,7 @@ fn main() -> AppExit {
         backgrounds,
         stops,
         picked,
+        learned,
     } = if check.scripted() {
         settings::Remembered::default()
     } else {
@@ -81,12 +83,14 @@ fn main() -> AppExit {
             kept.sum_up();
             kept
         }
+        _ if let Some(lesson) = check.lesson.and_then(Table::teaching) => lesson,
         Screen::Game if check.punishing => {
             let session = Session::punishing(check.matchup, seed);
             Table::playing(check.matchup.players(), picked.level, session)
         }
         Screen::Game => Table::new(picked.you, players, picked.level, seed),
         Screen::Result => Table::played_out(players, picked.level, seed),
+        Screen::Learn => Table::learning(learned.next()),
         lobby => Table::empty(lobby, picked.you, players, picked.surprise),
     };
     table.skip(check.played);
@@ -130,6 +134,7 @@ fn main() -> AppExit {
     .insert_resource(backgrounds)
     .insert_resource(stops)
     .insert_resource(picked)
+    .insert_resource(learned)
     .insert_resource(library)
     .insert_resource(bench)
     .insert_resource(netrunnerdb::Site::new(check.folder()))
@@ -173,6 +178,7 @@ fn main() -> AppExit {
                 game::pick,
                 (menu::go, decks::act).chain(),
                 game::play,
+                lesson::note,
                 drag::forget,
                 why_not::forget,
                 drag::raise,
@@ -232,6 +238,7 @@ fn main() -> AppExit {
                     (grid::scroll, grid::lay_out, grid::carry, grid::read).chain(),
                     decklist::draw,
                     decklist::show_front,
+                    lesson::draw,
                     result::draw,
                     result::go_on,
                 )
@@ -357,13 +364,14 @@ fn keys(
         }
         let nothing = table.menu.is_none() && dragging.0.is_none();
         let decks = matches!(table.on, Screen::Decks | Screen::Editor);
+        let before_a_game = matches!(table.on, Screen::Matchup | Screen::Learn);
         if decks && !settings.0 {
             if !bench.stop() {
                 picks.write(Pick::Deck(decks::Act::Back));
             }
-        } else if settings.0 || nothing && table.on != Screen::Matchup {
+        } else if settings.0 || nothing && !before_a_game {
             settings.0 = !settings.0;
-        } else if table.on == Screen::Matchup {
+        } else if before_a_game {
             picks.write(Pick::Go(Go::Home));
         } else {
             picks.write(Pick::CloseMenu);

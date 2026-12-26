@@ -987,7 +987,9 @@ pub fn outline(
                     Zone::Hand if raised.0.is_some() => raised.0.as_ref() == Some(key),
                     _ => hovered.0,
                 };
-                let usable = !playback.busy() && table.usable(key);
+                // Not to draw the eye away from what a lesson is about.
+                let told = pointed || table.lesson.is_none();
+                let usable = told && !playback.busy() && table.usable(key);
                 (usable, pointed)
             }
         };

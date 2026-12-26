@@ -141,6 +141,8 @@ pub struct Key {
 #[derive(Component)]
 pub struct Line {
     colour: Color,
+    /// What is behind it while it is not.
+    behind: Color,
     lit: bool,
 }
 
@@ -224,10 +226,11 @@ impl Pen<'_> {
         parent: &mut ChildSpawnerCommands,
         words: &str,
         about: Option<&str>,
+        look: Look,
         size: Vec2,
         pick: Pick,
     ) {
-        let key = self.around(parent, Look::Main, Cut::Pointed, size, |inside, l| {
+        let key = self.around(parent, look, Cut::Pointed, size, |inside, l| {
             inside
                 .spawn((column(AlignItems::Center, 0.0), Pickable::IGNORE))
                 .with_children(|lines| {
@@ -358,7 +361,11 @@ impl Pen<'_> {
     ) {
         let colour = light(self.theme.clicks());
         let mut line = parent.spawn((
-            Line { colour, lit: false },
+            Line {
+                colour,
+                behind: PANEL,
+                lit: false,
+            },
             Hovered(false),
             band_node(9.0),
             BorderColor::all(colour),
@@ -415,19 +422,41 @@ impl Pen<'_> {
         wide: f32,
         pick: Pick,
     ) -> Entity {
+        let node = Node {
+            width: px(wide),
+            padding: UiRect::axes(px(12), px(8)),
+            ..default()
+        };
+        self.entry(parent, node, (colour, thick), PANEL, pick, |inside| {
+            inside.spawn(self.letters.text(name, Size::Words, words));
+        })
+    }
+
+    /// Anything to pick from a list, with a bar at its left and this behind it.
+    pub fn entry(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        node: Node,
+        (colour, thick): (Color, bool),
+        behind: Color,
+        pick: Pick,
+        inside: impl FnOnce(&mut ChildSpawnerCommands),
+    ) -> Entity {
         let mut line = parent.spawn((
-            Line { colour, lit: false },
+            Line {
+                colour,
+                behind,
+                lit: false,
+            },
             Hovered(false),
             Node {
-                width: px(wide),
-                padding: UiRect::axes(px(12), px(8)),
                 border: UiRect::left(px(if thick { 6 } else { 4 })),
-                ..default()
+                ..node
             },
             BorderColor::all(colour),
-            fading(PANEL, 0.92),
+            fading(behind, 0.92),
         ));
-        line.with_child(self.letters.text(name, Size::Words, words))
+        line.with_children(inside)
             .observe(pointed_at)
             .observe(left_alone);
         picked_by(&mut line, pick);
@@ -520,7 +549,7 @@ pub fn fading(colour: Color, dark: f32) -> BackgroundGradient {
 
 /// Something whose corner or edge stays on a point of the table: `by` is how much
 /// of its own size it is moved by.
-fn hung(spot: Vec3, by: Vec2, across: AlignItems) -> impl Bundle {
+pub fn hung(spot: Vec3, by: Vec2, across: AlignItems) -> impl Bundle {
     (
         Redrawn,
         Pin(spot),
@@ -876,7 +905,7 @@ pub fn light_up(
             *behind = if lit {
                 fading(POINTED, 0.96)
             } else {
-                fading(PANEL, 0.92)
+                fading(line.behind, 0.92)
             };
         }
     }

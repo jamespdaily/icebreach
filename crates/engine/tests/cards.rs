@@ -170,6 +170,34 @@ fn illegal_decks_are_refused() {
 }
 
 #[test]
+fn a_deck_can_have_cards_on_top() {
+    let order = ["palisade", "hedge_fund", "tithe", "hedge_fund", "palisade"];
+    let next = ["superconducting_hub", "diviner"];
+    let on_top = [&order[..], &next].concat();
+    for seed in 0..20 {
+        let mut setup = common::starter_setup(seed);
+        setup.corp = setup.corp.topped(&on_top);
+        let (mut game, _) = Game::new(setup).expect("those are in it");
+        let ids = |game: &Game| -> Vec<&str> {
+            let hand = game.view(Side::Corp).own.hand;
+            hand.iter().map(|card| card.def.id).collect()
+        };
+        assert_eq!(ids(&game), order);
+        game.choose(Choice::Keep).expect("on offer");
+        game.choose(Choice::Keep).expect("on offer");
+        assert_eq!(ids(&game).last(), Some(&next[0]), "drawn first");
+    }
+}
+
+#[test]
+fn only_cards_in_a_deck_can_be_on_top_of_it() {
+    let mut setup = common::starter_setup(1);
+    setup.corp = setup.corp.topped(&["diviner"; 3]);
+    let refused = Game::new(setup).expect_err("there are only two");
+    assert_eq!(refused, SetupError::NotInDeck("diviner".into()));
+}
+
+#[test]
 fn events_say_where_credits_came_from_and_went() {
     let mut game = runner_turn("sure_gamble");
     let events = play(&mut game, "sure_gamble");

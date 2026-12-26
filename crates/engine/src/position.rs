@@ -386,6 +386,7 @@ impl Position {
         runner: ResolvedDeck,
         events: &mut Vec<Event>,
     ) -> Self {
+        let on_top = [&corp, &runner].map(|deck| deck.on_top.clone());
         let mut position = Self {
             state: State::new(seed, points_to_win, corp, runner),
             frames: vec![
@@ -395,8 +396,9 @@ impl Position {
             ],
             decision: None,
         };
-        for side in [Side::Corp, Side::Runner] {
+        for (side, on_top) in [Side::Corp, Side::Runner].into_iter().zip(on_top) {
             position.state.shuffle(side, events);
+            position.state.stack(side, &on_top);
             position.state.draw(side, STARTING_HAND, events);
         }
         position.run(events);

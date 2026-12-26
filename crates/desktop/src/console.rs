@@ -65,7 +65,7 @@ fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
             let mut line = console.spawn(side_by_side(16.0, Node::default()));
             line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
             line.insert(fading_to_the_left());
-            line.with_children(|line| stats(line, scene, side, &pen.theme, l));
+            line.with_children(|line| stats(line, table, side, &pen.theme, l));
             if side == Side::Corp && scene.board.bad_publicity > 0 {
                 let mut line = console.spawn(side_by_side(0.0, Node::default()));
                 line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
@@ -123,7 +123,7 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
             line.insert(line_node(NEAR_CREDITS.x + 60.0, JustifyContent::Start));
             line.insert(fading(PANEL, 0.86));
             line.with_children(|line| {
-                stats(line, scene, side, &pen.theme, l);
+                stats(line, table, side, &pen.theme, l);
                 if side == Side::Corp && scene.board.bad_publicity > 0 {
                     publicity(line, scene, l);
                 }
@@ -156,7 +156,8 @@ pub fn credits(scene: &Scene, side: Side) -> u32 {
 }
 
 /// How close a side is to winning, and whatever else is counted of it.
-fn stats(line: &mut ChildSpawnerCommands, scene: &Scene, side: Side, theme: &Theme, l: &Letters) {
+fn stats(line: &mut ChildSpawnerCommands, table: &Table, side: Side, theme: &Theme, l: &Letters) {
+    let scene = &table.scene;
     if side == Side::Corp {
         let board = &scene.board;
         let (of, colour) = (Some(board.points_to_win), light(theme.corp.accent));
@@ -167,6 +168,10 @@ fn stats(line: &mut ChildSpawnerCommands, scene: &Scene, side: Side, theme: &The
     let (of, colour) = (Some(scene.points_to_win), light(theme.runner.clicks));
     let points = stat(line, &l.agenda, scene.points, of, colour, l);
     control_with(line.commands_mut(), points, Control::Points);
+    if table.learned().is_some() {
+        let ring = Outline::new(px(2), px(6), LIME);
+        line.commands_mut().entity(points).insert(ring);
+    }
     let (used, limit) = scene.memory;
     let memory = stat(line, &l.memory, used, Some(limit), light(TEAL), l);
     control_with(line.commands_mut(), memory, Control::Memory);
