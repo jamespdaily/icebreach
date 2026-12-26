@@ -631,6 +631,9 @@ impl Adviser {
 
 /// Whether the network is asked about a decision. The others are dull, or need
 /// arithmetic more than judgement.
+///
+/// Nor is it asked which subroutine to resolve: two pieces of ice that resolve
+/// each other's can go round for ever, and the Corp has to end that [10.1.6].
 #[must_use]
 pub fn is_for_advice(decision: &Decision) -> bool {
     let is_dull = matches!(
@@ -639,6 +642,7 @@ pub fn is_for_advice(decision: &Decision) -> bool {
             | DecisionKind::Bid
             | DecisionKind::Trace { .. }
             | DecisionKind::Break
+            | DecisionKind::Subroutine
             | DecisionKind::SplitPayment
             | DecisionKind::PayAsMany
             | DecisionKind::MakeRoom
@@ -647,19 +651,37 @@ pub fn is_for_advice(decision: &Decision) -> bool {
 }
 
 impl Adviser {
-    /// The choice that looks best to the player who has to make this one, if it
-    /// is one to give advice on.
-    #[must_use]
-    pub fn best(&self, game: &Game) -> Option<Choice> {
+    /// How good each option of the game's decision looks, if it is one to give
+    /// advice on.
+    fn look_at(&self, game: &Game) -> Option<Vec<f32>> {
         let decision = game.decision().filter(|decision| is_for_advice(decision))?;
         let deck = match decision.side {
             Side::Corp => &game.setup().corp,
             Side::Runner => &game.setup().runner,
         };
         let question = Question::new(&game.view(decision.side), deck, decision);
-        let scores = self.scores(&question).into_iter().zip(&decision.options);
-        let best = scores.max_by(|(a, _), (b, _)| a.total_cmp(b));
+        Some(self.scores(&question))
+    }
+
+    /// The choice that looks best to the player who has to make this one, if it
+    /// is one to give advice on.
+    #[must_use]
+    pub fn best(&self, game: &Game) -> Option<Choice> {
+        let scores = self.look_at(game)?.into_iter();
+        let options = &game.decision()?.options;
+        let best = scores.zip(options).max_by(|(a, _), (b, _)| a.total_cmp(b));
         best.map(|(_, choice)| *choice)
+    }
+
+    /// How likely it would be to make each choice, in the order of the options,
+    /// if it is a decision to give advice on.
+    #[must_use]
+    pub fn shares(&self, game: &Game) -> Option<Vec<f32>> {
+        let scores = self.look_at(game)?;
+        let most = scores.iter().copied().fold(f32::MIN, f32::max);
+        let shares: Vec<f32> = scores.iter().map(|score| (score - most).exp()).collect();
+        let all: f32 = shares.iter().sum();
+        Some(shares.iter().map(|share| share / all).collect())
     }
 }
 

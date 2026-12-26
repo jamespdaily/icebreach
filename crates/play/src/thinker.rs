@@ -12,9 +12,11 @@ use std::sync::Arc;
 use std::thread;
 
 use icebreach_engine::{
-    CardType, Choice, Counter, Decision, DecisionKind, Event, Game, ObjectId, Side, View, cards,
+    CardType, Choice, Counter, Decision, DecisionKind, Event, Game, ObjectId, ServerId, Side, View,
+    cards,
 };
 
+use crate::advice::Adviser;
 use crate::corp;
 use crate::deck_guess::{DeckGuess, DeckNet};
 use crate::guess::Memory;
@@ -85,6 +87,9 @@ pub struct Thinker {
     memory: Memory,
     /// What tells how good a game looks, if not the rules of thumb.
     net: Option<Arc<Net>>,
+    /// Who it asks what is worth trying, and what both sides would do in the
+    /// games it imagines, if not the simple players.
+    adviser: Option<Arc<Adviser>>,
     /// What it made of the last decision it thought about.
     thoughts: Vec<Thought>,
 }
@@ -135,7 +140,17 @@ impl Player for Thinker {
         if !is_worth_thinking_about(game, decision) {
             return Some(usual);
         }
-        let choices = different(game, decision);
+        let mut choices = different(game, decision);
+        let mut usual = usual;
+        if let Some(advice) = self.adviser.as_ref().and_then(|it| it.shares(game)) {
+            let share = |choice: &Choice| {
+                let at = decision.options.iter().position(|it| it == choice);
+                at.map_or(0.0, |at| advice[at])
+            };
+            choices.retain(|choice| share(choice) >= WORTH_TRYING);
+            let best = choices.iter().max_by(|a, b| share(a).total_cmp(&share(b)));
+            usual = best.copied().unwrap_or(usual);
+        }
         if choices.len() < 2 {
             return Some(usual);
         }
@@ -150,6 +165,9 @@ impl Player for Thinker {
     }
 }
 
+/// How likely the adviser must be to make a choice for it to be tried out.
+const WORTH_TRYING: f32 = 0.01;
+
 /// Whether to try things out, or do what the simple player would.
 fn is_worth_thinking_about(game: &Game, decision: &Decision) -> bool {
     match decision.kind {
@@ -161,6 +179,11 @@ fn is_worth_thinking_about(game: &Game, decision: &Decision) -> bool {
         // The practice Runner already finds the cheapest way past ice.
         DecisionKind::Break | DecisionKind::SplitPayment => false,
         DecisionKind::Pay => decision.side == Side::Corp,
+        // Everything there is seen anyway, and late in a game there is a lot of it.
+        DecisionKind::Access => {
+            let run = game.view(decision.side).run;
+            run.is_none_or(|run| run.server != ServerId::Archives)
+        }
         DecisionKind::Window if decision.side == Side::Runner => {
             let run = game.view(Side::Runner).run;
             run.is_none_or(|run| run.encounter.is_none())
@@ -179,6 +202,7 @@ impl Thinker {
             runner: Runner::default(),
             memory: Memory::default(),
             net: None,
+            adviser: None,
             thoughts: Vec::new(),
         }
     }
@@ -188,6 +212,15 @@ impl Thinker {
     pub fn trained(self, net: Arc<Net>) -> Self {
         Self {
             net: Some(net),
+            ..self
+        }
+    }
+
+    /// The same, asking a network what is worth trying.
+    #[must_use]
+    pub fn advised(self, adviser: Arc<Adviser>) -> Self {
+        Self {
+            adviser: Some(adviser),
             ..self
         }
     }
@@ -304,7 +337,9 @@ impl Thinker {
             let imagined = game.imagine_with(*seed, &mut deck);
             let judge = judge.with(self.side.opponent(), &deck);
             let play = |choice: &Choice| {
-                let looks = play_on(imagined.clone(), *choice, self.runner_for(*seed), last_turn);
+                let runner = self.runner_for(*seed);
+                let adviser = self.adviser.as_deref();
+                let looks = play_on(imagined.clone(), *choice, runner, adviser, last_turn);
                 let looks = judge.outlook(&looks);
                 match self.side {
                     Side::Corp => looks,
@@ -374,10 +409,21 @@ impl<'a> Judge<'a> {
     }
 }
 
+/// The most choices to play on for. A few turns take far fewer, unless a network
+/// goes round in circles.
+const MOST_CHOICES: usize = 1000;
+
 /// The game a few turns after this choice.
-fn play_on(mut game: Game, choice: Choice, mut runner: Runner, last_turn: u32) -> Game {
+fn play_on(
+    mut game: Game,
+    choice: Choice,
+    mut runner: Runner,
+    adviser: Option<&Adviser>,
+    last_turn: u32,
+) -> Game {
     let mut next = Some(choice);
-    while let Some(choice) = next {
+    for _ in 0..MOST_CHOICES {
+        let Some(choice) = next else { break };
         let events = game.choose(choice).expect("only what is on offer is tried");
         for event in &events {
             runner.saw(&event.seen_by(Side::Runner));
@@ -385,7 +431,10 @@ fn play_on(mut game: Game, choice: Choice, mut runner: Runner, last_turn: u32) -
         if game.turn() >= last_turn {
             break;
         }
-        next = corp::answer(&game).or_else(|| runner.answer(&game));
+        // The Runner keeps track of how far it has got, so it is always asked.
+        let usual = runner.answer(&game);
+        let advice = adviser.and_then(|adviser| adviser.best(&game));
+        next = advice.or(usual).or_else(|| corp::answer(&game));
     }
     game
 }
