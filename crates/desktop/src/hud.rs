@@ -413,7 +413,10 @@ pub fn draw(
     }
     if let Some(run) = &scene.run {
         let named = run.ice.as_ref().map(|ice| art.glow_of(ice.name));
-        choices::ice(&mut commands, run, named.unwrap_or(LinearRgba::WHITE), l);
+        let prompt = scene.prompt.as_ref().filter(|_| !busy);
+        let breaking = prompt.zip(table.way());
+        let colour = named.unwrap_or(LinearRgba::WHITE);
+        choices::ice(&mut commands, run, breaking, colour, l);
     }
     let theme = *theme;
     let mut pen = Pen {

@@ -88,8 +88,8 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
             "whitespace" if can_break(prompt) => at(
                 REMOTE,
                 "Break the code gate",
-                "Unity is already stronger than Whitespace. Each subroutine takes 1 credit, and \
-                 you can leave one unbroken if you can live with what it does.",
+                "Unity is already stronger than Whitespace. Each subroutine takes 1 credit. \
+                 Click one to leave it unbroken, if you can live with what it does.",
             ),
             "whitespace" => at(
                 REMOTE,

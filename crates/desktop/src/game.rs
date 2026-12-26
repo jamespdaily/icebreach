@@ -71,6 +71,8 @@ pub struct Table {
     pub caption: String,
     /// The card whose several uses are being listed.
     pub menu: Option<String>,
+    /// How the player means to break the ice, if they said so.
+    way: Option<usize>,
     /// The icebreaker used last in this run.
     breaking: Option<String>,
     /// The lesson being taken, or the one picked from their list.
@@ -106,6 +108,8 @@ pub enum Pick {
     /// Lists the ways a card can be used.
     Menu(usize),
     CloseMenu,
+    /// Means to break the ice as this option does.
+    Way(usize),
     Undo,
     /// The same two decks again.
     Rematch,
@@ -279,6 +283,7 @@ impl Table {
             show: None,
             caption: String::new(),
             menu: None,
+            way: None,
             breaking: None,
             lesson: None,
         }
@@ -415,10 +420,19 @@ impl Table {
             .collect()
     }
 
-    /// The number of the best option that breaks subroutines with a card.
+    /// The number of the option that breaks subroutines the way the player means
+    /// to, which is the best one until they say otherwise.
+    pub fn way(&self) -> Option<usize> {
+        let prompt = self.scene.prompt.as_ref()?;
+        self.way.or(prompt.ways().next().map(|(number, _)| number))
+    }
+
+    /// The number of the option that breaks subroutines with a card: the way the
+    /// player means to, or else the best.
     pub fn breaks_with(&self, id: &str) -> Option<usize> {
-        let mut options = self.options().iter();
-        options.position(|option| option.with.iter().any(|with| with == id))
+        let with = |option: &Shown| option.with.iter().any(|with| with == id);
+        let way = self.way().filter(|way| with(&self.options()[*way]));
+        way.or_else(|| self.options().iter().position(with))
     }
 
     /// Whether clicking a card does anything now.
@@ -430,8 +444,10 @@ impl Table {
     /// best there is.
     pub fn breaker(&self) -> Option<&str> {
         self.scene.run.as_ref().filter(|run| run.at_ice)?;
-        let mut best = self.options().iter().flat_map(|option| &option.with);
-        best.next().or(self.breaking.as_ref()).map(String::as_str)
+        let way = self.way().map(|way| &self.options()[way].with);
+        way.and_then(|with| with.first())
+            .or(self.breaking.as_ref())
+            .map(String::as_str)
     }
 
     /// Everywhere a card in the grip can be dropped to use it.
@@ -979,6 +995,7 @@ pub fn pick(
                     continue;
                 };
                 table.menu = None;
+                table.way = None;
                 table.breaking = table.options()[number].with.first().cloned();
                 // It has been answered.
                 table.scene.prompt = None;
@@ -986,10 +1003,12 @@ pub fn pick(
             }
             Pick::Menu(number) => table.menu = table.options()[number].card.clone(),
             Pick::CloseMenu => table.menu = None,
+            Pick::Way(number) => table.way = Some(number),
             Pick::Undo => {
                 if table.session.as_mut().is_some_and(Session::undo) {
                     table.story = None;
                     table.menu = None;
+                    table.way = None;
                     table.show = None;
                     table.caption = "Taken back".to_owned();
                     table.catch_up();

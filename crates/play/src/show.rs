@@ -285,6 +285,32 @@ pub struct Prompt {
     pub options: Vec<Shown>,
 }
 
+impl Prompt {
+    /// The ways to break some of the ice, by their numbers, best first.
+    pub fn ways(&self) -> impl Iterator<Item = (usize, &[bool])> {
+        let ways = self.options.iter().enumerate();
+        let ways = ways.filter(|(_, option)| !option.goes_on);
+        ways.filter_map(|(number, option)| Some((number, option.breaks.as_deref()?)))
+    }
+
+    /// The way most like this one that breaks a subroutine it leaves, or leaves
+    /// one it breaks, if there is any.
+    #[must_use]
+    pub fn way_without(&self, way: usize, subroutine: usize) -> Option<usize> {
+        let from = &self.options[way];
+        let breaks = from.breaks.as_deref()?;
+        let others = self
+            .ways()
+            .filter(|(_, other)| other[subroutine] != breaks[subroutine]);
+        others
+            .min_by_key(|(number, other)| {
+                let changed = breaks.iter().zip(*other).filter(|(a, b)| a != b).count();
+                (changed, self.options[*number].with != from.with, *number)
+            })
+            .map(|(number, _)| number)
+    }
+}
+
 /// Where a card can be put at a server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Spot {
@@ -1649,6 +1675,35 @@ mod tests {
     use super::*;
     use crate::Matchup;
     use icebreach_engine::{Counters, Game, Kinds, cards};
+
+    #[test]
+    fn a_subroutine_can_be_left_or_broken_after_all() {
+        let way = |breaks: [bool; 2], with: &str| Shown {
+            breaks: Some(breaks.to_vec()),
+            with: vec![with.to_owned()],
+            goes_on: breaks == [false; 2],
+            ..Shown::default()
+        };
+        let prompt = Prompt {
+            kind: DecisionKind::Window,
+            title: String::new(),
+            detail: String::new(),
+            options: vec![
+                way([true, true], "Botulus"),
+                way([true, true], "Buzzsaw"),
+                way([true, false], "Botulus"),
+                way([true, false], "Buzzsaw"),
+                way([false, false], ""),
+            ],
+        };
+        assert_eq!(prompt.ways().count(), 4);
+        // With the same card if that can do it.
+        assert_eq!(prompt.way_without(0, 1), Some(2));
+        assert_eq!(prompt.way_without(1, 1), Some(3));
+        assert_eq!(prompt.way_without(3, 1), Some(1));
+        // Nothing breaks only the second.
+        assert_eq!(prompt.way_without(0, 0), None);
+    }
 
     #[test]
     fn ice_says_what_kinds_a_card_on_it_makes_it() {
