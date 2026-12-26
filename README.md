@@ -96,8 +96,7 @@ The deck browser knows how decks are liked from a file that comes with the game,
 and asks for the latest days itself. Now and then, bring the file up to date:
 
 ```
-git clone --depth 1 https://github.com/Null-Signal-Games/netrunner-cards-json
-python tools/fetch_likes.py netrunner-cards-json games/likes
+python tools/fetch_likes.py games/likes
 ```
 
 This is an unofficial, non-commercial fan project. `CREDITS.md` lists the

@@ -1334,18 +1334,12 @@ fn over_kinds(page: &mut ChildSpawnerCommands, wanted: &Wanted, pen: &Pen) {
     page.spawn(side_by_side(16.0, spot(840.0, 152.0)))
         .with_children(|toggles| {
             let colour = pen.theme.runner.clicks;
+            let pick = Pick::Deck(Act::Tournament);
+            let only = wanted.tournament;
+            pen.toggle(toggles, "Tournament decks", only, colour, 230.0, pick);
+            let pick = Pick::Deck(Act::Whole);
             let whole = !wanted.incomplete;
-            for (name, there, wide, act) in [
-                (
-                    "Tournament decks",
-                    wanted.tournament,
-                    230.0,
-                    Act::Tournament,
-                ),
-                ("Only cards we have", whole, 240.0, Act::Whole),
-            ] {
-                pen.toggle(toggles, name, there, colour, wide, Pick::Deck(act));
-            }
+            pen.toggle(toggles, "Only cards we have", whole, colour, 240.0, pick);
         });
 }
 
@@ -1575,12 +1569,8 @@ fn who(
                 };
                 words.spawn(l.text(&by, Size::Small, SOFT));
                 if deck.by().is_some() {
-                    let line = Node {
-                        align_items: AlignItems::Center,
-                        ..Node::default()
-                    };
                     words
-                        .spawn(side_by_side(6.0, line))
+                        .spawn(side_by_side(6.0, Node::default()))
                         .with_children(|line| l.made_of(line, deck.stats));
                 }
             } else if let Some(source) = &list.source {

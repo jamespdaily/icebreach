@@ -4,26 +4,14 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
 use icebreach_engine::cards;
 use icebreach_play::show::Name;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::netrunnerdb::{Search, identity_called, number_of};
-
-/// Made by `tools/fetch_likes.py`, like the codes.
-static SHIPPED: LazyLock<Arc<Likes>> = LazyLock::new(|| {
-    let read = Likes::read(include_str!("../assets/likes.txt"));
-    Arc::new(read.expect("a test reads it"))
-});
-
-/// The cards by the codes that the older API has for them.
-static CODES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-    let lines = include_str!("../assets/codes.txt").lines();
-    lines.filter_map(|line| line.split_once(' ')).collect()
-});
+use crate::netrunnerdb::{Search, number_of};
+use crate::older::identity_in;
 
 /// What people made of a deck.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,9 +52,15 @@ pub struct Likes {
 }
 
 impl Likes {
-    /// Those that come with the game.
-    pub fn shipped() -> Arc<Self> {
-        SHIPPED.clone()
+    /// Those that come with the game, or these that were kept if they know of
+    /// later days.
+    pub fn latest(kept: Option<&str>) -> Self {
+        /// Made by `tools/fetch_likes.py`.
+        const SHIPPED: &str = include_str!("../assets/likes.txt");
+        let shipped_until = SHIPPED.lines().next();
+        let kept = kept.filter(|kept| kept.lines().next() > shipped_until);
+        kept.and_then(Self::read)
+            .unwrap_or_else(|| Self::read(SHIPPED).expect("a test reads it"))
     }
 
     pub fn read(text: &str) -> Option<Self> {
@@ -111,11 +105,6 @@ impl Likes {
             .expect("a string takes anything");
         }
         text
-    }
-
-    /// Whether these know of later days than the others.
-    pub fn is_newer_than(&self, other: &Self) -> bool {
-        self.until > other.until
     }
 
     pub fn of(&self, number: u128) -> Stats {
@@ -184,83 +173,56 @@ fn noticed(deck: &Value) -> Option<(u128, Noticed)> {
     Some((number_of(deck["uuid"].as_str()?)?, noticed))
 }
 
-fn identity_in(deck: &Value) -> Option<&'static str> {
-    let mut cards = deck["cards"].as_object()?.keys().map(|code| card_of(code));
-    cards.find_map(|card| card.filter(|card| identity_called(card).is_some()))
+/// Where a deck is in an order. The greatest comes first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    /// How many of its likes count.
+    pub score: u32,
+    /// When it was published, the way the site writes it.
+    pub at: String,
+    pub number: u128,
 }
 
-fn card_of(code: &str) -> Option<&'static str> {
-    CODES.get(code).copied()
-}
-
-/// A deck from the older API the way the newer one describes it, which does not
-/// have all of them.
-pub fn renewed(deck: &Value) -> Value {
-    let slots = deck["cards"].as_object().into_iter().flatten();
-    let slots = slots.map(|(code, copies)| {
-        let card = card_of(code).map_or_else(|| format!("card_{code}"), str::to_owned);
-        (card, copies.clone())
-    });
-    json!({
-        "id": deck["uuid"],
-        "attributes": {
-            "name": deck["name"],
-            "user_id": deck["user_name"],
-            "created_at": deck["date_creation"],
-            "identity_card_id": identity_in(deck),
-            "card_slots": slots.collect::<serde_json::Map<_, _>>(),
-        },
-    })
-}
-
-/// Where decks are between others.
-pub type Place<'a> = (u32, &'a str, u128);
-
-/// An order for decks to come in, with the best place first.
+/// An order for decks to come in.
 pub struct Order {
-    pub likes: Arc<Likes>,
     sort: Sort,
     /// The first day that is still lately.
     since: String,
 }
 
 impl Order {
-    pub fn new(likes: Arc<Likes>, sort: Sort, today: u64) -> Self {
+    pub fn new(sort: Sort, today: u64) -> Self {
         /// In days.
         const LATELY: u64 = 90;
         let since = day(today - LATELY);
-        Self { likes, sort, since }
+        Self { sort, since }
     }
 
-    /// How many likes count for a deck that was published then.
-    pub fn score(&self, number: u128, at: &str) -> u32 {
+    pub fn place(&self, number: u128, at: &str, stats: Stats) -> Place {
         let counts = match self.sort {
             Sort::Lately => at >= &*self.since,
             Sort::MostLiked => true,
             Sort::Newest => false,
         };
-        if counts {
-            self.likes.of(number).likes
-        } else {
-            0
+        Place {
+            score: if counts { stats.likes } else { 0 },
+            at: at.to_owned(),
+            number,
         }
     }
 
     /// The decks that are known to come before all others, or all from
     /// tournaments if only those are looked for. What is typed is not looked at.
-    pub fn first(&self, search: &Search) -> Vec<(u32, String, u128)> {
-        let decks = self.likes.decks.iter().filter_map(|(number, deck)| {
-            let who = cards::find(deck.who)?;
-            let wanted = who.side == search.side
-                && search.faction.is_none_or(|faction| faction == who.faction)
-                && search.identity.is_none_or(|identity| identity == who.id);
-            let score = self.score(*number, &deck.at);
+    pub fn first(&self, likes: &Likes, search: &Search) -> Vec<Place> {
+        let decks = likes.decks.iter().filter_map(|(number, deck)| {
+            let place = self.place(*number, &deck.at, deck.stats);
             let first = if search.tournament {
                 deck.stats.tournament
             } else {
-                score > 0
+                place.score > 0
             };
-            (wanted && first).then(|| (score, deck.at.clone(), *number))
+            let wanted = first && search.is_for(cards::find(deck.who)?);
+            wanted.then_some(place)
         });
         let mut decks: Vec<_> = decks.collect();
         decks.sort_unstable_by(|one, other| other.cmp(one));
@@ -304,14 +266,17 @@ fn day(since_1970: u64) -> String {
 #[cfg(test)]
 pub mod tests {
     use icebreach_engine::{Faction, Side};
+    use serde_json::json;
 
     use super::*;
 
-    const LOUP: &str = "rene_loup_arcemont_party_animal";
+    /// What the older API calls it.
+    const LOUP_CODE: &str = "30001";
+    pub const LOUP: &str = "rene_loup_arcemont_party_animal";
 
     /// Some decks by their numbers, with their days, likes and whether they are
     /// from a tournament.
-    pub fn likes(decks: &[(u32, &str, u32, bool)]) -> Arc<Likes> {
+    pub fn likes(decks: &[(u32, &str, u32, bool)]) -> Likes {
         let mut text = "2026-12-20\n".to_owned();
         for (number, at, likes, tournament) in decks {
             let tournament = u8::from(*tournament);
@@ -321,18 +286,16 @@ pub mod tests {
             )
             .expect("a string takes anything");
         }
-        Arc::new(Likes::read(&text).expect("it can be read"))
+        Likes::read(&text).expect("it can be read")
     }
 
     pub fn a_day(likes: u32) -> String {
-        let code = CODES.iter().find(|(_, card)| **card == LOUP);
-        let (code, _) = code.expect("it has a code");
         let deck = json!({
             "uuid": "e4894b0d-5552-4444-a829-000000000001",
             "date_creation": "2026-12-19T10:00:00+00:00",
             "name": "Mine",
             "user_name": "Someone",
-            "cards": { *code: 1, "99999": 2 },
+            "cards": { LOUP_CODE: 1, "99999": 2 },
             "votes_count": likes,
             "favorites_count": 0,
             "comments_count": 0,
@@ -360,10 +323,10 @@ pub mod tests {
                 sort: Sort::Lately,
             };
             change(&mut search);
-            let order = Order::new(likes.clone(), search.sort, today);
-            let first = order.first(&search).into_iter();
+            let first = Order::new(search.sort, today).first(&likes, &search);
             // The end of their numbers.
-            first.map(|(.., number)| number & 0xff).collect::<Vec<_>>()
+            let first = first.into_iter();
+            first.map(|place| place.number & 0xff).collect::<Vec<_>>()
         };
         assert_eq!(first(&|_| {}), [2, 1]);
         assert_eq!(first(&|search| search.sort = Sort::MostLiked), [3, 2, 1]);
@@ -393,21 +356,20 @@ pub mod tests {
 
     #[test]
     fn what_comes_with_the_game_can_be_read_and_written() {
-        let shipped = Likes::shipped();
+        let shipped = Likes::latest(None);
         assert!(shipped.decks.len() > 1000);
-        assert_eq!(Likes::read(&shipped.written()).as_ref(), Some(&*shipped));
-        assert!(!shipped.is_newer_than(&shipped));
-        // Every card has a code.
-        let coded: std::collections::HashSet<_> = CODES.values().collect();
-        let without = cards::all()
-            .iter()
-            .find(|def| !def.back && !coded.contains(&def.id));
-        assert_eq!(without.map(|def| def.id), None);
+        let again = Likes::read(&shipped.written());
+        assert_eq!(again.as_ref(), Some(&shipped));
+        // Only what was kept later than that counts, and only if it is whole.
+        let kept = |text: &str| Likes::latest(Some(text)).decks.len();
+        assert_eq!(kept("2020-01-01\n"), shipped.decks.len());
+        assert_eq!(kept("9999-01-01\nnothing"), shipped.decks.len());
+        assert_eq!(kept("9999-01-01\n"), 0);
     }
 
     #[test]
     fn only_the_latest_days_are_asked_for() {
-        let mut known = Likes::clone(&likes(&[]));
+        let mut known = likes(&[]);
         // The same day as in the text above.
         let day_20 = 20_807;
         assert_eq!(day(day_20), known.until);

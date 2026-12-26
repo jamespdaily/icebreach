@@ -15,7 +15,9 @@ use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::decks::{Act, PANEL_LEFT};
 use crate::drag::under;
 use crate::game::{Pick, Screen, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light, say_card};
+use crate::hud::{
+    INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light, say_card, side_by_side,
+};
 use crate::layout::CARD;
 use crate::library::DeckId;
 use crate::likes::Stats;
@@ -499,12 +501,8 @@ fn caption(
                         TextLayout::no_wrap(),
                     ));
                     let colour = if *warning { WARNING } else { SOFT };
-                    let line = Node {
-                        align_items: AlignItems::Center,
-                        column_gap: px(5),
-                        ..default()
-                    };
-                    lines.spawn((line, Pickable::IGNORE)).with_children(|line| {
+                    let line = side_by_side(5.0, Node::default());
+                    lines.spawn(line).with_children(|line| {
                         l.liked(line, *stats);
                         let about = l.text(about, Size::Small, colour);
                         line.spawn((about, TextLayout::no_wrap()));

@@ -2,8 +2,7 @@
 """Fetches how much the decks on NetrunnerDB are liked, a day at a time, for the
 deck browser. Only the site's older API says so.
 
-    git clone --depth 1 https://github.com/Null-Signal-Games/netrunner-cards-json
-    python3 -I tools/fetch_likes.py netrunner-cards-json games/likes
+    python3 -I tools/fetch_likes.py games/likes
 
 Every day that was fetched is kept, and only asked for again if it was still
 recent then. What is written for the game says nothing of who made a deck, what
@@ -65,17 +64,11 @@ def days(folder, whos):
 
 
 def main():
-    source, folder = Path(sys.argv[1]) / "v2", Path(sys.argv[2])
+    folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
-    printings = [
-        printing
-        for file in sorted((source / "printings").glob("*.json"))
-        for printing in json.loads(file.read_text(encoding="utf-8"))
-    ]
-    codes = {printing["id"]: printing["card_id"] for printing in printings}
-    lines = [f"{code} {card}\n" for code, card in sorted(codes.items())]
-    (ASSETS / "codes.txt").write_text("".join(lines))
-
+    # Made by card_data.py.
+    lines = (ASSETS / "codes.txt").read_text(encoding="utf-8").splitlines()
+    codes = dict(line.split() for line in lines)
     ours = {
         card["id"]
         for file in ENGINE.glob("*.json")

@@ -18,6 +18,7 @@ from pathlib import Path
 SOURCE = Path(sys.argv[1]) / "v2"
 DATA = Path(__file__).parent.parent / "crates/engine/data"
 TEXT = Path(__file__).parent / "text"
+CODES = Path(__file__).parent.parent / "crates/desktop/assets/codes.txt"
 
 # What the engine calls each fact, and what the data does.
 FACTS = {
@@ -87,3 +88,9 @@ for name in sys.argv[2:]:
     lines = ",\n".join(json.dumps(card, ensure_ascii=False) for card in cards)
     (DATA / f"{name}.json").write_text(f"[\n{lines}\n]\n", encoding="utf-8")
     print(f"{name}: {len(cards)} cards")
+
+# NetrunnerDB's older API calls cards by the codes of their printings, whatever
+# the set.
+printings = [p for file in (SOURCE / "printings").glob("*.json") for p in read(f"printings/{file.stem}")]
+codes = sorted((p["id"], p["card_id"]) for p in printings)
+CODES.write_text("".join(f"{code} {card}\n" for code, card in codes), encoding="utf-8")
