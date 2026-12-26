@@ -76,7 +76,7 @@ enum Opponent {
     /// The Runner that does.
     Runner(Runner),
     /// One that thinks ahead.
-    Thinking(Thinker),
+    Thinking(Box<Thinker>),
     /// One on this side that does what a lesson needs.
     Scripted(Side, fn(&Game) -> Choice),
 }
@@ -96,7 +96,7 @@ impl Opponent {
             Side::Runner => Thinker::corp(effort),
             Side::Corp => Thinker::runner(effort),
         };
-        Self::Thinking(thinker.trained(Net::ours()))
+        Self::Thinking(Box::new(thinker.trained(Net::ours())))
     }
 }
 
@@ -296,6 +296,9 @@ impl Session {
                 if let Event::TurnBegan { turn, .. } = event {
                     progress.begun = *turn;
                 }
+            }
+            if let Opponent::Thinking(thinker) = &mut opponent {
+                thinker.looked(game);
             }
             if passed == Some(game.choices_made()) {
                 window = Some(game.clone());
@@ -2835,10 +2838,21 @@ mod tests {
                 };
                 serde_json::to_string(&scene).expect("plain data")
             };
+            // What the opponent knows of the player's deck.
+            let remembers = |session: &Session| {
+                let Opponent::Thinking(thinker) = &session.opponent else {
+                    unreachable!("it thinks ahead");
+                };
+                let all = icebreach_engine::cards::all().iter();
+                let seen = all.map(|def| (def.id, thinker.memory().most_seen(def)));
+                seen.filter(|(_, copies)| *copies > 0).collect::<Vec<_>>()
+            };
             let text = serde_json::to_string(&session.save()).expect("plain data");
             let saved = serde_json::from_str(&text).expect("it was just written");
             let mut restored = Session::restore(saved, effort).expect("nothing has changed");
             assert_eq!(restored.save(), session.save(), "{matchup}");
+            assert_eq!(remembers(&restored), remembers(&session), "{matchup}");
+            assert!(!remembers(&session).is_empty(), "{matchup}");
             for _ in 0..6 {
                 assert_eq!(looks(&restored), looks(&session), "{matchup}");
                 choose(&mut [&mut session, &mut restored]);

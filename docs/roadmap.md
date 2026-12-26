@@ -20,17 +20,33 @@ and not agreed on.
    sure that is better. Neither a safer grip nor learning from games where both
    sides think harder, nor looking a round further, clearly won it more. It runs itself out of credits: in the 10
    flatlines by Measured Response looked at, it had 7 or fewer and needed 8.
-4. **Self-play.** The network also suggests moves, and learns from what the
-   search makes of them, against a pool of its older versions. The Corp comes
-   first, since that is who the player meets.
-5. **A small transformer**, against the simple network at equal thinking time.
+4. **Guessing hidden cards.** Built. Neither side knows the other's decklist any
+   more: a network that learned from published decks fills in what was not seen.
+   Another tells from how the Corp played a card what it might be. Against the
+   players before, who knew the lists, over 300 deals with decks neither had
+   seen, the Runner won 103 where it had won 91, and the Corp 198 where it had
+   won 209. Either could be luck. A Runner that sees every facedown card won 54
+   of 124 where the honest one won 41, so there is little more to gain here.
+5. **Self-play, and bluffing with it.** The network also suggests moves, and
+   learns from what the search makes of them, against a pool of its older
+   versions. The Corp comes first, since that is who the player meets.
+   - The Corp does not bluff yet: in 5,000 games, a card in a remote that it had
+     advanced twice or more was an agenda 99% of the time. So a Runner that
+     learns from it is easy to trap.
+   - A bluff only pays against a Runner that believes it. The Runner the Corp
+     imagines has to guess from what it sees, as the real one does, and the
+     guessing is trained again in every round.
+   - Each round is measured by games won and by that share, which should drop
+     without the Corp winning less.
+6. **A small transformer**, against the simple network at equal thinking time.
    It stays only if it wins. If a big one is better still, it teaches a small one.
-6. **Difficulty levels.** Built: Easy, Normal and Hard. All think ahead just as
+7. **Difficulty levels.** Built: Easy, Normal and Hard. All think ahead just as
    far and see no hidden cards; the weaker ones misjudge which choice is better.
    Against Hard, in 60 games on each side, Hard won 34 as the Corp and 26 as the
    Runner, Normal 25 and 17, Easy 13 and 8. How they feel to a person is open.
-7. **Deck helper.** Suggests cards and finds synergies while a deck is built.
-8. **Balance pass** over the decks that come with the game.
+8. **Deck helper.** Suggests cards and finds synergies while a deck is built.
+   Waits for self-play, since it can use the same networks.
+9. **Balance pass** over the decks that come with the game.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.

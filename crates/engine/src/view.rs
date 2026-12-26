@@ -48,6 +48,9 @@ pub struct View {
     pub on_others: Vec<(ObjectId, Counters)>,
     /// Cards from a hand that an operation has both players looking at.
     pub revealed: Vec<Card>,
+    /// Cards accessed in this breach or revealed that are still in the same hand,
+    /// deck or discard pile.
+    pub left_there: Vec<SeenCard>,
     /// The run in progress, if any.
     pub run: Option<RunView>,
     /// The card being accessed.
@@ -325,6 +328,7 @@ impl View {
                 .collect(),
             on_others: state.on_others.clone(),
             revealed: state.revealed.clone(),
+            left_there: left_there(state, viewer),
             accessing: state.accessing.map(|accessed| accessed.seen_by(viewer)),
             run: state.run.as_ref().map(|run| {
                 let breach = state.breach.as_ref();
@@ -357,6 +361,21 @@ impl View {
             }),
         }
     }
+}
+
+fn left_there(state: &State, viewer: Side) -> Vec<SeenCard> {
+    let accessed = state.breach.iter().flat_map(|breach| &breach.accessed);
+    let shown = accessed.map(|accessed| accessed.seen_by(viewer));
+    let shown = shown.chain(state.revealed.iter().map(|card| SeenCard::from(*card)));
+    let there = |card: &SeenCard| {
+        [Side::Corp, Side::Runner].into_iter().any(|side| {
+            let player = &state.players[side];
+            let mut hidden = player.hand.iter().chain(&player.deck);
+            let mut discard = player.discard.iter();
+            hidden.any(|it| it.id == card.id) || discard.any(|it| it.card.id == card.id)
+        })
+    };
+    shown.filter(there).collect()
 }
 
 fn seen(card: Card, visible: bool) -> SeenCard {

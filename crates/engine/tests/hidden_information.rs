@@ -6,7 +6,10 @@ use common::{
     can_be_undone, choose, corp_deck, economy_game, install, installed, pass_to, play, runner_deck,
     started_with,
 };
-use icebreach_engine::{Cards, Choice, Counter, Destination, Event, Game, ServerId, Side};
+use icebreach_engine::{
+    CardDef, Cards, Choice, Counter, Destination, Event, Game, Hunch, ObjectId, ServerId, Side,
+    cards,
+};
 
 #[test]
 fn only_the_player_who_draws_sees_the_card() {
@@ -110,4 +113,85 @@ fn an_imagined_game_allows_for_counters_on_anything() {
         |game: &Game| installed(game, nico).map(|card| card.counters[Counter::Advancement]);
     assert_eq!(advancement(&game), Some(2));
     assert_eq!(advancement(&game.imagine(1)), Some(2));
+}
+
+/// The cards a player cannot see are what it takes them to be, and those it can
+/// see stay as they are.
+#[test]
+fn a_game_can_be_imagined_with_another_deck() {
+    struct AllIce;
+    impl Hunch for AllIce {
+        fn facedown(
+            &mut self,
+            _: ObjectId,
+            suits: &dyn Fn(&CardDef) -> bool,
+            _: &mut dyn FnMut() -> f32,
+        ) -> &'static CardDef {
+            let pharos = cards::find("pharos").expect("it is in the game");
+            assert!(suits(pharos));
+            assert!(!suits(cards::find("nico_campaign").expect("so is this")));
+            pharos
+        }
+
+        fn elsewhere(&mut self, count: usize, _: &mut dyn FnMut() -> f32) -> Vec<&'static CardDef> {
+            vec![cards::find("pharos").expect("it is in the game"); count]
+        }
+
+        fn decklist(&self) -> Vec<(String, usize)> {
+            vec![("pharos".to_owned(), 40)]
+        }
+    }
+    let corp = corp_deck("palisade", 20).with("hedge_fund", 20);
+    let runner = runner_deck("sure_gamble", 40);
+    let mut game = started_with(corp, runner, &["palisade", "hedge_fund"]);
+    install(&mut game, "palisade", Destination::Server(ServerId::Hq));
+    play(&mut game, "hedge_fund");
+    pass_to(&mut game, Side::Runner);
+    let imagined = game.imagine_with(1, &mut AllIce);
+    // Nor does the real list stay behind for anyone to find.
+    assert_eq!(imagined.setup().corp.cards, [("pharos".to_owned(), 40)]);
+    assert_eq!(imagined.setup().runner, game.setup().runner);
+    let corp = imagined.view(Side::Corp);
+    let hand = corp.own.hand.iter().map(|card| card.def.id);
+    let table = corp.in_servers().filter_map(|card| card.card.known);
+    let hidden: Vec<_> = hand.chain(table.map(|card| card.def.id)).collect();
+    assert!(hidden.len() > 1 && hidden.iter().all(|card| *card == "pharos"));
+    assert_eq!(corp.own.discard[0].def.id, "hedge_fund");
+}
+
+/// Some upgrades only go in some servers, and nobody expects them elsewhere.
+#[test]
+fn facedown_cards_are_not_taken_for_ones_that_cannot_be_there() {
+    struct Asked(Vec<[bool; 2]>);
+    impl Hunch for Asked {
+        fn facedown(
+            &mut self,
+            _: ObjectId,
+            suits: &dyn Fn(&CardDef) -> bool,
+            _: &mut dyn FnMut() -> f32,
+        ) -> &'static CardDef {
+            let find = |id| cards::find(id).expect("it is in the game");
+            let suits = ["la_costa_grid", "the_red_room"].map(|id| suits(find(id)));
+            self.0.push(suits);
+            find("manegarm_skunkworks")
+        }
+
+        fn elsewhere(&mut self, count: usize, _: &mut dyn FnMut() -> f32) -> Vec<&'static CardDef> {
+            vec![cards::find("hedge_fund").expect("it is in the game"); count]
+        }
+
+        fn decklist(&self) -> Vec<(String, usize)> {
+            Vec::new()
+        }
+    }
+    let corp = corp_deck("manegarm_skunkworks", 40);
+    let runner = runner_deck("sure_gamble", 40);
+    let mut game = started_with(corp, runner, &["manegarm_skunkworks"; 2]);
+    let upgrade = "manegarm_skunkworks";
+    install(&mut game, upgrade, Destination::Server(ServerId::Hq));
+    install(&mut game, upgrade, Destination::NewRemote);
+    pass_to(&mut game, Side::Runner);
+    let mut asked = Asked(Vec::new());
+    let _ = game.imagine_with(1, &mut asked);
+    assert_eq!(asked.0, [[false, true], [true, false]]);
 }

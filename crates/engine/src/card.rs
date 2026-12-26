@@ -571,6 +571,22 @@ impl CardDef {
         )
     }
 
+    /// Whether it can be installed there, as `ice` or in the root of a server.
+    #[must_use]
+    pub fn can_be_in_server(&self, ice: bool, server: crate::ServerId) -> bool {
+        self.goes_there(ice, !server.is_remote()) && self.can_be_in(server)
+    }
+
+    /// Whether cards of its type can, whatever this one says of itself.
+    pub(crate) const fn goes_there(&self, ice: bool, central: bool) -> bool {
+        match self.card_type {
+            CardType::Ice { .. } => ice,
+            CardType::Agenda { .. } | CardType::Asset { .. } => !ice && !central,
+            CardType::Upgrade { .. } => !ice,
+            _ => false,
+        }
+    }
+
     pub(crate) const fn memory(&self) -> u32 {
         match self.card_type {
             CardType::Program { memory, .. } => memory,

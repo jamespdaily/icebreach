@@ -15,6 +15,7 @@ use icebreach_engine::{
     Card, CardDef, Counter, Game, InstalledView, ServerId, ServerView, Setup, Side, View, cards,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use thiserror::Error;
 
 use crate::thinker::outlook;
@@ -243,6 +244,9 @@ pub enum NetError {
     /// It does not know a card.
     #[error("it was trained without {0}")]
     UnknownCard(&'static str),
+    /// It knows a card that is not in the game.
+    #[error("it was trained with {0}, which is not in the game")]
+    NoSuchCard(String),
 }
 
 /// The first line of the file, which numbers follow.
@@ -264,7 +268,7 @@ pub struct Net {
     cards: Vec<f32>,
     width: usize,
     server: Layer,
-    hidden: Vec<Layer>,
+    hidden: Layers,
 }
 
 /// Every output is a weighted sum of all the inputs.
@@ -308,6 +312,59 @@ fn cut_off_below_zero(numbers: &mut [f32]) {
     }
 }
 
+/// Layers that each go by what the one before makes of it, cut off below zero.
+#[derive(Clone, Debug)]
+pub(crate) struct Layers(Vec<Layer>);
+
+impl Layers {
+    /// How many numbers there are in layers of these sizes, from the inputs of
+    /// the first to the outputs of the last.
+    fn count(sizes: &[usize]) -> usize {
+        let layers = sizes.windows(2);
+        layers.map(|size| (size[0] + 1) * size[1]).sum()
+    }
+
+    fn take(numbers: &mut impl Iterator<Item = f32>, sizes: &[usize]) -> Self {
+        let layers = sizes.windows(2);
+        Self(
+            layers
+                .map(|size| Layer::read(numbers, size[0], size[1]))
+                .collect(),
+        )
+    }
+
+    /// Layers of these sizes, if these are exactly all of their numbers.
+    pub(crate) fn read(numbers: Vec<f32>, sizes: &[usize]) -> Result<Self, NetError> {
+        let (found, expected) = (numbers.len(), Self::count(sizes));
+        if found != expected {
+            return Err(NetError::Size { found, expected });
+        }
+        Ok(Self::take(&mut numbers.into_iter(), sizes))
+    }
+
+    pub(crate) fn apply(&self, input: &[f32]) -> Vec<f32> {
+        let [first, rest @ ..] = &self.0[..] else {
+            return input.to_vec();
+        };
+        rest.iter().fold(first.apply(input), |mut inner, layer| {
+            cut_off_below_zero(&mut inner);
+            layer.apply(&inner)
+        })
+    }
+}
+
+/// Reads the first line of a file as JSON, and what follows it as numbers.
+pub(crate) fn numbers_after_heading<T: DeserializeOwned>(
+    file: &[u8],
+) -> Result<(T, Vec<f32>), NetError> {
+    let end = file.iter().position(|byte| *byte == b'\n');
+    let (heading, rest) = file.split_at(end.unwrap_or(file.len()));
+    let heading = serde_json::from_slice(heading)?;
+    let numbers = rest.get(1..).unwrap_or_default().as_chunks().0.iter();
+    let numbers = numbers.map(|bytes| f32::from_le_bytes(*bytes)).collect();
+    Ok((heading, numbers))
+}
+
 /// The one that comes with the game.
 static OURS: LazyLock<Arc<Net>> = LazyLock::new(|| {
     let net = Net::read(include_bytes!("../nets/corp.bin"));
@@ -328,30 +385,19 @@ impl Net {
     ///
     /// If it is not a network for this version of the game.
     pub fn read(file: &[u8]) -> Result<Self, NetError> {
-        let end = file.iter().position(|byte| *byte == b'\n');
-        let (heading, rest) = file.split_at(end.unwrap_or(file.len()));
-        let heading: Heading = serde_json::from_slice(heading)?;
+        let (heading, numbers): (Heading, _) = numbers_after_heading(file)?;
         if heading.layout != layout() {
             return Err(NetError::Layout);
         }
-        let numbers: Vec<f32> = rest
-            .get(1..)
-            .unwrap_or_default()
-            .as_chunks()
-            .0
-            .iter()
-            .map(|bytes| f32::from_le_bytes(*bytes))
-            .collect();
         let width = heading.width;
         let into_server = PLACES_BY_SERVER * width + SERVER_NUMBERS;
         let into_hidden = PLACES * width + heading.server + TABLE_NUMBERS;
         let mut sizes = vec![into_hidden];
         sizes.extend(&heading.hidden);
         sizes.push(1);
-        let layers = sizes.windows(2).map(|size| (size[0] + 1) * size[1]);
         let expected = heading.cards.len() * width
             + (into_server + 1) * heading.server
-            + layers.sum::<usize>();
+            + Layers::count(&sizes);
         if numbers.len() != expected {
             let found = numbers.len();
             return Err(NetError::Size { found, expected });
@@ -373,10 +419,7 @@ impl Net {
             cards,
             width,
             server: Layer::read(&mut rest, into_server, heading.server),
-            hidden: sizes
-                .windows(2)
-                .map(|size| Layer::read(&mut rest, size[0], size[1]))
-                .collect(),
+            hidden: Layers::take(&mut rest, &sizes),
         })
     }
 
@@ -418,11 +461,7 @@ impl Net {
         }
         table.extend(all);
         table.extend(numbers);
-        for layer in &self.hidden[..self.hidden.len() - 1] {
-            table = layer.apply(&table);
-            cut_off_below_zero(&mut table);
-        }
-        let last = self.hidden[self.hidden.len() - 1].apply(&table)[0];
+        let last = self.hidden.apply(&table)[0];
         1.0 / (1.0 + (-last).exp())
     }
 }

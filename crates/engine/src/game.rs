@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::imagine::Hunch;
 use crate::position::Position;
 use crate::{
     Candidate, Card, CardName, Cost, DamageKind, Destination, Effect, Event, ObjectId, Outcome,
@@ -353,7 +354,27 @@ impl Game {
     pub fn imagine(&self, seed: u64) -> Self {
         let mut game = self.clone();
         if let Some(decision) = self.decision() {
-            game.position.state.redeal(decision.side, seed);
+            game.position.state.redeal(decision.side, seed, None);
+        }
+        game
+    }
+
+    /// The same, but the opponent's cards that the player cannot see are what
+    /// `hunch` says, and so is its list in [`Game::setup`]. That can be anything,
+    /// as if the decklists were secret.
+    #[must_use]
+    pub fn imagine_with(&self, seed: u64, hunch: &mut dyn Hunch) -> Self {
+        let mut game = self.clone();
+        if let Some(decision) = self.decision() {
+            let state = &mut game.position.state;
+            state.redeal(decision.side, seed, Some(hunch));
+            let setup = Arc::make_mut(&mut game.setup);
+            let deck = match decision.side {
+                Side::Corp => &mut setup.runner,
+                Side::Runner => &mut setup.corp,
+            };
+            deck.cards = hunch.decklist();
+            deck.on_top.clear();
         }
         game
     }

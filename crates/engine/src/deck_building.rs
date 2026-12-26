@@ -72,6 +72,16 @@ impl CardDef {
         }
     }
 
+    /// How many different agendas a deck with this identity may have from each
+    /// other faction, if that is not none.
+    #[must_use]
+    pub fn agendas_from_each(&self) -> Option<usize> {
+        self.constants().find_map(|constant| match constant {
+            Constant::AgendasFromEachFaction(agendas) => Some(*agendas),
+            _ => None,
+        })
+    }
+
     /// How many copies of this card a deck with this identity may have, which is
     /// none if it can't be in one.
     #[must_use]
@@ -79,7 +89,7 @@ impl CardDef {
         let has = |wanted: fn(&Constant) -> bool| identity.constants().any(wanted);
         let foreign = self.faction != identity.faction && !self.faction.is_neutral();
         let agenda = matches!(self.card_type, CardType::Agenda { .. });
-        let from_each = has(|constant| matches!(constant, Constant::AgendasFromEachFaction(_)));
+        let from_each = identity.agendas_from_each().is_some();
         match self.card_type {
             CardType::Identity { .. } => 0,
             _ if self.side != identity.side => 0,
@@ -118,10 +128,7 @@ impl Deck {
         }
         let mut spent = 0;
         let mut points = 0;
-        let agendas_from_each = identity.constants().find_map(|constant| match constant {
-            Constant::AgendasFromEachFaction(agendas) => Some(*agendas),
-            _ => None,
-        });
+        let agendas_from_each = identity.agendas_from_each();
         let mut agendas: Vec<Faction> = Vec::new();
         for (card, copies) in &deck {
             let copies = *copies;

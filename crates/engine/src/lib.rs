@@ -37,6 +37,7 @@ pub use event::{Cards, DamageKind, Event, Origin, Pile, SpentOn};
 pub use game::{
     Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError, Waiting,
 };
+pub use imagine::Hunch;
 pub use past::{Deed, Span};
 pub use refusal::{Often, Refusal};
 pub use run::{Candidate, Detour, RunCost, RunPlan, Servers};
