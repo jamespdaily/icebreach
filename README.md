@@ -41,7 +41,8 @@ its artists, who are named in [`CREDITS.md`](CREDITS.md).
   thinks ahead and the planner that works out ways past a piece of ice. One
   network judges games for it (`nets/corp.bin`), one suggests moves
   (`nets/advice.bin`), and two guess hidden cards (`nets/decks.bin` and
-  `nets/guess.bin`). To see how often the Corp beats a practice Runner over many games, run
+  `nets/guess.bin`). To see how often the Corp beats a practice Runner over
+  many games, run
   `cargo run --release -p icebreach-play --example scoreboard -- 1000`.
 - `crates/desktop`: the game on the desktop, built on Bevy. Run it with
   `cargo run -p icebreach-desktop`. `crates/desktop/pack.sh` builds the Windows

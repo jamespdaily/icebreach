@@ -76,14 +76,14 @@ def learn(net, adam, questions, options):
     ]
     with torch.no_grad():
         before = [log_shares(net(batch), batch)[batch.chosen] for batch in parts]
-    gained = torch.cat([batch.went[batch.chosen] for batch in parts])
+    gained = torch.cat([batch.gained for batch in parts])
     middle, spread = gained.mean(), gained.std()
     unsure, moved = 0.0, 0.0
     for time_through in range(options.times):
         for at in torch.randperm(len(parts)).tolist():
             batch = parts[at]
             shares = log_shares(net(batch), batch)
-            worth = (batch.went[batch.chosen] - middle) / spread
+            worth = (batch.gained - middle) / spread
             change = shares[batch.chosen] - before[at]
             ratio = change.exp()
             held = ratio.clamp(1 - options.step, 1 + options.step)

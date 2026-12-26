@@ -43,6 +43,10 @@ pub struct Effort {
     /// about one that wins or loses for certain. 0 is as good as it gets. Only for
     /// a player with a network, since only that tells odds.
     pub misjudges: f32,
+    /// Whether it only tries out what its adviser finds worth trying. Good advice
+    /// leaves nothing bad to misjudge. Either way both sides take advice in the
+    /// games it imagines.
+    pub narrows: bool,
 }
 
 impl Effort {
@@ -58,6 +62,7 @@ impl Effort {
             // Leaves the other half for drawing.
             threads: (cores / 2).clamp(1, 8),
             misjudges: 0.0,
+            narrows: true,
         }
     }
 }
@@ -72,6 +77,7 @@ impl Default for Effort {
             turns: 6,
             threads: 1,
             misjudges: 0.0,
+            narrows: true,
         }
     }
 }
@@ -90,19 +96,6 @@ pub struct Thinker {
     /// Who it asks what is worth trying, and what both sides would do in the
     /// games it imagines, if not the simple players.
     adviser: Option<Arc<Adviser>>,
-    /// What it made of the last decision it thought about.
-    thoughts: Vec<Thought>,
-}
-
-/// What a player made of one of its choices.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Thought {
-    /// The choice.
-    pub choice: Choice,
-    /// How well its games went on average. Only comparisons mean anything.
-    pub went: f32,
-    /// How many games it tried it in.
-    pub games: usize,
 }
 
 /// A choice being tried out, and how its games ended up.
@@ -132,7 +125,6 @@ impl Player for Thinker {
     fn answer(&mut self, game: &Game) -> Option<Choice> {
         let decision = game.decision().filter(|d| d.side == self.side)?;
         self.looked(game);
-        self.thoughts.clear();
         let usual = match self.side {
             Side::Corp => corp::answer(game),
             Side::Runner => self.runner.answer(game),
@@ -142,8 +134,7 @@ impl Player for Thinker {
         }
         let mut choices = different(game, decision);
         let mut usual = usual;
-        // Good advice would leave nothing bad to misjudge.
-        let adviser = self.adviser.as_ref().filter(|_| !self.errs());
+        let adviser = self.adviser.as_ref().filter(|_| self.effort.narrows);
         if let Some(advice) = adviser.and_then(|it| it.shares(game)) {
             let share = |choice: &Choice| {
                 let at = decision.options.iter().position(|it| it == choice);
@@ -156,9 +147,7 @@ impl Player for Thinker {
         if choices.len() < 2 {
             return Some(usual);
         }
-        let (choice, thoughts) = self.think(game, usual, choices);
-        self.thoughts = thoughts;
-        Some(choice)
+        Some(self.think(game, usual, choices))
     }
 
     fn saw(&mut self, event: &Event) {
@@ -195,6 +184,17 @@ fn is_worth_thinking_about(game: &Game, decision: &Decision) -> bool {
 }
 
 impl Thinker {
+    /// The opponent that comes with the game, on this side: it goes by all the
+    /// networks there are.
+    #[must_use]
+    pub fn ours(side: Side, effort: Effort) -> Self {
+        let thinker = match side {
+            Side::Corp => Self::corp(effort),
+            Side::Runner => Self::runner(effort),
+        };
+        thinker.trained(Net::ours()).advised(Adviser::ours())
+    }
+
     /// The Corp that thinks this hard.
     #[must_use]
     pub fn corp(effort: Effort) -> Self {
@@ -205,7 +205,6 @@ impl Thinker {
             memory: Memory::default(),
             net: None,
             adviser: None,
-            thoughts: Vec::new(),
         }
     }
 
@@ -261,7 +260,7 @@ impl Thinker {
     /// Tries everything out in the same imagined games, giving more of them to
     /// what looks best. What the simple player would do stays in to the end
     /// and is only passed over for something clearly better.
-    fn think(&self, game: &Game, usual: Choice, choices: Vec<Choice>) -> (Choice, Vec<Thought>) {
+    fn think(&self, game: &Game, usual: Choice, choices: Vec<Choice>) -> Choice {
         let last_turn = last_turn(game.turn() + self.effort.turns);
         let deck = self.deck_guess(game);
         let mut tried: Vec<Tried> = [usual]
@@ -272,7 +271,6 @@ impl Thinker {
                 results: Vec::new(),
             })
             .collect();
-        let mut dropped = Vec::new();
         let mut seeds = 0..;
         for round in 0..self.effort.rounds {
             let seeds: Vec<u64> = seeds
@@ -291,33 +289,16 @@ impl Thinker {
             }
             let rest = &mut tried[1..];
             rest.sort_by(|a, b| b.mean().total_cmp(&a.mean()));
-            dropped.extend(tried.split_off(1 + tried.len() / 2));
+            tried.truncate(1 + tried.len() / 2);
         }
         let best = tried[1..].iter().find(|other| other.beats(&tried[0]));
-        let best = best.unwrap_or(&tried[0]).choice;
-        let thoughts = tried.iter().chain(&dropped).map(|tried| Thought {
-            choice: tried.choice,
-            went: tried.mean(),
-            games: tried.results.len(),
-        });
-        (best, thoughts.collect())
-    }
-
-    /// What it made of each choice the last time it was asked, which is nothing
-    /// if it did not have to think.
-    #[must_use]
-    pub fn thoughts(&self) -> &[Thought] {
-        &self.thoughts
-    }
-
-    fn errs(&self) -> bool {
-        self.effort.misjudges > 0.0 && self.net.is_some()
+        best.unwrap_or(&tried[0]).choice
     }
 
     /// How much better this choice looks to it than it is, the same every time it
     /// is asked. Small mistakes are more common than large ones.
     fn wrong_about(&self, game: &Game, choice: Choice) -> f32 {
-        if !self.errs() {
+        if self.effort.misjudges == 0.0 || self.net.is_none() {
             return 0.0;
         }
         let mut hasher = DefaultHasher::new();
@@ -419,8 +400,9 @@ impl<'a> Judge<'a> {
     }
 }
 
-/// The most choices to play on for. A few turns take far fewer, unless a network
-/// goes round in circles.
+/// The most choices to play on for. A few turns take far fewer, unless the
+/// adviser goes round in circles. It is not asked in the second half of them, so
+/// that the simple players can end that.
 const MOST_CHOICES: usize = 1000;
 
 /// The game a few turns after this choice.
@@ -432,7 +414,7 @@ fn play_on(
     last_turn: u32,
 ) -> Game {
     let mut next = Some(choice);
-    for _ in 0..MOST_CHOICES {
+    for made in 0..MOST_CHOICES {
         let Some(choice) = next else { break };
         let events = game.choose(choice).expect("only what is on offer is tried");
         for event in &events {
@@ -441,10 +423,13 @@ fn play_on(
         if game.turn() >= last_turn {
             break;
         }
-        // The Runner keeps track of how far it has got, so it is always asked.
-        let usual = runner.answer(&game);
-        let advice = adviser.and_then(|adviser| adviser.best(&game));
-        next = advice.or(usual).or_else(|| corp::answer(&game));
+        // The Runner only keeps track of its answers while it gets past ice, and
+        // there is no advice on that, so it need not be asked first.
+        let adviser = adviser.filter(|_| made < MOST_CHOICES / 2);
+        next = adviser
+            .and_then(|adviser| adviser.best(&game))
+            .or_else(|| runner.answer(&game))
+            .or_else(|| corp::answer(&game));
     }
     game
 }
@@ -570,6 +555,7 @@ mod tests {
         turns: 2,
         threads: 1,
         misjudges: 0.0,
+        narrows: true,
     };
 
     const WRONG: Effort = Effort {

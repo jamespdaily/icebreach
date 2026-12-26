@@ -38,4 +38,4 @@ pub use log::{Line, Log, LogTurn, Word};
 pub use runner::Runner;
 pub use session::{Landing, RestoreError, Saved, Session};
 pub use story::{Story, Turn};
-pub use thinker::{Effort, Thinker, Thought};
+pub use thinker::{Effort, Thinker};

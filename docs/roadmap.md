@@ -41,9 +41,11 @@ and not agreed on.
    It stays only if it wins. If a big one is better still, it teaches a small one.
 7. **Difficulty levels.** Built: Easy, Normal and Hard. All think ahead just as
    far and see no hidden cards; the weaker ones misjudge which choice is better.
-   Only Hard takes the advice of the network that suggests moves. Against Hard, in
-   100 games on each side, Hard won 67 as the Corp and 33 as the Runner,
-   Normal 58 and 19, Easy 34 and 13. How they feel to a person is open.
+   Only Hard leaves out the moves that the network that suggests moves thinks
+   little of; the others use it just to play on the games they imagine.
+   Against Hard, in 100 games on each side, Hard won 67 as the Corp and 33 as
+   the Runner, Normal 58 and 19, Easy 34 and 13. How they feel to a person is
+   open.
 8. **Deck helper.** Suggests cards and finds synergies while a deck is built.
    It can use the networks from self-play.
 9. **Balance pass** over the decks that come with the game.

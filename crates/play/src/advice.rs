@@ -14,14 +14,15 @@ use std::sync::{Arc, LazyLock};
 
 use icebreach_engine::{
     Candidate, Card, CardDef, Choice, Cost, Counter, Decision, DecisionKind, Deck, Destination,
-    Event, Game, InstalledView, ObjectId, ServerId, ServerView, Side, View, cards,
+    Game, InstalledView, ObjectId, ServerId, ServerView, Side, View, cards,
 };
 use serde::Deserialize;
 
 use crate::net::{
-    Layer, Layers, NetError, Placed, add, cut_off_below_zero, number, numbers_after_heading,
+    Layer, Layers, NetError, Placed, Sizes, Table, cut_off_below_zero, expect_size, in_order,
+    number, numbers_after_heading,
 };
-use crate::scoreboard::Player;
+use crate::plan::is_encounter;
 
 /// Places cards can be that are not in or in front of a server.
 const PLACES: usize = 12;
@@ -37,6 +38,13 @@ const TABLE_NUMBERS: usize = 46;
 const OPTION_NUMBERS: usize = 9;
 /// Kinds of option.
 const KINDS: usize = 40;
+/// How many of everything there is on the table.
+const SIZES: Sizes = Sizes {
+    places: PLACES,
+    numbers: TABLE_NUMBERS,
+    by_server: PLACES_BY_SERVER,
+    server_numbers: SERVER_NUMBERS,
+};
 /// What stands for no card or no server.
 pub const NONE: u16 = u16::MAX;
 
@@ -99,10 +107,29 @@ struct Found {
 }
 
 impl Question {
-    /// This decision as the player who has to make it sees it. `view` is theirs,
-    /// and so is the deck.
+    /// What the player who has to decide now sees, if it is a decision to give
+    /// advice on.
+    ///
+    /// How to get past a piece of ice is not: it takes many steps that are no
+    /// good without each other. The practice Runner already finds the cheapest
+    /// way.
     #[must_use]
-    pub fn new(view: &View, deck: &Deck, decision: &Decision) -> Self {
+    pub fn of(game: &Game) -> Option<Self> {
+        // Looking takes long, so the dull ones come first.
+        let decision = game.decision().filter(|it| !is_dull(it))?;
+        let view = game.view(decision.side);
+        if is_encounter(&view, decision) {
+            return None;
+        }
+        let deck = match decision.side {
+            Side::Corp => &game.setup().corp,
+            Side::Runner => &game.setup().runner,
+        };
+        Some(Self::new(&view, deck, decision))
+    }
+
+    /// `view` is that of the player who has to decide, and so is the deck.
+    fn new(view: &View, deck: &Deck, decision: &Decision) -> Self {
         let mut question = Self {
             numbers: Vec::with_capacity(TABLE_NUMBERS + SERVERS * SERVER_NUMBERS),
             cards: Vec::with_capacity(80),
@@ -317,112 +344,85 @@ struct About {
 }
 
 fn about(choice: &Choice) -> (u16, About) {
-    let card = |card: ObjectId| About {
+    let nothing = About::default;
+    let of = |card: ObjectId| About {
         card: Some(card),
-        ..About::default()
+        ..nothing()
     };
-    let which = |card: ObjectId, which: usize| About {
-        card: Some(card),
-        which,
-        ..About::default()
+    let on = |card: ObjectId, on: ObjectId| About {
+        on: Some(on),
+        ..of(card)
     };
+    let nth = |which: usize| About { which, ..nothing() };
+    let nth_of = |card: ObjectId, which: usize| About { which, ..of(card) };
     let amount = |amount: u32| About {
         amount,
-        ..About::default()
-    };
-    let to = |card: ObjectId, at: Destination| {
-        let about = About {
-            card: Some(card),
-            ..About::default()
-        };
-        match at {
-            Destination::Server(server) => About {
-                server: Some(server),
-                ..about
-            },
-            Destination::NewRemote => About {
-                new_remote: true,
-                ..about
-            },
-            Destination::On(on) => About {
-                on: Some(on),
-                ..about
-            },
-            Destination::Rig => about,
-        }
+        ..nothing()
     };
     let server = |server: ServerId| About {
         server: Some(server),
-        ..About::default()
+        ..nothing()
     };
-    let nothing = About::default();
+    let to = |card: ObjectId, at: Destination| match at {
+        Destination::Server(server) => About {
+            server: Some(server),
+            ..of(card)
+        },
+        Destination::NewRemote => About {
+            new_remote: true,
+            ..of(card)
+        },
+        Destination::On(host) => on(card, host),
+        Destination::Rig => of(card),
+    };
     match *choice {
-        Choice::Keep => (0, nothing),
-        Choice::Mulligan => (1, nothing),
-        Choice::GainCredit => (2, nothing),
-        Choice::Draw => (3, nothing),
-        Choice::Name(_) => (4, nothing),
-        Choice::Play(id) => (5, card(id)),
-        Choice::EndTurn => (6, nothing),
-        Choice::Discard(id) => (7, card(id)),
+        Choice::Keep => (0, nothing()),
+        Choice::Mulligan => (1, nothing()),
+        Choice::GainCredit => (2, nothing()),
+        Choice::Draw => (3, nothing()),
+        Choice::Name(_) => (4, nothing()),
+        Choice::Play(card) => (5, of(card)),
+        Choice::EndTurn => (6, nothing()),
+        Choice::Discard(card) => (7, of(card)),
         Choice::Install { card, at } => (8, to(card, at)),
         Choice::InstallFaceup { card, at } => (9, to(card, at)),
-        Choice::RemoveTag => (10, nothing),
-        Choice::TrashResource(id) => (11, card(id)),
-        Choice::Purge => (12, nothing),
-        Choice::Advance(id) => (13, card(id)),
-        Choice::Use { card, ability } => (14, which(card, ability)),
-        Choice::Prevent(id) => (15, card(id)),
-        Choice::Trash(id) => (16, card(id)),
-        Choice::Done => (17, nothing),
-        Choice::Rez(id) => (18, card(id)),
-        Choice::RezWith { card: id, .. } => (19, card(id)),
-        Choice::Forfeit(id) => (20, card(id)),
-        Choice::Score(id) => (21, card(id)),
-        Choice::Trigger(id) => (22, card(id)),
-        Choice::Target(id) => (23, card(id)),
-        Choice::Option(at) => (
-            24,
-            About {
-                which: at,
-                ..nothing
-            },
-        ),
-        Choice::Run(id) => (25, server(id)),
-        Choice::UsePaid { card, ability } => (26, which(card, ability)),
-        Choice::Resolve { card, subroutine } => (27, which(card, subroutine)),
+        Choice::RemoveTag => (10, nothing()),
+        Choice::TrashResource(card) => (11, of(card)),
+        Choice::Purge => (12, nothing()),
+        Choice::Advance(card) => (13, of(card)),
+        Choice::Use { card, ability } => (14, nth_of(card, ability)),
+        Choice::Prevent(card) => (15, of(card)),
+        Choice::Trash(card) => (16, of(card)),
+        Choice::Done => (17, nothing()),
+        Choice::Rez(card) => (18, of(card)),
+        Choice::RezWith { card, .. } => (19, of(card)),
+        Choice::Forfeit(card) => (20, of(card)),
+        Choice::Score(card) => (21, of(card)),
+        Choice::Trigger(card) => (22, of(card)),
+        Choice::Target(card) => (23, of(card)),
+        Choice::Option(at) => (24, nth(at)),
+        Choice::Run(id) | Choice::Server(id) => (25, server(id)),
+        Choice::UsePaid { card, ability } => (26, nth_of(card, ability)),
+        Choice::Resolve { card, subroutine } => (27, nth_of(card, subroutine)),
         Choice::RemoveTags(tags) => (28, amount(tags)),
-        Choice::Break(at) => (
-            29,
-            About {
-                which: at,
-                ..nothing
-            },
-        ),
-        Choice::JackOut => (30, nothing),
-        Choice::Continue => (31, nothing),
+        Choice::Break(at) => (29, nth(at)),
+        Choice::JackOut => (30, nothing()),
+        Choice::Continue => (31, nothing()),
         Choice::Pay(cost) => (32, amount(credits_in(cost))),
-        Choice::PayFromCard { card: id, credits } => (
+        Choice::PayFromCard { card, credits } => (
             33,
             About {
                 amount: credits,
-                ..card(id)
+                ..of(card)
             },
         ),
-        Choice::Access(Candidate::Card(id)) => (34, card(id)),
-        Choice::Access(_) => (34, nothing),
-        Choice::HostInstead { card: id, on } => (
-            35,
-            About {
-                on: Some(on),
-                ..card(id)
-            },
-        ),
+        Choice::Access(Candidate::Card(card)) => (34, of(card)),
+        Choice::Access(_) => (34, nothing()),
+        Choice::HostInstead { card, on: host } => (35, on(card, host)),
         Choice::Bid(credits) => (36, amount(credits)),
-        Choice::TrashAccessed | Choice::Steal => (37, nothing),
-        Choice::TrashAccessedWith(id) => (38, card(id)),
-        Choice::Server(id) => (25, server(id)),
-        Choice::Pass => (39, nothing),
+        Choice::TrashAccessed | Choice::Steal => (37, nothing()),
+        Choice::TrashAccessedWith(card) => (38, of(card)),
+        Choice::Pass => (39, nothing()),
     }
 }
 
@@ -482,10 +482,8 @@ struct Heading {
 /// What a trained network has learned about choosing.
 #[derive(Clone, Debug)]
 pub struct Adviser {
-    /// Numbers for each card, by its number, and then for one that is unknown.
-    cards: Vec<f32>,
-    width: usize,
-    server: Layer,
+    /// The last of its cards is one that is unknown.
+    table: Table,
     hidden: Layers,
     option: Layer,
     last: Layer,
@@ -513,29 +511,15 @@ impl Adviser {
         let known = (heading.cards.len() + 1) * width;
         let layers = [&server[..], &hidden, &option, &last];
         let expected = known + layers.map(Layers::count).iter().sum::<usize>();
-        if numbers.len() != expected {
-            let found = numbers.len();
-            return Err(NetError::Size { found, expected });
-        }
+        expect_size(numbers.len(), expected)?;
         let (known, rest) = numbers.split_at(known);
         let (known, nothing_known) = known.split_at(heading.cards.len() * width);
-        let known: HashMap<&str, &[f32]> = heading
-            .cards
-            .iter()
-            .map(String::as_str)
-            .zip(known.chunks_exact(width))
-            .collect();
-        let mut cards = Vec::new();
-        for def in cards::all() {
-            let card = known.get(def.id).ok_or(NetError::UnknownCard(def.id))?;
-            cards.extend_from_slice(card);
-        }
+        let mut cards = in_order(&heading.cards, known, width)?;
         cards.extend_from_slice(nothing_known);
         let mut rest = rest.iter().copied();
+        let server = Layer::read(&mut rest, server[0], server[1]);
         Ok(Self {
-            cards,
-            width,
-            server: Layer::read(&mut rest, server[0], server[1]),
+            table: Table::new(cards, width, server, SIZES),
             hidden: Layers::take(&mut rest, &hidden),
             option: Layer::read(&mut rest, option[0], option[1]),
             last: Layer::read(&mut rest, last[0], last[1]),
@@ -552,48 +536,12 @@ impl Adviser {
         Arc::clone(&OURS)
     }
 
-    fn card(&self, card: u16) -> &[f32] {
-        &self.cards[usize::from(card) * self.width..][..self.width]
-    }
-
     /// How good each option looks, in their order. Only how they compare means
     /// anything: they are what a chance is a power of e of.
     #[must_use]
     pub fn scores(&self, question: &Question) -> Vec<f32> {
-        let width = self.width;
-        let mut table = vec![0.0; PLACES * width];
-        let by_server = PLACES_BY_SERVER * width + SERVER_NUMBERS;
-        let mut servers = vec![0.0; SERVERS * by_server];
-        for placed in &question.cards {
-            let place = usize::from(placed.place);
-            let to = match place.checked_sub(PLACES) {
-                None => &mut table[place * width..],
-                Some(place) => {
-                    let (server, place) = (place / PLACES_BY_SERVER, place % PLACES_BY_SERVER);
-                    &mut servers[server * by_server + place * width..]
-                }
-            };
-            add(&mut to[..width], self.card(placed.card), placed.count);
-        }
-        let (numbers, about_servers) = question.numbers.split_at(TABLE_NUMBERS);
-        let size = self.server.outputs();
-        let mut all = vec![0.0; size];
-        let mut each = vec![0.0; SERVERS * size];
-        let about_servers = about_servers.as_chunks::<SERVER_NUMBERS>().0;
-        let there = servers.chunks_exact_mut(by_server).zip(about_servers);
-        for ((server, numbers), out) in there.zip(each.chunks_exact_mut(size)) {
-            // One that is not there is none of the kinds.
-            if numbers[..4].iter().all(|number| *number == 0.0) {
-                continue;
-            }
-            server[by_server - SERVER_NUMBERS..].copy_from_slice(numbers);
-            let mut server = self.server.apply(server);
-            cut_off_below_zero(&mut server);
-            add(&mut all, &server, 1.0);
-            out.copy_from_slice(&server);
-        }
-        table.extend(all);
-        table.extend(numbers);
+        let (width, size) = (self.table.width(), self.table.server());
+        let (table, each) = self.table.add_up(question.cards.iter(), &question.numbers);
         let mut table = self.hidden.apply(&table);
         cut_off_below_zero(&mut table);
         // Every option shares what the question adds up to.
@@ -602,9 +550,10 @@ impl Adviser {
         input[..state].copy_from_slice(&table);
         let asked = state + KINDS + 2 * width;
         if question.asked_by != NONE {
-            input[asked..][..width].copy_from_slice(self.card(question.asked_by));
+            input[asked..][..width].copy_from_slice(self.table.card(question.asked_by));
         }
         let shared = self.option.apply(&input);
+        let mut inner = shared.clone();
         input[..state].fill(0.0);
         input[asked..][..width].fill(0.0);
         let options = question.options.iter().map(|offer| {
@@ -613,7 +562,7 @@ impl Adviser {
             for (at, card) in [(0, offer.card), (1, offer.on)] {
                 if card != NONE {
                     let to = &mut input[state + KINDS + at * width..][..width];
-                    to.copy_from_slice(self.card(card));
+                    to.copy_from_slice(self.table.card(card));
                 }
             }
             if offer.server != NONE {
@@ -621,7 +570,7 @@ impl Adviser {
                 input[asked + width..][..size].copy_from_slice(from);
             }
             input[asked + width + size..].copy_from_slice(&offer.numbers);
-            let mut inner = shared.clone();
+            inner.copy_from_slice(&shared);
             self.option.add_to(&mut inner, &input);
             cut_off_below_zero(&mut inner);
             self.last.apply(&inner)[0]
@@ -630,50 +579,31 @@ impl Adviser {
     }
 }
 
-/// Whether the network is asked about a decision. The others are dull, or need
-/// arithmetic more than judgement.
+/// Whether a decision is dull, or needs arithmetic more than judgement, so that
+/// the network is not asked.
 ///
 /// Nor is it asked which subroutine to resolve: two pieces of ice that resolve
 /// each other's can go round for ever, and the Corp has to end that [10.1.6].
-///
-/// Nor how to get past a piece of ice, which takes many steps that are no good
-/// without each other. The practice Runner already finds the cheapest way.
-///
-/// `view` is that of the player who has to decide.
-#[must_use]
-pub fn is_for_advice(decision: &Decision, view: &View) -> bool {
-    let is_dull = matches!(
-        decision.kind,
-        DecisionKind::Name
-            | DecisionKind::Bid
-            | DecisionKind::Trace { .. }
-            | DecisionKind::Break
-            | DecisionKind::Subroutine
-            | DecisionKind::SplitPayment
-            | DecisionKind::PayAsMany
-            | DecisionKind::MakeRoom
-    );
-    let at_ice = || view.run.as_ref().is_some_and(|run| run.encounter.is_some());
-    let is_breaking =
-        decision.kind == DecisionKind::Window && decision.side == Side::Runner && at_ice();
-    !is_dull && decision.options.len() > 1 && !is_breaking
+fn is_dull(decision: &Decision) -> bool {
+    decision.options.len() < 2
+        || matches!(
+            decision.kind,
+            DecisionKind::Name
+                | DecisionKind::Bid
+                | DecisionKind::Trace { .. }
+                | DecisionKind::Break
+                | DecisionKind::Subroutine
+                | DecisionKind::SplitPayment
+                | DecisionKind::PayAsMany
+                | DecisionKind::MakeRoom
+        )
 }
 
 impl Adviser {
     /// How good each option of the game's decision looks, if it is one to give
     /// advice on.
     fn look_at(&self, game: &Game) -> Option<Vec<f32>> {
-        let decision = game.decision()?;
-        let view = game.view(decision.side);
-        if !is_for_advice(decision, &view) {
-            return None;
-        }
-        let deck = match decision.side {
-            Side::Corp => &game.setup().corp,
-            Side::Runner => &game.setup().runner,
-        };
-        let question = Question::new(&view, deck, decision);
-        Some(self.scores(&question))
+        Some(self.scores(&Question::of(game)?))
     }
 
     /// The choice that looks best to the player who has to make this one, if it
@@ -721,27 +651,6 @@ pub fn draw(shares: &[f32], mut dice: f32) -> usize {
     drawn.unwrap_or(shares.len() - 1)
 }
 
-/// A player who takes the advice, and otherwise does what another would.
-#[derive(Clone, Debug)]
-pub struct Advised<P> {
-    /// Who gives it.
-    pub adviser: Arc<Adviser>,
-    /// The other.
-    pub otherwise: P,
-}
-
-impl<P: Player> Player for Advised<P> {
-    fn answer(&mut self, game: &Game) -> Option<Choice> {
-        // The other may be keeping track of something.
-        let usual = self.otherwise.answer(game)?;
-        Some(self.adviser.best(game).unwrap_or(usual))
-    }
-
-    fn saw(&mut self, event: &Event) {
-        self.otherwise.saw(event);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,23 +664,16 @@ mod tests {
         let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(3);
         let (mut asked, mut seed) = (0, 0);
         play_and_tell(setup, &mut Scripted, &mut Runner::default(), |game, _| {
-            let Some(decision) = game
-                .decision()
-                .filter(|it| is_for_advice(it, &game.view(it.side)))
-            else {
+            let Some(mut one) = Question::of(game) else {
                 return;
             };
-            let deck = &game.setup().corp;
-            let question = |game: &Game| Question::new(&game.view(decision.side), deck, decision);
-            let mut one = question(game);
             seed += 1;
-            let mut other = question(&game.imagine(seed));
+            let mut other = Question::of(&game.imagine(seed)).expect("the same decision");
             // Cards in the player's own piles may come in another order.
             for question in [&mut one, &mut other] {
                 question.cards.sort_by_key(|card| (card.place, card.card));
             }
             assert_eq!(one, other);
-            assert_eq!(one.options.len(), decision.options.len());
             asked += 1;
         });
         assert!(asked > 50, "only {asked} questions");

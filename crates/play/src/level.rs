@@ -45,6 +45,7 @@ impl Level {
                 Self::Normal => 0.4,
                 Self::Hard => 0.0,
             },
+            narrows: self == Self::Hard,
             ..Effort::at_the_table()
         }
     }

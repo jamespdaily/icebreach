@@ -50,6 +50,13 @@ class Games:
         return Batch(self, which)
 
 
+def rows(counts, starts):
+    """For things kept one after another: whose each is, and where it is."""
+    row = torch.repeat_interleave(torch.arange(len(counts), device=counts.device), counts)
+    first = counts.cumsum(0) - counts
+    return row, torch.arange(len(row), device=counts.device) - first[row] + starts[row]
+
+
 class Bags:
     """Some number of cards for each thing."""
 
@@ -63,10 +70,7 @@ class Bags:
 
     def of(self, which):
         """The cards of all of these, and which of them each belongs to."""
-        counts = self.counts[which]
-        row = torch.repeat_interleave(torch.arange(len(which), device=which.device), counts)
-        first = counts.cumsum(0) - counts
-        at = torch.arange(len(row), device=which.device) - first[row] + self.starts[which][row]
+        row, at = rows(self.counts[which], self.starts[which])
         return row, self.card[at].long(), self.place[at].long(), self.amount[at]
 
 
@@ -80,8 +84,12 @@ class Batch:
         self.row, self.card, self.place, self.amount = map(torch.cat, zip(cards, decks))
 
 
-class Net(nn.Module):
-    def __init__(self, described, layout, width=48, server=64, hidden=(256, 64)):
+class Table(nn.Module):
+    """What the networks that look at a table have in common: numbers for each
+    card, and how they are added up. `Table` in crates/play/src/net.rs does the
+    same."""
+
+    def __init__(self, described, layout, width, server):
         super().__init__()
         self.layout, self.width = layout, width
         self.register_buffer("words", count_words(described))
@@ -91,22 +99,20 @@ class Net(nn.Module):
         # What is special about a card that its words do not say.
         self.special = nn.Embedding(len(described), width)
         nn.init.zeros_(self.special.weight)
-        table, places, _, by_server, about_server = layout
+        table, places, _, by_server, about_server = layout[:5]
         self.server = nn.Linear(by_server * width + about_server, server)
-        sizes = [places * width + server + table, *hidden, 1]
-        self.hidden = nn.ModuleList(nn.Linear(a, b) for a, b in zip(sizes, sizes[1:]))
-        self.forget = 0.0
+        self.added_up = places * width + server + table
 
-    def cards(self):
-        return self.describe(self.words) + self.special.weight
-
-    def forward(self, batch):
-        table, places, servers, by_server, about_server = self.layout
-        cards = self.cards()
-        if self.training:
+    def cards(self, some_new=False):
+        special = self.special.weight
+        if some_new:
             # Now and then a card is only known by its words, as a new one is.
-            known = torch.rand(len(cards), 1, device=cards.device) > 0.2
-            cards = self.describe(self.words) + self.special.weight * known
+            special = special * (torch.rand(len(special), 1, device=special.device) > 0.2)
+        return self.describe(self.words) + special
+
+    def add_up(self, batch, cards):
+        """What the next layer goes by, and what each server comes to."""
+        table, places, servers, by_server, about_server = self.layout[:5]
         every = places + servers * by_server
         flat = torch.zeros(batch.size * every, self.width, device=cards.device)
         flat = flat.index_add(
@@ -118,7 +124,18 @@ class Net(nn.Module):
         there = (about[:, :, :4].sum(2, keepdim=True) > 0).float()
         by_place = flat[:, places:].reshape(batch.size, servers, by_server * self.width)
         each = torch.relu(self.server(torch.cat([by_place, about], 2))) * there
-        out = torch.cat([flat[:, :places].flatten(1), each.sum(1), numbers], 1)
+        return torch.cat([flat[:, :places].flatten(1), each.sum(1), numbers], 1), each
+
+
+class Net(Table):
+    def __init__(self, described, layout, width=48, server=64, hidden=(256, 64)):
+        super().__init__(described, layout, width, server)
+        sizes = [self.added_up, *hidden, 1]
+        self.hidden = nn.ModuleList(nn.Linear(a, b) for a, b in zip(sizes, sizes[1:]))
+        self.forget = 0.0
+
+    def forward(self, batch):
+        out, _ = self.add_up(batch, self.cards(self.training))
         for layer in self.hidden[:-1]:
             out = torch.dropout(torch.relu(layer(out)), self.forget, self.training)
         return self.hidden[-1](out)[:, 0]
@@ -160,6 +177,25 @@ def count_words(described):
                 counts[row, shared[word]] += 1
     counts = counts.log1p()
     return counts / counts.norm(dim=1, keepdim=True) * 4
+
+
+def learner(net, rate, steps):
+    """What changes the network, and how fast at each step."""
+    special = [net.special.weight]
+    others = [p for name, p in net.named_parameters() if name != "special.weight"]
+    adam = torch.optim.AdamW(
+        [{"params": others, "weight_decay": 1e-2}, {"params": special, "weight_decay": 0.3}],
+        lr=rate,
+    )
+    return adam, torch.optim.lr_scheduler.OneCycleLR(adam, rate, steps, pct_start=0.1)
+
+
+def step_down(net, loss, adam, pace):
+    adam.zero_grad()
+    loss.backward()
+    nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+    adam.step()
+    pace.step()
 
 
 def score(guess, won):
@@ -228,14 +264,8 @@ def main():
     if options.start:
         net.load_state_dict(torch.load(options.start, map_location=device))
     net.forget = options.forget
-    special = [net.special.weight]
-    others = [p for name, p in net.named_parameters() if name != "special.weight"]
-    adam = torch.optim.AdamW(
-        [{"params": others, "weight_decay": 1e-2}, {"params": special, "weight_decay": 0.3}],
-        lr=options.rate,
-    )
     steps = math.ceil(options.rounds * len(learn) / options.batch)
-    pace = torch.optim.lr_scheduler.OneCycleLR(adam, options.rate, steps, pct_start=0.1)
+    adam, pace = learner(net, options.rate, steps)
     print(f"{len(learn)} moments to learn from, {steps} steps, on {device}", flush=True)
     began, lost, order, at = time.time(), 0.0, None, 0
     every_so_often = max(1, steps // 10)
@@ -245,11 +275,7 @@ def main():
         batch = games.batch(order[at : at + options.batch])
         at += options.batch
         loss = nn.functional.binary_cross_entropy_with_logits(net(batch), batch.won)
-        adam.zero_grad()
-        loss.backward()
-        nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-        adam.step()
-        pace.step()
+        step_down(net, loss, adam, pace)
         lost += loss.item()
         if step % every_so_often == 0:
             surprise, above = score(guesses(net, games, check), games.won[check])

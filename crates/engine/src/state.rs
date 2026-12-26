@@ -780,15 +780,25 @@ impl State {
 
     /// Whether this card's abilities work now.
     pub fn is_active(&self, card: Card) -> bool {
-        self.active_cards(card.def.side).any(|it| it.id == card.id)
+        let is_it = |it: &Card| it.id == card.id;
+        self.active_if(card.def.side, is_it).next().is_some()
     }
 
-    /// The active cards that print something in particular. Whether a card is
-    /// blank takes long to find out, so only these are asked.
+    /// The active cards that print something in particular.
     pub fn active_where(
         &self,
         side: Side,
         prints: impl Fn(&CardDef) -> bool + Copy,
+    ) -> impl Iterator<Item = Card> {
+        self.active_if(side, move |card| prints(card.def))
+    }
+
+    /// The active cards among those that are wanted. Whether a card is blank
+    /// takes long to find out, so only these are asked.
+    fn active_if(
+        &self,
+        side: Side,
+        wanted: impl Fn(&Card) -> bool + Copy,
     ) -> impl Iterator<Item = Card> {
         let (scored, stolen) = match side {
             Side::Corp => (
@@ -804,7 +814,6 @@ impl State {
         let stolen = stolen.iter().copied().filter(still_works);
         let waits = |card: &Card| card.def.is_agenda() && !card.def.installs_faceup();
         let is_agenda = |card: &Card| card.def.is_agenda();
-        let wanted = move |card: &Card| prints(card.def);
         let works = |card: &Card| !self.is_blank(card.id);
         let installed = self.installed(side).filter(|card| card.is_faceup());
         let installed = installed.map(|installed| installed.card);

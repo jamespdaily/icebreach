@@ -3,10 +3,9 @@
 //!
 //! `cargo run --release -p icebreach-play --example advice -- simple 20000 games/advice decks.json`
 //!
-//! The first word is who plays: `simple` for the scripted players, or
-//! `thinking` for ones that think ahead, which also tells how well each choice
-//! went. `unseen` plays with the decks kept apart to test with. A last number
-//! says how many decisions to keep of each game, if not all.
+//! The first word is who plays: `simple` for the scripted players. `unseen` plays
+//! with the decks kept apart to test with. A last number says how many decisions to
+//! keep of each game, if not all.
 //!
 //! `learning` is for `tools/self_play.py`. A network plays, trying out what it
 //! is not sure of, and what is written down is how much better the game got than
@@ -16,7 +15,6 @@
 //! number deals other games, and `judge=` and a file is the network that tells how
 //! good a game looks.
 
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufWriter, Write};
@@ -25,21 +23,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::{env, thread};
 
-use icebreach_engine::{Choice, Deck, Event, Game, Side};
-use icebreach_play::advice::{self, Adviser, Question, draw, is_for_advice, shares};
-use icebreach_play::net::{self, Net, Position, words};
+use icebreach_engine::{Choice, Event, Game, Side};
+use icebreach_play::advice::{self, Adviser, Question, draw, shares};
+use icebreach_play::net::{self, Net, Position};
 use icebreach_play::scoreboard::{Player, play_and_tell, play_for};
-use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
+use icebreach_play::{DeckPool, Runner, Scripted};
 
 /// No other games have these numbers.
 const FIRST_SEED: u64 = 1 << 53;
 
-/// A question, how well each option went and in how many games, and which was
-/// chosen.
+/// A question, and what was chosen.
 struct Asked {
     question: Question,
-    went: Vec<(f32, usize)>,
     chosen: usize,
+    /// How likely this side was to win before, for those who learn from it.
+    chance: f32,
+    /// How much better things got after it than they looked before.
+    gained: f32,
 }
 
 /// A player whose answers are written down.
@@ -50,8 +50,7 @@ struct Pupil {
 
 enum Kind {
     Simple(Box<dyn Player>),
-    Thinking(Box<Thinker>),
-    Learning(Box<Learner>),
+    Learning(Learner),
 }
 
 /// A player who does what a network says, but not always what it likes best.
@@ -61,8 +60,6 @@ struct Learner {
     /// Tells how good the whole game looks, hidden cards and all. Only for
     /// learning from: the choices do not go by it.
     judge: Arc<Net>,
-    /// How likely this side was to win before each choice.
-    chances: Vec<f32>,
 }
 
 /// Both sides have lost a game that takes longer than this, or two that are
@@ -76,92 +73,64 @@ impl Learner {
     /// What to choose, and the question it answers if there was one.
     fn choose(&mut self, game: &Game) -> Option<(Choice, Option<Asked>)> {
         let usual = self.otherwise.answer(game)?;
-        let decision = game.decision()?;
-        let view = game.view(decision.side);
-        if !is_for_advice(decision, &view) {
+        let Some(question) = Question::of(game) else {
             return Some((usual, None));
-        }
-        let question = Question::new(&view, deck(game), decision);
-        let shares = shares(&self.adviser.scores(&question));
+        };
+        let decision = game.decision()?;
         let mut dice = DefaultHasher::new();
         (game.setup().seed, game.choices_made()).hash(&mut dice);
-        let chosen = draw(&shares, (dice.finish() >> 40) as f32 / (1 << 24) as f32);
+        let dice = (dice.finish() >> 40) as f32 / (1 << 24) as f32;
+        let chosen = draw(&shares(&self.adviser.scores(&question)), dice);
         let corp = self
             .judge
             .chance(&Position::new(game), &net::decks(game.setup()));
-        self.chances.push(match decision.side {
-            Side::Corp => corp,
-            Side::Runner => 1.0 - corp,
-        });
-        let went = vec![(0.0, 0); shares.len()];
         let asked = Asked {
             question,
-            went,
             chosen,
+            chance: match decision.side {
+                Side::Corp => corp,
+                Side::Runner => 1.0 - corp,
+            },
+            gained: 0.0,
         };
         Some((decision.options[chosen], Some(asked)))
     }
-
-    /// How much better things got after each choice than they looked before it.
-    fn learn(&self, asked: &mut [Asked], won: bool) {
-        let (mut next, mut gained) = (f32::from(u8::from(won)), 0.0);
-        for (asked, chance) in asked.iter_mut().zip(&self.chances).rev() {
-            gained = next - chance + LATER * gained;
-            asked.went[asked.chosen] = (gained, 1);
-            next = *chance;
-        }
-    }
 }
 
-/// The deck of whoever has to decide.
-fn deck(game: &Game) -> &Deck {
-    match game.decision().map(|decision| decision.side) {
-        Some(Side::Runner) => &game.setup().runner,
-        _ => &game.setup().corp,
+/// Works out how much better things got after each choice of a game.
+fn learn_from(asked: &mut [Asked], won: bool) {
+    let (mut next, mut gained) = (f32::from(u8::from(won)), 0.0);
+    for asked in asked.iter_mut().rev() {
+        gained = next - asked.chance + LATER * gained;
+        asked.gained = gained;
+        next = asked.chance;
     }
 }
 
 impl Player for Pupil {
     fn answer(&mut self, game: &Game) -> Option<Choice> {
-        let (choice, thoughts) = match &mut self.player {
-            Kind::Simple(player) => (player.answer(game)?, None),
-            Kind::Thinking(thinker) => {
-                let choice = thinker.answer(game)?;
-                (choice, Some(thinker.thoughts().to_vec()))
+        let (choice, asked) = match &mut self.player {
+            Kind::Simple(player) => {
+                let choice = player.answer(game)?;
+                let options = &game.decision()?.options;
+                let chosen = options.iter().position(|it| *it == choice)?;
+                let asked = Question::of(game).map(|question| Asked {
+                    question,
+                    chosen,
+                    chance: 0.0,
+                    gained: 0.0,
+                });
+                (choice, asked)
             }
-            Kind::Learning(learner) => {
-                let (choice, asked) = learner.choose(game)?;
-                self.asked.extend(asked);
-                return Some(choice);
-            }
+            Kind::Learning(learner) => learner.choose(game)?,
         };
-        let decision = game.decision()?;
-        let teaches = match &thoughts {
-            None => is_for_advice(decision, &game.view(decision.side)),
-            Some(thoughts) => !thoughts.is_empty(),
-        };
-        if teaches {
-            let thoughts: HashMap<Choice, (f32, usize)> = thoughts
-                .iter()
-                .flatten()
-                .map(|it| (it.choice, (it.went, it.games)))
-                .collect();
-            let options = decision.options.iter();
-            self.asked.push(Asked {
-                question: Question::new(&game.view(decision.side), deck(game), decision),
-                went: options
-                    .map(|it| thoughts.get(it).copied().unwrap_or_default())
-                    .collect(),
-                chosen: decision.options.iter().position(|it| *it == choice)?,
-            });
-        }
+        self.asked.extend(asked);
         Some(choice)
     }
 
     fn saw(&mut self, event: &Event) {
         match &mut self.player {
             Kind::Simple(player) => player.saw(event),
-            Kind::Thinking(thinker) => thinker.saw(event),
             Kind::Learning(learner) => learner.otherwise.saw(event),
         }
     }
@@ -173,7 +142,8 @@ fn main() {
         panic!("say who plays, how many games, where to write them, and with what decks");
     };
     let count: u64 = count.parse().expect("a number of games");
-    let thinking = kind == "thinking";
+    let learning = kind == "learning";
+    assert!(learning || kind == "simple", "nobody is called {kind}");
     let advisers: Vec<Arc<Adviser>> = rest
         .iter()
         .filter(|arg| arg.ends_with(".bin") && !arg.starts_with("judge="))
@@ -182,14 +152,14 @@ fn main() {
             Arc::new(Adviser::read(&file).expect("they are for this version"))
         })
         .collect();
-    assert_eq!(kind == "learning", !advisers.is_empty(), "only it has them");
+    assert_eq!(learning, !advisers.is_empty(), "only it has them");
     let from = rest.iter().find_map(|arg| arg.strip_prefix("from="));
     let from: u64 = from.map_or(0, |from| from.parse().expect("a number to deal from"));
     let unseen = rest.iter().any(|arg| arg == "unseen");
     let kept = rest.iter().find_map(|arg| arg.parse().ok());
     let decks = fs::read_to_string(decks).expect("the decks can be read");
     let decks = DeckPool::read(&decks, unseen).expect("they are decks");
-    let kinds = u64::from(thinking) * 2 + u64::from(unseen) + u64::from(!advisers.is_empty()) * 4;
+    let kinds = u64::from(unseen) + u64::from(learning) * 4;
     let judge = rest.iter().find_map(|arg| arg.strip_prefix("judge="));
     let judge = judge.map_or_else(Net::ours, |file| {
         let file = fs::read(file).expect("the judge can be read");
@@ -198,11 +168,7 @@ fn main() {
     let first = FIRST_SEED + kinds * (1 << 40) + from;
     let to = Path::new(to);
     fs::create_dir_all(to).expect("the folder can be made");
-    let described: Vec<_> = icebreach_engine::cards::all()
-        .iter()
-        .map(|def| (def.id, words(def)))
-        .collect();
-    let about = serde_json::json!({ "layout": advice::layout(), "cards": described });
+    let about = serde_json::json!({ "layout": advice::layout(), "cards": net::described() });
     fs::write(to.join("cards.json"), about.to_string()).expect("there is room");
     let [mut questions, mut numbers, mut cards, mut options] =
         ["questions", "numbers", "cards", "options"].map(|name| {
@@ -222,7 +188,7 @@ fn main() {
                         break;
                     }
                     let asked = match &advisers[..] {
-                        [] => play(decks, thinking, number, first + number),
+                        [] => play(decks, number, first + number),
                         [new, old @ ..] => learn(decks, judge, new, old, number, first + number),
                     };
                     send.send((number, asked))
@@ -249,6 +215,7 @@ fn main() {
                 ];
                 write(&mut questions, &[game as u32]);
                 write(&mut questions, &sizes.map(|size| size as u32));
+                write(&mut questions, &[asked.gained.to_bits()]);
                 write(
                     &mut numbers,
                     &about.iter().map(|n| n.to_bits()).collect::<Vec<_>>(),
@@ -257,11 +224,10 @@ fn main() {
                     let card = u32::from(placed.card) | u32::from(placed.place) << 16;
                     write(&mut cards, &[card, placed.count.to_bits()]);
                 }
-                for (offer, (went, games)) in offers.iter().zip(&asked.went) {
+                for offer in offers {
                     let about = [offer.kind, offer.card, offer.on, offer.server];
                     write(&mut options, &about.map(u32::from));
                     write(&mut options, &offer.numbers.map(f32::to_bits));
-                    write(&mut options, &[went.to_bits(), *games as u32]);
                 }
             }
             if done % (count / 10).max(1) == 0 {
@@ -281,28 +247,12 @@ fn write(file: &mut impl Write, numbers: &[u32]) {
     }
 }
 
-fn play(decks: &DeckPool, thinking: bool, number: u64, seed: u64) -> Vec<Asked> {
-    let effort = Effort {
-        games: 2,
-        rounds: 3,
-        turns: Effort::at_the_table().turns,
-        ..Effort::default()
-    };
+fn play(decks: &DeckPool, number: u64, seed: u64) -> Vec<Asked> {
     let kinds = Runner::kinds();
-    let (corp, runner) = if thinking {
-        (
-            Kind::Thinking(Box::new(Thinker::corp(effort).trained(Net::ours()))),
-            Kind::Thinking(Box::new(Thinker::runner(effort).trained(Net::ours()))),
-        )
-    } else {
-        let kind = number as usize % kinds.len();
-        (
-            Kind::Simple(Box::new(Scripted)),
-            Kind::Simple(Box::new(kinds[kind].clone())),
-        )
-    };
-    let [mut corp, mut runner] = [corp, runner].map(|player| Pupil {
-        player,
+    let runner = kinds[number as usize % kinds.len()].clone();
+    let players: [Box<dyn Player>; 2] = [Box::new(Scripted), Box::new(runner)];
+    let [mut corp, mut runner] = players.map(|player| Pupil {
+        player: Kind::Simple(player),
         asked: Vec::new(),
     });
     play_and_tell(decks.deal(number, seed), &mut corp, &mut runner, |_, _| {});
@@ -333,12 +283,11 @@ fn learn(
         };
         let player = match adviser {
             None => Kind::Simple(simple),
-            Some(adviser) => Kind::Learning(Box::new(Learner {
+            Some(adviser) => Kind::Learning(Learner {
                 adviser: Arc::clone(adviser),
                 otherwise: simple,
                 judge: Arc::clone(judge),
-                chances: Vec::new(),
-            })),
+            }),
         };
         Pupil {
             player,
@@ -355,12 +304,8 @@ fn learn(
         if against >= 2 && side != learns {
             continue;
         }
-        if let Kind::Learning(learner) = &pupil.player {
-            learner.learn(
-                &mut pupil.asked,
-                played.is_some_and(|played| played.outcome.winner == side),
-            );
-        }
+        let won = played.is_some_and(|played| played.outcome.winner == side);
+        learn_from(&mut pupil.asked, won);
         all.append(&mut pupil.asked);
     }
     all

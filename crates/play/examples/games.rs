@@ -26,7 +26,7 @@ use std::{env, mem, panic, thread};
 use icebreach_engine::{CardDef, CardType, Choice, DecisionKind, Deck, Event, Game};
 use icebreach_engine::{Setup, Side, cards};
 use icebreach_play::advice::Adviser;
-use icebreach_play::net::{self, Net, Placed, Position, words};
+use icebreach_play::net::{self, Net, Placed, Position};
 use icebreach_play::scoreboard::{Player, play_and_tell};
 use icebreach_play::watch::Watch;
 use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
@@ -82,11 +82,18 @@ impl Player for Straying {
 
 /// How the games are to be played.
 struct Plan {
-    thinking: bool,
+    who: Who,
     unseen: bool,
     decks: DeckPool,
-    net: Option<Arc<Net>>,
-    adviser: Option<Arc<Adviser>>,
+}
+
+/// Who plays both sides.
+enum Who {
+    Simple,
+    /// They think ahead, and may go by a network.
+    Thinking(Option<Arc<Net>>),
+    /// They do what a network suggests.
+    Advised(Arc<Adviser>),
 }
 
 /// Does what a network suggests, the likelier the better it looks.
@@ -126,8 +133,18 @@ fn main() {
     let ending = |ending: &str| rest.iter().find(|arg| arg.ends_with(ending));
     let unseen = rest.iter().any(|arg| arg == "unseen");
     let network = ending(".bin").map(|file| fs::read(file).expect("the network can be read"));
+    let who = match (kind.as_str(), network) {
+        ("simple", None) => Who::Simple,
+        ("thinking", net) => Who::Thinking(
+            net.map(|file| Arc::new(Net::read(&file).expect("it is a network that tells odds"))),
+        ),
+        ("advised", Some(file)) => Who::Advised(Arc::new(
+            Adviser::read(&file).expect("it is a network that suggests moves"),
+        )),
+        (kind, _) => panic!("nobody is called {kind}, or it needs a network, or none"),
+    };
     let plan = Plan {
-        thinking: kind == "thinking",
+        who,
         unseen,
         decks: match ending(".json") {
             Some(file) => {
@@ -136,13 +153,6 @@ fn main() {
             }
             None => DeckPool::built_in(unseen),
         },
-        net: network
-            .as_ref()
-            .filter(|_| kind != "advised")
-            .map(|file| Arc::new(Net::read(file).expect("it is a network"))),
-        adviser: network.as_ref().filter(|_| kind == "advised").map(|file| {
-            Arc::new(Adviser::read(file).expect("it is a network that suggests moves"))
-        }),
     };
     if let Ok(number) = env::var("REPLAY") {
         played(&plan, number.parse().expect("a number of a game"));
@@ -200,8 +210,11 @@ fn main() {
 
 /// Plays the game of this number.
 fn played(plan: &Plan, number: u64) -> Kept {
-    let advised = plan.adviser.is_some();
-    let kind = u64::from(advised) * 4 + u64::from(plan.thinking) * 2 + u64::from(plan.unseen);
+    let kind = match plan.who {
+        Who::Simple => 0,
+        Who::Thinking(_) => 2,
+        Who::Advised(_) => 4,
+    } + u64::from(plan.unseen);
     // Games of another kind get numbers of their own as well.
     let seed = FIRST_SEED * (1 + kind) + number;
     let mut dice = Dice(seed);
@@ -217,13 +230,13 @@ fn played(plan: &Plan, number: u64) -> Kept {
         false => [0, 5, 15][dice.below(3)],
     };
     let mut straying = |player: Box<dyn Player>| Straying {
-        player: match &plan.adviser {
-            Some(adviser) => Box::new(ByLot {
+        player: match &plan.who {
+            Who::Advised(adviser) => Box::new(ByLot {
                 adviser: Arc::clone(adviser),
                 otherwise: player,
                 dice: Dice(dice.roll()),
             }),
-            None => player,
+            _ => player,
         },
         percent,
         dice: Dice(dice.roll()),
@@ -231,26 +244,24 @@ fn played(plan: &Plan, number: u64) -> Kept {
     let effort = Effort {
         games: 1,
         rounds: 1,
-        turns: match plan.net {
+        turns: match plan.who {
             // Which is as far as a network does best with.
-            Some(_) => Effort::at_the_table().turns,
-            None => Effort::default().turns,
+            Who::Thinking(Some(_)) => Effort::at_the_table().turns,
+            _ => Effort::default().turns,
         },
         ..Effort::default()
     };
-    let thinker = |thinker: Thinker| -> Box<dyn Player> {
-        Box::new(match &plan.net {
-            Some(net) => thinker.trained(Arc::clone(net)),
-            None => thinker,
-        })
-    };
     let kinds = Runner::kinds();
-    let (corp, runner): (Box<dyn Player>, Box<dyn Player>) = match plan.thinking {
-        true => (
-            thinker(Thinker::corp(effort)),
-            thinker(Thinker::runner(effort)),
-        ),
-        false => (
+    let (corp, runner): (Box<dyn Player>, Box<dyn Player>) = match &plan.who {
+        Who::Thinking(net) => {
+            let players = [Thinker::corp(effort), Thinker::runner(effort)];
+            let [corp, runner] = players.map(|thinker| match net {
+                Some(net) => thinker.trained(Arc::clone(net)),
+                None => thinker,
+            });
+            (Box::new(corp), Box::new(runner))
+        }
+        _ => (
             Box::new(Scripted),
             Box::new(kinds[number as usize % kinds.len()].clone()),
         ),
@@ -400,10 +411,6 @@ fn place(file: &mut impl Write, cards: &[Placed]) -> std::io::Result<()> {
 /// Writes down what is printed on every card and the words of what it does, so
 /// that cards alike in those are alike to the network.
 fn describe_cards(file: &Path) {
-    let described: Vec<_> = cards::all()
-        .iter()
-        .map(|def| (def.id, words(def)))
-        .collect();
-    let all = serde_json::json!({ "layout": net::layout(), "cards": described });
+    let all = serde_json::json!({ "layout": net::layout(), "cards": net::described() });
     fs::write(file, all.to_string()).expect("the cards can be written");
 }
