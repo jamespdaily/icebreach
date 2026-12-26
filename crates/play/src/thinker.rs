@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::thread;
 
 use icebreach_engine::{
-    CardType, Choice, Counter, Decision, DecisionKind, Event, Game, ObjectId, Side, View,
+    CardType, Choice, Counter, Decision, DecisionKind, Event, Game, ObjectId, Side, View, cards,
 };
 
 use crate::corp;
@@ -252,7 +252,9 @@ impl Thinker {
         };
         // Everyone can count the cards in a deck.
         let size = deck.cards.iter().map(|(_, copies)| copies).sum();
-        DeckGuess::new(DeckNet::ours(), &self.memory, &game.view(self.side), size)
+        let identity = cards::find(&deck.identity).expect("the game began with it");
+        let view = game.view(self.side);
+        DeckGuess::new(DeckNet::ours(), &self.memory, &view, identity, size)
     }
 
     /// Plays each choice in the game imagined for each seed. The results are by

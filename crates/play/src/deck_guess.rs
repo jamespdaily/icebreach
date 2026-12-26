@@ -31,6 +31,8 @@ struct Heading {
 /// What a trained network has learned about decks.
 #[derive(Clone, Debug)]
 pub struct DeckNet {
+    /// How many cards there were when it was trained.
+    inputs: usize,
     numbers: HashMap<&'static str, usize>,
     seen: Layer,
     hidden: Layer,
@@ -67,6 +69,7 @@ impl DeckNet {
         let mut numbers = numbers.into_iter();
         let [seen, hidden, next] = sizes.map(|(from, to)| Layer::read(&mut numbers, from, to));
         Ok(Self {
+            inputs: count,
             // A card nobody has published a deck with yet is not expected.
             numbers: known
                 .filter_map(|(id, number)| Some((cards::find(id)?.id, number)))
@@ -92,8 +95,8 @@ impl DeckNet {
 #[derive(Clone, Debug)]
 struct Candidate {
     def: &'static CardDef,
-    /// Its number in the network.
-    number: usize,
+    /// Its number in the network, unless nobody has published a deck with it.
+    number: Option<usize>,
     /// How many copies the deck is known or taken to have.
     copies: usize,
     /// How many of those are out of sight, and not placed yet.
@@ -123,11 +126,16 @@ pub struct DeckGuess<'a> {
 }
 
 impl<'a> DeckGuess<'a> {
-    /// What a player with this view and memory can tell about a deck that began
-    /// with `size` cards.
+    /// What a player with this view and memory can tell about a deck of `size`
+    /// cards for this identity, as it was when the game began.
     #[must_use]
-    pub fn new(net: &'a DeckNet, memory: &Memory, view: &View, size: usize) -> Self {
-        let identity = view.opponent.identity.def;
+    pub fn new(
+        net: &'a DeckNet,
+        memory: &Memory,
+        view: &View,
+        identity: &CardDef,
+        size: usize,
+    ) -> Self {
         let facedown = memory.facedown(view);
         let known: HashMap<_, _> = facedown
             .iter()
@@ -136,19 +144,19 @@ impl<'a> DeckGuess<'a> {
         let mut in_sight = in_sight(view);
         in_sight.extend(known.values());
         let mut candidates = Vec::new();
-        let mut deck = vec![0.0; net.numbers.len()];
+        let mut deck = vec![0.0; net.inputs];
         for def in cards::all().iter().filter(|def| def.side == identity.side) {
             let is = |other: &&&CardDef| other.id == def.id;
             let now = in_sight.iter().filter(is).count();
             let copies = memory.most_seen(def).max(now);
             let limit = def.copies_with(identity);
-            let Some(number) = net.numbers.get(def.id).copied() else {
-                continue;
-            };
             if limit.max(copies) == 0 {
                 continue;
             }
-            deck[number] = copies as f32;
+            let number = net.numbers.get(def.id).copied();
+            if let Some(number) = number {
+                deck[number] = copies as f32;
+            }
             candidates.push(Candidate {
                 def,
                 number,
@@ -200,7 +208,7 @@ impl<'a> DeckGuess<'a> {
     /// Works out what goes with the deck as it is now.
     fn look_again(&mut self) {
         let scores = self.net.scores(&self.deck);
-        let of = |card: &Candidate| scores[card.number];
+        let of = |card: &Candidate| card.number.map_or(f32::NEG_INFINITY, |at| scores[at]);
         let best = self.candidates.iter().map(of).fold(f32::MIN, f32::max);
         self.chances = self
             .candidates
@@ -225,7 +233,9 @@ impl<'a> DeckGuess<'a> {
         let card = &mut self.candidates[at];
         card.copies += 1;
         self.points = self.points.saturating_sub(card.points);
-        self.deck[card.number] += 1.0;
+        if let Some(number) = card.number {
+            self.deck[number] += 1.0;
+        }
         self.added += 1;
         if self.added == AT_ONCE {
             self.look_again();
@@ -406,7 +416,8 @@ mod tests {
             Side::Runner => &game.setup().corp,
         };
         let size = theirs.cards.iter().map(|(_, copies)| copies).sum();
-        let guess = DeckGuess::new(DeckNet::ours(), memory, view, size);
+        let identity = cards::find(&theirs.identity).expect("it is in the game");
+        let guess = DeckGuess::new(DeckNet::ours(), memory, view, identity, size);
         for seed in 0..3 {
             let mut guess = guess.clone();
             let other = game.imagine_with(seed, &mut guess);
