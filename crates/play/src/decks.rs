@@ -140,6 +140,7 @@ impl Decklist {
             deck: Deck {
                 identity: identity.id.to_owned(),
                 cards: deck,
+                on_top: Vec::new(),
             },
             source,
         };

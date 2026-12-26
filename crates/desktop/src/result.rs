@@ -179,7 +179,7 @@ pub fn draw(
             ))
             .with_children(|keys| {
                 let size = Vec2::new(380.0, 96.0);
-                pen.wide_key(keys, "Rematch", None, size, Pick::Rematch);
+                pen.wide_key(keys, "Rematch", None, Look::Main, size, Pick::Rematch);
                 for (words, look, to) in [
                     ("Change decks", Look::Other, Go::Matchup),
                     ("See the table", Look::Dark, Go::Table),

@@ -12,7 +12,9 @@ use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{
     Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
 };
-use icebreach_play::{Landing, Level, Log, Players, Runner, Scripted, Session, Story};
+use icebreach_play::{
+    Hint, Landing, Lesson, Level, Log, Players, Runner, Scripted, Session, Step, Story,
+};
 
 use crate::decks::Act;
 use crate::drag::Dropped;
@@ -30,6 +32,8 @@ pub enum Screen {
     Decks,
     /// Changing one of them.
     Editor,
+    /// Looking through the lessons.
+    Learn,
     Game,
     /// How the last game went.
     Result,
@@ -69,6 +73,8 @@ pub struct Table {
     pub menu: Option<String>,
     /// The icebreaker used last in this run.
     breaking: Option<String>,
+    /// The lesson being taken, or the one picked from their list.
+    pub lesson: Option<Lesson>,
 }
 
 /// What is still to be played out.
@@ -116,6 +122,12 @@ pub enum Go {
     Matchup,
     /// To all the decks there are.
     Decks,
+    /// To the list of lessons.
+    Learn,
+    /// Tells more about this lesson.
+    Lesson(Lesson),
+    /// Begins this lesson, or begins it again.
+    Teach(Lesson),
     /// To where this deck is changed.
     Edit(DeckId),
     /// To where decks are picked, with this one.
@@ -211,6 +223,23 @@ impl Table {
         table
     }
 
+    /// The beginning of a lesson, if it can be taken yet.
+    pub fn teaching(lesson: Lesson) -> Option<Self> {
+        let session = lesson.start()?;
+        Some(Self {
+            lesson: Some(lesson),
+            ..Self::playing(Lesson::players(), Level::default(), session)
+        })
+    }
+
+    /// The list of lessons, with one of them picked.
+    pub fn learning(lesson: Lesson) -> Self {
+        Self {
+            lesson: Some(lesson),
+            ..Self::empty(Screen::Learn, Side::Runner, Lesson::players(), false)
+        }
+    }
+
     /// How a game went that nobody watched, between the practice Runner and a
     /// Corp that does not think ahead.
     pub fn played_out(players: Players, level: Level, seed: u64) -> Self {
@@ -250,6 +279,7 @@ impl Table {
             caption: String::new(),
             menu: None,
             breaking: None,
+            lesson: None,
         }
     }
 
@@ -281,9 +311,32 @@ impl Table {
         self.session.as_ref()
     }
 
-    /// Whether there is a game that is not over yet.
+    /// Whether there is a game that is not over yet. Lessons are short enough to
+    /// begin again.
     pub fn unfinished(&self) -> bool {
-        self.on == Screen::Game && self.scene.ending.is_none()
+        self.on == Screen::Game && self.scene.ending.is_none() && self.lesson.is_none()
+    }
+
+    /// The lesson being taken.
+    pub fn taking(&self) -> Option<Lesson> {
+        self.lesson.filter(|_| self.on == Screen::Game)
+    }
+
+    /// What to tell the player about what they can do now.
+    pub fn hints(&self) -> Option<Step> {
+        self.taking()?.step(&self.scene)
+    }
+
+    /// Whether only what the pointer is on lights up, so that nothing draws the
+    /// eye away from a hint.
+    pub fn hushed(&self) -> bool {
+        self.hints().is_some()
+    }
+
+    /// What the player has just learned, once they have reached the goal of a
+    /// lesson.
+    pub fn learned(&self) -> Option<Hint> {
+        self.taking()?.learned(&self.scene)
     }
 
     /// Plays on for some choices without showing them: it builds up a rig and
@@ -316,7 +369,7 @@ impl Table {
     /// Clears the table and shows how the game went, if it is over.
     pub fn sum_up(&mut self) {
         let Some(session) = &self.session else { return };
-        if self.scene.ending.is_none() {
+        if self.scene.ending.is_none() || self.lesson.is_some() {
             return;
         }
         if self.story.is_none() {
@@ -865,6 +918,12 @@ impl Table {
             self.scene = session.scene();
             self.log = session.log().clone();
         }
+        // There is nothing left to do but go on to something else.
+        if self.learned().is_some() {
+            self.session = None;
+            self.scene.prompt = None;
+            self.scene.can_undo = false;
+        }
         let looking = matches!(
             self.asking(),
             Some(DecisionKind::Access | DecisionKind::TrashAccessed)
@@ -1201,5 +1260,25 @@ mod tests {
                 table.catch_up();
             }
         }
+    }
+
+    #[test]
+    fn a_lesson_ends_with_its_goal_and_not_with_a_result() {
+        let mut table = Table::teaching(Lesson::FirstRun).expect("it can be taken");
+        assert!(!table.unfinished() && table.hints().is_some());
+        for words in ["Run Server 1", "Continue"] {
+            let options = table.options();
+            let number = options.iter().position(|option| option.label == words);
+            let session = table.session.as_mut().expect("there is a game");
+            session.choose(number.expect("it is on offer"));
+            table.catch_up();
+        }
+        table.sum_up();
+        assert_eq!(table.on, Screen::Game);
+        assert!(table.learned().is_some() && table.hints().is_none());
+        assert!(table.options().is_empty() && !table.scene.can_undo);
+        // Nor can anything be dragged onto the table.
+        let mut hand = table.scene.hand.iter();
+        assert!(hand.all(|card| table.landings(&card.id).is_empty()));
     }
 }

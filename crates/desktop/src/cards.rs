@@ -971,6 +971,7 @@ pub fn outline(
     cards: Query<(&Card, &Hovered, &Parts)>,
     mut outlines: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
+    let hushed = table.hushed();
     for (card, hovered, parts) in &cards {
         let Ok((mut visible, mut material)) = outlines.get_mut(parts.outline) else {
             continue;
@@ -987,7 +988,7 @@ pub fn outline(
                     Zone::Hand if raised.0.is_some() => raised.0.as_ref() == Some(key),
                     _ => hovered.0,
                 };
-                let usable = !playback.busy() && table.usable(key);
+                let usable = (pointed || !hushed) && !playback.busy() && table.usable(key);
                 (usable, pointed)
             }
         };

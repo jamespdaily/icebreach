@@ -19,6 +19,7 @@ use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed};
 use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
+use crate::lesson::Learned;
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::settings::Open;
 use crate::table::{VIEW, at};
@@ -194,6 +195,7 @@ pub fn go(
     mut bench: ResMut<Bench>,
     mut left: ResMut<Left>,
     mut settings: ResMut<Open>,
+    mut learned: ResMut<Learned>,
     mut exit: MessageWriter<AppExit>,
 ) {
     for pick in picks.read() {
@@ -204,17 +206,30 @@ pub fn go(
         }
         settings.0 = false;
         match to {
-            Go::Home | Go::Matchup => {
+            Go::Home | Go::Matchup | Go::Learn => {
                 let settled = picked.settled(&library);
                 picked.set_if_neq(settled);
                 let empty = picked.table(Screen::Matchup, &library);
                 let before = std::mem::replace(&mut *table, empty);
                 let shown = std::mem::take(&mut *playback);
+                let lesson = before.taking();
                 if before.unfinished() {
                     left.game = Some((before, shown));
                 }
-                if to == Go::Home {
-                    *table = left.home(*picked, &library);
+                match to {
+                    Go::Home => *table = left.home(*picked, &library),
+                    Go::Learn => {
+                        let lesson = lesson.unwrap_or_else(|| learned.next());
+                        *table = Table::learning(lesson);
+                    }
+                    _ => {}
+                }
+            }
+            Go::Lesson(lesson) => *table = Table::learning(lesson),
+            Go::Teach(lesson) => {
+                if let Some(begun) = Table::teaching(lesson) {
+                    *playback = Playback::default();
+                    *table = begun;
                 }
             }
             Go::Table => table.look_back(),
@@ -258,6 +273,7 @@ pub fn go(
             Go::Start => {
                 let seed = seed_from_clock();
                 *left = Left::default();
+                learned.played = true;
                 *playback = Playback::default();
                 *table = Table::new(
                     picked.you,
@@ -503,6 +519,7 @@ pub fn draw(
     picked: Res<Picked>,
     library: Res<Library>,
     portraits: Res<Portraits>,
+    learned: Res<Learned>,
     letters: Res<Letters>,
     theme: Res<Theme>,
     mut faces: ResMut<Assets<Face>>,
@@ -518,7 +535,7 @@ pub fn draw(
         faces: &mut faces,
     };
     if table.on == Screen::Home {
-        home(&mut commands, &table, &left, &mut pen);
+        home(&mut commands, &table, &left, *learned, &mut pen);
         return;
     }
     for side in [Side::Corp, Side::Runner] {
@@ -542,7 +559,7 @@ pub fn draw(
                 Side::Runner => "Jack in",
                 Side::Corp => "Start",
             };
-            pen.wide_key(spot, words, warning, size, Pick::Go(Go::Start));
+            pen.wide_key(spot, words, warning, Look::Main, size, Pick::Go(Go::Start));
         });
     commands
         .spawn(centred(at(-3.75, -0.06, 0.0)))
@@ -639,7 +656,10 @@ pub fn spot(left: f32, top: f32) -> Node {
     }
 }
 
-fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
+/// What there is to learn from.
+const LESSONS: &str = "Seven short lessons";
+
+fn home(commands: &mut Commands, table: &Table, left: &Left, learned: Learned, pen: &mut Pen) {
     let l = pen.letters;
     commands.spawn((
         Redrawn,
@@ -656,7 +676,7 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
         Pickable::IGNORE,
     ));
     commands
-        .spawn((Redrawn, page(Vec2::new(960.0, 1080.0), 8)))
+        .spawn((Redrawn, page(Vec2::new(1120.0, 1080.0), 8)))
         .with_children(|page| {
             page.spawn((spot(108.0, 78.0), Pickable::IGNORE))
                 .with_child(l.text("ICEBREACH", Size::Name, INK));
@@ -675,15 +695,27 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                             spot,
                             "Continue",
                             Some(&stands),
+                            Look::Main,
                             size,
                             Pick::Go(Go::Continue),
                         );
                     }
                     None => {
                         let about = Some("Pick a Runner and a Corp");
-                        pen.wide_key(spot, "Play", about, size, Pick::Go(Go::Matchup));
+                        let to = Pick::Go(Go::Matchup);
+                        pen.wide_key(spot, "Play", about, Look::Main, size, to);
                     }
                 });
+            // Those who have played before find it further down.
+            let new = left.game.is_none() && learned.is_new();
+            if new {
+                page.spawn((spot(620.0, 336.0), Pickable::IGNORE))
+                    .with_children(|spot| {
+                        let to = Pick::Go(Go::Learn);
+                        let about = Some(LESSONS);
+                        pen.wide_key(spot, "Learn to play", about, Look::Other, size, to);
+                    });
+            }
             if left.lost {
                 let sorry = "The game you left can't go on in this version.";
                 page.spawn((spot(116.0, 455.0), Pickable::IGNORE))
@@ -703,6 +735,9 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, pen: &mut Pen) {
                 }
                 let about = "Build your own, or look through the others";
                 pen.row(rows, "Decks", about, Go::Decks);
+                if !new {
+                    pen.row(rows, "Learn to play", LESSONS, Go::Learn);
+                }
                 pen.row(rows, "Settings", "", Go::Settings);
                 pen.row(rows, "Quit", "", Go::Quit);
             });
@@ -985,6 +1020,8 @@ mod tests {
     use std::collections::HashSet;
     use std::path::Path;
 
+    use icebreach_play::Lesson;
+
     use super::*;
 
     #[test]
@@ -1024,23 +1061,31 @@ mod tests {
         assert!(decided.iter().all(|players| players.runner == runner));
     }
 
-    #[test]
-    fn a_game_that_is_left_goes_on_where_it_was() {
-        let mut app = App::new();
+    /// The screens, with a game just begun.
+    fn playing() -> App {
         let picked = Picked::default();
         let library = Library::new(None);
-        let mut table = Table::new(Side::Runner, picked.players(&library), Level::Hard, 5);
-        table.skip(6);
-        let credits = table.scene.credits;
-        app.insert_resource(table)
+        let players = picked.players(&library);
+        let mut app = App::new();
+        app.insert_resource(Table::new(Side::Runner, players, Level::Hard, 5))
             .insert_resource(picked)
             .insert_resource(library)
             .init_resource::<Bench>()
             .init_resource::<Playback>()
             .init_resource::<Left>()
             .init_resource::<Open>()
+            .init_resource::<Learned>()
             .add_message::<Pick>()
-            .add_systems(Update, go);
+            .add_systems(Update, (go, crate::lesson::note).chain());
+        app
+    }
+
+    #[test]
+    fn a_game_that_is_left_goes_on_where_it_was() {
+        let mut app = playing();
+        let mut table = app.world_mut().resource_mut::<Table>();
+        table.skip(6);
+        let credits = table.scene.credits;
         let mut to = |to| {
             app.world_mut().write_message(Pick::Go(to));
             app.update();
@@ -1056,5 +1101,29 @@ mod tests {
         assert_eq!(to(Go::Matchup), (Screen::Matchup, 0, true));
         let (on, _, kept) = to(Go::Start);
         assert_eq!((on, kept), (Screen::Game, false));
+    }
+
+    #[test]
+    fn a_lesson_leaves_the_game_that_was_left_alone() {
+        let mut app = playing();
+        let mut to = |to| {
+            app.world_mut().write_message(Pick::Go(to));
+            app.update();
+            let table = app.world().resource::<Table>();
+            let kept = app.world().resource::<Left>().game.is_some();
+            (table.on, table.lesson, kept)
+        };
+        let first = Some(Lesson::FirstRun);
+        to(Go::Home);
+        assert_eq!(to(Go::Learn), (Screen::Learn, first, true));
+        let danger = (Screen::Learn, Some(Lesson::Danger), true);
+        assert_eq!(to(Go::Lesson(Lesson::Danger)), danger);
+        // It can't be taken yet.
+        assert_eq!(to(Go::Teach(Lesson::Danger)), danger);
+        assert_eq!(to(Go::Teach(Lesson::FirstRun)), (Screen::Game, first, true));
+        assert_eq!(to(Go::Learn), (Screen::Learn, first, true));
+        to(Go::Teach(Lesson::FirstRun));
+        assert_eq!(to(Go::Home), (Screen::Home, None, true));
+        assert_eq!(to(Go::Continue), (Screen::Game, None, false));
     }
 }

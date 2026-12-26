@@ -181,6 +181,7 @@ pub fn light(
         let mut controls = controls.iter();
         controls.any(|(control, hovered)| *control == wanted && hovered.0)
     };
+    let hushed = table.hushed();
     for (outline, mut place, mut visible, mut material) in &mut outlines {
         match outline.0 {
             Control::Stack => place.translation.y = pile_height(table.scene.deck) + 0.004,
@@ -194,8 +195,10 @@ pub fn light(
             }
             _ => {}
         }
-        visible.set_if_neq(seen(usable(outline.0)));
-        let colour = if pointed(outline.0) {
+        let pointed = pointed(outline.0);
+        let lit = (pointed || !hushed) && usable(outline.0);
+        visible.set_if_neq(seen(lit));
+        let colour = if pointed {
             &cards.pointed
         } else {
             &cards.ready
