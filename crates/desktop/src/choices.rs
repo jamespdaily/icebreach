@@ -505,7 +505,7 @@ impl Pen<'_> {
 
     /// What else breaks the same subroutines, if anything does, to choose from.
     fn ways(
-        &mut self,
+        &self,
         parent: &mut ChildSpawnerCommands,
         table: &Table,
         prompt: &Prompt,
@@ -904,10 +904,10 @@ pub fn ice(
             let about = format!("{}, strength {}", ice.kind, ice.strength);
             name.spawn(l.text(&about, Size::Small, colour));
         });
+    let way = breaking.and_then(|(prompt, way)| prompt.options[way].breaks.as_deref());
     for (number, (main, more)) in ice.subroutines.iter().enumerate() {
-        let breaks = breaking.and_then(|(prompt, way)| prompt.options[way].breaks.as_ref());
-        let breaks = breaks.and_then(|breaks| breaks.get(number).copied());
-        let other = breaking.and_then(|(prompt, way)| prompt.way_without(way, number));
+        let breaks = way.and_then(|way| way.get(number).copied());
+        let other = breaking.and_then(|(prompt, way)| prompt.way_changing(way, number));
         let mut node = band_node(if more.is_empty() { 9.0 } else { 4.0 });
         node.position_type = PositionType::Absolute;
         node.max_width = px(660);

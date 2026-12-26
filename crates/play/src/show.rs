@@ -296,12 +296,11 @@ impl Prompt {
     /// The way most like this one that breaks a subroutine it leaves, or leaves
     /// one it breaks, if there is any.
     #[must_use]
-    pub fn way_without(&self, way: usize, subroutine: usize) -> Option<usize> {
+    pub fn way_changing(&self, way: usize, subroutine: usize) -> Option<usize> {
         let from = &self.options[way];
         let breaks = from.breaks.as_deref()?;
-        let others = self
-            .ways()
-            .filter(|(_, other)| other[subroutine] != breaks[subroutine]);
+        let changes = |other: &[bool]| other[subroutine] != breaks[subroutine];
+        let others = self.ways().filter(|(_, other)| changes(other));
         others
             .min_by_key(|(number, other)| {
                 let changed = breaks.iter().zip(*other).filter(|(a, b)| a != b).count();
@@ -1698,11 +1697,11 @@ mod tests {
         };
         assert_eq!(prompt.ways().count(), 4);
         // With the same card if that can do it.
-        assert_eq!(prompt.way_without(0, 1), Some(2));
-        assert_eq!(prompt.way_without(1, 1), Some(3));
-        assert_eq!(prompt.way_without(3, 1), Some(1));
+        assert_eq!(prompt.way_changing(0, 1), Some(2));
+        assert_eq!(prompt.way_changing(1, 1), Some(3));
+        assert_eq!(prompt.way_changing(3, 1), Some(1));
         // Nothing breaks only the second.
-        assert_eq!(prompt.way_without(0, 0), None);
+        assert_eq!(prompt.way_changing(0, 0), None);
     }
 
     #[test]

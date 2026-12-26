@@ -930,6 +930,8 @@ impl Table {
 
     /// Catches up with the rules engine.
     fn catch_up(&mut self) {
+        // Whatever is asked now has other answers.
+        self.way = None;
         if let Some(session) = &self.session {
             self.scene = session.scene();
             self.log = session.log().clone();
@@ -995,7 +997,6 @@ pub fn pick(
                     continue;
                 };
                 table.menu = None;
-                table.way = None;
                 table.breaking = table.options()[number].with.first().cloned();
                 // It has been answered.
                 table.scene.prompt = None;
@@ -1008,7 +1009,6 @@ pub fn pick(
                 if table.session.as_mut().is_some_and(Session::undo) {
                     table.story = None;
                     table.menu = None;
-                    table.way = None;
                     table.show = None;
                     table.caption = "Taken back".to_owned();
                     table.catch_up();
@@ -1120,6 +1120,17 @@ mod tests {
             assert!(table.on == Screen::Result && table.won() == story.won);
         }
         assert_eq!(won, [true, true]);
+    }
+
+    #[test]
+    fn how_to_break_ice_is_forgotten_once_something_else_is_asked() {
+        let matchup = Matchup::STARTER;
+        let session = Session::between(matchup, 1);
+        let mut table = Table::playing(matchup.players(), Level::Hard, session);
+        table.way = Some(table.options().len());
+        table.catch_up();
+        assert_eq!(table.way(), None);
+        assert_eq!(table.breaks_with("anything"), None);
     }
 
     fn names(scene: &Scene) -> Vec<Name> {
