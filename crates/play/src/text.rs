@@ -28,12 +28,18 @@ pub const fn kind(def: &CardDef) -> &'static str {
         CardType::Agenda { .. } => "Agenda",
         CardType::Asset { .. } => "Asset",
         CardType::Upgrade { .. } => "Upgrade",
-        CardType::Ice { kind, .. } => match kind {
-            IceKind::Barrier => "Barrier",
-            IceKind::CodeGate => "Code gate",
-            IceKind::Sentry => "Sentry",
-            IceKind::Other => "Ice",
-        },
+        CardType::Ice { kind, .. } => ice_kind(kind),
+    }
+}
+
+/// What a kind of ice is called.
+#[must_use]
+pub const fn ice_kind(kind: IceKind) -> &'static str {
+    match kind {
+        IceKind::Barrier => "Barrier",
+        IceKind::CodeGate => "Code gate",
+        IceKind::Sentry => "Sentry",
+        IceKind::Other => "Ice",
     }
 }
 
@@ -256,18 +262,18 @@ pub fn type_line(def: &CardDef) -> String {
 /// moment, if they can be other than printed.
 #[must_use]
 pub fn numbers_line(def: &CardDef, now: Option<u32>) -> Option<String> {
-    let (printed, says): (u32, &dyn Fn(u32) -> String) = match def.card_type {
-        CardType::Agenda {
-            requirement,
-            points,
-        } => (requirement, &move |needs| {
-            let worth = count(points as usize, "point");
-            format!("{worth} for {}", count(needs as usize, "advancement"))
-        }),
-        _ => (def.strength()?, &|strength| format!("Strength {strength}")),
+    let printed = match def.card_type {
+        CardType::Agenda { requirement, .. } => requirement,
+        _ => def.strength()?,
     };
     let now = now.unwrap_or(printed);
-    let mut line = says(now);
+    let mut line = match def.card_type {
+        CardType::Agenda { points, .. } => {
+            let points = count(points as usize, "point");
+            format!("{points} for {}", count(now as usize, "advancement"))
+        }
+        _ => format!("Strength {now}"),
+    };
     if now != printed {
         line += &format!(", printed {printed}");
     }

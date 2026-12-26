@@ -9,12 +9,14 @@
 
 use icebreach_engine::ability::Constant;
 use icebreach_engine::{
-    Ability, Card, CardDef, Cards, Counter, DamageKind, DecisionKind, Effect, Event, InstalledView,
-    ObjectId, OpponentView, Origin, Pile, SeenCard, ServerId, ServerView, Side, View,
+    Ability, Card, CardDef, Cards, Counter, DamageKind, DecisionKind, Effect, Event, IceKind,
+    InstalledView, ObjectId, OpponentView, Origin, Pile, SeenCard, ServerId, ServerView, Side,
+    View,
 };
 use serde::Serialize;
 
 use crate::log::Log;
+use crate::reading;
 use crate::text;
 
 /// Cards are named by their id in the card list. The table holds their fronts and
@@ -68,13 +70,10 @@ impl Scene {
     /// advancements the agenda needs, if the player can see it on the table.
     #[must_use]
     pub fn number_now(&self, id: &str) -> Option<u32> {
-        let servers = &self.board.servers;
-        let mut ice = servers.iter().flat_map(|server| &server.ice);
-        if let Some(piece) = ice.find(|piece| piece.id == id) {
+        if let Some(piece) = self.board.piece(id) {
             return piece.ice.as_ref().map(|ice| ice.strength);
         }
-        let mut root = servers.iter().flat_map(|server| &server.root);
-        if let Some(card) = root.find(|card| card.id == id) {
+        if let Some(card) = self.board.in_root(id) {
             return card.requirement;
         }
         self.rig.iter().find(|card| card.id == id)?.strength
@@ -165,6 +164,22 @@ pub struct Board {
     pub lasting: Vec<Name>,
 }
 
+impl Board {
+    /// The place in front of a server that has this id.
+    #[must_use]
+    pub fn piece(&self, id: &str) -> Option<&PieceShown> {
+        let mut ice = self.servers.iter().flat_map(|server| &server.ice);
+        ice.find(|piece| piece.id == id)
+    }
+
+    /// The card in the root of a server that has this id.
+    #[must_use]
+    pub fn in_root(&self, id: &str) -> Option<&RootShown> {
+        let mut root = self.servers.iter().flat_map(|server| &server.root);
+        root.find(|card| card.id == id)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CardShown {
     pub id: String,
@@ -198,6 +213,8 @@ pub struct ServerShown {
 pub struct PieceShown {
     pub id: String,
     pub ice: Option<IceShown>,
+    /// The kinds of ice it is now beyond what is printed on it.
+    pub gained: Vec<&'static str>,
     /// Whether it is rezzed.
     pub faceup: bool,
     /// What it costs to rez, for the Corp while it is not.
@@ -599,6 +616,19 @@ pub fn ice(view: &View, installed: &InstalledView) -> Option<IceShown> {
     Some(known_ice(view, card, installed.strength))
 }
 
+/// The kinds of ice this is now beyond what is printed on it, if the player
+/// knows what it is.
+fn gained(view: &View, installed: &InstalledView) -> Vec<&'static str> {
+    let Some(card) = installed.card.known else {
+        return Vec::new();
+    };
+    [IceKind::Barrier, IceKind::CodeGate, IceKind::Sentry]
+        .into_iter()
+        .filter(|kind| !card.def.is_kind(*kind) && reading::is_kind(view, installed, *kind))
+        .map(text::ice_kind)
+        .collect()
+}
+
 /// What a card of the player's costs to rez now, if it is not rezzed.
 fn rez_cost(view: &View, installed: &InstalledView) -> Option<u32> {
     let yours = reader(view) == Side::Corp;
@@ -693,6 +723,7 @@ pub fn board(view: &View) -> Board {
             .map(|installed| PieceShown {
                 id: id(installed.card.id),
                 ice: ice(view, installed),
+                gained: gained(view, installed),
                 faceup: installed.faceup,
                 rez: rez_cost(view, installed),
                 advancement: installed.counters[Counter::Advancement],
@@ -1610,5 +1641,40 @@ pub fn list(items: &[&str]) -> String {
         [] => "nothing".to_owned(),
         [one] => (*one).to_owned(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Matchup;
+    use icebreach_engine::{Counters, Game, Kinds, cards};
+
+    #[test]
+    fn ice_says_what_kinds_a_card_on_it_makes_it() {
+        let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("the decks can be played");
+        let mut view = game.view(Side::Runner);
+        let ids: Vec<ObjectId> = view.own.hand.iter().map(|card| card.id).collect();
+        let installed = |id, name, host| InstalledView {
+            card: SeenCard {
+                id,
+                known: cards::find(name).map(|def| Card { id, def }),
+            },
+            faceup: true,
+            counters: Counters::default(),
+            host,
+            strength: None,
+            became: Kinds::default(),
+            blank: false,
+            requirement: None,
+            rez_cost: None,
+            extra_subroutines: (0, 0),
+            unbreakable: false,
+        };
+        let ice = installed(ids[0], "bran_1_0", None);
+        assert!(gained(&view, &ice).is_empty());
+        view.rig
+            .push(installed(ids[1], "chromatophores", Some(ids[0])));
+        assert_eq!(gained(&view, &ice), ["Code gate", "Sentry"]);
     }
 }

@@ -781,6 +781,10 @@ pub fn look_closer(
         } else {
             Vec::new()
         };
+        let piece = table.scene.board.piece(&place.key);
+        let gained = piece.map(|piece| piece.gained.join(", "));
+        let gained = gained.filter(|kinds| !kinds.is_empty());
+        more.extend(gained.map(|kinds| More::note(format!("Now also: {kinds}"))));
         more.extend(refused.about(&place.key).map(|why| More {
             says: why.to_owned(),
             costs: Vec::new(),
@@ -814,7 +818,8 @@ pub fn look_closer(
     say_card(
         &mut commands,
         Closer,
-        (name, now),
+        name,
+        now,
         card,
         screen,
         card.0.x + card.1.x > screen.x,
@@ -871,11 +876,8 @@ fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
     });
     let mut all: Vec<More> = uses.collect();
     if place.hidden {
-        let servers = || table.scene.board.servers.iter();
-        let mut roots = servers().flat_map(|server| &server.root);
-        let mut ice = servers().flat_map(|server| &server.ice);
-        let root = roots.find(|card| card.id == place.key);
-        let ice = ice.find(|piece| piece.id == place.key);
+        let root = table.scene.board.in_root(&place.key);
+        let ice = table.scene.board.piece(&place.key);
         let advanced = root
             .map(|card| card.advancement)
             .or(ice.map(|piece| piece.advancement));
@@ -934,7 +936,8 @@ pub fn key_bar(wide: f32, colour: Color) -> impl Bundle {
 pub fn say_card(
     commands: &mut Commands,
     marker: impl Component,
-    (name, now): (Name, Option<u32>),
+    name: Name,
+    now: Option<u32>,
     (from, to): (Vec2, Vec2),
     screen: Vec2,
     on_left: bool,

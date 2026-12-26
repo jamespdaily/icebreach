@@ -722,7 +722,8 @@ pub fn read(
     say_card(
         &mut commands,
         Reading,
-        (name, None),
+        name,
+        None,
         (middle - half, middle + half),
         screen,
         // Never over the deck.
