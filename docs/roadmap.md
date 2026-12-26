@@ -35,7 +35,7 @@ and not agreed on.
    - The network alone hardly bluffs: in 1,000 games it advanced a trap twice or
      more about 60 times. The Corp that thinks ahead does: over 400 games it did
      so with 87 of its 220 traps, and 13% of the cards it advanced twice were
-     traps, or about a third with decks that brought one out.
+     traps, or 30% in the games where it had one in a remote.
    - Bluffing more wins nothing against a Runner like itself. Made to advance
      every trap twice, the network alone won 0.9 points more, give or take 1.6,
      over 2,474 games. Going out of its way to plant them cost it 2. A habit of
