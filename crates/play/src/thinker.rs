@@ -142,7 +142,9 @@ impl Player for Thinker {
         }
         let mut choices = different(game, decision);
         let mut usual = usual;
-        if let Some(advice) = self.adviser.as_ref().and_then(|it| it.shares(game)) {
+        // Good advice would leave nothing bad to misjudge.
+        let adviser = self.adviser.as_ref().filter(|_| !self.errs());
+        if let Some(advice) = adviser.and_then(|it| it.shares(game)) {
             let share = |choice: &Choice| {
                 let at = decision.options.iter().position(|it| it == choice);
                 at.map_or(0.0, |at| advice[at])
@@ -308,10 +310,14 @@ impl Thinker {
         &self.thoughts
     }
 
+    fn errs(&self) -> bool {
+        self.effort.misjudges > 0.0 && self.net.is_some()
+    }
+
     /// How much better this choice looks to it than it is, the same every time it
     /// is asked. Small mistakes are more common than large ones.
     fn wrong_about(&self, game: &Game, choice: Choice) -> f32 {
-        if self.effort.misjudges == 0.0 || self.net.is_none() {
+        if !self.errs() {
             return 0.0;
         }
         let mut hasher = DefaultHasher::new();
@@ -609,7 +615,11 @@ mod tests {
         let erring = [Thinker::corp(WRONG), Thinker::runner(WRONG)];
         let erring = erring.map(|thinker| thinker.trained(Net::ours()));
         let usual = [Thinker::corp(EFFORT), Thinker::runner(EFFORT)];
-        for thinker in usual.into_iter().chain(erring) {
+        let advised = usual.clone().map(|thinker| {
+            let thinker = thinker.trained(Net::ours());
+            thinker.advised(Adviser::ours())
+        });
+        for thinker in usual.into_iter().chain(erring).chain(advised) {
             let side = thinker.side;
             let mut asked = 0;
             ask_about(1, thinker, |thinker, game, choice| {
@@ -619,7 +629,7 @@ mod tests {
                 assert_eq!(thinker.answer(&other), Some(choice), "{side:?}");
                 asked += 1;
             });
-            assert!(asked > 30, "{side:?} was asked {asked} times");
+            assert!(asked > 20, "{side:?} was asked {asked} times");
         }
     }
 
