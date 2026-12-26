@@ -75,25 +75,6 @@ pub fn decks(setup: &Setup) -> Vec<Placed> {
         .collect()
 }
 
-/// The same, but this side's list is taken to be another.
-pub(crate) fn decks_with(
-    decks: &[Placed],
-    side: Side,
-    list: impl Iterator<Item = (&'static CardDef, usize)>,
-) -> Vec<Placed> {
-    let place = match side {
-        Side::Corp => DECKS[0],
-        Side::Runner => DECKS[1],
-    } as u8;
-    let others = decks.iter().filter(|card| card.place != place).copied();
-    let list = list.map(|(def, copies)| Placed {
-        card: number(def),
-        place,
-        count: copies as f32,
-    });
-    others.chain(list).collect()
-}
-
 impl Position {
     /// Everything on the table and in both hands. Players that think ahead only
     /// ever show it games they imagined, so it learns nothing it should not.
@@ -263,6 +244,9 @@ pub enum NetError {
     /// It does not know a card.
     #[error("it was trained without {0}")]
     UnknownCard(&'static str),
+    /// It knows a card that is not in the game.
+    #[error("it was trained with {0}, which is not in the game")]
+    NoSuchCard(String),
 }
 
 /// The first line of the file, which numbers follow.
@@ -284,30 +268,26 @@ pub struct Net {
     cards: Vec<f32>,
     width: usize,
     server: Layer,
-    hidden: Vec<Layer>,
+    hidden: Layers,
 }
 
 /// Every output is a weighted sum of all the inputs.
 #[derive(Clone, Debug)]
-pub(crate) struct Layer {
+struct Layer {
     /// All the weights of the first input, then of the next.
     weights: Vec<f32>,
     biases: Vec<f32>,
 }
 
 impl Layer {
-    pub(crate) fn read(
-        numbers: &mut impl Iterator<Item = f32>,
-        inputs: usize,
-        outputs: usize,
-    ) -> Self {
+    fn read(numbers: &mut impl Iterator<Item = f32>, inputs: usize, outputs: usize) -> Self {
         Self {
             weights: numbers.take(inputs * outputs).collect(),
             biases: numbers.take(outputs).collect(),
         }
     }
 
-    pub(crate) fn apply(&self, input: &[f32]) -> Vec<f32> {
+    fn apply(&self, input: &[f32]) -> Vec<f32> {
         let mut output = self.biases.clone();
         let weights = self.weights.chunks_exact(output.len());
         for (input, weights) in input.iter().zip(weights) {
@@ -326,9 +306,50 @@ fn add(to: &mut [f32], what: &[f32], times: f32) {
     }
 }
 
-pub(crate) fn cut_off_below_zero(numbers: &mut [f32]) {
+fn cut_off_below_zero(numbers: &mut [f32]) {
     for number in numbers {
         *number = number.max(0.0);
+    }
+}
+
+/// Layers that each go by what the one before makes of it, cut off below zero.
+#[derive(Clone, Debug)]
+pub(crate) struct Layers(Vec<Layer>);
+
+impl Layers {
+    /// How many numbers there are in layers of these sizes, from the inputs of
+    /// the first to the outputs of the last.
+    fn count(sizes: &[usize]) -> usize {
+        let layers = sizes.windows(2);
+        layers.map(|size| (size[0] + 1) * size[1]).sum()
+    }
+
+    fn take(numbers: &mut impl Iterator<Item = f32>, sizes: &[usize]) -> Self {
+        let layers = sizes.windows(2);
+        Self(
+            layers
+                .map(|size| Layer::read(numbers, size[0], size[1]))
+                .collect(),
+        )
+    }
+
+    /// Layers of these sizes, if these are exactly all of their numbers.
+    pub(crate) fn read(numbers: Vec<f32>, sizes: &[usize]) -> Result<Self, NetError> {
+        let (found, expected) = (numbers.len(), Self::count(sizes));
+        if found != expected {
+            return Err(NetError::Size { found, expected });
+        }
+        Ok(Self::take(&mut numbers.into_iter(), sizes))
+    }
+
+    pub(crate) fn apply(&self, input: &[f32]) -> Vec<f32> {
+        let [first, rest @ ..] = &self.0[..] else {
+            return input.to_vec();
+        };
+        rest.iter().fold(first.apply(input), |mut inner, layer| {
+            cut_off_below_zero(&mut inner);
+            layer.apply(&inner)
+        })
     }
 }
 
@@ -374,10 +395,9 @@ impl Net {
         let mut sizes = vec![into_hidden];
         sizes.extend(&heading.hidden);
         sizes.push(1);
-        let layers = sizes.windows(2).map(|size| (size[0] + 1) * size[1]);
         let expected = heading.cards.len() * width
             + (into_server + 1) * heading.server
-            + layers.sum::<usize>();
+            + Layers::count(&sizes);
         if numbers.len() != expected {
             let found = numbers.len();
             return Err(NetError::Size { found, expected });
@@ -399,10 +419,7 @@ impl Net {
             cards,
             width,
             server: Layer::read(&mut rest, into_server, heading.server),
-            hidden: sizes
-                .windows(2)
-                .map(|size| Layer::read(&mut rest, size[0], size[1]))
-                .collect(),
+            hidden: Layers::take(&mut rest, &sizes),
         })
     }
 
@@ -444,11 +461,7 @@ impl Net {
         }
         table.extend(all);
         table.extend(numbers);
-        for layer in &self.hidden[..self.hidden.len() - 1] {
-            table = layer.apply(&table);
-            cut_off_below_zero(&mut table);
-        }
-        let last = self.hidden[self.hidden.len() - 1].apply(&table)[0];
+        let last = self.hidden.apply(&table)[0];
         1.0 / (1.0 + (-last).exp())
     }
 }

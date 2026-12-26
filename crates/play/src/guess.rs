@@ -13,7 +13,7 @@ use icebreach_engine::{
 };
 
 use crate::deck_guess::in_sight;
-use crate::net::{Layer, NetError, cut_off_below_zero, numbers_after_heading};
+use crate::net::{Layers, NetError, numbers_after_heading};
 
 /// Numbers about a place and a card that could be there.
 pub const NUMBERS: usize = PLACE_NUMBERS + CARD_NUMBERS;
@@ -235,7 +235,7 @@ impl Facedown {
 /// What a trained network has learned about facedown cards.
 #[derive(Clone, Debug)]
 pub struct Guesser {
-    layers: Vec<Layer>,
+    layers: Layers,
 }
 
 static OURS: LazyLock<Guesser> = LazyLock::new(|| {
@@ -261,18 +261,8 @@ impl Guesser {
         if sizes.first() != Some(&NUMBERS) || sizes.last() != Some(&1) {
             return Err(NetError::Layout);
         }
-        let layers = || sizes.windows(2).map(|size| (size[0], size[1]));
-        let expected = layers().map(|(from, to)| (from + 1) * to).sum();
-        let found = numbers.len();
-        if found != expected {
-            return Err(NetError::Size { found, expected });
-        }
-        let mut numbers = numbers.into_iter();
-        Ok(Self {
-            layers: layers()
-                .map(|(from, to)| Layer::read(&mut numbers, from, to))
-                .collect(),
-        })
+        let layers = Layers::read(numbers, &sizes)?;
+        Ok(Self { layers })
     }
 
     /// How likely this card is to be each of these, to compare with each other,
@@ -281,22 +271,12 @@ impl Guesser {
     pub fn weights(&self, card: &Facedown, cards: &[&'static CardDef]) -> Vec<f32> {
         let scores: Vec<f32> = cards
             .iter()
-            .map(|def| self.score(card.as_card(def)))
+            .map(|def| self.layers.apply(&card.as_card(def))[0])
             .collect();
         let best = scores.iter().copied().fold(f32::MIN, f32::max);
         let shares: Vec<f32> = scores.iter().map(|score| (score - best).exp()).collect();
         let evenly = DOUBT * shares.iter().sum::<f32>() / shares.len() as f32;
         shares.iter().map(|share| share + evenly).collect()
-    }
-
-    fn score(&self, mut numbers: Vec<f32>) -> f32 {
-        for (at, layer) in self.layers.iter().enumerate() {
-            if at > 0 {
-                cut_off_below_zero(&mut numbers);
-            }
-            numbers = layer.apply(&numbers);
-        }
-        numbers[0]
     }
 }
 
@@ -307,27 +287,23 @@ mod tests {
     use super::*;
     use crate::decks::Matchup;
     use crate::runner::Runner;
-    use crate::{corp, scoreboard::Player};
+    use crate::{Scripted, scoreboard::play_and_tell};
 
-    /// Plays games and shows the Runner's view and memory at each of its choices.
+    /// Plays games and shows the Runner's memory at each of its choices.
     fn watch(seeds: std::ops::Range<u64>, mut check: impl FnMut(&Game, &Memory)) {
         for seed in seeds {
+            let mut memory = Memory::default();
             let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(seed);
-            let (mut game, _) = Game::new(setup).expect("the decks can be played");
-            let (mut runner, mut memory) = (Runner::default(), Memory::default());
-            while let Some(decision) = game.decision() {
-                if decision.side == Side::Runner {
+            let runner = &mut Runner::default();
+            play_and_tell(setup, &mut Scripted, runner, |game, events| {
+                for event in events {
+                    memory.saw(&event.seen_by(Side::Runner));
+                }
+                if game.decision().is_some_and(|it| it.side == Side::Runner) {
                     memory.looked(&game.view(Side::Runner));
-                    check(&game, &memory);
+                    check(game, &memory);
                 }
-                let choice = corp::answer(&game).or_else(|| runner.answer(&game));
-                let choice = choice.expect("a player answers its own decisions");
-                for event in game.choose(choice).expect("players make legal choices") {
-                    let event = event.seen_by(Side::Runner);
-                    runner.saw(&event);
-                    memory.saw(&event);
-                }
-            }
+            });
         }
     }
 

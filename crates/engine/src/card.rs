@@ -571,6 +571,18 @@ impl CardDef {
         )
     }
 
+    /// Whether the rules allow it to be installed there: as `ice` or in the root
+    /// of a server, which may be a `central` one.
+    #[must_use]
+    pub const fn can_be_in_server(&self, ice: bool, central: bool) -> bool {
+        match self.card_type {
+            CardType::Ice { .. } => ice,
+            CardType::Agenda { .. } | CardType::Asset { .. } => !ice && !central,
+            CardType::Upgrade { .. } => !ice,
+            _ => false,
+        }
+    }
+
     pub(crate) const fn memory(&self) -> u32 {
         match self.card_type {
             CardType::Program { memory, .. } => memory,

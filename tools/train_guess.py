@@ -14,6 +14,8 @@ import numpy as np
 import torch
 from torch import nn
 
+from train import write_net
+
 
 class Riddles:
     """For each facedown card every card it could be, one after another."""
@@ -89,11 +91,7 @@ def main():
         if step % max(1, steps // 5) == 0:
             print(f"{step:6}", *(f"{n:.3f}" for n in surprise(net, riddles, check)), flush=True)
     options.to.parent.mkdir(parents=True, exist_ok=True)
-    with open(options.to, "wb") as out:
-        out.write(json.dumps(sizes).encode() + b"\n")
-        for layer in layers:
-            for part in (layer.weight.T, layer.bias):
-                out.write(part.detach().contiguous().numpy().astype("<f4").tobytes())
+    write_net(options.to, sizes, [part for layer in layers for part in (layer.weight.T, layer.bias)])
     if options.test:
         test = Riddles(options.test)
         lost, right, even, lucky = surprise(net, test, torch.arange(len(test.was)))

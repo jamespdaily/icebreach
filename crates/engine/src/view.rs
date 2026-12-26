@@ -357,11 +357,13 @@ impl View {
                     }),
                     left_there: breach.map_or_else(Vec::new, |breach| {
                         let corp = &state.players[Side::Corp];
-                        let discard = corp.discard.iter().map(|discarded| &discarded.card);
-                        let central = corp.hand.iter().chain(&corp.deck).chain(discard);
-                        let still: Vec<_> = central.map(|card| card.id).collect();
+                        let there = |id| {
+                            let mut hidden = corp.hand.iter().chain(&corp.deck);
+                            let mut discard = corp.discard.iter();
+                            hidden.any(|card| card.id == id) || discard.any(|it| it.card.id == id)
+                        };
                         let left = breach.accessed.iter();
-                        let left = left.filter(|accessed| still.contains(&accessed.card.id));
+                        let left = left.filter(|accessed| there(accessed.card.id));
                         left.map(|accessed| accessed.seen_by(viewer)).collect()
                     }),
                 }

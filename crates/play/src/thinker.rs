@@ -113,7 +113,7 @@ impl Tried {
 impl Player for Thinker {
     fn answer(&mut self, game: &Game) -> Option<Choice> {
         let decision = game.decision().filter(|d| d.side == self.side)?;
-        self.memory.looked(&game.view(self.side));
+        self.looked(game);
         let usual = match self.side {
             Side::Corp => corp::answer(game),
             Side::Runner => self.runner.answer(game),
@@ -166,6 +166,19 @@ impl Thinker {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) const fn memory(&self) -> &Memory {
+        &self.memory
+    }
+
+    /// Takes in how things stand, if it has to decide now. Answering does this
+    /// too, so it is for games played back.
+    pub(crate) fn looked(&mut self, game: &Game) {
+        if game.decision().is_some_and(|it| it.side == self.side) {
+            self.memory.looked(&game.view(self.side));
+        }
+    }
+
     /// The same, going by what a network has learned and not by rules of thumb.
     #[must_use]
     pub fn trained(self, net: Arc<Net>) -> Self {
@@ -198,6 +211,7 @@ impl Thinker {
     /// and is only passed over for something clearly better.
     fn think(&self, game: &Game, usual: Choice, choices: Vec<Choice>) -> Choice {
         let last_turn = last_turn(game.turn() + self.effort.turns);
+        let deck = self.deck_guess(game);
         let mut tried: Vec<Tried> = [usual]
             .into_iter()
             .chain(choices.into_iter().filter(|choice| *choice != usual))
@@ -215,7 +229,7 @@ impl Thinker {
                 .map(|seed: u64| seed ^ ((game.choices_made() as u64) << 32))
                 .collect();
             let choices: Vec<Choice> = tried.iter().map(|tried| tried.choice).collect();
-            let results = self.imagine(game, &seeds, &choices, last_turn);
+            let results = self.imagine(game, &deck, &seeds, &choices, last_turn);
             for (tried, results) in tried.iter_mut().zip(results) {
                 let wrong = self.wrong_about(game, tried.choice);
                 tried
@@ -262,16 +276,14 @@ impl Thinker {
     fn imagine(
         &self,
         game: &Game,
+        deck: &DeckGuess,
         seeds: &[u64],
         choices: &[Choice],
         last_turn: u32,
     ) -> Vec<Vec<f32>> {
-        let judge = Judge::new(self.net.as_deref(), game);
-        let deck = self.deck_guess(game);
         let play = |seed: &u64| -> Vec<f32> {
-            let mut deck = deck.clone();
-            let imagined = game.imagine_with(*seed, &mut deck);
-            let judge = judge.with(self.side.opponent(), &deck);
+            let imagined = game.imagine_with(*seed, &mut deck.clone());
+            let judge = Judge::new(self.net.as_deref(), &imagined);
             let play = |choice: &Choice| {
                 let looks = play_on(imagined.clone(), *choice, self.runner_for(*seed), last_turn);
                 let looks = judge.outlook(&looks);
@@ -320,14 +332,6 @@ impl<'a> Judge<'a> {
     fn new(net: Option<&'a Net>, game: &Game) -> Self {
         Self {
             net: net.map(|net| (net, net::decks(game.setup()))),
-        }
-    }
-
-    /// The same for a game in which this side has the deck that was guessed.
-    fn with(&self, side: Side, guess: &DeckGuess) -> Self {
-        let net = self.net.as_ref();
-        Self {
-            net: net.map(|(net, decks)| (*net, net::decks_with(decks, side, guess.list()))),
         }
     }
 

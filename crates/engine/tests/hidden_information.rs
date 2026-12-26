@@ -136,6 +136,10 @@ fn a_game_can_be_imagined_with_another_deck() {
         fn elsewhere(&mut self, count: usize, _: &mut dyn FnMut() -> f32) -> Vec<&'static CardDef> {
             vec![cards::find("pharos").expect("it is in the game"); count]
         }
+
+        fn decklist(&self) -> Vec<(String, usize)> {
+            vec![("pharos".to_owned(), 40)]
+        }
     }
     let corp = corp_deck("palisade", 20).with("hedge_fund", 20);
     let runner = runner_deck("sure_gamble", 40);
@@ -143,7 +147,11 @@ fn a_game_can_be_imagined_with_another_deck() {
     install(&mut game, "palisade", Destination::Server(ServerId::Hq));
     play(&mut game, "hedge_fund");
     pass_to(&mut game, Side::Runner);
-    let corp = game.imagine_with(1, &mut AllIce).view(Side::Corp);
+    let imagined = game.imagine_with(1, &mut AllIce);
+    // Nor does the real list stay behind for anyone to find.
+    assert_eq!(imagined.setup().corp.cards, [("pharos".to_owned(), 40)]);
+    assert_eq!(imagined.setup().runner, game.setup().runner);
+    let corp = imagined.view(Side::Corp);
     let hand = corp.own.hand.iter().map(|card| card.def.id);
     let table = corp.in_servers().filter_map(|card| card.card.known);
     let hidden: Vec<_> = hand.chain(table.map(|card| card.def.id)).collect();

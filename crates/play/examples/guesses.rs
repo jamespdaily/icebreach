@@ -7,18 +7,15 @@
 //! `thinking` for ones that think ahead a little. `unseen` plays with the decks
 //! kept apart to test with.
 
-use std::collections::HashMap;
+use std::env;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::{env, thread};
 
 use icebreach_engine::{CardDef, Counter, Game, InstalledView, Side, View, cards};
+use icebreach_play::deck_guess::in_sight;
 use icebreach_play::guess::{Facedown, Memory};
 use icebreach_play::net::Net;
-use icebreach_play::scoreboard::{Player, play_and_tell};
+use icebreach_play::scoreboard::{Player, play_and_tell, share};
 use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
 
 /// No other games have these numbers.
@@ -49,44 +46,28 @@ fn main() {
         BufWriter::new(file)
     };
     let (mut riddles, mut answers) = (file("riddles.bin"), file("answers.bin"));
-    let next = AtomicU64::new(0);
-    let (send, played) = mpsc::sync_channel(64);
-    thread::scope(|scope| {
-        for _ in 0..thread::available_parallelism().map_or(1, |cores| cores.get()) {
-            let (send, next, decks) = (send.clone(), &next, &decks);
-            scope.spawn(move || {
-                loop {
-                    let number = next.fetch_add(1, Ordering::Relaxed);
-                    if number >= count {
-                        break;
-                    }
-                    let riddles = play(decks, thinking, number, first + number);
-                    send.send(riddles).expect("they are being written down");
-                }
-            });
-        }
-        drop(send);
-        for (done, game) in (1..).zip(played) {
-            for riddle in game {
-                let size = riddle.could_be.len() as u32;
-                for number in [riddle.game, riddle.was, size] {
-                    answers
-                        .write_all(&number.to_le_bytes())
-                        .expect("there is room");
-                }
-                for (copies, numbers) in &riddle.could_be {
-                    for number in [copies].into_iter().chain(numbers) {
-                        riddles
-                            .write_all(&number.to_le_bytes())
-                            .expect("there is room");
-                    }
+    // Some games at a time, so that their riddles are not all held at once.
+    let some = 200;
+    for from in (0..count).step_by(some) {
+        let to = count.min(from + some as u64);
+        let played = share(from..to, |number| {
+            play(&decks, thinking, number, first + number)
+        });
+        for riddle in played.into_iter().flatten() {
+            let size = riddle.could_be.len() as u32;
+            for number in [riddle.game, riddle.was, size] {
+                let written = answers.write_all(&number.to_le_bytes());
+                written.expect("there is room");
+            }
+            for (copies, numbers) in &riddle.could_be {
+                for number in [copies].into_iter().chain(numbers) {
+                    let written = riddles.write_all(&number.to_le_bytes());
+                    written.expect("there is room");
                 }
             }
-            if done % (count / 10).max(1) == 0 {
-                println!("{done} of {count} games");
-            }
         }
-    });
+        println!("{to} of {count} games");
+    }
     riddles.flush().expect("there is room");
     answers.flush().expect("there is room");
 }
@@ -101,7 +82,7 @@ fn play(decks: &DeckPool, thinking: bool, number: u64, seed: u64) -> Vec<Riddle>
     let kinds = Runner::kinds();
     let (mut corp, mut runner): (Box<dyn Player>, Box<dyn Player>) = if thinking {
         (
-            Box::new(Thinker::corp(effort).trained(Arc::clone(&Net::ours()))),
+            Box::new(Thinker::corp(effort).trained(Net::ours())),
             Box::new(Thinker::runner(effort).trained(Net::ours())),
         )
     } else {
@@ -167,36 +148,15 @@ fn riddle(
 }
 
 /// The Corp's cards that the Runner has not seen where they are now.
-fn unseen(game: &Game, view: &View, facedown: &[Facedown]) -> Vec<(&'static CardDef, u32)> {
-    let mut left: HashMap<&str, u32> = HashMap::new();
-    for (id, copies) in &game.setup().corp.cards {
-        left.insert(id, *copies as u32);
-    }
-    let faceup = view
-        .in_servers()
-        .filter_map(|c| c.card.known.map(|card| card.def));
-    let gone = [
-        &view.opponent.discard,
-        &view.opponent.removed,
-        &view.opponent.score_area,
-    ];
-    let gone = gone
-        .into_iter()
-        .chain([&view.own.score_area])
-        .flatten()
-        .map(|card| card.def);
-    for def in faceup
-        .chain(gone)
-        .chain(facedown.iter().filter_map(|card| card.known))
-    {
-        if let Some(copies) = left.get_mut(def.id) {
-            *copies = copies.saturating_sub(1);
-        }
-    }
-    let all = cards::all()
-        .iter()
-        .filter_map(|def| Some((def, *left.get(def.id)?)));
-    all.filter(|(_, copies)| *copies > 0).collect()
+fn unseen(game: &Game, view: &View, facedown: &[Facedown]) -> Vec<(&'static CardDef, usize)> {
+    let mut seen = in_sight(view);
+    seen.extend(facedown.iter().filter_map(|card| card.known));
+    let list = game.setup().corp.cards.iter();
+    let left = list.filter_map(|(id, copies)| {
+        let seen = seen.iter().filter(|def| def.id == id).count();
+        Some((cards::find(id)?, copies.saturating_sub(seen)))
+    });
+    left.filter(|(_, copies)| *copies > 0).collect()
 }
 
 /// Whether the rules let this card be there.
@@ -211,8 +171,5 @@ fn fits(view: &View, installed: &InstalledView, def: &CardDef) -> bool {
         .iter()
         .any(|ice| ice.card.id == installed.card.id);
     let advanced = installed.counters[Counter::Advancement] > 0;
-    def.is_ice() == ice
-        && !def.is_playable()
-        && (ice || server.id.is_remote() || !def.fills_a_remote())
-        && (!advanced || def.is_advanceable())
+    def.can_be_in_server(ice, !server.id.is_remote()) && (!advanced || def.is_advanceable())
 }
