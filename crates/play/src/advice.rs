@@ -634,8 +634,13 @@ impl Adviser {
 ///
 /// Nor is it asked which subroutine to resolve: two pieces of ice that resolve
 /// each other's can go round for ever, and the Corp has to end that [10.1.6].
+///
+/// Nor how to get past a piece of ice, which takes many steps that are no good
+/// without each other. The practice Runner already finds the cheapest way.
+///
+/// `view` is that of the player who has to decide.
 #[must_use]
-pub fn is_for_advice(decision: &Decision) -> bool {
+pub fn is_for_advice(decision: &Decision, view: &View) -> bool {
     let is_dull = matches!(
         decision.kind,
         DecisionKind::Name
@@ -647,19 +652,26 @@ pub fn is_for_advice(decision: &Decision) -> bool {
             | DecisionKind::PayAsMany
             | DecisionKind::MakeRoom
     );
-    !is_dull && decision.options.len() > 1
+    let at_ice = || view.run.as_ref().is_some_and(|run| run.encounter.is_some());
+    let is_breaking =
+        decision.kind == DecisionKind::Window && decision.side == Side::Runner && at_ice();
+    !is_dull && decision.options.len() > 1 && !is_breaking
 }
 
 impl Adviser {
     /// How good each option of the game's decision looks, if it is one to give
     /// advice on.
     fn look_at(&self, game: &Game) -> Option<Vec<f32>> {
-        let decision = game.decision().filter(|decision| is_for_advice(decision))?;
+        let decision = game.decision()?;
+        let view = game.view(decision.side);
+        if !is_for_advice(decision, &view) {
+            return None;
+        }
         let deck = match decision.side {
             Side::Corp => &game.setup().corp,
             Side::Runner => &game.setup().runner,
         };
-        let question = Question::new(&game.view(decision.side), deck, decision);
+        let question = Question::new(&view, deck, decision);
         Some(self.scores(&question))
     }
 
@@ -677,12 +689,35 @@ impl Adviser {
     /// if it is a decision to give advice on.
     #[must_use]
     pub fn shares(&self, game: &Game) -> Option<Vec<f32>> {
-        let scores = self.look_at(game)?;
-        let most = scores.iter().copied().fold(f32::MIN, f32::max);
-        let shares: Vec<f32> = scores.iter().map(|score| (score - most).exp()).collect();
-        let all: f32 = shares.iter().sum();
-        Some(shares.iter().map(|share| share / all).collect())
+        Some(shares(&self.look_at(game)?))
     }
+
+    /// A choice made by lot, the likelier the better it looks. `dice` is from 0
+    /// to 1.
+    #[must_use]
+    pub fn by_lot(&self, game: &Game, dice: f32) -> Option<Choice> {
+        let chosen = draw(&self.shares(game)?, dice);
+        Some(game.decision()?.options[chosen])
+    }
+}
+
+/// How likely each option is to be chosen that looks this good.
+#[must_use]
+pub fn shares(scores: &[f32]) -> Vec<f32> {
+    let most = scores.iter().copied().fold(f32::MIN, f32::max);
+    let shares: Vec<f32> = scores.iter().map(|score| (score - most).exp()).collect();
+    let all: f32 = shares.iter().sum();
+    shares.iter().map(|share| share / all).collect()
+}
+
+/// Which of these is drawn. `dice` is from 0 to 1.
+#[must_use]
+pub fn draw(shares: &[f32], mut dice: f32) -> usize {
+    let drawn = shares.iter().position(|share| {
+        dice -= share;
+        dice < 0.0
+    });
+    drawn.unwrap_or(shares.len() - 1)
 }
 
 /// A player who takes the advice, and otherwise does what another would.
@@ -719,7 +754,10 @@ mod tests {
         let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(3);
         let (mut asked, mut seed) = (0, 0);
         play_and_tell(setup, &mut Scripted, &mut Runner::default(), |game, _| {
-            let Some(decision) = game.decision().filter(|it| is_for_advice(it)) else {
+            let Some(decision) = game
+                .decision()
+                .filter(|it| is_for_advice(it, &game.view(it.side)))
+            else {
                 return;
             };
             let deck = &game.setup().corp;

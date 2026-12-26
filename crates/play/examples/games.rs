@@ -5,10 +5,12 @@
 //!
 //! The first word is who plays: `simple` for the scripted players, or
 //! `thinking` for ones that think ahead a little, which takes about 200 times
-//! as long. After that, in any order: `unseen` to play with the decks kept apart
+//! as long, or `advised` for ones that do what a network from
+//! `tools/self_play.py` suggests. After that, in any order: `unseen` to play with the decks kept apart
 //! to test with, and to have nobody stray from what they would do; a `.json` file
-//! from `tools/pick_decks.py` with decks to use instead of the game's own; and a
-//! `.bin` file with a trained network for the thinking ones to go by.
+//! from `tools/pick_decks.py` with decks to use instead of the game's own; `from=`
+//! and the number of the first game, if not 0; and a
+//! `.bin` file with a trained network for the thinking or advised ones to go by.
 //!
 //! With `REPLAY` set to a game's number only that one is played and told of.
 
@@ -23,6 +25,7 @@ use std::{env, mem, panic, thread};
 
 use icebreach_engine::{CardDef, CardType, Choice, DecisionKind, Deck, Event, Game};
 use icebreach_engine::{Setup, Side, cards};
+use icebreach_play::advice::Adviser;
 use icebreach_play::net::{self, Net, Placed, Position, words};
 use icebreach_play::scoreboard::{Player, play_and_tell};
 use icebreach_play::watch::Watch;
@@ -83,6 +86,26 @@ struct Plan {
     unseen: bool,
     decks: DeckPool,
     net: Option<Arc<Net>>,
+    adviser: Option<Arc<Adviser>>,
+}
+
+/// Does what a network suggests, the likelier the better it looks.
+struct ByLot {
+    adviser: Arc<Adviser>,
+    otherwise: Box<dyn Player>,
+    dice: Dice,
+}
+
+impl Player for ByLot {
+    fn answer(&mut self, game: &Game) -> Option<Choice> {
+        let usual = self.otherwise.answer(game)?;
+        let dice = (self.dice.roll() >> 40) as f32 / (1 << 24) as f32;
+        Some(self.adviser.by_lot(game, dice).unwrap_or(usual))
+    }
+
+    fn saw(&mut self, event: &Event) {
+        self.otherwise.saw(event);
+    }
 }
 
 /// What is kept of a game.
@@ -102,6 +125,7 @@ fn main() {
     let count: u64 = count.parse().expect("a number of games");
     let ending = |ending: &str| rest.iter().find(|arg| arg.ends_with(ending));
     let unseen = rest.iter().any(|arg| arg == "unseen");
+    let network = ending(".bin").map(|file| fs::read(file).expect("the network can be read"));
     let plan = Plan {
         thinking: kind == "thinking",
         unseen,
@@ -112,16 +136,21 @@ fn main() {
             }
             None => DeckPool::built_in(unseen),
         },
-        net: ending(".bin").map(|file| {
-            let file = fs::read(file).expect("the network can be read");
-            Arc::new(Net::read(&file).expect("it is a network"))
+        net: network
+            .as_ref()
+            .filter(|_| kind != "advised")
+            .map(|file| Arc::new(Net::read(file).expect("it is a network"))),
+        adviser: network.as_ref().filter(|_| kind == "advised").map(|file| {
+            Arc::new(Adviser::read(file).expect("it is a network that suggests moves"))
         }),
     };
     if let Ok(number) = env::var("REPLAY") {
         played(&plan, number.parse().expect("a number of a game"));
         return;
     }
-    let next = AtomicU64::new(0);
+    let from = rest.iter().find_map(|arg| arg.strip_prefix("from="));
+    let from: u64 = from.map_or(0, |from| from.parse().expect("a number to deal from"));
+    let next = AtomicU64::new(from);
     let to = Path::new(to);
     fs::create_dir_all(to).expect("the folder can be made");
     describe_cards(&to.join("cards.json"));
@@ -135,7 +164,7 @@ fn main() {
             scope.spawn(move || {
                 loop {
                     let number = next.fetch_add(1, Ordering::Relaxed);
-                    if number >= count {
+                    if number >= from + count {
                         break;
                     }
                     let game = panic::catch_unwind(|| played(plan, number));
@@ -171,7 +200,8 @@ fn main() {
 
 /// Plays the game of this number.
 fn played(plan: &Plan, number: u64) -> Kept {
-    let kind = u64::from(plan.thinking) * 2 + u64::from(plan.unseen);
+    let advised = plan.adviser.is_some();
+    let kind = u64::from(advised) * 4 + u64::from(plan.thinking) * 2 + u64::from(plan.unseen);
     // Games of another kind get numbers of their own as well.
     let seed = FIRST_SEED * (1 + kind) + number;
     let mut dice = Dice(seed);
@@ -187,7 +217,14 @@ fn played(plan: &Plan, number: u64) -> Kept {
         false => [0, 5, 15][dice.below(3)],
     };
     let mut straying = |player: Box<dyn Player>| Straying {
-        player,
+        player: match &plan.adviser {
+            Some(adviser) => Box::new(ByLot {
+                adviser: Arc::clone(adviser),
+                otherwise: player,
+                dice: Dice(dice.roll()),
+            }),
+            None => player,
+        },
         percent,
         dice: Dice(dice.roll()),
     };

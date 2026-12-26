@@ -55,13 +55,30 @@ pub fn play_and_tell(
     setup: Setup,
     corp: &mut dyn Player,
     runner: &mut dyn Player,
-    mut tell: impl FnMut(&Game, &[Event]),
+    tell: impl FnMut(&Game, &[Event]),
 ) -> Played {
     let seed = setup.seed;
+    let played = play_for(u32::MAX, setup, corp, runner, tell);
+    played.unwrap_or_else(|| panic!("game {seed} never ended"))
+}
+
+/// As [`play_and_tell`], or nothing if it is not over after this many turns.
+/// Players who are still learning can go on for ever.
+///
+/// # Panics
+///
+/// If a player leaves its own decision unanswered.
+pub fn play_for(
+    turns: u32,
+    setup: Setup,
+    corp: &mut dyn Player,
+    runner: &mut dyn Player,
+    mut tell: impl FnMut(&Game, &[Event]),
+) -> Option<Played> {
     let (mut game, _) = Game::new(setup).expect("the decks can be played");
     tell(&game, &[]);
     for _ in 0..MOST_CHOICES {
-        let Some(decision) = game.decision() else {
+        let Some(decision) = game.decision().filter(|_| game.turn() <= turns) else {
             break;
         };
         let choice = match decision.side {
@@ -77,13 +94,11 @@ pub fn play_and_tell(
         tell(&game, &events);
     }
     let view = game.view(Side::Corp);
-    Played {
-        outcome: game
-            .outcome()
-            .unwrap_or_else(|| panic!("game {seed} never ended")),
+    Some(Played {
+        outcome: game.outcome()?,
         turns: view.turn,
         points: (view.own.points, view.opponent.points),
-    }
+    })
 }
 
 /// Plays a game for each seed from 1 to `games`, on every core there is. The

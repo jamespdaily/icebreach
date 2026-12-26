@@ -9,6 +9,9 @@ worse it does less, a small step at a time (proximal policy optimisation). What
 it likes keeps being a little spread out, so that it goes on trying things and
 nobody can count on what it does.
 
+How good a game looks is told by the network in crates/play/src/net.rs, which goes
+on learning now and then from how these players' games end.
+
 Every few rounds a version is kept in the folder, which is also who it plays
 against later. Build the example with `--release` first. Needs numpy and torch.
 """
@@ -18,6 +21,7 @@ import pathlib
 import random
 import shutil
 import subprocess
+import sys
 import time
 
 import torch
@@ -39,6 +43,27 @@ def play(options, number, games, player):
         stdout=subprocess.DEVNULL,
     )
     return Questions(folder)
+
+
+def teach_judge(options, number, player):
+    """Has the network that tells how good a game looks learn from whole games."""
+    folder = options.folder / "judging"
+    shutil.rmtree(folder, ignore_errors=True)
+    subprocess.run(
+        [EXAMPLES / "games", "advised", str(options.judged), folder, options.decks]
+        + [player, f"from={number * options.judged}"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    judge = options.folder / "judge.bin"
+    told = subprocess.run(
+        [sys.executable, pathlib.Path(__file__).parent / "train.py", folder, judge]
+        + ["--start", judge.with_suffix(".pt"), "--rounds", "1", "--rate", "5e-4"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    print("     the judge:", told.stdout.splitlines()[-1].strip(), flush=True)
 
 
 def learn(net, adam, questions, options):
@@ -89,6 +114,9 @@ def main():
     parser.add_argument("--rate", type=float, default=3e-4)
     parser.add_argument("--step", type=float, default=0.2)
     parser.add_argument("--curiosity", type=float, default=0.01)
+    parser.add_argument("--judge", help="the network that tells how good a game looks, a .pt")
+    parser.add_argument("--judged", type=int, default=20000, help="games it learns from each time")
+    parser.add_argument("--judge-every", type=int, default=20)
     parser.add_argument("--keep-every", type=int, default=10)
     parser.add_argument("--opponents", type=int, default=4, help="older versions in a round")
     options = parser.parse_args()
@@ -101,12 +129,19 @@ def main():
     net.eval()
     adam = torch.optim.Adam(net.parameters(), lr=options.rate, eps=1e-5)
     net.write(now, about.described)
+    judge = options.folder / "judge.bin"
+    if options.judge:
+        shutil.copy(options.judge, judge.with_suffix(".pt"))
     for number in range(options.first, options.first + options.rounds):
         began = time.time()
+        if options.judge and (number - options.first) % options.judge_every == 0:
+            teach_judge(options, number, now)
+            began = time.time()
         kept = sorted(options.folder.glob("kept-*.bin"))
         # The newest is the most like it, and the others are any.
         older = kept[-1:] + random.sample(kept[:-1], min(len(kept[:-1]), options.opponents - 1))
-        questions = play(options, number, options.games, ["learning", now, *older])
+        player = ["learning", now, *older] + [f"judge={judge}"] * bool(options.judge)
+        questions = play(options, number, options.games, player)
         played = time.time() - began
         unsure, moved = learn(net, adam, questions, options)
         net.write(now, questions.described)
