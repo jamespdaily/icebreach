@@ -14,6 +14,7 @@
 use std::env;
 
 use icebreach_engine::Side;
+use icebreach_play::advice::Adviser;
 use icebreach_play::net::Net;
 use icebreach_play::scoreboard::{Played, Player, Series, play_and_tell, share};
 use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
@@ -50,12 +51,16 @@ impl Who {
         match (self, side) {
             (Self::Rules, Side::Corp) => Box::new(Scripted),
             (Self::Rules, Side::Runner) => Box::new(Runner::default()),
-            (Self::Thinks(effort), Side::Corp) => {
-                Box::new(Thinker::corp(effort).trained(Net::ours()))
-            }
-            (Self::Thinks(effort), Side::Runner) => {
-                Box::new(Thinker::runner(effort).trained(Net::ours()))
-            }
+            (Self::Thinks(effort), Side::Corp) => Box::new(
+                Thinker::corp(effort)
+                    .trained(Net::ours())
+                    .advised(Adviser::ours()),
+            ),
+            (Self::Thinks(effort), Side::Runner) => Box::new(
+                Thinker::runner(effort)
+                    .trained(Net::ours())
+                    .advised(Adviser::ours()),
+            ),
         }
     }
 }

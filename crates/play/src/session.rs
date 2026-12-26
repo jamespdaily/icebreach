@@ -12,6 +12,7 @@ use icebreach_engine::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::advice::Adviser;
 use crate::corp;
 use crate::decks::Matchup;
 use crate::log::{Log, Writer};
@@ -96,7 +97,9 @@ impl Opponent {
             Side::Runner => Thinker::corp(effort),
             Side::Corp => Thinker::runner(effort),
         };
-        Self::Thinking(Box::new(thinker.trained(Net::ours())))
+        Self::Thinking(Box::new(
+            thinker.trained(Net::ours()).advised(Adviser::ours()),
+        ))
     }
 }
 
