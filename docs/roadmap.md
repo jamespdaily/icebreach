@@ -32,13 +32,20 @@ and not agreed on.
    the scripted players. The network that judges games learned along with it. Over
    200 deals the new Runner won 60% against the old Corp, and the new Corp 65%
    against that Runner, where the old one won 40%.
-   - The Corp hardly bluffs yet. In 1,000 games of the network alone it advanced
-     a trap twice or more about 60 times, fewer than halfway through its
-     training. Over 90% of what it has advanced twice is an agenda.
-   - A bluff only pays against a Runner that believes it. Still open: training
-     the guessing of hidden cards again on these games.
-6. **A small transformer**, against the simple network at equal thinking time.
-   It stays only if it wins. If a big one is better still, it teaches a small one.
+   - The network alone hardly bluffs: in 1,000 games it advanced a trap twice or
+     more about 60 times. The Corp that thinks ahead does: over 400 games it did
+     so with 87 of its 220 traps, and 13% of the cards it advanced twice were
+     traps, or about a third with decks that brought one out.
+   - Bluffing more wins nothing against a Runner like itself. Made to advance
+     every trap twice, the network alone won 0.9 points more, give or take 1.6,
+     over 2,474 games. Going out of its way to plant them cost it 2. A habit of
+     advancing 3 traps in 4 hardly changed the Corp that thinks ahead, so it was
+     left out.
+6. **A small transformer.** Tried as the network that judges games, and left out.
+   Both learned from the same 100,000 games. With decks neither had seen it told
+   who would win as well as the simple one and no better: 82.3% in the right
+   order against 82.2%, with a surprise of 0.4775 against 0.4773. It took 14
+   times as long to train. A much larger one was not tried.
 7. **Difficulty levels.** Built: Easy, Normal and Hard. All think ahead just as
    far and see no hidden cards; the weaker ones misjudge which choice is better.
    Only Hard leaves out the moves that the network that suggests moves thinks
