@@ -728,3 +728,38 @@ fn stoneship_draws_2_or_charges() {
     }
     assert_eq!(strength(&game, diver), Some(2));
 }
+
+/// Virtuoso goes into HQ once the run is over, and Ganked! there leads to ice.
+#[test]
+fn boomerang_breaks_ice_that_is_met_after_a_run() {
+    let mut game = table(&["ganked", "tithe"], &["virtuoso", "boomerang"]);
+    let tithe = install(&mut game, "tithe", HQ);
+    quietly(&mut game, Side::Runner);
+    save_up(&mut game, 8);
+    install(&mut game, "virtuoso", RIG);
+    let boomerang = install(&mut game, "boomerang", RIG);
+    if offers(&game, Choice::Target(tithe)) {
+        choose(&mut game, Choice::Target(tithe));
+    }
+    ready_to_act(&mut game);
+    face(&mut game, ServerId::Hq, tithe);
+    through(&mut game, &[]);
+    quietly(&mut game, Side::Corp);
+    install(&mut game, "ganked", HQ);
+    mark(&mut game, ServerId::Archives, 0);
+    run(&mut game, ServerId::Archives);
+    while !can_use(&game, boomerang, 1) {
+        let options = &game.decision().expect("the game goes on").options;
+        let least = [Choice::Option(0), Choice::Continue, Choice::Pass];
+        let least = least.into_iter().find(|choice| options.contains(choice));
+        let choice = least.unwrap_or(options[0]);
+        choose(&mut game, choice);
+    }
+    assert!(game.view(Side::Runner).run.is_none());
+    assert_eq!(break_all(&mut game, boomerang, 1), 2);
+    // There is no run for it to come back after.
+    let heap = common::heap(&game);
+    assert!(heap.contains(&"boomerang"));
+    through(&mut game, &[]);
+    assert_eq!(common::heap(&game), heap);
+}

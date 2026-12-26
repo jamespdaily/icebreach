@@ -81,8 +81,9 @@ pub(crate) struct Installing {
     pub side: Side,
     pub card: Card,
     pub at: Destination,
-    /// Whether it goes just inward of the Runner's position.
-    pub inward: bool,
+    /// The position it takes among the ice of its server, moving what is there
+    /// outward, or nothing if it goes outermost.
+    pub position: Option<usize>,
     pub price: Price,
     /// Whether the Corp installs it face up, as only agendas can be.
     pub faceup: bool,
@@ -944,7 +945,7 @@ impl State {
             side,
             card,
             at,
-            inward: false,
+            position: None,
             price,
             faceup: false,
             for_nothing: false,
@@ -1117,7 +1118,7 @@ impl State {
             side,
             card,
             at,
-            inward,
+            position,
             faceup,
             ..
         } = installing;
@@ -1162,10 +1163,13 @@ impl State {
                 }
             }
         };
-        if inward {
-            let run = self.run.as_mut().expect("a run is in progress");
-            place.insert(run.inward, installed);
-            run.inward += 1;
+        if let Some(position) = position {
+            place.insert(position, installed);
+            // It is ahead of a Runner who is where it goes or further out.
+            let here = self.run.as_mut().filter(|run| Some(run.server) == server);
+            if let Some(run) = here.filter(|run| position <= run.inward) {
+                run.inward += 1;
+            }
         } else {
             place.push(installed);
         }
@@ -1305,17 +1309,33 @@ impl State {
         self.toss(&[card], Whence::Rig, Some(card.def.side));
     }
 
+    /// The server that a piece of ice protects, and its position there.
+    pub fn ice_position(&self, id: ObjectId) -> Option<(ServerId, usize)> {
+        self.servers.iter().find_map(|server| {
+            let position = server.ice.iter().position(|ice| ice.card.id == id)?;
+            Some((server.id, position))
+        })
+    }
+
     pub fn uninstall(&mut self, id: ObjectId) -> Installed {
         let server = self.whereabouts(id);
-        let position = self
-            .attacked()
-            .and_then(|server| server.ice.iter().position(|ice| ice.card.id == id));
+        let position = self.ice_position(id).map(|(_, position)| position);
         if let Some(run) = &mut self.run {
             if run.ice == Some(id) {
                 run.ice = None;
-            } else if position.is_some_and(|position| position < run.inward) {
+            } else if server == Some(run.server)
+                && position.is_some_and(|position| position < run.inward)
+            {
                 run.inward -= 1;
             }
+        }
+        // Ice can leave to make room for what is being installed.
+        if let Some(installing) = &mut self.installing
+            && server.map(Destination::Server) == Some(installing.at)
+            && let Some(next) = &mut installing.position
+            && position.is_some_and(|position| position < *next)
+        {
+            *next -= 1;
         }
         let uninstalled = self
             .servers

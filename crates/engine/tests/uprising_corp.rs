@@ -284,6 +284,34 @@ fn ganked_sends_the_runner_back_to_the_ice_and_then_on_with_the_breach() {
     assert!(!ended(&events));
 }
 
+/// The Runner has long passed all the ice by then.
+#[test]
+fn bran_installs_next_to_itself_when_ganked_sends_the_runner_back() {
+    let at = Destination::Server(ServerId::Archives);
+    let mut game = table(&["ganked", "palisade", "bran_1_0", "tithe"], &[]);
+    install(&mut game, "ganked", at);
+    let palisade = install(&mut game, "palisade", at);
+    let bran = install(&mut game, "bran_1_0", at);
+    while credits(&game, Side::Corp) < 8 {
+        a_turn_later(&mut game);
+    }
+    quietly(&mut game, Side::Runner);
+    common::face(&mut game, ServerId::Archives, bran);
+    for _ in 0..3 {
+        common::break_all(&mut game, bran, 0);
+    }
+    let tithe = common::in_hand(&game, Side::Corp, "tithe");
+    let choices = [
+        Choice::Option(0),
+        Choice::Target(bran),
+        Choice::Target(tithe),
+    ];
+    let events = common::through(&mut game, &choices);
+    assert_eq!(encounters(&events), ["bran_1_0"]);
+    let ice = common::ice_on(&game, ServerId::Archives);
+    assert_eq!((ice.len(), ice[0], ice[2]), (3, palisade, bran));
+}
+
 #[test]
 fn earth_station_charges_for_runs_and_turns_over() {
     let sea = "earth_station_sea_headquarters";
