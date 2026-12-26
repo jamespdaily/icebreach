@@ -26,7 +26,7 @@ What works today:
 - A deck editor that knows the deckbuilding rules, suggests cards that go
   together and says why, and shows what a deck is short of.
 - Published decks from [NetrunnerDB](https://netrunnerdb.com), to browse, keep
-  and play, each with its author and a link to its page.
+  and play, each with its author, its likes and a link to its page.
 - A log of everything both players did, during a game and after it.
 - Saving a game and picking it up again.
 
@@ -90,6 +90,14 @@ with new cards in them, count again:
 
 ```
 cargo run --release -p icebreach-play --example published -- games/decks.json crates/play/nets/published.bin
+```
+
+The deck browser knows how decks are liked from a file that comes with the game,
+and asks for the latest days itself. Now and then, bring the file up to date:
+
+```
+git clone --depth 1 https://github.com/Null-Signal-Games/netrunner-cards-json
+python tools/fetch_likes.py netrunner-cards-json games/likes
 ```
 
 This is an unofficial, non-commercial fan project. `CREDITS.md` lists the

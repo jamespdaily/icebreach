@@ -25,6 +25,7 @@ mod hud;
 mod layout;
 mod lesson;
 mod library;
+mod likes;
 mod log;
 mod menu;
 mod mesh;

@@ -14,6 +14,7 @@ use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
 use crate::lesson;
+use crate::likes::Stats;
 use crate::menu::spot;
 use crate::result;
 use crate::shafts::ServerPad;
@@ -34,6 +35,8 @@ const VIRUS: Color = Color::srgb(1.0, 0.55, 0.22);
 const POWER: Color = Color::srgb(0.45, 0.85, 1.0);
 /// Something that is bad for whoever has it.
 pub const WARNING: Color = Color::srgb(1.0, 0.72, 0.2);
+/// Of the sign for being liked.
+const HEART: Color = Color::srgb(1.0, 0.45, 0.58);
 pub const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 
 /// Every size that words are written in, so that the same kind of thing always
@@ -93,6 +96,10 @@ pub struct Letters {
     trash: Handle<Image>,
     recurring: Handle<Image>,
     link: Handle<Image>,
+    like: Handle<Image>,
+    favourite: Handle<Image>,
+    comment: Handle<Image>,
+    tournament: Handle<Image>,
 }
 
 impl FromWorld for Letters {
@@ -116,6 +123,10 @@ impl FromWorld for Letters {
             trash: symbol("trash_ability"),
             recurring: symbol("recurring"),
             link: symbol("link"),
+            like: symbol("like"),
+            favourite: symbol("favourite"),
+            comment: symbol("comment"),
+            tournament: symbol("tournament"),
         }
     }
 }
@@ -216,6 +227,47 @@ impl Letters {
     /// The arrow that begins every subroutine.
     pub fn subroutine(&self) -> impl Bundle + use<> {
         self.symbol(&self.subroutine, 23.0, INK)
+    }
+
+    /// That a deck was played in a tournament and how many people like it, if
+    /// so, before other small words.
+    pub fn liked(&self, row: &mut ChildSpawnerCommands, stats: Stats) {
+        if stats.tournament {
+            row.spawn(self.symbol(&self.tournament, 17.0, WARNING));
+        }
+        if stats.likes > 0 {
+            self.counted(row, (&self.like, HEART), stats.likes);
+        }
+    }
+
+    /// All that people made of a deck.
+    pub fn made_of(&self, row: &mut ChildSpawnerCommands, stats: Stats) {
+        for (image, colour, count) in [
+            (&self.like, HEART, stats.likes),
+            (&self.favourite, SOFT, stats.favourites),
+            (&self.comment, SOFT, stats.comments),
+        ] {
+            self.counted(row, (image, colour), count);
+        }
+        if stats.tournament {
+            row.spawn(self.symbol(&self.tournament, 18.0, WARNING));
+            row.spawn(self.text("Tournament deck", Size::Small, WARNING));
+        }
+    }
+
+    fn counted(
+        &self,
+        row: &mut ChildSpawnerCommands,
+        (image, colour): (&Handle<Image>, Color),
+        count: u32,
+    ) {
+        row.spawn(self.symbol(image, 16.0, colour));
+        let count = self.text(&count.to_string(), Size::Small, INK);
+        let after = Node {
+            margin: UiRect::right(px(5)),
+            ..default()
+        };
+        row.spawn((count, after));
     }
 
     /// What something costs, after its name.

@@ -648,7 +648,8 @@ The game symbols in `crates/desktop/art/symbols` and the faction glyphs in
 from their Visual Assets pack, under
 [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/). The
 symbols in `crates/desktop/assets/symbols` are the pack's drawings saved as small
-pictures, in white. The faction glyphs are painted on the desktop version's backgrounds, in
+pictures, in white, but for `like`, `favourite`, `comment` and `tournament`, which
+were drawn for this game. The faction glyphs are painted on the desktop version's backgrounds, in
 their own colours or in one flat colour.
 
 ## Fonts

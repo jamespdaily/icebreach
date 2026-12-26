@@ -28,6 +28,7 @@ use crate::helper::{
 };
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
 use crate::library::{DeckId, Library, Shelved, side_of};
+use crate::likes::{Sort, Stats, this_year};
 use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, spot};
 use crate::netrunnerdb::{Paste, Published, Search, Site, State, begins_word, open_page};
 use crate::table::TEAL;
@@ -67,6 +68,10 @@ pub enum Act {
     Of(Option<Faction>),
     /// Leaves out decks with cards that are not in the game, or shows them.
     Whole,
+    /// Puts the published decks in another order.
+    Sort(Sort),
+    /// Leaves out decks that were not in a tournament, or shows them.
+    Tournament,
     /// Looks further on NetrunnerDB, or tries once more.
     LookOn,
     /// Deletes the deck the second time it is asked to.
@@ -112,6 +117,8 @@ struct Wanted {
     words: String,
     /// Those with cards that are not in the game too.
     incomplete: bool,
+    tournament: bool,
+    sort: Sort,
 }
 
 /// What is being done with the decks.
@@ -478,6 +485,15 @@ pub fn act(
                 bench.wanted.incomplete = !bench.wanted.incomplete;
                 bench.choose_one(&library, &site);
             }
+            Act::Sort(sort) => {
+                bench.wanted.sort = sort;
+                // What comes first now is what matters.
+                bench.chosen = None;
+            }
+            Act::Tournament => {
+                bench.wanted.tournament = !bench.wanted.tournament;
+                bench.chosen = None;
+            }
             Act::LookOn => site.go_on(),
             Act::Paste => {
                 let text = clipboard.fetch_text().poll_result();
@@ -524,6 +540,7 @@ pub fn act(
                 bench.wanted = Wanted {
                     alike: Some((who, id)),
                     incomplete: bench.wanted.incomplete,
+                    sort: bench.wanted.sort,
                     ..Wanted::default()
                 };
                 bench.chosen = None;
@@ -716,6 +733,8 @@ pub fn browse(
         faction: bench.wanted.faction,
         identity: bench.wanted.alike.map(|(who, _)| who),
         words: words.trim().to_owned(),
+        tournament: bench.wanted.tournament,
+        sort: bench.wanted.sort,
     };
     let quietly = site.bypass_change_detection();
     let changed = if *quiet <= 0.0 && quietly.look_for(&search) {
@@ -857,17 +876,24 @@ fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
         full: false,
         under: Under::Words {
             name: name.to_owned(),
+            stats: Stats::default(),
             about: about.to_owned(),
             warning: false,
         },
     });
+    let this_year = this_year();
     let decks = bench.shelved(library, site).into_iter().map(|(id, list)| {
         let published = site.find(id);
         let missing = published.and_then(missing_from);
         let problem = || list.deck.problems().first().map(said_of);
         let problem = missing.or_else(problem);
         let about = || match published {
-            Some(deck) => format!("{}, {}", cut(deck.by().unwrap_or_default(), 14), deck.day()),
+            Some(deck) => {
+                // There is less room beside the sign for a tournament.
+                let most = if deck.stats.tournament { 10 } else { 12 };
+                let by = cut(deck.by().unwrap_or_default(), most);
+                format!("{by}, {}", deck.about_when(this_year))
+            }
             None => count(list.size(), "card"),
         };
         Cell {
@@ -877,6 +903,10 @@ fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
             full: false,
             under: Under::Words {
                 name: list.name.clone(),
+                stats: match (published, &problem) {
+                    (Some(deck), None) => deck.stats,
+                    _ => Stats::default(),
+                },
                 warning: problem.is_some(),
                 about: problem.map_or_else(about, |said| cut(&said, 28)),
             },
@@ -900,6 +930,7 @@ fn someone(side: Side) -> Vec<Cell> {
         full: false,
         under: Under::Words {
             name: show::short(def.title).to_owned(),
+            stats: Stats::default(),
             about: faction_name(def.faction).unwrap_or("No faction").to_owned(),
             warning: false,
         },
@@ -1255,6 +1286,18 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
         },
         BackgroundColor(PANEL.with_alpha(0.94)),
     ));
+    page.spawn(side_by_side(10.0, spot(44.0, 152.0)))
+        .with_children(|sorts| {
+            for (name, sort, wide) in [
+                ("Liked lately", Sort::Lately, 150.0),
+                ("Most liked", Sort::MostLiked, 140.0),
+                ("Newest", Sort::Newest, 120.0),
+            ] {
+                let pick = Pick::Deck(Act::Sort(sort));
+                pen.choice(sorts, name, sort == wanted.sort, wide, pick);
+            }
+        });
+    over_kinds(page, wanted, pen);
     let field = Node {
         width: px(420),
         ..spot(44.0, 96.0)
@@ -1270,7 +1313,6 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
                 let colour = pen.theme.runner.clicks;
                 pen.toggle(toggle, &words, true, colour, wide, Pick::Deck(Act::Anyone));
             });
-        over_whole(page, wanted, pen);
         return;
     }
     let factions = factions_of(bench.side);
@@ -1284,17 +1326,26 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
                 pen.choice(factions, name, faction == wanted.faction, wide, pick);
             }
         });
-    over_whole(page, wanted, pen);
 }
 
-/// Leaves out what can't be played yet, or not.
-fn over_whole(page: &mut ChildSpawnerCommands, wanted: &Wanted, pen: &Pen) {
-    page.spawn(side_by_side(0.0, spot(1086.0, 98.0)))
-        .with_children(|toggle| {
-            let there = !wanted.incomplete;
+/// Leaves out decks that nobody took to a tournament, or that can't be played
+/// yet.
+fn over_kinds(page: &mut ChildSpawnerCommands, wanted: &Wanted, pen: &Pen) {
+    page.spawn(side_by_side(16.0, spot(840.0, 152.0)))
+        .with_children(|toggles| {
             let colour = pen.theme.runner.clicks;
-            let pick = Pick::Deck(Act::Whole);
-            pen.toggle(toggle, "Only cards we have", there, colour, 240.0, pick);
+            let whole = !wanted.incomplete;
+            for (name, there, wide, act) in [
+                (
+                    "Tournament decks",
+                    wanted.tournament,
+                    230.0,
+                    Act::Tournament,
+                ),
+                ("Only cards we have", whole, 240.0, Act::Whole),
+            ] {
+                pen.toggle(toggles, name, there, colour, wide, Pick::Deck(act));
+            }
         });
 }
 
@@ -1523,6 +1574,15 @@ fn who(
                     (Some(by), day) => format!("By {}, {day}", cut(by, 28)),
                 };
                 words.spawn(l.text(&by, Size::Small, SOFT));
+                if deck.by().is_some() {
+                    let line = Node {
+                        align_items: AlignItems::Center,
+                        ..Node::default()
+                    };
+                    words
+                        .spawn(side_by_side(6.0, line))
+                        .with_children(|line| l.made_of(line, deck.stats));
+                }
             } else if let Some(source) = &list.source {
                 // It may have been changed a lot since.
                 let from = format!("From a deck by {}", cut(&source.by, 28));

@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::library::DeckId;
+use crate::likes::{Likes, Order, Place, Sort, Stats, renewed, today};
 use crate::saves::write_whole;
 
 const DECKLISTS: &str = "https://api-preview.netrunnerdb.com/api/v3/public/decklists";
@@ -26,12 +27,23 @@ const DECKLISTS: &str = "https://api-preview.netrunnerdb.com/api/v3/public/deckl
 /// that is most of it.
 const FIELDS: &str = "name,user_id,created_at,identity_card_id,card_slots";
 const PER_PAGE: usize = 50;
+/// The older API, which knows the likes, and decks that the newer one lacks.
+/// Nothing can be looked for there.
+const OLDER: &str = "https://netrunnerdb.com/api/2.0/public";
+/// How many of the most liked decks are fetched at once, and how many are gone
+/// through for those that fit what was typed. More don't fit in an address.
+const LIKED: usize = 30;
+const LIKED_WITH_WORDS: usize = 200;
+/// If no more decks than this fit what was typed, all of them are fetched.
+const FEW: usize = 250;
 /// At least this long between two questions.
 const PAUSE: Duration = Duration::from_millis(500);
 /// For this long the site is not asked the same thing again.
 const FRESH: Duration = Duration::from_secs(600);
+/// Nor for one deck from the older API, which stays as it is.
+const FRESH_DECK: Duration = Duration::from_secs(24 * 60 * 60);
 /// How many pages are kept.
-const KEPT: usize = 200;
+const KEPT: usize = 400;
 /// How long a page may be, in bytes.
 const LONGEST: u64 = 4_000_000;
 /// After this many pages with nothing to show, the player is asked whether to
@@ -53,6 +65,9 @@ pub struct Published {
     at: String,
     /// Its cards that are not in the game, and how many there are of each.
     pub missing: Vec<(String, usize)>,
+    pub stats: Stats,
+    /// How many of its likes count for the order it is in.
+    score: u32,
 }
 
 impl Published {
@@ -76,7 +91,13 @@ impl Published {
             missing: missing.collect(),
             list: Arc::new(list),
             at: String::new(),
+            stats: Stats::default(),
+            score: 0,
         }
+    }
+
+    fn place(&self) -> Place<'_> {
+        (self.score, &self.at, self.number)
     }
 
     pub const fn id(&self) -> DeckId {
@@ -95,14 +116,30 @@ impl Published {
 
     /// The day it was published.
     pub fn day(&self) -> String {
+        self.date()
+            .map(|(month, day, year)| format!("{month} {day}, {year}"))
+            .unwrap_or_default()
+    }
+
+    /// About when that was, where there is little room.
+    pub fn about_when(&self, this_year: usize) -> String {
+        self.date()
+            .map(|(month, day, year)| {
+                let rest = if year == this_year { day } else { year };
+                format!("{month} {rest}")
+            })
+            .unwrap_or_default()
+    }
+
+    fn date(&self) -> Option<(&'static str, usize, usize)> {
         const MONTHS: [&str; 12] = [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
         let day = self.at.split('T').next().unwrap_or_default();
         let parts: Vec<usize> = day.split('-').flat_map(str::parse).collect();
         match parts[..] {
-            [year, month @ 1..=12, day] => format!("{} {day}, {year}", MONTHS[month - 1]),
-            _ => String::new(),
+            [year, month @ 1..=12, day] => Some((MONTHS[month - 1], day, year)),
+            _ => None,
         }
     }
 }
@@ -116,9 +153,19 @@ pub struct Search {
     pub identity: Option<Name>,
     /// Part of its name, who published it, or a card in it.
     pub words: String,
+    /// Only decks that were played in one.
+    pub tournament: bool,
+    pub sort: Sort,
 }
 
 impl Search {
+    /// What has to be typed, if anything was.
+    fn typed(&self) -> Option<String> {
+        // These mean something to the site.
+        let words = self.words.replace([',', '{', '}', '"'], " ");
+        Some(words.trim().to_owned()).filter(|words| !words.is_empty())
+    }
+
     /// The questions that find it. The site can't be asked for one thing or
     /// another at once.
     fn questions(&self) -> Vec<String> {
@@ -133,14 +180,11 @@ impl Search {
         if let Some(identity) = self.identity {
             all += &format!("&filter[identity_card_id]={identity}");
         }
-        // These mean something to the site.
-        let words = self.words.replace([',', '{', '}', '"'], " ");
-        let words = words.trim();
-        if words.is_empty() {
+        let Some(words) = self.typed() else {
             return vec![all];
-        }
-        let card = card_called(words, self.side).map(|card| format!("card_id]={card}"));
-        let words = encoded(words);
+        };
+        let card = card_called(&words, self.side).map(|card| format!("card_id]={card}"));
+        let words = encoded(&words);
         let ways = [format!("name][match]={words}"), format!("user_id]={words}")];
         let ways = ways.into_iter().chain(card);
         ways.map(|way| format!("{all}&filter[{way}")).collect()
@@ -199,18 +243,17 @@ fn encoded(words: &str) -> String {
     bytes.collect()
 }
 
-/// Where one deck is.
-fn address_of(number: u128) -> String {
-    let number = written(number);
-    format!("{DECKLISTS}/{number}?fields%5Bdecklists%5D={FIELDS}")
-}
-
-fn address(question: &str, page: usize) -> String {
+fn address(question: &str, size: usize, page: usize) -> String {
     let address = format!(
         "{DECKLISTS}?{question}&fields[decklists]={FIELDS}&sort=-created_at\
-         &page[size]={PER_PAGE}&page[number]={page}"
+         &page[size]={size}&page[number]={page}"
     );
     address.replace('[', "%5B").replace(']', "%5D")
+}
+
+/// Where one deck is. The newer API lacks some.
+fn address_of(number: u128) -> String {
+    format!("{OLDER}/decklist/{}", written(number))
 }
 
 /// A deck's number the way the site writes it, which is only ever digits,
@@ -228,10 +271,16 @@ fn written(number: u128) -> String {
 }
 
 /// The number that is written like this.
-fn number_of(written: &str) -> Option<u128> {
+pub fn number_of(written: &str) -> Option<u128> {
     let hex = written.replace('-', "");
     let is_hex = hex.len() == 32 && hex.bytes().all(|digit| digit.is_ascii_hexdigit());
     is_hex.then(|| u128::from_str_radix(&hex, 16).ok())?
+}
+
+/// Who a deck can be for, by the id of the card.
+pub fn identity_called(id: &str) -> Option<&'static CardDef> {
+    let is_identity = |def: &&CardDef| matches!(def.card_type, CardType::Identity { .. });
+    cards::find(id).filter(|def| is_identity(def) && !def.back)
 }
 
 /// The published deck that a link in this text leads to.
@@ -268,11 +317,88 @@ pub fn open_page(source: &Source) {
 #[derive(Debug)]
 struct Way {
     question: String,
-    /// The next page.
-    page: usize,
-    /// When the last deck that was fetched was published.
-    reached: Option<String>,
+    next: Step,
+    /// The place of the last deck that was gone through.
+    reached: Option<(u32, String, u128)>,
     more: bool,
+}
+
+/// What to fetch next for a question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// All there are, in case they are few.
+    Few,
+    /// Those that come first in their order, from this one on.
+    First(usize),
+    /// This page of all of them, by when they were published.
+    Page(usize),
+}
+
+impl Way {
+    /// What to ask for, given the decks that come first and whether only some
+    /// fit what was typed.
+    fn ask(&self, first: &[(u32, String, u128)], typed: bool) -> Question {
+        let question = &self.question;
+        let address = match self.next {
+            Step::Few => address(question, FEW, 1),
+            Step::Page(page) => address(question, PER_PAGE, page),
+            Step::First(from) => {
+                let some = part(first, from, typed).iter();
+                let some: Vec<_> = some.map(|(.., number)| written(*number)).collect();
+                let question = format!("{question}&filter[id]={}", some.join(","));
+                address(&question, some.len(), 1)
+            }
+        };
+        let all = match self.next {
+            Step::First(from) if !typed => part(first, from, typed),
+            _ => &[],
+        };
+        Question {
+            address,
+            all: all.iter().map(|(.., number)| *number).collect(),
+        }
+    }
+
+    /// Goes on to what comes after a page that was fetched.
+    fn went(&mut self, page: &Page, first: &[(u32, String, u128)], search: &Search) {
+        let typed = search.typed().is_some();
+        // Those that come first are all there are of these.
+        let only_first = search.tournament;
+        let after = |from: usize| {
+            if from < first.len() {
+                Some(Step::First(from))
+            } else {
+                (!only_first).then_some(Step::Page(1))
+            }
+        };
+        let next = match self.next {
+            Step::Few => {
+                let more = page.size >= FEW;
+                more.then(|| after(0)).flatten()
+            }
+            Step::First(from) => {
+                let some = part(first, from, typed);
+                self.reached = some.last().cloned();
+                after(from + some.len())
+            }
+            Step::Page(number) => {
+                let last = page.last.clone();
+                let next = last.as_ref().filter(|_| page.size >= PER_PAGE);
+                let next = next.map(|_| Step::Page(number + 1));
+                self.reached = last.map(|at| (0, at, 0));
+                next
+            }
+        };
+        self.more = next.is_some();
+        self.next = next.unwrap_or(self.next);
+    }
+}
+
+/// As many of the decks that come first as are fetched at once.
+fn part(first: &[(u32, String, u128)], from: usize, typed: bool) -> &[(u32, String, u128)] {
+    let most = if typed { LIKED_WITH_WORDS } else { LIKED };
+    let rest = first.get(from..).unwrap_or_default();
+    &rest[..rest.len().min(most)]
 }
 
 /// How looking for decks is going.
@@ -296,7 +422,15 @@ pub struct Site {
     line: Option<Line>,
     search: Option<Search>,
     ways: Vec<Way>,
-    /// Newest first.
+    /// What was known of the likes when the search began, so that nothing moves
+    /// while it is looked at. Read when they are first needed.
+    likes: Option<Arc<Likes>>,
+    /// From the thread that asks for the latest likes, if it was started.
+    newer: Option<Mutex<Receiver<Likes>>>,
+    order: Option<Order>,
+    /// The decks that come first in that order.
+    first: Vec<(u32, String, u128)>,
+    /// In their order.
     found: Vec<Published>,
     /// The number of the last round of questions, and whether it is answered.
     round: u32,
@@ -338,7 +472,14 @@ struct Line {
 
 struct Ask {
     round: u32,
-    addresses: Vec<String>,
+    questions: Vec<Question>,
+}
+
+#[derive(Clone, Debug)]
+struct Question {
+    address: String,
+    /// The decks that should be there. The older API is asked for the others.
+    all: Vec<u128>,
 }
 
 struct Answer {
@@ -356,8 +497,9 @@ struct Fetched {
 struct Page {
     decks: Vec<Published>,
     /// When its last deck was published.
-    reached: Option<String>,
-    more: bool,
+    last: Option<String>,
+    /// How many there were, with those for identities that are not in the game.
+    size: usize,
 }
 
 impl Site {
@@ -368,6 +510,10 @@ impl Site {
             line: None,
             search: None,
             ways: Vec::new(),
+            likes: None,
+            newer: None,
+            order: None,
+            first: Vec::new(),
             found: Vec::new(),
             round: 0,
             waiting: false,
@@ -413,7 +559,10 @@ impl Site {
         };
         let ask = Ask {
             round: 0,
-            addresses: vec![address_of(number)],
+            questions: vec![Question {
+                address: address_of(number),
+                all: Vec::new(),
+            }],
         };
         let line = self
             .aside
@@ -435,9 +584,13 @@ impl Site {
         let Some(page) = fetched.page else {
             return Some(Paste::Lost);
         };
-        let Some(deck) = page.decks.into_iter().next() else {
+        if page.size == 0 {
+            return Some(Paste::Lost);
+        }
+        let Some(mut deck) = page.decks.into_iter().next() else {
             return Some(Paste::Stranger);
         };
+        deck.stats = self.likes().of(deck.number);
         let id = deck.id();
         self.pasted = Some(deck);
         Some(Paste::Deck(id))
@@ -446,15 +599,51 @@ impl Site {
     /// The decks up to where every question has been followed, or others would
     /// turn up between them later.
     pub fn found(&self) -> impl Iterator<Item = &Published> {
-        let unread = self.unread().and_then(|way| way.reached.as_ref());
-        let there = move |deck: &&Published| unread.is_none_or(|reached| deck.at >= *reached);
+        let unread = self.unread().map(|way| way.reached.as_ref());
+        let there = move |deck: &&Published| match unread {
+            None => true,
+            // These are all there will be for now.
+            Some(None) => self.failed,
+            Some(Some((score, at, number))) => deck.place() >= (*score, at, *number),
+        };
         self.found.iter().filter(there)
     }
 
-    /// Which question with more to it has got the least far back.
+    /// Which question with more to it has got the least far.
     fn unread(&self) -> Option<&Way> {
         let more = self.ways.iter().filter(|way| way.more);
-        more.max_by_key(|way| way.reached.as_ref())
+        more.max_by_key(|way| (way.reached.is_none(), way.reached.as_ref()))
+    }
+
+    /// What is known of the likes, from the player's own folder if that is
+    /// newer than the game.
+    fn likes(&mut self) -> Arc<Likes> {
+        let kept = || {
+            let text = fs::read_to_string(self.folder.as_ref()?.join(LIKES)).ok()?;
+            let shipped = Likes::shipped();
+            Likes::read(&text).filter(|kept| kept.is_newer_than(&shipped))
+        };
+        let read = self.likes.clone();
+        let read = read.unwrap_or_else(|| kept().map_or_else(Likes::shipped, Arc::new));
+        self.likes.insert(read).clone()
+    }
+
+    /// Takes in the latest likes, and has them asked for once. Without a folder
+    /// to keep them in, the site would be asked for the same every time.
+    fn freshen(&mut self) -> Arc<Likes> {
+        let likes = self.likes();
+        if let (None, Some(folder)) = (&self.newer, &self.folder) {
+            let days = likes.days_to_ask(today());
+            let (done, newer) = channel();
+            let (folder, likes) = (folder.clone(), Likes::clone(&likes));
+            thread::spawn(move || ask_for_likes(&folder, likes, &days, &done));
+            self.newer = Some(Mutex::new(newer));
+        }
+        let newer = self.newer.as_mut();
+        let newer =
+            newer.and_then(|line| line.get_mut().expect("only used here").try_iter().last());
+        let likes = newer.map_or(likes, Arc::new);
+        self.likes.insert(likes).clone()
     }
 
     /// Begins looking for something else, unless that is what was looked for.
@@ -462,11 +651,19 @@ impl Site {
         if self.search.as_ref() == Some(search) {
             return false;
         }
+        let order = Order::new(self.freshen(), search.sort, today());
+        self.first = order.first(search);
+        self.order = Some(order);
+        let next = match () {
+            () if search.typed().is_some() && !self.first.is_empty() => Step::Few,
+            () if !self.first.is_empty() || search.tournament => Step::First(0),
+            () => Step::Page(1),
+        };
         let way = |question| Way {
             question,
-            page: 1,
+            next,
             reached: None,
-            more: true,
+            more: !(search.tournament && self.first.is_empty()),
         };
         self.ways = search.questions().into_iter().map(way).collect();
         self.search = Some(search.clone());
@@ -507,22 +704,29 @@ impl Site {
         if next.is_empty() {
             next.extend(self.unread());
         }
-        let addresses = next.iter().map(|way| address(&way.question, way.page));
-        let addresses: Vec<_> = addresses.collect();
-        if addresses.is_empty() {
+        let typed = self.typed();
+        let questions = next.iter().map(|way| way.ask(&self.first, typed));
+        let questions: Vec<_> = questions.collect();
+        if questions.is_empty() {
             return;
         }
         self.round += 1;
         self.waiting = true;
         let ask = Ask {
             round: self.round,
-            addresses,
+            questions,
         };
         let line = self
             .line
             .get_or_insert_with(|| connect(self.folder.clone()));
         let sent = line.asks.send(ask);
         sent.expect("the thread that asks NetrunnerDB stopped");
+    }
+
+    fn typed(&self) -> bool {
+        self.search
+            .as_ref()
+            .is_some_and(|search| search.typed().is_some())
     }
 
     /// Takes in what was fetched, if anything was.
@@ -537,24 +741,29 @@ impl Site {
             return false;
         };
         self.waiting = false;
+        let typed = self.typed();
+        let (Some(search), Some(order)) = (&self.search, &self.order) else {
+            return false;
+        };
         for (from, fetched) in answer.pages {
             self.failed |= fetched.failed;
             let mut ways = self.ways.iter_mut();
-            let way = ways.find(|way| address(&way.question, way.page) == from);
+            let way = ways.find(|way| way.ask(&self.first, typed).address == from);
             let (Some(way), Some(page)) = (way, fetched.page) else {
                 continue;
             };
-            way.page += 1;
-            way.more = page.more;
-            way.reached = page.reached;
-            for deck in page.decks {
-                if self.found.iter().all(|other| other.number != deck.number) {
+            way.went(&page, &self.first, search);
+            for mut deck in page.decks {
+                deck.stats = order.likes.of(deck.number);
+                deck.score = order.score(deck.number, &deck.at);
+                let wanted = deck.stats.tournament || !search.tournament;
+                if wanted && self.found.iter().all(|other| other.number != deck.number) {
                     self.found.push(deck);
                 }
             }
         }
         self.found
-            .sort_by(|one, other| (&other.at, other.number).cmp(&(&one.at, one.number)));
+            .sort_by(|one, other| other.place().cmp(&one.place()));
         true
     }
 }
@@ -566,22 +775,12 @@ fn connect(folder: Option<PathBuf>) -> Line {
     thread::spawn(move || {
         let agent = agent();
         while let Ok(mut ask) = asked.recv() {
-            let mut pages = Vec::new();
-            let mut number = 0;
-            while let Some(address) = ask.addresses.get(number) {
-                let (fetched, asked_site) = fetch(&agent, folder.as_deref(), address);
-                pages.push((address.clone(), fetched));
-                number += 1;
-                if asked_site {
-                    thread::sleep(PAUSE);
+            let pages = loop {
+                match follow(&agent, folder.as_deref(), &ask, &asked) {
+                    Ok(pages) => break pages,
+                    Err(newer) => ask = newer,
                 }
-                // Something else is wanted by now.
-                if let Some(newer) = asked.try_iter().last() {
-                    ask = newer;
-                    pages.clear();
-                    number = 0;
-                }
-            }
+            };
             let round = ask.round;
             if done.send(Answer { round, pages }).is_err() {
                 break;
@@ -591,6 +790,73 @@ fn connect(folder: Option<PathBuf>) -> Line {
     Line {
         asks,
         answers: Mutex::new(answers),
+    }
+}
+
+/// Fetches what was asked for, unless something else is by now.
+fn follow(
+    agent: &ureq::Agent,
+    folder: Option<&Path>,
+    ask: &Ask,
+    asked: &Receiver<Ask>,
+) -> Result<Vec<(String, Fetched)>, Ask> {
+    let get = |address: &str| {
+        let (fetched, asked_site) = fetch(agent, folder, address);
+        if asked_site {
+            thread::sleep(PAUSE);
+        }
+        asked.try_iter().last().map_or(Ok(fetched), Err)
+    };
+    let mut pages = Vec::new();
+    for Question { address, all } in &ask.questions {
+        let mut fetched = get(address)?;
+        if fetched.failed && fetched.page.is_none() {
+            pages.push((address.clone(), fetched));
+            continue;
+        }
+        let there = |deck: &u128| {
+            let decks = fetched.page.iter().flat_map(|page| &page.decks);
+            decks.into_iter().any(|other| other.number == *deck)
+        };
+        let lacking: Vec<_> = all.iter().filter(|deck| !there(deck)).collect();
+        for deck in lacking {
+            let older = get(&address_of(*deck))?;
+            fetched.failed |= older.failed;
+            if let (Some(page), Some(older)) = (&mut fetched.page, older.page) {
+                page.decks.extend(older.decks);
+            }
+        }
+        pages.push((address.clone(), fetched));
+    }
+    Ok(pages)
+}
+
+/// The file that the likes are kept in.
+const LIKES: &str = "likes.txt";
+
+/// Asks for the likes of the decks of these days, a day at a time while the
+/// player does something else, and keeps them.
+fn ask_for_likes(folder: &Path, mut likes: Likes, days: &[String], done: &Sender<Likes>) {
+    /// In days, in case the game is closed before the end.
+    const KEEP_AFTER: usize = 10;
+    let agent = agent();
+    for some in days.chunks(KEEP_AFTER) {
+        for day in some {
+            let page = get(&agent, &format!("{OLDER}/decklists/by_date/{day}"), None);
+            let taken_in = page.map(|page| page.and_then(|(text, _)| likes.take_in(day, &text)));
+            if !matches!(taken_in, Ok(Some(()))) {
+                // The game does without, and asks another time.
+                warn!("NetrunnerDB did not say what is liked: {taken_in:?}");
+                return;
+            }
+            thread::sleep(PAUSE);
+        }
+        if let Err(error) = write_whole(&folder.join(LIKES), &likes.written()) {
+            warn!("What is liked could not be kept: {error}");
+        }
+        if done.send(likes.clone()).is_err() {
+            return;
+        }
     }
 }
 
@@ -611,7 +877,12 @@ fn fetch(agent: &ureq::Agent, folder: Option<&Path>, address: &str) -> (Fetched,
     let file = folder.map(|folder| folder.join(file_for(address)));
     let kept = file.as_deref().and_then(|file| Kept::read(file, address));
     let fetched = |page, failed| Fetched { page, failed };
-    if let Some(kept) = kept.as_ref().filter(|kept| kept.age < FRESH) {
+    let fresh = if address.starts_with(OLDER) {
+        FRESH_DECK
+    } else {
+        FRESH
+    };
+    if let Some(kept) = kept.as_ref().filter(|kept| kept.age < fresh) {
         return (fetched(read_page(&kept.text), false), false);
     }
     let answer = get(agent, address, kept.as_ref().map(|kept| &*kept.tag));
@@ -721,10 +992,18 @@ fn read_page(text: &str) -> Option<Page> {
     let last = decks
         .last()
         .and_then(|deck| deck["attributes"]["created_at"].as_str());
+    // Only the older API calls it this.
+    let read = |deck: &Value| {
+        if deck["uuid"].is_string() {
+            read_deck(&renewed(deck))
+        } else {
+            read_deck(deck)
+        }
+    };
     Some(Page {
-        reached: last.map(str::to_owned),
-        more: decks.len() >= PER_PAGE && last.is_some(),
-        decks: decks.iter().filter_map(read_deck).collect(),
+        last: last.map(str::to_owned),
+        size: decks.len(),
+        decks: decks.iter().filter_map(read).collect(),
     })
 }
 
@@ -735,11 +1014,7 @@ fn read_deck(deck: &Value) -> Option<Published> {
     const MOST: u64 = 99;
     let number = number_of(deck["id"].as_str()?)?;
     let about = &deck["attributes"];
-    let who = cards::find(about["identity_card_id"].as_str()?)?;
-    let is_identity = |def: &CardDef| matches!(def.card_type, CardType::Identity { .. });
-    if !is_identity(who) || who.back {
-        return None;
-    }
+    let who = identity_called(about["identity_card_id"].as_str()?)?;
     let mut missing = Vec::new();
     let by = about["user_id"].as_str();
     let by = by.and_then(|name| tidy(name, LONGEST_BY));
@@ -754,7 +1029,7 @@ fn read_deck(deck: &Value) -> Option<Published> {
     for (card, copies) in about["card_slots"].as_object()? {
         let copies = usize::try_from(copies.as_u64()?.min(MOST)).ok()?;
         match cards::find(card) {
-            Some(card) if is_identity(card) => {}
+            Some(card) if identity_called(card.id).is_some() => {}
             Some(card) => list.set_copies(card.id, copies),
             None => missing.push((title_from(card), copies)),
         }
@@ -764,6 +1039,8 @@ fn read_deck(deck: &Value) -> Option<Published> {
         list: Arc::new(list),
         at: about["created_at"].as_str()?.to_owned(),
         missing,
+        stats: Stats::default(),
+        score: 0,
     })
 }
 
@@ -802,6 +1079,7 @@ fn tidy(words: &str, most: usize) -> Option<String> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::likes::tests::{a_day, likes};
     use crate::saves::tests::Folder;
 
     const LOUP: &str = "rene_loup_arcemont_party_animal";
@@ -832,6 +1110,8 @@ pub mod tests {
             faction: None,
             identity: None,
             words: words.to_owned(),
+            tournament: false,
+            sort: Sort::Newest,
         }
     }
 
@@ -862,6 +1142,8 @@ pub mod tests {
             list: Arc::new(list),
             at: "2026-12-23T15:16:57+00:00".to_owned(),
             missing: missing.collect(),
+            stats: Stats::default(),
+            score: 0,
         };
         let id = deck.id();
         let site = Site {
@@ -878,6 +1160,8 @@ pub mod tests {
         assert_eq!(found.list.deck.cards, [("sure_gamble".to_owned(), 3)]);
         assert_eq!(found.missing, [("A Card From Long Ago".to_owned(), 2)]);
         assert_eq!(found.day(), "Dec 3, 2026");
+        assert_eq!(found.about_when(2026), "Dec 3");
+        assert_eq!(found.about_when(2027), "Dec 2026");
         let mut other = deck(4, "2026-12-03T15:16:57+00:00");
         other["attributes"]["identity_card_id"] = json!("somebody_from_long_ago");
         assert_eq!(read_deck(&other), None);
@@ -914,8 +1198,6 @@ pub mod tests {
         assert_eq!(card_called("sure gam", Side::Corp), None);
     }
 
-    /// Answers a question with a page of decks from this day of the month back
-    /// to that many days earlier, and says what had been asked.
     #[test]
     fn decks_with_the_same_identity_can_be_looked_for() {
         let alike = Search {
@@ -926,19 +1208,22 @@ pub mod tests {
         assert_eq!(alike.questions(), [question]);
     }
 
+    /// Answers a question with these pages, and says what had been asked.
     fn answer(asked: &Receiver<Ask>, done: &Sender<Answer>, pages: &[&str]) -> Vec<String> {
         let ask = asked.try_recv().expect("something was asked");
-        assert_eq!(ask.addresses.len(), pages.len());
+        let addresses = ask.questions.into_iter().map(|question| question.address);
+        let addresses: Vec<_> = addresses.collect();
+        assert_eq!(addresses.len(), pages.len());
         let read = pages.iter().map(|text| Fetched {
             page: read_page(text),
             failed: text.is_empty(),
         });
         let sent = done.send(Answer {
             round: ask.round,
-            pages: ask.addresses.iter().cloned().zip(read).collect(),
+            pages: addresses.iter().cloned().zip(read).collect(),
         });
         sent.expect("the test is listening");
-        ask.addresses
+        addresses
     }
 
     #[test]
@@ -964,6 +1249,106 @@ pub mod tests {
         assert!(!site.want_more(51));
     }
 
+    fn shown(site: &Site) -> Vec<u128> {
+        site.found().map(|deck| deck.number & 0xffff).collect()
+    }
+
+    #[test]
+    fn the_most_liked_come_before_the_newest() {
+        let (mut site, asked, done) = silent();
+        let at = |number: u32| format!("2026-01-01T12:{number:02}:00+00:00");
+        // More than are fetched at once.
+        let days: Vec<_> = (1..=31).map(|number| (number, at(number))).collect();
+        let liked: Vec<_> = days
+            .iter()
+            .map(|(number, at)| (*number, &**at, 100 - number, *number == 9))
+            .collect();
+        site.likes = Some(likes(&liked));
+        let most_liked = Search {
+            sort: Sort::MostLiked,
+            ..search("")
+        };
+        site.look_for(&most_liked);
+        // They are answered newest first.
+        let some = days[..LIKED].iter().rev().cloned();
+        let from = answer(&asked, &done, &[&page(some)]);
+        assert!(from[0].contains("filter%5Bid%5D=e4894b0d-5552-4444-a829-000000000001,"));
+        assert!(site.hear());
+        assert_eq!(shown(&site), (1..=30).collect::<Vec<_>>());
+        assert_eq!(site.found().next().map(|deck| deck.stats.likes), Some(99));
+        assert!(site.want_more(30));
+        answer(&asked, &done, &[&page([days[30].clone()])]);
+        assert!(site.hear() && site.want_more(31));
+        // Then come all the others, and those from before only once.
+        let others = [(99, at(59)), days[4].clone()];
+        let from = answer(&asked, &done, &[&page(others)]);
+        assert!(!from[0].contains("filter%5Bid"));
+        assert!(site.hear());
+        assert_eq!(shown(&site)[30..], [31, 99]);
+        assert_eq!(site.state(), State::All);
+
+        // There is only one from a tournament.
+        site.look_for(&Search {
+            tournament: true,
+            ..most_liked
+        });
+        answer(&asked, &done, &[&page([days[8].clone()])]);
+        assert!(site.hear());
+        assert_eq!(shown(&site), [9]);
+        assert_eq!(site.state(), State::All);
+    }
+
+    #[test]
+    fn few_decks_are_all_fetched_and_put_in_order() {
+        let (mut site, asked, done) = silent();
+        let old = "2025-01-01T00:00:00+00:00";
+        site.likes = Some(likes(&[(1, old, 5, false), (2, old, 0, true)]));
+        let named = Search {
+            sort: Sort::MostLiked,
+            ..search("someone")
+        };
+        site.look_for(&named);
+        let new = |number: u32| (number, "2026-12-01T00:00:00+00:00".to_owned());
+        let many = page((100..100 + u32::try_from(FEW).expect("it is small")).map(new));
+        let liked = (1, old.to_owned());
+        answer(&asked, &done, &[&page([new(3), liked.clone()]), &many]);
+        assert!(site.hear());
+        // The most liked of the many may still come.
+        assert_eq!(site.found().count(), 0);
+        assert!(site.want_more(0));
+        let from = answer(&asked, &done, &[&page([liked])]);
+        assert!(from[0].contains("user_id") && from[0].contains("filter%5Bid"));
+        assert!(site.hear());
+        assert_eq!(shown(&site), [1]);
+        assert!(site.want_more(1));
+        answer(&asked, &done, &[&page([new(3)])]);
+        assert!(site.hear());
+        assert_eq!(shown(&site)[0], 1);
+        assert_eq!(site.state(), State::All);
+
+        // What is not from a tournament is left out.
+        site.look_for(&Search {
+            tournament: true,
+            ..named
+        });
+        let both = page([(2, old.to_owned()), (1, old.to_owned())]);
+        answer(&asked, &done, &[&both, &page([])]);
+        assert!(site.hear());
+        assert_eq!(shown(&site), [2]);
+    }
+
+    #[test]
+    fn decks_from_the_older_site_are_read_like_the_others() {
+        let page = read_page(&a_day(3)).expect("it is a page");
+        let deck = &page.decks[0];
+        assert_eq!(deck.list.deck.identity, LOUP);
+        assert_eq!((&*deck.list.name, deck.by()), ("Mine", Some("Someone")));
+        assert_eq!(deck.missing, [("Card 99999".to_owned(), 2)]);
+        assert_eq!(deck.day(), "Dec 19, 2026");
+        let none = read_page(r#"{"data":[],"success":false}"#);
+        assert_eq!(none.map(|page| page.size), Some(0));
+    }
+
     #[test]
     fn an_answer_to_an_older_question_is_ignored() {
         let (mut site, asked, done) = silent();
@@ -987,7 +1372,7 @@ pub mod tests {
         assert_eq!(site.hear_pasted(), None);
         let one = json!({ "data": deck(12, "2026-12-01T00:00:00+00:00") }).to_string();
         let from = answer(&aside_asked, &aside_done, &[&one]);
-        assert!(from[0].contains("/e4894b0d-5552-4444-a829-00000000000c?"));
+        assert!(from[0].ends_with("/decklist/e4894b0d-5552-4444-a829-00000000000c"));
         let Some(Paste::Deck(id)) = site.hear_pasted() else {
             panic!("the deck is there");
         };
@@ -1068,7 +1453,7 @@ pub mod tests {
     #[test]
     fn pages_are_kept_and_the_oldest_are_thrown_away() {
         let folder = Folder::new("netrunnerdb");
-        let address = address("filter[side_id]=runner", 1);
+        let address = address("filter[side_id]=runner", PER_PAGE, 1);
         let file = folder.0.join(file_for(&address));
         assert!(Kept::read(&file, &address).is_none());
         let kept = json!({ "address": address, "tag": "W/\"1\"", "text": page([]) });

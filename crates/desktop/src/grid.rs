@@ -18,6 +18,7 @@ use crate::game::{Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light, say_card};
 use crate::layout::CARD;
 use crate::library::DeckId;
+use crate::likes::Stats;
 use crate::menu::{Hexagon, Portraits, page, spot};
 use crate::table::{TEAL, VIEW, at, ease};
 
@@ -51,6 +52,8 @@ impl Item {
 pub enum Under {
     Words {
         name: String,
+        /// How a published deck is liked.
+        stats: Stats,
         about: String,
         warning: bool,
     },
@@ -113,7 +116,7 @@ pub const SHELF: Shape = Shape {
 };
 /// How decks from NetrunnerDB do, under more to choose from.
 pub const PUBLISHED: Shape = Shape {
-    top: 158.0,
+    top: 206.0,
     ..SHELF
 };
 /// How the cards that a deck could have are laid out.
@@ -472,6 +475,7 @@ fn caption(
     match &cell.under {
         Under::Words {
             name,
+            stats,
             about,
             warning,
         } => {
@@ -495,8 +499,16 @@ fn caption(
                         TextLayout::no_wrap(),
                     ));
                     let colour = if *warning { WARNING } else { SOFT };
-                    let about = l.text(about, Size::Small, colour);
-                    lines.spawn((about, TextLayout::no_wrap()));
+                    let line = Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(5),
+                        ..default()
+                    };
+                    lines.spawn((line, Pickable::IGNORE)).with_children(|line| {
+                        l.liked(line, *stats);
+                        let about = l.text(about, Size::Small, colour);
+                        line.spawn((about, TextLayout::no_wrap()));
+                    });
                 });
         }
         Under::Copies {
@@ -799,6 +811,7 @@ mod tests {
             chosen: false,
             full: false,
             under: Under::Words {
+                stats: Stats::default(),
                 name: String::new(),
                 about: String::new(),
                 warning: false,

@@ -141,6 +141,7 @@ Where it comes in:
 | Deck shelf | Browse, search and keep published decks | Done |
 | Deck shelf | Paste a list or a link, and copy a deck as text | Done |
 | Deck shelf | Kept decks remember their author and their page | Done |
+| Deck shelf | Likes, favourites and comments, sorted by likes, tournament decks | Done |
 | Editor | "Decks like this": published decks with the same identity | Done |
 | Account | Sign in, open your own decks and save to them | Waits for the site's answer, below |
 
@@ -169,6 +170,14 @@ What we know, from looking in December 2026:
 - Decks can also be searched by identity, and by cards they must or must not
   have, which suits finding decks like the one being built. Part of a name
   works too, and so does a whole author. There is no sorting by popularity.
+- Only the older API, `netrunnerdb.com/api/2.0/public`, says how a deck is liked
+  and whether it was in a tournament, for one deck or one day at a time. So the
+  counts come with the game (`tools/fetch_likes.py`), which asks for the latest
+  days itself, and then asks the newer API for the most liked decks by number.
+- The newer API lacks whole weeks of decks, such as most of August to October
+  2026 with the 2026 Worlds. The game takes those from the older one, but only
+  under "Liked lately", "Most liked" and "Tournament decks", and not when
+  something is typed, and any deck whose link is pasted.
 
 How to go about it:
 
