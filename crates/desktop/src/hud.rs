@@ -2,12 +2,12 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_engine::{DecisionKind, Side};
+use icebreach_engine::{DecisionKind, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
-use icebreach_play::text::count;
+use icebreach_play::text::{count, type_line};
 
 use crate::cards::{Card, CardArt, Hovered};
-use crate::choices::{self, Face, Pen};
+use crate::choices::{self, Face, Pen, column};
 use crate::console;
 use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
@@ -768,7 +768,7 @@ pub fn look_closer(
     refused: Res<Refused>,
     cards: Query<(&Card, &Hovered)>,
     old: Query<Entity, With<Closer>>,
-    mut shown: Local<Option<(Name, Place, Vec<More>)>>,
+    mut shown: Local<Option<(Name, Place, Option<u32>, Vec<More>)>>,
 ) {
     let small = |card: &Card| !matches!(card.place.zone, Zone::Hand | Zone::Show);
     let mut pointed = cards
@@ -787,7 +787,8 @@ pub fn look_closer(
             detail: String::new(),
             kind: Kind::Refusal,
         }));
-        Some((place.name?, place.clone(), more))
+        let strength = table.scene.strength(&place.key);
+        Some((place.name?, place.clone(), strength, more))
     });
     if reading == *shown {
         return;
@@ -796,7 +797,7 @@ pub fn look_closer(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let Some((name, place, more)) = reading else {
+    let Some((name, place, strength, more)) = reading else {
         return;
     };
     let tall = if place.zone == Zone::Ice { ICE } else { CARD };
@@ -813,7 +814,7 @@ pub fn look_closer(
     say_card(
         &mut commands,
         Closer,
-        name,
+        (name, strength),
         card,
         screen,
         card.0.x + card.1.x > screen.x,
@@ -927,12 +928,13 @@ pub fn key_bar(wide: f32, colour: Color) -> impl Bundle {
     )
 }
 
-/// Writes what a card says beside it, on its left or its right. `from` and `to`
-/// are the corners of the card on a screen of this size.
+/// Writes what a card says beside it, on its left or its right. Its strength is
+/// what it is on the table now, if it is there. `from` and `to` are the corners
+/// of the card on a screen of this size.
 pub fn say_card(
     commands: &mut Commands,
     marker: impl Component,
-    name: Name,
+    (name, strength): (Name, Option<u32>),
     (from, to): (Vec2, Vec2),
     screen: Vec2,
     on_left: bool,
@@ -972,7 +974,12 @@ pub fn say_card(
             Pickable::IGNORE,
         ))
         .with_children(|panel| {
-            panel.spawn(l.text(title(name), Size::Figure, INK));
+            panel
+                .spawn((column(AlignItems::Stretch, 2.0), Pickable::IGNORE))
+                .with_children(|top| {
+                    top.spawn(l.text(title(name), Size::Figure, INK));
+                    kind_and_strength(top, name, strength, l);
+                });
             for line in text_of(name) {
                 let row = Node {
                     flex_wrap: FlexWrap::Wrap,
@@ -1028,6 +1035,27 @@ pub fn say_card(
                     });
             }
         });
+}
+
+/// The line under a card's name.
+fn kind_and_strength(panel: &mut ChildSpawnerCommands, name: Name, now: Option<u32>, l: &Letters) {
+    let Some(def) = cards::find(name) else {
+        return;
+    };
+    let line = Node {
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    };
+    panel.spawn(side_by_side(14.0, line)).with_children(|line| {
+        line.spawn(l.text(&type_line(def), Size::Words, SOFT));
+        if let Some(printed) = def.strength() {
+            let says = match now {
+                Some(now) if now != printed => format!("Strength {now}, printed {printed}"),
+                _ => format!("Strength {printed}"),
+            };
+            line.spawn(l.text(&says, Size::Words, INK));
+        }
+    });
 }
 
 /// The line at the top saying what just happened.

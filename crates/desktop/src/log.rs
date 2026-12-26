@@ -557,7 +557,7 @@ pub fn tell(
     say_card(
         &mut commands,
         Told,
-        name,
+        (name, None),
         beside,
         screen,
         false,

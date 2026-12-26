@@ -235,6 +235,22 @@ pub fn subtype(subtype: Subtype) -> String {
     }
 }
 
+/// What is printed between a card's name and its text: "ICE: Barrier, AP".
+#[must_use]
+pub fn type_line(def: &CardDef) -> String {
+    let kind = match def.card_type {
+        CardType::Ice { .. } => "ICE",
+        CardType::Program { .. } => "Program",
+        _ => kind(def),
+    };
+    let subtypes = def.subtypes.iter().map(|it| sentence(&subtype(*it)));
+    let subtypes: Vec<String> = subtypes.collect();
+    if subtypes.is_empty() {
+        return kind.to_owned();
+    }
+    format!("{kind}: {}", subtypes.join(", "))
+}
+
 /// Where a player picks cards from. Nothing if it is plain to see.
 fn place_of(zones: &[Zone], by: Side) -> String {
     let places = zones.iter().map(|zone| match (zone, by) {
@@ -1602,6 +1618,19 @@ fn bare(like: &Filter) -> String {
 mod tests {
     use super::*;
     use icebreach_engine::cards;
+
+    #[test]
+    fn a_card_says_what_kind_it_is_as_it_is_printed() {
+        for (card, line) in [
+            ("bran_1_0", "ICE: Barrier, Bioroid"),
+            ("whitespace", "ICE: Code gate"),
+            ("mayfly", "Program: Icebreaker, AI"),
+            ("nico_campaign", "Asset: Advertisement"),
+            ("sure_gamble", "Event"),
+        ] {
+            assert_eq!(type_line(cards::find(card).expect("a card")), line);
+        }
+    }
 
     #[test]
     fn what_is_written_to_the_runner_can_be_told_to_the_corp() {
