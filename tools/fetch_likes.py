@@ -42,7 +42,7 @@ def fetch(day):
     sys.exit(f"NetrunnerDB did not answer for {day}")
 
 
-def days(folder, whos):
+def days(folder):
     """Every day's decks, fetched if they are not there yet."""
     today = datetime.datetime.now(datetime.timezone.utc).date()
     for number in range((today - FIRST).days + 1):
@@ -54,8 +54,7 @@ def days(folder, whos):
                 yield json.loads(file.read_text())
                 continue
         decks = [
-            {name: deck[name] for name in KEPT}
-            | {"who": next((code for code in deck["cards"] if code in whos), None)}
+            {name: deck[name] for name in KEPT} | {"cards": list(deck["cards"])}
             for deck in fetch(day)
         ]
         file.write_text(json.dumps(decks))
@@ -77,11 +76,11 @@ def main():
     }
     whos = {code: card for code, card in codes.items() if card in ours}
     lines = []
-    for decks in days(folder, whos):
+    for decks in days(folder):
         for deck in decks:
             counts = [deck["votes_count"], deck["favorites_count"], deck["comments_count"]]
             cup = int(deck["tournament_badge"])
-            who = whos.get(deck["who"])
+            who = next((whos[code] for code in deck["cards"] if code in whos), None)
             if who and (any(counts) or cup):
                 number = deck["uuid"].replace("-", "")
                 about = [number, deck["date_creation"], *counts, cup, who]

@@ -485,6 +485,7 @@ pub fn act(
                 bench.wanted.incomplete = !bench.wanted.incomplete;
                 bench.choose_one(&library, &site);
             }
+            Act::Sort(sort) if sort == bench.wanted.sort => {}
             Act::Sort(sort) => {
                 bench.wanted.sort = sort;
                 // What comes first now is what matters.
@@ -2179,6 +2180,22 @@ mod tests {
         assert_eq!(words, "sure gam");
         write_down(&mut words, &"\u{101}".repeat(99));
         assert_eq!(words.chars().count(), 40);
+    }
+
+    #[test]
+    fn another_order_begins_with_another_deck() {
+        let (_, id) = with_a_deck(Matchup::STARTER.runner(), &[]);
+        let bench = Bench {
+            tab: Tab::Published,
+            chosen: Some(id),
+            ..Bench::default()
+        };
+        let mut app = app(bench, Library::new(None));
+        doing(&mut app, &[Act::Sort(Sort::Lately)]);
+        let chosen = |app: &App| app.world().resource::<Bench>().chosen;
+        assert_eq!(chosen(&app), Some(id));
+        doing(&mut app, &[Act::Sort(Sort::MostLiked)]);
+        assert_ne!(chosen(&app), Some(id));
     }
 
     #[test]

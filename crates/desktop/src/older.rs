@@ -36,12 +36,16 @@ pub fn identity_in(deck: &Value) -> Option<&'static str> {
 
 /// A deck the way the newer API describes it.
 pub fn renewed(deck: &Value) -> Value {
-    let slots = deck["cards"].as_object().into_iter().flatten();
-    let slots = slots.map(|(code, copies)| {
+    let mut slots = Map::new();
+    for (code, copies) in deck["cards"].as_object().into_iter().flatten() {
         let card = CODES.get(&**code);
         let card = card.map_or_else(|| format!("card_{code}"), |card| (*card).to_owned());
-        (card, copies.clone())
-    });
+        // A card that was printed twice may be there under both codes.
+        let number = |copies: &Value| copies.as_u64().unwrap_or_default();
+        let before = slots.get(&card).map_or(0, number);
+        let all = before.saturating_add(number(copies));
+        slots.insert(card, all.into());
+    }
     json!({
         "id": deck["uuid"],
         "attributes": {
@@ -49,7 +53,7 @@ pub fn renewed(deck: &Value) -> Value {
             "user_id": deck["user_name"],
             "created_at": deck["date_creation"],
             "identity_card_id": identity_in(deck),
-            "card_slots": slots.collect::<Map<_, _>>(),
+            "card_slots": slots,
         },
     })
 }
@@ -61,6 +65,18 @@ mod tests {
     use icebreach_engine::cards;
 
     use super::*;
+
+    #[test]
+    fn copies_of_two_printings_are_added_up() {
+        let codes: Vec<_> = CODES
+            .iter()
+            .filter(|(_, card)| **card == "sure_gamble")
+            .map(|(code, _)| *code)
+            .collect();
+        let deck = json!({ "cards": { codes[0]: 2, codes[1]: 1 } });
+        let slots = &renewed(&deck)["attributes"]["card_slots"];
+        assert_eq!(*slots, json!({ "sure_gamble": 3 }));
+    }
 
     #[test]
     fn every_card_has_a_code() {

@@ -52,15 +52,20 @@ pub struct Likes {
 }
 
 impl Likes {
-    /// Those that come with the game, or these that were kept if they know of
-    /// later days.
-    pub fn latest(kept: Option<&str>) -> Self {
+    /// Those that come with the game, with these over them that were kept, if
+    /// they know of later days.
+    pub fn latest(kept: Option<&str>, today: u64) -> Self {
         /// Made by `tools/fetch_likes.py`.
         const SHIPPED: &str = include_str!("../assets/likes.txt");
-        let shipped_until = SHIPPED.lines().next();
-        let kept = kept.filter(|kept| kept.lines().next() > shipped_until);
-        kept.and_then(Self::read)
-            .unwrap_or_else(|| Self::read(SHIPPED).expect("a test reads it"))
+        let mut likes = Self::read(SHIPPED).expect("a test reads it");
+        // Days from the future are from when the clock was wrong.
+        let later = |kept: &Self| kept.until > likes.until && kept.until <= day(today);
+        if let Some(kept) = kept.and_then(Self::read).filter(later) {
+            // An older version of the game did not know all identities.
+            likes.decks.extend(kept.decks);
+            likes.until = kept.until;
+        }
+        likes
     }
 
     pub fn read(text: &str) -> Option<Self> {
@@ -152,25 +157,30 @@ impl Likes {
 
 /// What the older API says about a deck, if its identity is in the game.
 fn noticed(deck: &Value) -> Option<(u128, Noticed)> {
-    let count = |name: &str| {
-        let count = deck[name].as_u64().unwrap_or_default();
-        u32::try_from(count).unwrap_or(u32::MAX)
-    };
     let noticed = Noticed {
         at: deck["date_creation"].as_str()?.to_owned(),
         who: cards::find(identity_in(deck)?)?.id,
-        stats: Stats {
-            likes: count("votes_count"),
-            favourites: count("favorites_count"),
-            comments: count("comments_count"),
-            tournament: deck["tournament_badge"].as_bool().unwrap_or_default(),
-        },
+        stats: stats_in(deck),
     };
     // It is written in a line with other things.
     if noticed.at.contains(char::is_whitespace) {
         return None;
     }
     Some((number_of(deck["uuid"].as_str()?)?, noticed))
+}
+
+/// How the older API says that a deck is liked.
+pub fn stats_in(deck: &Value) -> Stats {
+    let count = |name: &str| {
+        let count = deck[name].as_u64().unwrap_or_default();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    };
+    Stats {
+        likes: count("votes_count"),
+        favourites: count("favorites_count"),
+        comments: count("comments_count"),
+        tournament: deck["tournament_badge"].as_bool().unwrap_or_default(),
+    }
 }
 
 /// Where a deck is in an order. The greatest comes first.
@@ -356,15 +366,20 @@ pub mod tests {
 
     #[test]
     fn what_comes_with_the_game_can_be_read_and_written() {
-        let shipped = Likes::latest(None);
+        let today = 25_000;
+        let shipped = Likes::latest(None, today);
         assert!(shipped.decks.len() > 1000);
         let again = Likes::read(&shipped.written());
         assert_eq!(again.as_ref(), Some(&shipped));
-        // Only what was kept later than that counts, and only if it is whole.
-        let kept = |text: &str| Likes::latest(Some(text)).decks.len();
-        assert_eq!(kept("2020-01-01\n"), shipped.decks.len());
-        assert_eq!(kept("9999-01-01\nnothing"), shipped.decks.len());
-        assert_eq!(kept("9999-01-01\n"), 0);
+        // Only what was kept later than that counts, if it is whole.
+        let one = format!("e4894b0d55524444a829{:012x} 2030-01-01 5 0 0 0 {LOUP}", 1);
+        let kept = |until: &str| Likes::latest(Some(&format!("{until}\n{one}")), today);
+        let with_it = kept("2038-01-01");
+        assert_eq!(with_it.until, "2038-01-01");
+        assert_eq!(with_it.decks.len(), shipped.decks.len() + 1);
+        for until in ["2020-01-01", "2039-01-01", "2038-01-01\nnothing"] {
+            assert_eq!(kept(until), shipped, "{until}");
+        }
     }
 
     #[test]

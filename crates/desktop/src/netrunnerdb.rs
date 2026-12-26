@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::library::DeckId;
-use crate::likes::{Likes, Order, Place, Sort, Stats, today};
+use crate::likes::{Likes, Order, Place, Sort, Stats, stats_in, today};
 use crate::older;
 use crate::saves::write_whole;
 
@@ -512,8 +512,8 @@ struct Answer {
     round: u32,
     address: String,
     fetched: Fetched,
-    /// Decks that should have been there and follow one by one, in answers with
-    /// the same address.
+    /// Decks that should have been there. They follow one by one, in answers
+    /// with the same address, unless this is the last.
     lacking: Vec<u128>,
     /// Nothing else follows in this round.
     last: bool,
@@ -613,10 +613,9 @@ impl Site {
         let Some(page) = answer.fetched.page.filter(|page| page.size > 0) else {
             return Some(Paste::Lost);
         };
-        let Some(mut deck) = page.decks.into_iter().next() else {
+        let Some(deck) = page.decks.into_iter().next() else {
             return Some(Paste::Stranger);
         };
-        deck.stats = self.likes().of(deck.place.number);
         let id = deck.id();
         self.pasted = Some(deck);
         Some(Paste::Deck(id))
@@ -627,9 +626,10 @@ impl Site {
     pub fn found(&self) -> impl Iterator<Item = &Published> {
         let unread = self.unread().map(|way| way.reached.as_ref());
         let there = move |deck: &&Published| match unread {
+            // Nothing else will come for now.
+            _ if self.failed => true,
             None => true,
-            // These are all there will be for now.
-            Some(None) => self.failed,
+            Some(None) => false,
             Some(Some(reached)) => deck.place >= *reached,
         };
         self.found.iter().filter(there)
@@ -647,7 +647,7 @@ impl Site {
         let read = || {
             let file = self.folder.as_ref().map(|folder| folder.join(LIKES));
             let kept = file.and_then(|file| fs::read_to_string(file).ok());
-            Arc::new(Likes::latest(kept.as_deref()))
+            Arc::new(Likes::latest(kept.as_deref(), today()))
         };
         self.likes.get_or_insert_with(read).clone()
     }
@@ -822,40 +822,63 @@ fn follow(
     };
     for (number, Question { address, all }) in ask.questions.iter().enumerate() {
         let is_last = number + 1 == ask.questions.len();
-        let say = |fetched, lacking: &[u128]| {
+        let say = |fetched: Fetched, lacking: &[u128]| {
+            let last = is_last && (lacking.is_empty() || fetched.failed);
             // If nobody listens, there will be no more questions either.
             let _ = done.send(Answer {
                 round: ask.round,
                 address: address.clone(),
                 fetched,
                 lacking: lacking.to_vec(),
-                last: is_last && lacking.is_empty(),
+                last,
             });
         };
-        let fetched = get(address)?;
-        let mut lacking = all.clone();
-        match &fetched.page {
-            Some(page) => {
-                let there = |deck: &u128| page.decks.iter().any(|it| it.place.number == *deck);
-                lacking.retain(|deck| !there(deck));
-            }
-            None => lacking.clear(),
+        let mut fetched = get(address)?;
+        if fetched.page.is_none() && !all.is_empty() {
+            fetched.page = folder.and_then(|folder| from_before(folder, all));
         }
+        let page = fetched.page.as_ref();
+        let there = |deck: &u128| {
+            page.is_some_and(|page| page.decks.iter().any(|it| it.place.number == *deck))
+        };
+        let mut lacking = all.clone();
+        lacking.retain(|deck| !there(deck));
+        let failed = fetched.failed;
         say(fetched, &lacking);
-        while !lacking.is_empty() {
-            let page = get(&older::address_of(lacking.remove(0)))?.page;
-            if page.is_none() {
-                // Then these are done without.
-                lacking.clear();
+        while !failed && let Some(deck) = lacking.first() {
+            let page = get(&older::address_of(*deck))?.page;
+            let failed = page.is_none();
+            if !failed {
+                lacking.remove(0);
             }
-            let fetched = Fetched {
-                page: Some(page.unwrap_or_default()),
-                failed: false,
-            };
-            say(fetched, &lacking);
+            say(Fetched { page, failed }, &lacking);
+            if failed {
+                break;
+            }
         }
     }
     Ok(())
+}
+
+/// These decks from whatever pages were kept, for when the site can't be
+/// reached. There may be no page with just these on it.
+fn from_before(folder: &Path, wanted: &[u128]) -> Option<Page> {
+    let files = fs::read_dir(folder).ok()?.flatten();
+    let pages = files.filter_map(|file| {
+        let kept: Value = serde_json::from_str(&fs::read_to_string(file.path()).ok()?).ok()?;
+        read_page(kept["text"].as_str()?)
+    });
+    let decks = pages.flat_map(|page| page.decks);
+    let mut decks: Vec<_> = decks
+        .filter(|deck| wanted.contains(&deck.place.number))
+        .collect();
+    decks.sort_by_key(|deck| deck.place.number);
+    decks.dedup_by_key(|deck| deck.place.number);
+    (!decks.is_empty()).then_some(Page {
+        size: decks.len(),
+        last: None,
+        decks,
+    })
 }
 
 /// The file that the likes are kept in.
@@ -927,7 +950,9 @@ fn fetch(agent: &ureq::Agent, folder: Option<&Path>, address: &str) -> (Fetched,
     };
     match answer.and_then(read) {
         Ok((page, text, tag)) => {
-            if let (Some(folder), Some(file)) = (folder, &file) {
+            // The older API may lack a deck only for now.
+            let is_worth_it = page.size > 0 || fresh == FRESH;
+            if let (Some(folder), Some(file), true) = (folder, &file, is_worth_it) {
                 let kept = json!({ "address": address, "tag": tag, "text": text });
                 let done = write_whole(file, &kept.to_string()).and_then(|()| tidy_up(folder));
                 if let Err(error) = done {
@@ -1027,7 +1052,10 @@ fn read_page(text: &str) -> Option<Page> {
     // Only the older API calls it this.
     let read = |deck: &Value| {
         if deck["uuid"].is_string() {
-            read_deck(&older::renewed(deck))
+            read_deck(&older::renewed(deck)).map(|read| Published {
+                stats: stats_in(deck),
+                ..read
+            })
         } else {
             read_deck(deck)
         }
@@ -1380,6 +1408,56 @@ pub mod tests {
     }
 
     #[test]
+    fn what_did_not_come_can_be_tried_again() {
+        let (mut site, asked, done) = silent();
+        let at = "2026-01-01T12:00:00+00:00";
+        site.likes = Some(Arc::new(likes(&[(1, at, 9, false), (2, at, 8, false)])));
+        site.look_for(&Search {
+            sort: Sort::MostLiked,
+            ..search("")
+        });
+        let ask = asked.try_recv().expect("something was asked");
+        let Question { address, all } = &ask.questions[0];
+        let sent = done.send(Answer {
+            round: ask.round,
+            address: address.clone(),
+            fetched: Fetched {
+                page: read_page(&page([(2, at.to_owned())])),
+                failed: true,
+            },
+            lacking: all[..1].to_vec(),
+            last: true,
+        });
+        sent.expect("the test is listening");
+        assert!(site.hear());
+        assert_eq!(site.state(), State::Unreachable);
+        // What there is can be looked at meanwhile.
+        assert_eq!(shown(&site), [2]);
+        site.go_on();
+        let both = [(1, at.to_owned()), (2, at.to_owned())];
+        let from = answer(&asked, &done, &[&page(both)]);
+        assert_eq!(from[0], *address);
+        assert!(site.hear());
+        assert_eq!(shown(&site), [1, 2]);
+    }
+
+    #[test]
+    fn decks_are_found_on_any_page_that_was_kept() {
+        let folder = Folder::new("from_before");
+        let days = (1..4).map(|number| (number, "2026-12-01".to_owned()));
+        let decks = read_page(&page(days.clone())).expect("it is a page").decks;
+        let wanted: Vec<_> = decks[1..].iter().map(|deck| deck.place.number).collect();
+        assert!(from_before(&folder.0, &wanted).is_none());
+        for file in ["one.json", "other.json"] {
+            let kept = json!({ "address": file, "tag": "", "text": page(days.clone()) });
+            let file = folder.0.join(file);
+            write_whole(&file, &kept.to_string()).expect("it can be written");
+        }
+        let found = from_before(&folder.0, &wanted).expect("they were kept");
+        assert_eq!(found.decks, decks[1..]);
+    }
+
+    #[test]
     fn few_decks_are_all_fetched_and_put_in_order() {
         let (mut site, asked, done) = silent();
         let old = "2025-01-01T00:00:00+00:00";
@@ -1426,6 +1504,7 @@ pub mod tests {
         assert_eq!((&*deck.list.name, deck.by()), ("Mine", Some("Someone")));
         assert_eq!(deck.missing, [("Card 99999".to_owned(), 2)]);
         assert_eq!(deck.day(), "Dec 19, 2026");
+        assert_eq!(deck.stats.likes, 3);
         let none = read_page(r#"{"data":[],"success":false}"#);
         assert_eq!(none.map(|page| page.size), Some(0));
     }
