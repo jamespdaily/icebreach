@@ -14,7 +14,6 @@ use std::io::{BufWriter, Write};
 use icebreach_engine::{CardDef, Counter, Game, InstalledView, Side, View, cards};
 use icebreach_play::deck_guess::in_sight;
 use icebreach_play::guess::{Facedown, Memory};
-use icebreach_play::net::Net;
 use icebreach_play::scoreboard::{Player, play_and_tell, share};
 use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
 
@@ -82,8 +81,8 @@ fn play(decks: &DeckPool, thinking: bool, number: u64, seed: u64) -> Vec<Riddle>
     let kinds = Runner::kinds();
     let (mut corp, mut runner): (Box<dyn Player>, Box<dyn Player>) = if thinking {
         (
-            Box::new(Thinker::corp(effort).trained(Net::ours())),
-            Box::new(Thinker::runner(effort).trained(Net::ours())),
+            Box::new(Thinker::ours(Side::Corp, effort)),
+            Box::new(Thinker::ours(Side::Runner, effort)),
         )
     } else {
         let kind = number as usize % kinds.len();

@@ -31,6 +31,14 @@ const SERVER_NUMBERS: usize = 6;
 /// Servers told apart. Any more count as part of the last.
 const SERVERS: usize = 10;
 
+/// The same for what adds up the table.
+const SIZES: Sizes = Sizes {
+    places: PLACES,
+    numbers: TABLE_NUMBERS,
+    by_server: PLACES_BY_SERVER,
+    server_numbers: SERVER_NUMBERS,
+};
+
 /// A card, where it is, and how much of it is there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
@@ -56,8 +64,15 @@ static NUMBERS: LazyLock<HashMap<&str, u16>> = LazyLock::new(|| {
     numbered.map(|(def, number)| (def.id, number)).collect()
 });
 
-fn number(def: &CardDef) -> u16 {
+pub(crate) fn number(def: &CardDef) -> u16 {
     NUMBERS[def.id]
+}
+
+/// Every card there is with its [`words`], for the training scripts.
+#[must_use]
+pub fn described() -> Vec<(&'static str, Vec<String>)> {
+    let all = cards::all().iter();
+    all.map(|def| (def.id, words(def))).collect()
 }
 
 /// The two lists the players began with.
@@ -224,6 +239,45 @@ pub fn layout() -> [usize; 5] {
     ]
 }
 
+/// The words of what is printed on a card and what it does. Training goes by
+/// them, so that cards alike in those are alike to a network.
+#[must_use]
+pub fn words(def: &CardDef) -> Vec<String> {
+    let mut words = vec![
+        format!("side {:?}", def.side),
+        format!("faction {:?}", def.faction),
+        format!("unique {}", def.unique),
+    ];
+    // Both the number itself and each one below it, because 5 is more than 4.
+    let mut amount = |name: &str, amount: u32| {
+        words.push(format!("{name} is {amount}"));
+        words.extend((1..=amount.min(20)).map(|least| format!("{name} of {least}")));
+    };
+    amount("cost", def.cost);
+    let printed = format!("{:?}", def.card_type);
+    let mut parts = printed.split(|c: char| !c.is_alphanumeric() && c != '_');
+    let kind = parts.next().unwrap_or_default().to_owned();
+    let mut name = String::new();
+    for part in parts.filter(|part| !part.is_empty() && *part != "Some") {
+        match part.parse() {
+            Ok(number) => amount(&name, number),
+            Err(_) => part.clone_into(&mut name),
+        }
+    }
+    words.push(format!("type {kind}"));
+    words.extend(def.subtypes.iter().map(|subtype| format!("{subtype:?}")));
+    let does = format!("{:?}", def.abilities);
+    let does = does.split(|c: char| !c.is_alphanumeric() && c != '_');
+    let does: Vec<&str> = does.filter(|word| !word.is_empty()).collect();
+    words.extend(does.iter().map(|word| format!("does {word}")));
+    // What stands next to each other says who gains and how many.
+    words.extend(
+        does.windows(2)
+            .map(|two| format!("does {} {}", two[0], two[1])),
+    );
+    words
+}
+
 /// Why a trained network could not be read.
 #[derive(Debug, Error)]
 pub enum NetError {
@@ -264,49 +318,59 @@ struct Heading {
 /// What a trained network has learned.
 #[derive(Clone, Debug)]
 pub struct Net {
-    /// Numbers for each card, by its number.
-    cards: Vec<f32>,
-    width: usize,
-    server: Layer,
+    table: Table,
     hidden: Layers,
 }
 
 /// Every output is a weighted sum of all the inputs.
 #[derive(Clone, Debug)]
-struct Layer {
+pub(crate) struct Layer {
     /// All the weights of the first input, then of the next.
     weights: Vec<f32>,
     biases: Vec<f32>,
 }
 
 impl Layer {
-    fn read(numbers: &mut impl Iterator<Item = f32>, inputs: usize, outputs: usize) -> Self {
+    pub(crate) fn read(
+        numbers: &mut impl Iterator<Item = f32>,
+        inputs: usize,
+        outputs: usize,
+    ) -> Self {
         Self {
             weights: numbers.take(inputs * outputs).collect(),
             biases: numbers.take(outputs).collect(),
         }
     }
 
-    fn apply(&self, input: &[f32]) -> Vec<f32> {
+    pub(crate) fn apply(&self, input: &[f32]) -> Vec<f32> {
         let mut output = self.biases.clone();
+        self.add_to(&mut output, input);
+        output
+    }
+
+    /// Adds what these inputs come to, without the biases.
+    pub(crate) fn add_to(&self, output: &mut [f32], input: &[f32]) {
         let weights = self.weights.chunks_exact(output.len());
         for (input, weights) in input.iter().zip(weights) {
             // Many places are empty.
             if *input != 0.0 {
-                add(&mut output, weights, *input);
+                add(output, weights, *input);
             }
         }
-        output
+    }
+
+    pub(crate) const fn outputs(&self) -> usize {
+        self.biases.len()
     }
 }
 
-fn add(to: &mut [f32], what: &[f32], times: f32) {
+pub(crate) fn add(to: &mut [f32], what: &[f32], times: f32) {
     for (to, what) in to.iter_mut().zip(what) {
         *to += what * times;
     }
 }
 
-fn cut_off_below_zero(numbers: &mut [f32]) {
+pub(crate) fn cut_off_below_zero(numbers: &mut [f32]) {
     for number in numbers {
         *number = number.max(0.0);
     }
@@ -319,12 +383,12 @@ pub(crate) struct Layers(Vec<Layer>);
 impl Layers {
     /// How many numbers there are in layers of these sizes, from the inputs of
     /// the first to the outputs of the last.
-    fn count(sizes: &[usize]) -> usize {
+    pub(crate) fn count(sizes: &[usize]) -> usize {
         let layers = sizes.windows(2);
         layers.map(|size| (size[0] + 1) * size[1]).sum()
     }
 
-    fn take(numbers: &mut impl Iterator<Item = f32>, sizes: &[usize]) -> Self {
+    pub(crate) fn take(numbers: &mut impl Iterator<Item = f32>, sizes: &[usize]) -> Self {
         let layers = sizes.windows(2);
         Self(
             layers
@@ -335,10 +399,7 @@ impl Layers {
 
     /// Layers of these sizes, if these are exactly all of their numbers.
     pub(crate) fn read(numbers: Vec<f32>, sizes: &[usize]) -> Result<Self, NetError> {
-        let (found, expected) = (numbers.len(), Self::count(sizes));
-        if found != expected {
-            return Err(NetError::Size { found, expected });
-        }
+        expect_size(numbers.len(), Self::count(sizes))?;
         Ok(Self::take(&mut numbers.into_iter(), sizes))
     }
 
@@ -351,6 +412,126 @@ impl Layers {
             layer.apply(&inner)
         })
     }
+}
+
+/// How many of everything a network's table has.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sizes {
+    /// Places that are not in or in front of a server.
+    pub places: usize,
+    /// Numbers about the whole table.
+    pub numbers: usize,
+    /// Places in and in front of each server.
+    pub by_server: usize,
+    /// Numbers about each server besides its cards.
+    pub server_numbers: usize,
+}
+
+/// How a network takes in the table: it adds up the cards in each place, and
+/// then sees every server the same way.
+#[derive(Clone, Debug)]
+pub(crate) struct Table {
+    /// Numbers for each card, by its number, and then any for one unknown.
+    cards: Vec<f32>,
+    width: usize,
+    server: Layer,
+    sizes: Sizes,
+}
+
+impl Table {
+    pub(crate) const fn new(cards: Vec<f32>, width: usize, server: Layer, sizes: Sizes) -> Self {
+        Self {
+            cards,
+            width,
+            server,
+            sizes,
+        }
+    }
+
+    pub(crate) fn card(&self, card: u16) -> &[f32] {
+        &self.cards[usize::from(card) * self.width..][..self.width]
+    }
+
+    /// Numbers for each card.
+    pub(crate) const fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Numbers for each server.
+    pub(crate) const fn server(&self) -> usize {
+        self.server.outputs()
+    }
+
+    /// What the next layer goes by, and what each server comes to. `numbers` are
+    /// about the whole table and then about each server.
+    pub(crate) fn add_up<'a>(
+        &self,
+        cards: impl Iterator<Item = &'a Placed>,
+        numbers: &[f32],
+    ) -> (Vec<f32>, Vec<f32>) {
+        let (width, sizes, size) = (self.width, self.sizes, self.server());
+        let (numbers, about_servers) = numbers.split_at(sizes.numbers);
+        let count = about_servers.len() / sizes.server_numbers;
+        let mut table = vec![0.0; sizes.places * width];
+        let into_server = sizes.by_server * width + sizes.server_numbers;
+        let mut servers = vec![0.0; count * into_server];
+        for placed in cards {
+            let place = usize::from(placed.place);
+            let to = match place.checked_sub(sizes.places) {
+                None => &mut table[place * width..],
+                Some(place) => {
+                    let (server, place) = (place / sizes.by_server, place % sizes.by_server);
+                    &mut servers[server * into_server + place * width..]
+                }
+            };
+            add(&mut to[..width], self.card(placed.card), placed.count);
+        }
+        let mut all = vec![0.0; size];
+        let mut each = vec![0.0; count * size];
+        let there = servers
+            .chunks_exact_mut(into_server)
+            .zip(about_servers.chunks_exact(sizes.server_numbers));
+        for ((server, numbers), out) in there.zip(each.chunks_exact_mut(size)) {
+            // The first four say which kind it is, and one that is not there is
+            // none of them.
+            if numbers[..4].iter().all(|number| *number == 0.0) {
+                continue;
+            }
+            server[sizes.by_server * width..].copy_from_slice(numbers);
+            let mut server = self.server.apply(server);
+            cut_off_below_zero(&mut server);
+            add(&mut all, &server, 1.0);
+            out.copy_from_slice(&server);
+        }
+        table.extend(all);
+        table.extend(numbers);
+        (table, each)
+    }
+}
+
+/// What was learned about each card, in the order of [`cards::all`]. `ids` says
+/// whose the numbers are, `width` for each.
+pub(crate) fn in_order(
+    ids: &[String],
+    numbers: &[f32],
+    width: usize,
+) -> Result<Vec<f32>, NetError> {
+    let ids = ids.iter().map(String::as_str);
+    let known: HashMap<&str, &[f32]> = ids.zip(numbers.chunks_exact(width)).collect();
+    let mut cards = Vec::with_capacity(numbers.len());
+    for def in cards::all() {
+        let card = known.get(def.id).ok_or(NetError::UnknownCard(def.id))?;
+        cards.extend_from_slice(card);
+    }
+    Ok(cards)
+}
+
+/// Whether a file has as many numbers as it should.
+pub(crate) const fn expect_size(found: usize, expected: usize) -> Result<(), NetError> {
+    if found == expected {
+        return Ok(());
+    }
+    Err(NetError::Size { found, expected })
 }
 
 /// Reads the first line of a file as JSON, and what follows it as numbers.
@@ -398,27 +579,13 @@ impl Net {
         let expected = heading.cards.len() * width
             + (into_server + 1) * heading.server
             + Layers::count(&sizes);
-        if numbers.len() != expected {
-            let found = numbers.len();
-            return Err(NetError::Size { found, expected });
-        }
+        expect_size(numbers.len(), expected)?;
         let (known, rest) = numbers.split_at(heading.cards.len() * width);
-        let known: HashMap<&str, &[f32]> = heading
-            .cards
-            .iter()
-            .map(String::as_str)
-            .zip(known.chunks_exact(width))
-            .collect();
-        let mut cards = Vec::new();
-        for def in cards::all() {
-            let card = known.get(def.id).ok_or(NetError::UnknownCard(def.id))?;
-            cards.extend_from_slice(card);
-        }
+        let cards = in_order(&heading.cards, known, width)?;
         let mut rest = rest.iter().copied();
+        let server = Layer::read(&mut rest, into_server, heading.server);
         Ok(Self {
-            cards,
-            width,
-            server: Layer::read(&mut rest, into_server, heading.server),
+            table: Table::new(cards, width, server, SIZES),
             hidden: Layers::take(&mut rest, &sizes),
         })
     }
@@ -427,40 +594,8 @@ impl Net {
     /// makes of the game's.
     #[must_use]
     pub fn chance(&self, position: &Position, decks: &[Placed]) -> f32 {
-        let width = self.width;
-        let mut table = vec![0.0; PLACES * width];
-        let by_server = PLACES_BY_SERVER * width + SERVER_NUMBERS;
-        let mut servers = vec![0.0; SERVERS * by_server];
-        for placed in position.cards.iter().chain(decks) {
-            let card = &self.cards[usize::from(placed.card) * width..][..width];
-            let place = usize::from(placed.place);
-            let to = match place.checked_sub(PLACES) {
-                None => &mut table[place * width..],
-                Some(place) => {
-                    let (server, place) = (place / PLACES_BY_SERVER, place % PLACES_BY_SERVER);
-                    &mut servers[server * by_server + place * width..]
-                }
-            };
-            add(&mut to[..width], card, placed.count);
-        }
-        let (numbers, about_servers) = position.numbers.split_at(TABLE_NUMBERS);
-        let mut all = vec![0.0; self.server.biases.len()];
-        for (server, numbers) in servers
-            .chunks_exact_mut(by_server)
-            .zip(about_servers.as_chunks::<SERVER_NUMBERS>().0)
-        {
-            // The first four say which kind it is, and one that is not there is
-            // none of them.
-            if numbers[..4].iter().all(|number| *number == 0.0) {
-                continue;
-            }
-            server[by_server - SERVER_NUMBERS..].copy_from_slice(numbers);
-            let mut server = self.server.apply(server);
-            cut_off_below_zero(&mut server);
-            add(&mut all, &server, 1.0);
-        }
-        table.extend(all);
-        table.extend(numbers);
+        let cards = position.cards.iter().chain(decks);
+        let (table, _) = self.table.add_up(cards, &position.numbers);
         let last = self.hidden.apply(&table)[0];
         1.0 / (1.0 + (-last).exp())
     }

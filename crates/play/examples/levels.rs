@@ -14,7 +14,6 @@
 use std::env;
 
 use icebreach_engine::Side;
-use icebreach_play::net::Net;
 use icebreach_play::scoreboard::{Played, Player, Series, play_and_tell, share};
 use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
 
@@ -35,8 +34,11 @@ impl Who {
         }
         let parts = text.split_once(':').and_then(|(misjudges, thinks)| {
             let (games, rounds) = thinks.split_once('x')?;
+            let misjudges = misjudges.parse().ok()?;
             Some(Effort {
-                misjudges: misjudges.parse().ok()?,
+                misjudges,
+                // As the levels of the game do.
+                narrows: misjudges == 0.0,
                 games: games.parse().ok()?,
                 rounds: rounds.parse().ok()?,
                 threads: 1,
@@ -50,12 +52,7 @@ impl Who {
         match (self, side) {
             (Self::Rules, Side::Corp) => Box::new(Scripted),
             (Self::Rules, Side::Runner) => Box::new(Runner::default()),
-            (Self::Thinks(effort), Side::Corp) => {
-                Box::new(Thinker::corp(effort).trained(Net::ours()))
-            }
-            (Self::Thinks(effort), Side::Runner) => {
-                Box::new(Thinker::runner(effort).trained(Net::ours()))
-            }
+            (Self::Thinks(effort), side) => Box::new(Thinker::ours(side, effort)),
         }
     }
 }

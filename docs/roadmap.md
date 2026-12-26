@@ -27,25 +27,27 @@ and not agreed on.
    seen, the Runner won 103 where it had won 91, and the Corp 198 where it had
    won 209. Either could be luck. A Runner that sees every facedown card won 54
    of 124 where the honest one won 41, so there is little more to gain here.
-5. **Self-play, and bluffing with it.** The network also suggests moves, and
-   learns from what the search makes of them, against a pool of its older
-   versions. The Corp comes first, since that is who the player meets.
-   - The Corp does not bluff yet: in 5,000 games, a card in a remote that it had
-     advanced twice or more was an agenda 99% of the time. So a Runner that
-     learns from it is easy to trap.
-   - A bluff only pays against a Runner that believes it. The Runner the Corp
-     imagines has to guess from what it sees, as the real one does, and the
-     guessing is trained again in every round.
-   - Each round is measured by games won and by that share, which should drop
-     without the Corp winning less.
+5. **Self-play, and bluffing with it.** Built: a network also suggests moves,
+   and learned from 381 rounds of games against itself, its older versions and
+   the scripted players. The network that judges games learned along with it. Over
+   200 deals the new Runner won 60% against the old Corp, and the new Corp 65%
+   against that Runner, where the old one won 40%.
+   - The Corp hardly bluffs yet. In 1,000 games of the network alone it advanced
+     a trap twice or more about 60 times, fewer than halfway through its
+     training. Over 90% of what it has advanced twice is an agenda.
+   - A bluff only pays against a Runner that believes it. Still open: training
+     the guessing of hidden cards again on these games.
 6. **A small transformer**, against the simple network at equal thinking time.
    It stays only if it wins. If a big one is better still, it teaches a small one.
 7. **Difficulty levels.** Built: Easy, Normal and Hard. All think ahead just as
    far and see no hidden cards; the weaker ones misjudge which choice is better.
-   Against Hard, in 60 games on each side, Hard won 34 as the Corp and 26 as the
-   Runner, Normal 25 and 17, Easy 13 and 8. How they feel to a person is open.
+   Only Hard leaves out the moves that the network that suggests moves thinks
+   little of; the others use it just to play on the games they imagine.
+   Against Hard, in 100 games on each side, Hard won 67 as the Corp and 33 as
+   the Runner, Normal 58 and 19, Easy 34 and 13. How they feel to a person is
+   open.
 8. **Deck helper.** Suggests cards and finds synergies while a deck is built.
-   Waits for self-play, since it can use the same networks.
+   It can use the networks from self-play.
 9. **Balance pass** over the decks that come with the game.
 
 The network is trained beforehand and comes with the game as a file. Players

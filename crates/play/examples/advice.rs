@@ -1,0 +1,312 @@
+//! Plays games and writes down what the players chose out of what, for
+//! `tools/train_advice.py` to learn from.
+//!
+//! `cargo run --release -p icebreach-play --example advice -- simple 20000 games/advice decks.json`
+//!
+//! The first word is who plays: `simple` for the scripted players. `unseen` plays
+//! with the decks kept apart to test with. A last number says how many decisions to
+//! keep of each game, if not all.
+//!
+//! `learning` is for `tools/self_play.py`. A network plays, trying out what it
+//! is not sure of, and what is written down is how much better the game got than
+//! it looked before each choice. The networks come after the rest, first the one
+//! that learns and then older ones. It plays half its games against itself, and
+//! the others against the older ones and the scripted players. `from=` and a
+//! number deals other games, and `judge=` and a file is the network that tells how
+//! good a game looks.
+
+use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{BufWriter, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::{env, thread};
+
+use icebreach_engine::{Choice, Event, Game, Side};
+use icebreach_play::advice::{self, Adviser, Question, draw, shares};
+use icebreach_play::net::{self, Net, Position};
+use icebreach_play::scoreboard::{Player, play_and_tell, play_for};
+use icebreach_play::{DeckPool, Runner, Scripted};
+
+/// No other games have these numbers.
+const FIRST_SEED: u64 = 1 << 53;
+
+/// A question, and what was chosen.
+struct Asked {
+    question: Question,
+    chosen: usize,
+    /// How likely this side was to win before, for those who learn from it.
+    chance: f32,
+    /// How much better things got after it than they looked before.
+    gained: f32,
+}
+
+/// A player whose answers are written down.
+struct Pupil {
+    player: Kind,
+    asked: Vec<Asked>,
+}
+
+enum Kind {
+    Simple(Box<dyn Player>),
+    Learning(Learner),
+}
+
+/// A player who does what a network says, but not always what it likes best.
+struct Learner {
+    adviser: Arc<Adviser>,
+    otherwise: Box<dyn Player>,
+    /// Tells how good the whole game looks, hidden cards and all. Only for
+    /// learning from: the choices do not go by it.
+    judge: Arc<Net>,
+}
+
+/// Both sides have lost a game that takes longer than this, or two that are
+/// happy to wait would never learn to end it. Most take about 30.
+const MOST_TURNS: u32 = 120;
+
+/// How much what happens later counts, by how many choices later it is.
+const LATER: f32 = 0.95;
+
+impl Learner {
+    /// What to choose, and the question it answers if there was one.
+    fn choose(&mut self, game: &Game) -> Option<(Choice, Option<Asked>)> {
+        let usual = self.otherwise.answer(game)?;
+        let Some(question) = Question::of(game) else {
+            return Some((usual, None));
+        };
+        let decision = game.decision()?;
+        let mut dice = DefaultHasher::new();
+        (game.setup().seed, game.choices_made()).hash(&mut dice);
+        let dice = (dice.finish() >> 40) as f32 / (1 << 24) as f32;
+        let chosen = draw(&shares(&self.adviser.scores(&question)), dice);
+        let corp = self
+            .judge
+            .chance(&Position::new(game), &net::decks(game.setup()));
+        let asked = Asked {
+            question,
+            chosen,
+            chance: match decision.side {
+                Side::Corp => corp,
+                Side::Runner => 1.0 - corp,
+            },
+            gained: 0.0,
+        };
+        Some((decision.options[chosen], Some(asked)))
+    }
+}
+
+/// Works out how much better things got after each choice of a game.
+fn learn_from(asked: &mut [Asked], won: bool) {
+    let (mut next, mut gained) = (f32::from(u8::from(won)), 0.0);
+    for asked in asked.iter_mut().rev() {
+        gained = next - asked.chance + LATER * gained;
+        asked.gained = gained;
+        next = asked.chance;
+    }
+}
+
+impl Player for Pupil {
+    fn answer(&mut self, game: &Game) -> Option<Choice> {
+        let (choice, asked) = match &mut self.player {
+            Kind::Simple(player) => {
+                let choice = player.answer(game)?;
+                let options = &game.decision()?.options;
+                let chosen = options.iter().position(|it| *it == choice)?;
+                let asked = Question::of(game).map(|question| Asked {
+                    question,
+                    chosen,
+                    chance: 0.0,
+                    gained: 0.0,
+                });
+                (choice, asked)
+            }
+            Kind::Learning(learner) => learner.choose(game)?,
+        };
+        self.asked.extend(asked);
+        Some(choice)
+    }
+
+    fn saw(&mut self, event: &Event) {
+        match &mut self.player {
+            Kind::Simple(player) => player.saw(event),
+            Kind::Learning(learner) => learner.otherwise.saw(event),
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let [kind, count, to, decks, rest @ ..] = &args[..] else {
+        panic!("say who plays, how many games, where to write them, and with what decks");
+    };
+    let count: u64 = count.parse().expect("a number of games");
+    let learning = kind == "learning";
+    assert!(learning || kind == "simple", "nobody is called {kind}");
+    let advisers: Vec<Arc<Adviser>> = rest
+        .iter()
+        .filter(|arg| arg.ends_with(".bin") && !arg.starts_with("judge="))
+        .map(|file| {
+            let file = fs::read(file).expect("the networks can be read");
+            Arc::new(Adviser::read(&file).expect("they are for this version"))
+        })
+        .collect();
+    assert_eq!(learning, !advisers.is_empty(), "only it has them");
+    let from = rest.iter().find_map(|arg| arg.strip_prefix("from="));
+    let from: u64 = from.map_or(0, |from| from.parse().expect("a number to deal from"));
+    let unseen = rest.iter().any(|arg| arg == "unseen");
+    let kept = rest.iter().find_map(|arg| arg.parse().ok());
+    let decks = fs::read_to_string(decks).expect("the decks can be read");
+    let decks = DeckPool::read(&decks, unseen).expect("they are decks");
+    let kinds = u64::from(unseen) + u64::from(learning) * 4;
+    let judge = rest.iter().find_map(|arg| arg.strip_prefix("judge="));
+    let judge = judge.map_or_else(Net::ours, |file| {
+        let file = fs::read(file).expect("the judge can be read");
+        Arc::new(Net::read(&file).expect("it is for this version"))
+    });
+    let first = FIRST_SEED + kinds * (1 << 40) + from;
+    let to = Path::new(to);
+    fs::create_dir_all(to).expect("the folder can be made");
+    let about = serde_json::json!({ "layout": advice::layout(), "cards": net::described() });
+    fs::write(to.join("cards.json"), about.to_string()).expect("there is room");
+    let [mut questions, mut numbers, mut cards, mut options] =
+        ["questions", "numbers", "cards", "options"].map(|name| {
+            let file = File::create(to.join(name).with_extension("bin"));
+            BufWriter::new(file.expect("the files can be made"))
+        });
+    let next = AtomicU64::new(0);
+    let (send, played) = mpsc::sync_channel(64);
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, |cores| cores.get()) {
+            let (send, next, decks) = (send.clone(), &next, &decks);
+            let (advisers, judge) = (&advisers, &judge);
+            scope.spawn(move || {
+                loop {
+                    let number = next.fetch_add(1, Ordering::Relaxed);
+                    if number >= count {
+                        break;
+                    }
+                    let asked = match &advisers[..] {
+                        [] => play(decks, number, first + number),
+                        [new, old @ ..] => learn(decks, judge, new, old, number, first + number),
+                    };
+                    send.send((number, asked))
+                        .expect("they are being written down");
+                }
+            });
+        }
+        drop(send);
+        for (done, (game, asked)) in (1..).zip(played) {
+            let step = kept.map_or(1, |kept: usize| asked.len().div_ceil(kept.max(1)).max(1));
+            // Not always the first of them.
+            for asked in asked.iter().skip(game as usize % step).step_by(step) {
+                let Question {
+                    numbers: about,
+                    cards: seen,
+                    asked_by,
+                    options: offers,
+                } = &asked.question;
+                let sizes = [
+                    seen.len(),
+                    offers.len(),
+                    asked.chosen,
+                    usize::from(*asked_by),
+                ];
+                write(&mut questions, &[game as u32]);
+                write(&mut questions, &sizes.map(|size| size as u32));
+                write(&mut questions, &[asked.gained.to_bits()]);
+                write(
+                    &mut numbers,
+                    &about.iter().map(|n| n.to_bits()).collect::<Vec<_>>(),
+                );
+                for placed in seen {
+                    let card = u32::from(placed.card) | u32::from(placed.place) << 16;
+                    write(&mut cards, &[card, placed.count.to_bits()]);
+                }
+                for offer in offers {
+                    let about = [offer.kind, offer.card, offer.on, offer.server];
+                    write(&mut options, &about.map(u32::from));
+                    write(&mut options, &offer.numbers.map(f32::to_bits));
+                }
+            }
+            if done % (count / 10).max(1) == 0 {
+                println!("{done} of {count} games");
+            }
+        }
+    });
+    for mut file in [questions, numbers, cards, options] {
+        file.flush().expect("there is room");
+    }
+}
+
+fn write(file: &mut impl Write, numbers: &[u32]) {
+    for number in numbers {
+        file.write_all(&number.to_le_bytes())
+            .expect("there is room");
+    }
+}
+
+fn play(decks: &DeckPool, number: u64, seed: u64) -> Vec<Asked> {
+    let kinds = Runner::kinds();
+    let runner = kinds[number as usize % kinds.len()].clone();
+    let players: [Box<dyn Player>; 2] = [Box::new(Scripted), Box::new(runner)];
+    let [mut corp, mut runner] = players.map(|player| Pupil {
+        player: Kind::Simple(player),
+        asked: Vec::new(),
+    });
+    play_and_tell(decks.deal(number, seed), &mut corp, &mut runner, |_, _| {});
+    corp.asked.into_iter().chain(runner.asked).collect()
+}
+
+/// A game for the first of these networks to learn from.
+fn learn(
+    decks: &DeckPool,
+    judge: &Arc<Net>,
+    new: &Arc<Adviser>,
+    old: &[Arc<Adviser>],
+    number: u64,
+    seed: u64,
+) -> Vec<Asked> {
+    let (against, number) = (number % 4, number as usize / 4);
+    let (learns, number) = ([Side::Corp, Side::Runner][number % 2], number / 2);
+    let kinds = Runner::kinds();
+    let [mut corp, mut runner] = [Side::Corp, Side::Runner].map(|side| {
+        let simple: Box<dyn Player> = match side {
+            Side::Corp => Box::new(Scripted),
+            Side::Runner => Box::new(kinds[number % kinds.len()].clone()),
+        };
+        let adviser = match against {
+            2 if side != learns && !old.is_empty() => Some(&old[number % old.len()]),
+            3 if side != learns => None,
+            _ => Some(new),
+        };
+        let player = match adviser {
+            None => Kind::Simple(simple),
+            Some(adviser) => Kind::Learning(Learner {
+                adviser: Arc::clone(adviser),
+                otherwise: simple,
+                judge: Arc::clone(judge),
+            }),
+        };
+        Pupil {
+            player,
+            asked: Vec::new(),
+        }
+    });
+    // Any deck can turn up against anyone.
+    let mut dice = DefaultHasher::new();
+    seed.hash(&mut dice);
+    let setup = decks.deal(dice.finish() >> 32, seed);
+    let played = play_for(MOST_TURNS, setup, &mut corp, &mut runner, |_, _| {});
+    let mut all = Vec::new();
+    for (side, mut pupil) in [(Side::Corp, corp), (Side::Runner, runner)] {
+        if against >= 2 && side != learns {
+            continue;
+        }
+        let won = played.is_some_and(|played| played.outcome.winner == side);
+        learn_from(&mut pupil.asked, won);
+        all.append(&mut pupil.asked);
+    }
+    all
+}

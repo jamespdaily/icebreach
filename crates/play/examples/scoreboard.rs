@@ -22,6 +22,7 @@ fn main() {
             turns,
             threads: 1,
             misjudges: 0.0,
+            narrows: true,
         },
         _ => Effort::default(),
     };

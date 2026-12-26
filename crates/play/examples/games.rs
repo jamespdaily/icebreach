@@ -5,10 +5,12 @@
 //!
 //! The first word is who plays: `simple` for the scripted players, or
 //! `thinking` for ones that think ahead a little, which takes about 200 times
-//! as long. After that, in any order: `unseen` to play with the decks kept apart
+//! as long, or `advised` for ones that do what a network from
+//! `tools/self_play.py` suggests. After that, in any order: `unseen` to play with the decks kept apart
 //! to test with, and to have nobody stray from what they would do; a `.json` file
-//! from `tools/pick_decks.py` with decks to use instead of the game's own; and a
-//! `.bin` file with a trained network for the thinking ones to go by.
+//! from `tools/pick_decks.py` with decks to use instead of the game's own; `from=`
+//! and the number of the first game, if not 0; and a
+//! `.bin` file with a trained network for the thinking or advised ones to go by.
 //!
 //! With `REPLAY` set to a game's number only that one is played and told of.
 
@@ -23,6 +25,7 @@ use std::{env, mem, panic, thread};
 
 use icebreach_engine::{CardDef, CardType, Choice, DecisionKind, Deck, Event, Game};
 use icebreach_engine::{Setup, Side, cards};
+use icebreach_play::advice::Adviser;
 use icebreach_play::net::{self, Net, Placed, Position};
 use icebreach_play::scoreboard::{Player, play_and_tell};
 use icebreach_play::watch::Watch;
@@ -79,10 +82,37 @@ impl Player for Straying {
 
 /// How the games are to be played.
 struct Plan {
-    thinking: bool,
+    who: Who,
     unseen: bool,
     decks: DeckPool,
-    net: Option<Arc<Net>>,
+}
+
+/// Who plays both sides.
+enum Who {
+    Simple,
+    /// They think ahead, and may go by a network.
+    Thinking(Option<Arc<Net>>),
+    /// They do what a network suggests.
+    Advised(Arc<Adviser>),
+}
+
+/// Does what a network suggests, the likelier the better it looks.
+struct ByLot {
+    adviser: Arc<Adviser>,
+    otherwise: Box<dyn Player>,
+    dice: Dice,
+}
+
+impl Player for ByLot {
+    fn answer(&mut self, game: &Game) -> Option<Choice> {
+        let usual = self.otherwise.answer(game)?;
+        let dice = (self.dice.roll() >> 40) as f32 / (1 << 24) as f32;
+        Some(self.adviser.by_lot(game, dice).unwrap_or(usual))
+    }
+
+    fn saw(&mut self, event: &Event) {
+        self.otherwise.saw(event);
+    }
 }
 
 /// What is kept of a game.
@@ -102,8 +132,19 @@ fn main() {
     let count: u64 = count.parse().expect("a number of games");
     let ending = |ending: &str| rest.iter().find(|arg| arg.ends_with(ending));
     let unseen = rest.iter().any(|arg| arg == "unseen");
+    let network = ending(".bin").map(|file| fs::read(file).expect("the network can be read"));
+    let who = match (kind.as_str(), network) {
+        ("simple", None) => Who::Simple,
+        ("thinking", net) => Who::Thinking(
+            net.map(|file| Arc::new(Net::read(&file).expect("it is a network that tells odds"))),
+        ),
+        ("advised", Some(file)) => Who::Advised(Arc::new(
+            Adviser::read(&file).expect("it is a network that suggests moves"),
+        )),
+        (kind, _) => panic!("nobody is called {kind}, or it needs a network, or none"),
+    };
     let plan = Plan {
-        thinking: kind == "thinking",
+        who,
         unseen,
         decks: match ending(".json") {
             Some(file) => {
@@ -112,16 +153,14 @@ fn main() {
             }
             None => DeckPool::built_in(unseen),
         },
-        net: ending(".bin").map(|file| {
-            let file = fs::read(file).expect("the network can be read");
-            Arc::new(Net::read(&file).expect("it is a network"))
-        }),
     };
     if let Ok(number) = env::var("REPLAY") {
         played(&plan, number.parse().expect("a number of a game"));
         return;
     }
-    let next = AtomicU64::new(0);
+    let from = rest.iter().find_map(|arg| arg.strip_prefix("from="));
+    let from: u64 = from.map_or(0, |from| from.parse().expect("a number to deal from"));
+    let next = AtomicU64::new(from);
     let to = Path::new(to);
     fs::create_dir_all(to).expect("the folder can be made");
     describe_cards(&to.join("cards.json"));
@@ -135,7 +174,7 @@ fn main() {
             scope.spawn(move || {
                 loop {
                     let number = next.fetch_add(1, Ordering::Relaxed);
-                    if number >= count {
+                    if number >= from + count {
                         break;
                     }
                     let game = panic::catch_unwind(|| played(plan, number));
@@ -171,7 +210,11 @@ fn main() {
 
 /// Plays the game of this number.
 fn played(plan: &Plan, number: u64) -> Kept {
-    let kind = u64::from(plan.thinking) * 2 + u64::from(plan.unseen);
+    let kind = match plan.who {
+        Who::Simple => 0,
+        Who::Thinking(_) => 2,
+        Who::Advised(_) => 4,
+    } + u64::from(plan.unseen);
     // Games of another kind get numbers of their own as well.
     let seed = FIRST_SEED * (1 + kind) + number;
     let mut dice = Dice(seed);
@@ -187,33 +230,38 @@ fn played(plan: &Plan, number: u64) -> Kept {
         false => [0, 5, 15][dice.below(3)],
     };
     let mut straying = |player: Box<dyn Player>| Straying {
-        player,
+        player: match &plan.who {
+            Who::Advised(adviser) => Box::new(ByLot {
+                adviser: Arc::clone(adviser),
+                otherwise: player,
+                dice: Dice(dice.roll()),
+            }),
+            _ => player,
+        },
         percent,
         dice: Dice(dice.roll()),
     };
     let effort = Effort {
         games: 1,
         rounds: 1,
-        turns: match plan.net {
+        turns: match plan.who {
             // Which is as far as a network does best with.
-            Some(_) => Effort::at_the_table().turns,
-            None => Effort::default().turns,
+            Who::Thinking(Some(_)) => Effort::at_the_table().turns,
+            _ => Effort::default().turns,
         },
         ..Effort::default()
     };
-    let thinker = |thinker: Thinker| -> Box<dyn Player> {
-        Box::new(match &plan.net {
-            Some(net) => thinker.trained(Arc::clone(net)),
-            None => thinker,
-        })
-    };
     let kinds = Runner::kinds();
-    let (corp, runner): (Box<dyn Player>, Box<dyn Player>) = match plan.thinking {
-        true => (
-            thinker(Thinker::corp(effort)),
-            thinker(Thinker::runner(effort)),
-        ),
-        false => (
+    let (corp, runner): (Box<dyn Player>, Box<dyn Player>) = match &plan.who {
+        Who::Thinking(net) => {
+            let players = [Thinker::corp(effort), Thinker::runner(effort)];
+            let [corp, runner] = players.map(|thinker| match net {
+                Some(net) => thinker.trained(Arc::clone(net)),
+                None => thinker,
+            });
+            (Box::new(corp), Box::new(runner))
+        }
+        _ => (
             Box::new(Scripted),
             Box::new(kinds[number as usize % kinds.len()].clone()),
         ),
@@ -363,46 +411,6 @@ fn place(file: &mut impl Write, cards: &[Placed]) -> std::io::Result<()> {
 /// Writes down what is printed on every card and the words of what it does, so
 /// that cards alike in those are alike to the network.
 fn describe_cards(file: &Path) {
-    let described: Vec<_> = cards::all()
-        .iter()
-        .map(|def| (def.id, words(def)))
-        .collect();
-    let all = serde_json::json!({ "layout": net::layout(), "cards": described });
+    let all = serde_json::json!({ "layout": net::layout(), "cards": net::described() });
     fs::write(file, all.to_string()).expect("the cards can be written");
-}
-
-fn words(def: &CardDef) -> Vec<String> {
-    let mut words = vec![
-        format!("side {:?}", def.side),
-        format!("faction {:?}", def.faction),
-        format!("unique {}", def.unique),
-    ];
-    // Both the number itself and each one below it, because 5 is more than 4.
-    let mut amount = |name: &str, amount: u32| {
-        words.push(format!("{name} is {amount}"));
-        words.extend((1..=amount.min(20)).map(|least| format!("{name} of {least}")));
-    };
-    amount("cost", def.cost);
-    let printed = format!("{:?}", def.card_type);
-    let mut parts = printed.split(|c: char| !c.is_alphanumeric() && c != '_');
-    let kind = parts.next().unwrap_or_default().to_owned();
-    let mut name = String::new();
-    for part in parts.filter(|part| !part.is_empty() && *part != "Some") {
-        match part.parse() {
-            Ok(number) => amount(&name, number),
-            Err(_) => part.clone_into(&mut name),
-        }
-    }
-    words.push(format!("type {kind}"));
-    words.extend(def.subtypes.iter().map(|subtype| format!("{subtype:?}")));
-    let does = format!("{:?}", def.abilities);
-    let does = does.split(|c: char| !c.is_alphanumeric() && c != '_');
-    let does: Vec<&str> = does.filter(|word| !word.is_empty()).collect();
-    words.extend(does.iter().map(|word| format!("does {word}")));
-    // What stands next to each other says who gains and how many.
-    words.extend(
-        does.windows(2)
-            .map(|two| format!("does {} {}", two[0], two[1])),
-    );
-    words
 }

@@ -331,6 +331,9 @@ struct Pending {
     optional: bool,
     /// Whether it is what ice does when it is encountered.
     on_encounter: bool,
+    /// Whether it is lost if its card stops working before it is used [9.6.10].
+    /// What a card does when it is trashed or accessed is not [9.1.8].
+    needs_card: bool,
     effects: &'static [Effect],
 }
 
@@ -353,6 +356,7 @@ impl Pending {
             once: None,
             optional: false,
             on_encounter: false,
+            needs_card: false,
             effects,
         }
     }
@@ -1425,7 +1429,8 @@ impl Position {
     ///
     /// Those that would do nothing are passed over, but stay: something else
     /// that happens here may give them something to do.
-    fn reaction_step(&mut self, pending: Vec<Pending>, events: &mut Vec<Event>) {
+    fn reaction_step(&mut self, mut pending: Vec<Pending>, events: &mut Vec<Event>) {
+        pending.retain(|it| !it.needs_card || self.state.is_active(it.context.source));
         let active = self.state.active;
         let useful: Vec<Pending> = pending
             .iter()
@@ -1520,6 +1525,7 @@ impl Position {
             on_encounter,
             effects,
             optional,
+            needs_card: _,
         } = self.reaction_mut().remove(index);
         if let Some(ability) = once {
             self.state.used.push((source, ability));

@@ -92,11 +92,7 @@ impl Opponent {
 
     /// One that thinks this hard, and goes by what a network has learned.
     fn thinking(you: Side, effort: Effort) -> Self {
-        let thinker = match you {
-            Side::Runner => Thinker::corp(effort),
-            Side::Corp => Thinker::runner(effort),
-        };
-        Self::Thinking(Box::new(thinker.trained(Net::ours())))
+        Self::Thinking(Box::new(Thinker::ours(you.opponent(), effort)))
     }
 }
 
@@ -2810,6 +2806,7 @@ mod tests {
             turns: 1,
             threads: 1,
             misjudges: 0.0,
+            narrows: true,
         };
         for (number, matchup) in Matchup::ALL.into_iter().enumerate().step_by(5) {
             let mut session = Session::thinking(matchup.setup(number as u64), Side::Runner, effort);

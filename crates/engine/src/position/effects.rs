@@ -63,6 +63,8 @@ impl Position {
         let state = &self.state;
         let mut set_off = Vec::new();
         for source in state.listeners(happening) {
+            let is_access =
+                matches!(happening, Happening::Accessed { card, .. } if card == source.id);
             for (index, ability) in source.def.abilities.iter().enumerate() {
                 let Ability::When {
                     triggers,
@@ -102,6 +104,7 @@ impl Position {
                             Happening::Encountered(ice) if ice.id == source.id
                                 || triggers.contains(&Trigger::IceEncounteredHere)
                         ),
+                        needs_card: !is_access && state.is_active(source),
                         effects,
                     });
                 }
@@ -415,7 +418,9 @@ impl Position {
                 events.push(Event::OtherSideSet { back: Some(back) });
             }
             Effect::AddToScoreArea(points) => {
-                self.state.make_agenda(source.id, side, *points, events);
+                if self.state.locate(source.id).is_some() {
+                    self.state.make_agenda(source.id, side, *points, events);
+                }
             }
             Effect::As(who, effects) => self.resolve(
                 Context {
