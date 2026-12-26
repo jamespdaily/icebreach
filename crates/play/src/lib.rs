@@ -29,7 +29,7 @@ pub use decks::{
     DeckPool, Decklist, HELD_OUT, KINDS, Matchup, Pasted, Players, PoolError, Source, all_decks,
     kind_of, simplified,
 };
-pub use lesson::{Beside, Hint, Lesson, Step};
+pub use lesson::{Beside, Hint, Lesson, Outcome, Step};
 pub use level::Level;
 pub use log::{Line, Log, LogTurn, Word};
 pub use runner::Runner;

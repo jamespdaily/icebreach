@@ -187,7 +187,7 @@ static CORPS: Layout = Layout {
     tagged: Vec2::new(6.41, 2.98),
     clicks: Vec2::new(7.0, 1.73),
     key: Vec2::new(6.24, 1.244),
-    lines: Vec2::new(1.9, 0.62),
+    lines: Vec2::new(0.65, 0.62),
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
     saying: 92.0,

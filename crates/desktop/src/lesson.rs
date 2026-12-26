@@ -3,14 +3,15 @@
 
 use bevy::prelude::*;
 use icebreach_engine::Side;
-use icebreach_play::{Beside, Hint, Lesson};
+use icebreach_play::{Beside, Hint, Lesson, Outcome};
 
-use crate::choices::{Cut, Face, Look, Pen, column, hung, key_column};
+use crate::choices::{Face, Look, Pen, column, hung, key_column};
+use crate::drag::{Dragging, Raised};
 use crate::game::{Go, Pick, Screen, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, light};
-use crate::layout::{CARD, Layout};
+use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, WARNING, light};
+use crate::layout::{CARD, Layout, Zone, places};
 use crate::menu::{page, spot};
-use crate::table::{TEAL, at};
+use crate::table::{TEAL, at, seen};
 use crate::theme::Theme;
 
 /// What the player has done so far that says how well they know the game.
@@ -45,7 +46,7 @@ impl Learned {
     /// The first lesson that is left to take, or just the first.
     pub fn next(self) -> Lesson {
         let mut left = Lesson::ALL.into_iter();
-        let left = left.find(|lesson| lesson.is_ready() && !self.has(*lesson));
+        let left = left.find(|lesson| !self.has(*lesson));
         left.unwrap_or(Lesson::FirstRun)
     }
 }
@@ -54,7 +55,7 @@ impl Learned {
 pub fn note(table: Res<Table>, mut learned: ResMut<Learned>) {
     if let Some(lesson) = table.taking().filter(|_| table.is_changed())
         && !learned.has(lesson)
-        && table.learned().is_some()
+        && table.outcome().is_some_and(|outcome| outcome.learned)
     {
         learned.done[lesson.number() - 1] = true;
     }
@@ -160,7 +161,6 @@ fn row(list: &mut ChildSpawnerCommands, lesson: Lesson, picked: bool, done: bool
         ..default()
     };
     let pick = Pick::Go(Go::Lesson(lesson));
-    let words = if lesson.is_ready() { INK } else { SOFT };
     pen.entry(list, node, (bar, picked), behind, pick, |inside| {
         let number = lesson.number().to_string();
         inside.spawn(l.text(&number, Size::Figure, if picked { INK } else { colour }));
@@ -173,13 +173,11 @@ fn row(list: &mut ChildSpawnerCommands, lesson: Lesson, picked: bool, done: bool
                 Pickable::IGNORE,
             ))
             .with_children(|lines| {
-                lines.spawn(l.text(lesson.title(), Size::Strong, words));
+                lines.spawn(l.text(lesson.title(), Size::Strong, INK));
                 lines.spawn(l.text(lesson.about(), Size::Small, SOFT));
             });
         if done {
             tick(inside);
-        } else if !lesson.is_ready() {
-            inside.spawn(l.text("Coming soon", Size::Small, SOFT));
         }
     });
 }
@@ -204,46 +202,26 @@ fn tick(parent: &mut ChildSpawnerCommands) {
 fn about(page: &mut ChildSpawnerCommands, lesson: Lesson, assets: &AssetServer, pen: &mut Pen) {
     let l = pen.letters;
     let colour = colour_of(lesson.side());
-    let mut frame = page.spawn((
+    page.spawn((
         Node {
             width: px(PICTURE.x),
             height: px(PICTURE.y),
             border: UiRect::left(px(4)),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            column_gap: px(26),
             ..spot(RIGHT, TOP)
         },
         BorderColor::all(colour),
-        BackgroundColor(PANEL.with_alpha(0.7)),
+        BackgroundColor(PANEL),
+        Pickable::IGNORE,
+    ))
+    .with_child((
+        ImageNode::new(assets.load(picture(lesson))),
+        Node {
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
         Pickable::IGNORE,
     ));
-    if lesson.is_ready() {
-        frame.with_child((
-            ImageNode::new(assets.load(picture(lesson))),
-            Node {
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-    } else {
-        frame.with_children(|frame| {
-            for card in lesson.cards() {
-                frame.spawn((
-                    ImageNode::new(assets.load(front(card))),
-                    Node {
-                        width: px(268),
-                        height: px(268.0 * CARD),
-                        border_radius: BorderRadius::all(px(13)),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            }
-        });
-    }
     page.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -267,47 +245,63 @@ fn about(page: &mut ChildSpawnerCommands, lesson: Lesson, assets: &AssetServer, 
     page.spawn((spot(RIGHT, 896.0), Pickable::IGNORE))
         .with_children(|spot| {
             let size = Vec2::new(330.0, 84.0);
-            if lesson.is_ready() {
-                let begin = Pick::Go(Go::Teach(lesson));
-                pen.wide_key(spot, "Start", None, Look::Main, size, begin);
-            } else {
-                pen.shape(spot, None, Look::Dark, Cut::Pointed, size, |inside, l| {
-                    inside.spawn(l.text("Coming soon", Size::Figure, SOFT));
-                });
-            }
+            let begin = Pick::Go(Go::Teach(lesson));
+            pen.wide_key(spot, "Start", None, Look::Main, size, begin);
         });
-}
-
-fn front(card: &str) -> String {
-    format!("fronts/{card}.jpg")
 }
 
 fn picture(lesson: Lesson) -> String {
     format!("lessons/{}.jpg", lesson.word())
 }
 
+/// Hints, which make room for a card that is dragged, and those about a card in
+/// the hand for one that is raised.
+#[derive(Component)]
+pub struct Hints {
+    by_hand: bool,
+}
+
+/// Hides hints that are in the way.
+pub fn make_room(
+    dragging: Res<Dragging>,
+    raised: Res<Raised>,
+    mut hints: Query<(&Hints, &mut Visibility)>,
+) {
+    for (hints, mut visible) in &mut hints {
+        let covers = dragging.0.is_some() || hints.by_hand && raised.0.is_some();
+        visible.set_if_neq(seen(!covers));
+    }
+}
+
+/// The colour of how a lesson went.
+const fn went(outcome: &Outcome) -> Color {
+    if outcome.learned { LIME } else { WARNING }
+}
+
 /// The goal of the lesson being taken, and what the player can do about it now.
 pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool, pen: &mut Pen) {
-    let Some((goal, wants)) = lesson.goal() else {
-        return;
-    };
+    let (goal, wants) = lesson.goal();
     let l = pen.letters;
-    let learned = table.learned().filter(|_| !busy);
-    let done = learned.is_some();
+    let outcome = table.outcome().filter(|_| !busy);
+    let left = match table.you() {
+        Side::Runner => 18.0,
+        // Past the stack and the heap.
+        Side::Corp => 342.0,
+    };
     commands
-        .spawn((Redrawn, page(Vec2::new(480.0, 1080.0), 7)))
+        .spawn((Redrawn, page(Vec2::new(800.0, 1080.0), 7)))
         .with_children(|page| {
             page.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(18),
+                    left: px(left),
                     top: px(84),
                     ..column(AlignItems::Start, 12.0)
                 },
                 Pickable::IGNORE,
             ))
             .with_children(|over| {
-                let colour = if done { LIME } else { colour_of(lesson.side()) };
+                let colour = outcome.as_ref().map_or(colour_of(lesson.side()), went);
                 over.spawn(told(430.0, colour)).with_children(|band| {
                     let name = format!("Lesson {}: {}", lesson.number(), lesson.title());
                     band.spawn(l.text(&name, Size::Small, SOFT));
@@ -320,74 +314,120 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
                         Pickable::IGNORE,
                     ))
                     .with_children(|line| {
-                        if done {
+                        if outcome.as_ref().is_some_and(|outcome| outcome.learned) {
                             tick(line);
                         }
                         line.spawn(l.text(goal, Size::Strong, INK));
                     });
                     band.spawn(l.text(wants, Size::Small, SOFT));
                 });
-                if done {
-                    return;
+            });
+            if outcome.is_some() {
+                return;
+            }
+            // Next to the menu, clear of ice that is held up.
+            page.spawn((
+                Node {
+                    column_gap: px(8),
+                    ..spot(132.0, 20.0)
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|keys| {
+                for (words, to) in [
+                    ("Start over", Go::Teach(lesson)),
+                    ("All lessons", Go::Learn),
+                ] {
+                    pen.key(keys, words, &[], Look::Dark, Some(Pick::Go(to)));
                 }
-                over.spawn((
-                    Node {
-                        // So that the point of the first is under the band.
-                        margin: UiRect::left(px(-10)),
-                        column_gap: px(8),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|keys| {
-                    for (words, to) in [
-                        ("Start over", Go::Teach(lesson)),
-                        ("All lessons", Go::Learn),
-                    ] {
-                        pen.key(keys, words, &[], Look::Dark, Some(Pick::Go(to)));
-                    }
-                });
             });
         });
-    let hints = if let Some(learned) = learned {
-        Some((HIGH, LIME, vec![learned]))
-    } else {
-        let step = table.hints().filter(|_| !busy);
-        step.and_then(|step| Some((beside(table, step.beside)?, light(TEAL), step.hints)))
+    if let Some(outcome) = outcome {
+        let spot = match table.you() {
+            Side::Runner => Vec2::new(1.75, -0.5),
+            Side::Corp => Vec2::new(3.1, LOW),
+        };
+        commands
+            .spawn(hung(at(spot.x, spot.y, 0.0), Vec2::ZERO, AlignItems::Start))
+            .with_children(|list| {
+                let mut band = list.spawn(told(520.0, went(&outcome)));
+                band.with_children(|band| say(band, &outcome.says, Size::Title, l));
+            });
+        return;
+    }
+    let Some(step) = table.hints().filter(|_| !busy) else {
+        return;
     };
-    let Some(((place, by), colour, hints)) = hints else {
+    let Some((spot, by)) = beside(table, &step.beside) else {
         return;
     };
     commands
-        .spawn(hung(at(place.x, place.y, 0.0), by, AlignItems::Start))
+        .spawn(hung(at(spot.x, spot.y, 0.0), by, AlignItems::Start))
+        .insert(Hints {
+            by_hand: matches!(step.beside, Beside::Card(_)),
+        })
         .with_children(|list| {
-            for hint in &hints {
-                let (wide, title) = if done {
-                    (520.0, Size::Title)
-                } else {
-                    (378.0, Size::Strong)
-                };
-                list.spawn(told(wide, colour))
-                    .with_children(|band| say(band, hint, title, l));
+            for hint in &step.hints {
+                let mut band = list.spawn(told(378.0, light(TEAL)));
+                band.with_children(|band| say(band, hint, Size::Strong, l));
             }
         });
 }
 
-/// Where the end of a lesson is told, and how much of its own size it is moved by.
-const HIGH: (Vec2, Vec2) = (Vec2::new(1.7, 2.33), Vec2::ZERO);
+/// How far up the tops of hints about servers are, for the Runner and the Corp.
+const HIGH: f32 = 2.33;
+const LOW: f32 = -1.5;
 
-/// Where hints about something stand, in the same way.
-fn beside(table: &Table, what: Beside) -> Option<(Vec2, Vec2)> {
+/// Where hints about something stand, and how much of their own size they are
+/// moved by.
+fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
+    const GAP: f32 = 0.08;
+    const ABOVE: Vec2 = Vec2::new(0.0, -1.0);
+    /// Half as wide as they are.
+    const HALF: f32 = 1.4;
     let layout = table.layout();
+    let scene = &table.scene;
     Some(match what {
+        // The only place on this side that nothing else needs.
+        Beside::Server(_) | Beside::Card(_) if layout.you == Side::Corp => {
+            (Vec2::new(3.5, LOW), Vec2::ZERO)
+        }
+        // Next to all of them, so that none is covered.
         Beside::Server(name) => {
-            let lane = layout.lane_of(&table.scene.board, name)?;
-            let edge = lane.x + lane.width / 2.0 + 0.08;
-            (Vec2::new(edge, HIGH.0.y), Vec2::ZERO)
+            layout.lane_of(&scene.board, name)?;
+            let last = layout.lanes(scene.board.servers.len()).pop()?;
+            let edge = last.x + last.width / 2.0 + GAP;
+            (Vec2::new(edge, HIGH), Vec2::ZERO)
+        }
+        Beside::Card(card) => {
+            let places = places(scene, None);
+            let place = places.iter().find(|place| place.key == *card)?;
+            let top = place.at.y + place.width * CARD / 2.0 + GAP;
+            // Above it, but to the left of what is installed there.
+            let rig = places.iter().filter(|place| place.zone == Zone::Rig);
+            let clear = rig.map(|place| place.at.x - place.width / 2.0 - HALF - GAP);
+            let x = clear.fold(place.at.x, f32::min);
+            (Vec2::new(x, top), Vec2::new(-0.5, -1.0))
+        }
+        Beside::Deck => {
+            // Over the number of cards in it.
+            let top = layout.pile * CARD / 2.0 + 0.4;
+            (layout.stack + Vec2::new(-1.4, top), ABOVE)
+        }
+        Beside::Credits => {
+            let corner = layout.corner(layout.you);
+            (
+                corner.portrait + Vec2::new(-0.6, corner.size / 2.0 + GAP),
+                ABOVE,
+            )
         }
         Beside::EndTurn => {
-            let key = layout.key;
-            (Vec2::new(key.x - 1.1, key.y), Vec2::new(-1.0, -0.5))
+            let left = layout.key - Vec2::new(1.1, 0.0);
+            match layout.you {
+                Side::Runner => (left, Vec2::new(-1.0, -0.5)),
+                // Above the names of the servers.
+                Side::Corp => (left - Vec2::new(0.0, GAP), Vec2::new(-1.0, -1.0)),
+            }
         }
     })
 }
@@ -431,17 +471,22 @@ fn say(band: &mut ChildSpawnerCommands, hint: &Hint, size: Size, l: &Letters) {
 }
 
 /// What there is to do once a lesson is over.
-pub fn go_on(commands: &mut Commands, lesson: Lesson, pen: &mut Pen) {
-    let next = lesson.next();
-    let next = next.map(|next| (format!("Next: {}", next.title()), Go::Teach(next)));
-    let keys = next.into_iter().chain([
-        ("All lessons".to_owned(), Go::Learn),
-        ("Again".to_owned(), Go::Teach(lesson)),
-    ]);
+pub fn go_on(commands: &mut Commands, table: &Table, lesson: Lesson, pen: &mut Pen) {
+    let again = ("Again".to_owned(), Go::Teach(lesson));
+    let all = ("All lessons".to_owned(), Go::Learn);
+    let keys = if table.outcome().is_some_and(|outcome| outcome.learned) {
+        let game = || ("Play a full game".to_owned(), Go::FirstGame(lesson.side()));
+        let next = |next: Lesson| (format!("Next: {}", next.title()), Go::Teach(next));
+        let game = lesson.leads_to_a_game().then(game);
+        let next = lesson.next().map(next);
+        game.into_iter().chain(next).chain([all, again]).collect()
+    } else {
+        vec![again, all]
+    };
     commands
         .spawn(key_column(Layout::of(pen.theme.you)))
         .with_children(|column| {
-            for (i, (words, to)) in keys.enumerate() {
+            for (i, (words, to)) in keys.into_iter().enumerate() {
                 let look = if i == 0 { Look::Main } else { Look::Dark };
                 pen.key(column, &words, &[], look, Some(Pick::Go(to)));
             }
@@ -458,14 +503,8 @@ mod tests {
     fn every_lesson_has_its_pictures() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         for lesson in Lesson::ALL {
-            let files = if lesson.is_ready() {
-                vec![picture(lesson)]
-            } else {
-                lesson.cards().map(front).to_vec()
-            };
-            for file in files {
-                assert!(assets.join(&file).is_file(), "{file} is missing");
-            }
+            let file = picture(lesson);
+            assert!(assets.join(&file).is_file(), "{file} is missing");
         }
     }
 

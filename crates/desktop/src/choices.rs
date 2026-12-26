@@ -472,9 +472,15 @@ impl Pen<'_> {
         lines: &[(usize, &Shown)],
     ) {
         if !(title.is_empty() && detail.is_empty()) {
-            parent
-                .spawn(backed())
-                .with_children(|over| self.heading(over, title, detail));
+            // Long ones stop before the keys at the right.
+            let words = Node {
+                max_width: px(500),
+                ..column(AlignItems::Start, 0.0)
+            };
+            parent.spawn(backed()).with_children(|over| {
+                over.spawn((words, Pickable::IGNORE))
+                    .with_children(|words| self.heading(words, title, detail));
+            });
         }
         parent
             .spawn((

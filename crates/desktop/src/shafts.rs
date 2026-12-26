@@ -164,11 +164,12 @@ pub fn light(
         table.asking(),
         Some(DecisionKind::Server | DecisionKind::NameServer)
     );
-    let step = if choosing { table.hints() } else { None };
     // The server a hint is about. Then no other draws the eye.
-    let told = step.and_then(|step| match step.beside {
+    let told = table.told().filter(|_| choosing);
+    let quiet = told.is_some();
+    let told = told.and_then(|told| match told {
         Beside::Server(name) => Some(name),
-        Beside::EndTurn => None,
+        _ => None,
     });
     let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.5).sin();
     let part = ease(&time, 12.0);
@@ -179,17 +180,17 @@ pub fn light(
         let running = run.is_some_and(|run| run.server == pad.0);
         let (colour, power) = match () {
             () if running => (theme.runner.accent, 0.9),
-            () if told == Some(&*pad.0) && !hovered.0 => (TEAL, 2.8 * pulse),
+            () if told.as_ref() == Some(&pad.0) && !hovered.0 => (TEAL, 2.8 * pulse),
             () if hovered.0 && open(&pad.0) => (ACID, 1.0),
             () if asked && open(&pad.0) => (TEAL, 1.1 * pulse),
-            () if open(&pad.0) && told.is_none() => (theme.corp.accent, 0.25),
+            () if open(&pad.0) && !quiet => (theme.corp.accent, 0.25),
             () => (theme.corp.accent, 0.0),
         };
         let Some(now) = shafts.get(&handle.0).map(|shaft| shaft.numbers) else {
             continue;
         };
         let rest = (0.55 + 0.45 * turn.corp.max(0.0)) * (1.0 - 0.6 * turn.dark);
-        let rest = if told.is_some_and(|name| name != pad.0) {
+        let rest = if told.as_ref().is_some_and(|name| *name != pad.0) {
             0.4 * rest
         } else {
             rest

@@ -408,7 +408,7 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
                 ask(&format!("Rez {title}?"), detail.trim().to_owned())
             }
             Moment::AtServer(server) => ask(
-                &format!("The Runner is about to get into {}", text::server(server)),
+                &format!("The Runner reaches {}", text::server(server)),
                 "This is your last chance to rez or use something first.".to_owned(),
             ),
             Moment::Other => ask("Use something?", String::new()),
