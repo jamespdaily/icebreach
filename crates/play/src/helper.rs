@@ -7,12 +7,12 @@
 mod published;
 mod reasons;
 
-use icebreach_engine::ability::{Constant, Stat};
-use icebreach_engine::{Ability, CardDef, Deck, Effect, IceKind, Side, Subtype, cards};
+use icebreach_engine::ability::{Constant, Stat, Which};
+use icebreach_engine::{Ability, CardDef, Counter, Deck, Effect, IceKind, Side, Subtype, cards};
 
 pub use published::Published;
 
-use crate::Decklist;
+use crate::{Decklist, reading};
 use published::Group;
 use reasons::reason;
 
@@ -70,7 +70,12 @@ impl Need {
         match self {
             Self::Money => {
                 let gains = |effect: &Effect| {
-                    matches!(effect, Effect::GainCredits(_) | Effect::TakeCredits(_))
+                    matches!(
+                        effect,
+                        Effect::GainCredits(_)
+                            | Effect::TakeCredits(_)
+                            | Effect::Place(Counter::Credit, _, Which::This)
+                    )
                 };
                 does(gains) || def.constants().any(|c| matches!(c, Constant::PaysFor(_)))
             }
@@ -87,7 +92,7 @@ impl Need {
                 |c| matches!(c, Constant::Change(change) if change.stat == Stat::Memory && !change.less),
             ),
             Self::Ice => def.is_ice(),
-            Self::EndsRuns => def.subroutines().flatten().any(|effect| {
+            Self::EndsRuns => reading::subroutines(def).flatten().any(|effect| {
                 effect
                     .all()
                     .any(|effect| matches!(effect, Effect::EndRun))
@@ -387,6 +392,8 @@ mod tests {
     fn cards_are_counted_for_what_they_do() {
         let fits = |need: Need, id| need.is_met_by(card(id));
         assert!(fits(Need::Money, "sure_gamble") && fits(Need::Money, "hedge_fund"));
+        // Credits that wait on a card are spent as well.
+        assert!(fits(Need::Money, "overclock") && fits(Need::EndsRuns, "envelopment"));
         assert!(!fits(Need::Money, "jailbreak") && fits(Need::Draw, "jailbreak"));
         assert!(fits(Need::Draw, "verbal_plasticity"));
         assert!(fits(Need::Memory, "t400_memory_diamond"));

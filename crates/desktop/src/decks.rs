@@ -366,6 +366,12 @@ impl Editing {
         !self.hidden.contains(&def.faction) && said()
     }
 
+    /// Leaves the suggestions, with whatever was looked for among them.
+    fn show_all(&mut self) {
+        self.suggested = None;
+        self.search.clear();
+    }
+
     /// The suggested cards that are being looked for.
     fn suggestions<'a>(&'a self, from: &'a Suggested) -> impl Iterator<Item = &'a Suggestion> {
         let search = simplified(&self.search);
@@ -573,7 +579,7 @@ pub fn act(
                 if let Some(editing) = &mut bench.editing
                     && editing.suggested.is_some() =>
             {
-                editing.suggested = None;
+                editing.show_all();
             }
             Act::Back => {
                 bench.leave(&mut library);
@@ -613,7 +619,7 @@ pub fn act(
                         false
                     }
                     Act::All => {
-                        editing.suggested = None;
+                        editing.show_all();
                         false
                     }
                     Act::Add(card) => editing.change(card, true),
@@ -2308,6 +2314,16 @@ mod tests {
         assert!(app.world_mut().resource_mut::<Bench>().stop());
         app.update();
         assert_eq!(items(&app), all);
+
+        // What was typed among them goes with them.
+        for leave in [Act::All, Act::Back] {
+            doing(&mut app, &[Act::Suggest(often)]);
+            let mut bench = app.world_mut().resource_mut::<Bench>();
+            let editing = bench.editing.as_mut().expect("a deck is open");
+            editing.search = "no card says this".to_owned();
+            doing(&mut app, &[leave]);
+            assert_eq!(items(&app), all);
+        }
     }
 
     #[test]

@@ -647,7 +647,7 @@ mod tests {
             "Place Power",
             "Icebreakers",
             "RezzedIce Harmonic",
-            "HardwareInRig Console",
+            "HardwareInRig Cybernetic",
             "UniqueResources Connection",
             "InHeap",
         ] {

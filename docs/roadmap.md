@@ -57,7 +57,7 @@ and not agreed on.
    shows what people often play with it, and what they rarely do though the rules
    of both cards fit. Beside the deck is how much money, card draw and so on it
    has next to published ones, and what it is short of can be clicked. How often
-   cards are played was counted from 5,528 published decks
+   cards are played was counted from 7,785 published decks
    (`nets/published.bin`); the decks themselves are not in the game. Open: trying
    out decks in games between two computer players.
 9. **Balance pass** over the decks that come with the game.

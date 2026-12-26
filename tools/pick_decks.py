@@ -5,7 +5,8 @@
 The second is written by any run of the `games` example and says which cards
 there are. Many decks are published more than once with a few cards changed, so
 whatever is much like a deck to test with is not practised with either. That
-goes for the decks that come with the game and are kept apart as well.
+goes for the decks that come with the game and are kept apart as well. What is
+left out is written too, for whoever counts what people play.
 """
 
 import json
@@ -68,16 +69,15 @@ def main():
                 decks[deck["identity"], tuple(sorted(deck["cards"].items()))] = deck
     decks = list(decks.values())
     random.Random(1).shuffle(decks)
-    picked = {"practice": [], "unseen": []}
+    picked = {"practice": [], "unseen": [], "left": []}
     ours_apart = list(held_out(ours))
-    left = 0
     for side in ["corp", "runner"]:
         of_side = [deck for deck in decks if deck["side"] == side]
         unseen = of_side[:TESTED]
         apart = [deck["cards"] for deck in unseen] + ours_apart
         for deck in of_side[TESTED:]:
             if any(shared(deck["cards"], other) > ALIKE for other in apart):
-                left += 1
+                picked["left"].append(deck)
             else:
                 picked["practice"].append(deck)
         picked["unseen"] += unseen
@@ -87,7 +87,7 @@ def main():
         ]
     to.write_text(json.dumps(picked), encoding="utf-8")
     print(f"{len(picked['practice'])} to practise with, {len(picked['unseen'])} to test with")
-    print(f"{left} left out for being much like one to test with")
+    print(f"{len(picked['left'])} left out for being much like one to test with")
 
 
 if __name__ == "__main__":

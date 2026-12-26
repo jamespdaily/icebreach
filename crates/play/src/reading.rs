@@ -475,16 +475,21 @@ pub fn set_off_by<'a>(def: &'a CardDef, by: &'a Trigger) -> impl Iterator<Item =
     abilities.flatten()
 }
 
+/// Every subroutine that ice can have, printed or not.
+pub fn subroutines(def: &CardDef) -> impl Iterator<Item = &[Effect]> {
+    let gained = def.constants().filter_map(|constant| match constant {
+        Constant::SubroutineForEach { effects, .. } | Constant::SubroutineWhile(_, effects) => {
+            Some(&effects[..])
+        }
+        _ => None,
+    });
+    def.subroutines().chain(gained)
+}
+
 /// Whether ice can keep out a Runner who breaks nothing, whatever the Corp
 /// picks and whichever card damage hits.
 pub fn stops_runs(def: &CardDef) -> bool {
-    let gained = def.abilities.iter().filter_map(|ability| match ability {
-        Ability::Always(
-            Constant::SubroutineForEach { effects, .. } | Constant::SubroutineWhile(_, effects),
-        ) => Some(&effects[..]),
-        _ => None,
-    });
-    let mut effects = def.subroutines().chain(gained).flatten();
+    let mut effects = subroutines(def).flatten();
     effects.any(|effect| {
         *effect == Effect::EndRun
             || matches!(effect, Effect::UnlessRunnerPays { costs, effects }
