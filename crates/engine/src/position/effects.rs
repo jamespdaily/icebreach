@@ -836,7 +836,10 @@ impl Position {
                 broken_any: false,
             }),
             Effect::AfterRun(effects) => {
-                let run = self.state.run_mut();
+                // Ice can also be encountered while there is no run.
+                let Some(run) = &mut self.state.run else {
+                    return;
+                };
                 let promised = |promise: &Promise| {
                     promise.source == source && promise.effects == effects.as_slice()
                 };
@@ -2086,13 +2089,12 @@ impl Position {
                 }
             }
             Do::InstallInward => {
-                let Some(run) = &self.state.run else {
+                let Some((server, position)) = self.state.ice_position(source.id) else {
                     return;
                 };
-                let server = run.server;
                 let at = Destination::Server(server);
                 let installing = self.state.begin_install(side, cards[0], at, Price::Free);
-                installing.inward = true;
+                installing.position = Some(position);
                 self.frames.push(Frame::Install);
             }
             Do::Swap => {
