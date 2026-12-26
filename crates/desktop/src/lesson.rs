@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use icebreach_engine::Side;
 use icebreach_play::{Beside, Hint, Lesson};
 
-use crate::choices::{Cut, Face, Look, Pen, column, hung};
+use crate::choices::{Cut, Face, Look, Pen, column, hung, key_column};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, light};
 use crate::layout::{CARD, Layout};
@@ -432,23 +432,16 @@ fn say(band: &mut ChildSpawnerCommands, hint: &Hint, size: Size, l: &Letters) {
 
 /// What there is to do once a lesson is over.
 pub fn go_on(commands: &mut Commands, lesson: Lesson, pen: &mut Pen) {
-    let key = Layout::of(pen.theme.you).key;
-    let end = at(key.x + 0.86, key.y, 0.0);
     let next = lesson.next();
     let next = next.map(|next| (format!("Next: {}", next.title()), Go::Teach(next)));
-    let mut keys = vec![
+    let keys = next.into_iter().chain([
         ("All lessons".to_owned(), Go::Learn),
         ("Again".to_owned(), Go::Teach(lesson)),
-    ];
-    keys.splice(0..0, next);
+    ]);
     commands
-        .spawn(hung(
-            end - Vec3::Z * 0.36,
-            Vec2::new(-1.0, 0.0),
-            AlignItems::End,
-        ))
+        .spawn(key_column(Layout::of(pen.theme.you)))
         .with_children(|column| {
-            for (i, (words, to)) in keys.into_iter().enumerate() {
+            for (i, (words, to)) in keys.enumerate() {
                 let look = if i == 0 { Look::Main } else { Look::Dark };
                 pen.key(column, &words, &[], look, Some(Pick::Go(to)));
             }

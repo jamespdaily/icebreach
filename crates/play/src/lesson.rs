@@ -6,7 +6,7 @@ use icebreach_engine::{DecisionKind, Destination, Game, ServerId, Side, cards};
 use crate::decks::{Matchup, Players};
 use crate::script::{Move, follow};
 use crate::session::Session;
-use crate::show::Scene;
+use crate::show::{Scene, Shown, Standing};
 
 /// One of the lessons, in the order they are best taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,10 +48,22 @@ pub enum Beside {
 /// A few words of help.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hint {
-    /// What it says first. Symbols are written as they are in card texts.
+    /// What it says first. `[click]` stands for the symbol.
     pub title: String,
     /// The rest of it.
     pub text: String,
+}
+
+/// What there is to say about a lesson.
+struct Info {
+    word: &'static str,
+    title: &'static str,
+    about: &'static str,
+    more: &'static str,
+    cards: [&'static str; 3],
+    side: Side,
+    /// How it goes, if it can be taken yet.
+    plan: Option<Plan>,
 }
 
 /// What there is to a lesson that can be taken.
@@ -79,18 +91,22 @@ impl Lesson {
         Self::BluffAndDefend,
     ];
 
+    const fn info(self) -> &'static Info {
+        match self {
+            Self::FirstRun => &FIRST_RUN,
+            Self::Ice => &ICE,
+            Self::RightBreaker => &RIGHT_BREAKER,
+            Self::Danger => &DANGER,
+            Self::WhereToRun => &WHERE_TO_RUN,
+            Self::BuildAndScore => &BUILD_AND_SCORE,
+            Self::BluffAndDefend => &BLUFF_AND_DEFEND,
+        }
+    }
+
     /// What it is called in files.
     #[must_use]
     pub const fn word(self) -> &'static str {
-        match self {
-            Self::FirstRun => "first-run",
-            Self::Ice => "ice",
-            Self::RightBreaker => "right-breaker",
-            Self::Danger => "danger",
-            Self::WhereToRun => "where-to-run",
-            Self::BuildAndScore => "build-and-score",
-            Self::BluffAndDefend => "bluff-and-defend",
-        }
+        self.info().word
     }
 
     /// The lesson that is called this.
@@ -108,87 +124,31 @@ impl Lesson {
     /// Its name.
     #[must_use]
     pub const fn title(self) -> &'static str {
-        match self {
-            Self::FirstRun => "Your first run",
-            Self::Ice => "Ice",
-            Self::RightBreaker => "The right breaker",
-            Self::Danger => "Danger",
-            Self::WhereToRun => "Where to run",
-            Self::BuildAndScore => "Build and score",
-            Self::BluffAndDefend => "Bluff and defend",
-        }
+        self.info().title
     }
 
     /// What it is about, in a few words.
     #[must_use]
     pub const fn about(self) -> &'static str {
-        match self {
-            Self::FirstRun => "Run a server, access a card, steal an agenda",
-            Self::Ice => "Rezzing, subroutines and your first icebreaker",
-            Self::RightBreaker => "Barriers, code gates and sentries",
-            Self::Danger => "Damage, traps and when to jack out",
-            Self::WhereToRun => "HQ, R&D or a remote server: win a short game",
-            Self::BuildAndScore => "Install, advance and score an agenda",
-            Self::BluffAndDefend => "Place ice, set a trap, stop the Runner",
-        }
+        self.info().about
     }
 
     /// What the player will do in it.
     #[must_use]
     pub const fn more(self) -> &'static str {
-        match self {
-            Self::FirstRun => {
-                "The Corp has installed an agenda and left it unprotected. Run on it \
-                 and steal it before anyone notices."
-            }
-            Self::Ice => {
-                "The Corp protects its servers with ice. See what it does to you, then \
-                 install an icebreaker and pay your way through."
-            }
-            Self::RightBreaker => {
-                "Most icebreakers beat one kind of ice. Look at what protects the server, \
-                 install the one that matches and raise its strength."
-            }
-            Self::Danger => {
-                "Some cards hurt you. Your grip is all that keeps you alive, so learn \
-                 what to be afraid of and when to jack out."
-            }
-            Self::WhereToRun => {
-                "Agendas can be in HQ, in R&D or in a remote server. Work out where they \
-                 are and win from two points away."
-            }
-            Self::BuildAndScore => {
-                "Take the other side. Build a remote server, protect it, and advance an \
-                 agenda in it until you can score."
-            }
-            Self::BluffAndDefend => {
-                "The Runner can\u{2019}t see what you install. Make them pay for the wrong \
-                 guess."
-            }
-        }
+        self.info().more
     }
 
     /// A few of the cards it is about.
     #[must_use]
     pub const fn cards(self) -> [&'static str; 3] {
-        match self {
-            Self::FirstRun => ["superconducting_hub", "offworld_office", "send_a_message"],
-            Self::Ice => ["palisade", "cleaver", "whitespace"],
-            Self::RightBreaker => ["cleaver", "unity", "carmen"],
-            Self::Danger => ["urtica_cipher", "karuna", "diviner"],
-            Self::WhereToRun => ["jailbreak", "red_team", "overclock"],
-            Self::BuildAndScore => ["offworld_office", "seamless_launch", "hedge_fund"],
-            Self::BluffAndDefend => ["urtica_cipher", "manegarm_skunkworks", "tithe"],
-        }
+        self.info().cards
     }
 
     /// The side the player learns to play.
     #[must_use]
     pub const fn side(self) -> Side {
-        match self {
-            Self::BuildAndScore | Self::BluffAndDefend => Side::Corp,
-            _ => Side::Runner,
-        }
+        self.info().side
     }
 
     /// The decks it is played with.
@@ -198,10 +158,7 @@ impl Lesson {
     }
 
     const fn plan(self) -> Option<&'static Plan> {
-        match self {
-            Self::FirstRun => Some(&FIRST_RUN),
-            _ => None,
-        }
+        self.info().plan.as_ref()
     }
 
     /// Whether it can be taken yet.
@@ -253,11 +210,88 @@ fn hint(title: impl Into<String>, text: impl Into<String>) -> Hint {
     }
 }
 
+static FIRST_RUN: Info = Info {
+    word: "first-run",
+    title: "Your first run",
+    about: "Run a server, access a card, steal an agenda",
+    more: "The Corp has installed an agenda and left it unprotected. Run on it \
+           and steal it before anyone notices.",
+    cards: ["superconducting_hub", "offworld_office", "send_a_message"],
+    side: Side::Runner,
+    plan: Some(STEAL_IT),
+};
+
+static ICE: Info = Info {
+    word: "ice",
+    title: "Ice",
+    about: "Rezzing, subroutines and your first icebreaker",
+    more: "The Corp protects its servers with ice. See what it does to you, then \
+           install an icebreaker and pay your way through.",
+    cards: ["palisade", "cleaver", "whitespace"],
+    side: Side::Runner,
+    plan: None,
+};
+
+static RIGHT_BREAKER: Info = Info {
+    word: "right-breaker",
+    title: "The right breaker",
+    about: "Barriers, code gates and sentries",
+    more: "Most icebreakers beat one kind of ice. Look at what protects the server, \
+           install the one that matches and raise its strength.",
+    cards: ["cleaver", "unity", "carmen"],
+    side: Side::Runner,
+    plan: None,
+};
+
+static DANGER: Info = Info {
+    word: "danger",
+    title: "Danger",
+    about: "Damage, traps and when to jack out",
+    more: "Some cards hurt you. Your grip is all that keeps you alive, so learn \
+           what to be afraid of and when to jack out.",
+    cards: ["urtica_cipher", "karuna", "diviner"],
+    side: Side::Runner,
+    plan: None,
+};
+
+static WHERE_TO_RUN: Info = Info {
+    word: "where-to-run",
+    title: "Where to run",
+    about: "HQ, R&D or a remote server: win a short game",
+    more: "Agendas can be in HQ, in R&D or in a remote server. Work out where they \
+           are and win from two points away.",
+    cards: ["jailbreak", "red_team", "overclock"],
+    side: Side::Runner,
+    plan: None,
+};
+
+static BUILD_AND_SCORE: Info = Info {
+    word: "build-and-score",
+    title: "Build and score",
+    about: "Install, advance and score an agenda",
+    more: "Take the other side. Build a remote server, protect it, and advance an \
+           agenda in it until you can score.",
+    cards: ["offworld_office", "seamless_launch", "hedge_fund"],
+    side: Side::Corp,
+    plan: None,
+};
+
+static BLUFF_AND_DEFEND: Info = Info {
+    word: "bluff-and-defend",
+    title: "Bluff and defend",
+    about: "Place ice, set a trap, stop the Runner",
+    more: "The Runner can\u{2019}t see what you install. Make them pay for the wrong \
+           guess.",
+    cards: ["urtica_cipher", "manegarm_skunkworks", "tithe"],
+    side: Side::Corp,
+    plan: None,
+};
+
 /// The agenda to steal in the first lesson, and where it is.
 const PRIZE: &str = "superconducting_hub";
 const REMOTE: &str = "Server 1";
 
-static FIRST_RUN: Plan = Plan {
+const STEAL_IT: Plan = Plan {
     goal: "Steal the agenda in Server 1",
     about: "The Corp wins by scoring agendas. You win by stealing them.",
     start: || {
@@ -322,7 +356,7 @@ static FIRST_RUN: Plan = Plan {
                 hints: vec![hint],
             });
         }
-        let can_run = |option: &crate::show::Shown| option.server.as_deref() == Some(REMOTE);
+        let can_run = |option: &Shown| option.server.as_deref() == Some(REMOTE);
         if prompt.options.iter().any(can_run) {
             return Some(Step {
                 beside: Beside::Server(REMOTE),
@@ -339,7 +373,9 @@ static FIRST_RUN: Plan = Plan {
                 ],
             });
         }
-        (scene.yours() && scene.clicks == 0).then(|| Step {
+        let mut options = prompt.options.iter();
+        let ends = options.any(|option| option.standing == Some(Standing::EndTurn));
+        (ends && scene.clicks == 0).then(|| Step {
             beside: Beside::EndTurn,
             hints: vec![hint(
                 "You are out of clicks",
@@ -457,5 +493,19 @@ mod tests {
         pick(&mut session, "Run Server 1");
         pick(&mut session, "Continue");
         assert!(lesson.learned(&session.scene()).is_some());
+    }
+
+    #[test]
+    fn a_player_who_must_discard_is_not_told_to_end_the_turn() {
+        let lesson = Lesson::FirstRun;
+        let mut session = lesson.start().expect("it can be taken");
+        for _ in 0..4 {
+            pick(&mut session, "Draw a card");
+        }
+        pick(&mut session, "End turn");
+        let scene = session.scene();
+        let asked = scene.prompt.as_ref().map(|prompt| prompt.kind);
+        assert_eq!(asked, Some(DecisionKind::Discard));
+        assert_eq!(lesson.step(&scene), None);
     }
 }

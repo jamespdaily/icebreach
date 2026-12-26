@@ -14,7 +14,7 @@ use crate::cards::{Card, Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
 use crate::game::{Go, Pick, Playback, Preview, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed, light, plate};
-use crate::layout::Grip;
+use crate::layout::{Grip, Layout};
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram, bar_z};
 use crate::table::{TEAL, at, seen};
 use crate::theme::Theme;
@@ -547,6 +547,17 @@ pub fn fading(colour: Color, dark: f32) -> BackgroundGradient {
     BackgroundGradient::from(LinearGradient::to_right(stops.into()))
 }
 
+/// The point of the first key at the right.
+fn first_key(layout: &Layout) -> Vec3 {
+    at(layout.key.x + 0.86, layout.key.y, 0.0)
+}
+
+/// Where the keys at the right go, one under the other.
+pub fn key_column(layout: &Layout) -> impl Bundle + use<> {
+    let top = first_key(layout) - Vec3::Z * 0.36;
+    hung(top, Vec2::new(-1.0, 0.0), AlignItems::End)
+}
+
 /// Something whose corner or edge stays on a point of the table: `by` is how much
 /// of its own size it is moved by.
 pub fn hung(spot: Vec3, by: Vec2, across: AlignItems) -> impl Bundle {
@@ -680,10 +691,8 @@ fn keys(
     options: &[(usize, &Shown)],
     pen: &mut Pen,
 ) {
-    // The point of the first key.
-    let key = table.layout().key;
-    let end = at(key.x + 0.86, key.y, 0.0);
     if let Some(prompt) = about {
+        let end = first_key(table.layout());
         commands
             .spawn(hung(
                 end + Vec3::new(-0.16, 0.0, -0.78),
@@ -698,11 +707,7 @@ fn keys(
     let scene = &table.scene;
     let mut ending = None;
     commands
-        .spawn(hung(
-            end - Vec3::Z * 0.36,
-            Vec2::new(-1.0, 0.0),
-            AlignItems::End,
-        ))
+        .spawn(key_column(table.layout()))
         .with_children(|column| {
             for (i, (number, option)) in options.iter().enumerate() {
                 let look = if i == 0 { Look::Main } else { Look::Other };

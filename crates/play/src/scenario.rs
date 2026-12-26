@@ -3,7 +3,7 @@
 use icebreach_engine::{Choice, DecisionKind, Destination, Game, ServerId, Setup, Side};
 
 use crate::decks::Matchup;
-use crate::script::{install, offered};
+use crate::script::{install, offered, quiet};
 
 /// The deal where the script below leads to a turn worth playing.
 const SEED: u64 = 81_423;
@@ -27,9 +27,7 @@ fn play_to_the_turn(seed: u64) -> Option<Game> {
         let decision = game.decision()?;
         let view = game.view(decision.side);
         if decision.kind != DecisionKind::Action {
-            let calm = [Choice::Keep, Choice::Pass, Choice::Done];
-            let choice = calm.into_iter().find(|c| decision.options.contains(c));
-            game.choose(choice.unwrap_or(decision.options[0])).ok()?;
+            game.choose(quiet(&decision.options)).ok()?;
             continue;
         }
         if view.turn == PLAYER_TURN {

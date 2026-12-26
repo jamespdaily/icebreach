@@ -1061,15 +1061,13 @@ mod tests {
         assert!(decided.iter().all(|players| players.runner == runner));
     }
 
-    #[test]
-    fn a_game_that_is_left_goes_on_where_it_was() {
-        let mut app = App::new();
+    /// The screens, with a game just begun.
+    fn playing() -> App {
         let picked = Picked::default();
         let library = Library::new(None);
-        let mut table = Table::new(Side::Runner, picked.players(&library), Level::Hard, 5);
-        table.skip(6);
-        let credits = table.scene.credits;
-        app.insert_resource(table)
+        let players = picked.players(&library);
+        let mut app = App::new();
+        app.insert_resource(Table::new(Side::Runner, players, Level::Hard, 5))
             .insert_resource(picked)
             .insert_resource(library)
             .init_resource::<Bench>()
@@ -1078,7 +1076,16 @@ mod tests {
             .init_resource::<Open>()
             .init_resource::<Learned>()
             .add_message::<Pick>()
-            .add_systems(Update, go);
+            .add_systems(Update, (go, crate::lesson::note).chain());
+        app
+    }
+
+    #[test]
+    fn a_game_that_is_left_goes_on_where_it_was() {
+        let mut app = playing();
+        let mut table = app.world_mut().resource_mut::<Table>();
+        table.skip(6);
+        let credits = table.scene.credits;
         let mut to = |to| {
             app.world_mut().write_message(Pick::Go(to));
             app.update();
@@ -1098,20 +1105,7 @@ mod tests {
 
     #[test]
     fn a_lesson_leaves_the_game_that_was_left_alone() {
-        let picked = Picked::default();
-        let library = Library::new(None);
-        let players = picked.players(&library);
-        let mut app = App::new();
-        app.insert_resource(Table::new(Side::Runner, players, Level::Hard, 5))
-            .insert_resource(picked)
-            .insert_resource(library)
-            .init_resource::<Bench>()
-            .init_resource::<Playback>()
-            .init_resource::<Left>()
-            .init_resource::<Open>()
-            .init_resource::<Learned>()
-            .add_message::<Pick>()
-            .add_systems(Update, (go, crate::lesson::note).chain());
+        let mut app = playing();
         let mut to = |to| {
             app.world_mut().write_message(Pick::Go(to));
             app.update();

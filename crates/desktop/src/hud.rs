@@ -425,16 +425,11 @@ pub fn draw(
     let over = !busy && (scene.ending.is_some() || table.learned().is_some());
     if let Some(taking) = table.taking() {
         lesson::guide(&mut commands, &table, taking, busy, &mut pen);
-        if over {
-            lesson::go_on(&mut commands, taking, &mut pen);
-            return;
-        }
     }
-    if !over {
-        choices::draw(&mut commands, &table, busy, &mut pen);
-    }
-    if over {
-        result::way_back(&mut commands, &mut pen);
+    match table.taking() {
+        _ if !over => choices::draw(&mut commands, &table, busy, &mut pen),
+        Some(taken) => lesson::go_on(&mut commands, taken, &mut pen),
+        None => result::way_back(&mut commands, &mut pen),
     }
 }
 

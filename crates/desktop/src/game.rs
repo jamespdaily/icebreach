@@ -327,6 +327,12 @@ impl Table {
         self.taking()?.step(&self.scene)
     }
 
+    /// Whether only what the pointer is on lights up, so that nothing draws the
+    /// eye away from a hint.
+    pub fn hushed(&self) -> bool {
+        self.hints().is_some()
+    }
+
     /// What the player has just learned, once they have reached the goal of a
     /// lesson.
     pub fn learned(&self) -> Option<Hint> {
@@ -914,6 +920,7 @@ impl Table {
         }
         // There is nothing left to do but go on to something else.
         if self.learned().is_some() {
+            self.session = None;
             self.scene.prompt = None;
             self.scene.can_undo = false;
         }
@@ -1270,5 +1277,8 @@ mod tests {
         assert_eq!(table.on, Screen::Game);
         assert!(table.learned().is_some() && table.hints().is_none());
         assert!(table.options().is_empty() && !table.scene.can_undo);
+        // Nor can anything be dragged onto the table.
+        let mut hand = table.scene.hand.iter();
+        assert!(hand.all(|card| table.landings(&card.id).is_empty()));
     }
 }
