@@ -10,9 +10,13 @@ import argparse
 import json
 import pathlib
 
-import numpy as np
 import torch
 from torch import nn
+
+from train import write_net
+
+# An identity counts for as much as a full set of copies.
+IDENTITY = 3.0
 
 
 def table(decks, numbers):
@@ -47,8 +51,7 @@ class Net(nn.Module):
 
 
 def with_identity(seen, identities):
-    # An identity counts for as much as a full set of copies.
-    return seen.scatter_add(1, identities[:, None], torch.full((len(seen), 1), 3.0))
+    return seen.scatter_add(1, identities[:, None], torch.full((len(seen), 1), IDENTITY))
 
 
 def surprise(logits, rest):
@@ -110,12 +113,11 @@ def main():
         ours, usual, found = test(share)
         print(f"{share:4.0%} seen: surprise {ours:.3f}, {usual:.3f} without looking, {found:.0%} found")
     options.to.parent.mkdir(parents=True, exist_ok=True)
-    with open(options.to, "wb") as out:
-        heading = {"cards": names, "width": options.width, "hidden": options.hidden}
-        out.write(json.dumps(heading).encode() + b"\n")
-        for layer in (net.seen, net.hidden, net.next):
-            for part in (layer.weight.T, layer.bias):
-                out.write(part.detach().contiguous().numpy().astype("<f4").tobytes())
+    heading = {"cards": names, "width": options.width, "hidden": options.hidden}
+    heading["identity"] = IDENTITY
+    layers = (net.seen, net.hidden, net.next)
+    parts = [part for layer in layers for part in (layer.weight.T, layer.bias)]
+    write_net(options.to, heading, parts)
 
 
 if __name__ == "__main__":

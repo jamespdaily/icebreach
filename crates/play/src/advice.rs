@@ -10,7 +10,7 @@
 //! `tools/train_advice.py` learns from that.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use icebreach_engine::{
     Candidate, Card, CardDef, Choice, Cost, Counter, Decision, DecisionKind, Deck, Destination,
@@ -18,7 +18,9 @@ use icebreach_engine::{
 };
 use serde::Deserialize;
 
-use crate::net::{Layer, NetError, Placed, add, cut_off_below_zero, number, numbers_after_heading};
+use crate::net::{
+    Layer, Layers, NetError, Placed, add, cut_off_below_zero, number, numbers_after_heading,
+};
 use crate::scoreboard::Player;
 
 /// Places cards can be that are not in or in front of a server.
@@ -484,7 +486,7 @@ pub struct Adviser {
     cards: Vec<f32>,
     width: usize,
     server: Layer,
-    hidden: [Layer; 2],
+    hidden: Layers,
     option: Layer,
     last: Layer,
 }
@@ -502,22 +504,15 @@ impl Adviser {
         }
         let width = heading.width;
         let [first, second] = heading.hidden;
-        let sizes = [
-            (PLACES_BY_SERVER * width + SERVER_NUMBERS, heading.server),
-            (PLACES * width + heading.server + TABLE_NUMBERS, first),
-            (first, second),
-            (
-                second + KINDS + 3 * width + heading.server + OPTION_NUMBERS,
-                heading.option,
-            ),
-            (heading.option, 1),
-        ];
+        let table = PLACES * width + heading.server + TABLE_NUMBERS;
+        let about_option = second + KINDS + 3 * width + heading.server + OPTION_NUMBERS;
+        let server = [PLACES_BY_SERVER * width + SERVER_NUMBERS, heading.server];
+        let hidden = [table, first, second];
+        let option = [about_option, heading.option];
+        let last = [heading.option, 1];
         let known = (heading.cards.len() + 1) * width;
-        let expected = known
-            + sizes
-                .iter()
-                .map(|(from, to)| (from + 1) * to)
-                .sum::<usize>();
+        let layers = [&server[..], &hidden, &option, &last];
+        let expected = known + layers.map(Layers::count).iter().sum::<usize>();
         if numbers.len() != expected {
             let found = numbers.len();
             return Err(NetError::Size { found, expected });
@@ -537,16 +532,24 @@ impl Adviser {
         }
         cards.extend_from_slice(nothing_known);
         let mut rest = rest.iter().copied();
-        let [server, first, second, option, last] =
-            sizes.map(|(from, to)| Layer::read(&mut rest, from, to));
         Ok(Self {
             cards,
             width,
-            server,
-            hidden: [first, second],
-            option,
-            last,
+            server: Layer::read(&mut rest, server[0], server[1]),
+            hidden: Layers::take(&mut rest, &hidden),
+            option: Layer::read(&mut rest, option[0], option[1]),
+            last: Layer::read(&mut rest, last[0], last[1]),
         })
+    }
+
+    /// The one that comes with the game.
+    #[must_use]
+    pub fn ours() -> Arc<Self> {
+        static OURS: LazyLock<Arc<Adviser>> = LazyLock::new(|| {
+            let adviser = Adviser::read(include_bytes!("../nets/advice.bin"));
+            Arc::new(adviser.expect("it was trained for this version of the game"))
+        });
+        Arc::clone(&OURS)
     }
 
     fn card(&self, card: u16) -> &[f32] {
@@ -591,10 +594,8 @@ impl Adviser {
         }
         table.extend(all);
         table.extend(numbers);
-        for layer in &self.hidden {
-            table = layer.apply(&table);
-            cut_off_below_zero(&mut table);
-        }
+        let mut table = self.hidden.apply(&table);
+        cut_off_below_zero(&mut table);
         // Every option shares what the question adds up to.
         let state = table.len();
         let mut input = vec![0.0; state + KINDS + 3 * width + size + OPTION_NUMBERS];

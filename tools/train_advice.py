@@ -17,7 +17,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from train import count_words
+from train import count_words, write_net
 
 NONE = 0xFFFF
 CARD = np.dtype([("card", "<u2"), ("place", "<u2"), ("count", "<f4")])
@@ -162,10 +162,7 @@ class Net(nn.Module):
         parts = [self.every_card(False)]
         for layer in [self.server, *self.hidden, self.option, self.last]:
             parts += [layer.weight.T, layer.bias]
-        with open(file, "wb") as out:
-            out.write(json.dumps(heading).encode() + b"\n")
-            for part in parts:
-                out.write(part.detach().contiguous().numpy().astype("<f4").tobytes())
+        write_net(file, heading, parts)
 
 
 def log_shares(scores, batch):

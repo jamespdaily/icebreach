@@ -135,10 +135,15 @@ class Net(nn.Module):
         parts = [self.cards()]
         for layer in [self.server, *self.hidden]:
             parts += [layer.weight.T, layer.bias]
-        with open(file, "wb") as out:
-            out.write(json.dumps(heading).encode() + b"\n")
-            for part in parts:
-                out.write(part.detach().cpu().contiguous().numpy().astype("<f4").tobytes())
+        write_net(file, heading, parts)
+
+
+def write_net(file, heading, parts):
+    """A line that says what is in it, and then all the numbers."""
+    with open(file, "wb") as out:
+        out.write(json.dumps(heading).encode() + b"\n")
+        for part in parts:
+            out.write(part.detach().cpu().contiguous().numpy().astype("<f4").tobytes())
 
 
 def count_words(described):

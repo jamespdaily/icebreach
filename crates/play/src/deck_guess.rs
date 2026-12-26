@@ -9,14 +9,14 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use icebreach_engine::{CardDef, CardType, Hunch, ObjectId, Side, View, agenda_points_for, cards};
+use icebreach_engine::{
+    CardDef, CardType, Faction, Hunch, ObjectId, Side, View, agenda_points_for, cards,
+};
 use serde::Deserialize;
 
 use crate::guess::{Guesser, Memory};
-use crate::net::{Layer, NetError, cut_off_below_zero, numbers_after_heading};
+use crate::net::{Layers, NetError, numbers_after_heading};
 
-/// How much the identity counts for, in copies of a card.
-const IDENTITY: f32 = 3.0;
 /// How many cards are added between one look at the deck and the next.
 const AT_ONCE: usize = 4;
 
@@ -26,17 +26,18 @@ struct Heading {
     cards: Vec<String>,
     width: usize,
     hidden: usize,
+    /// How much the identity counts for, in copies of a card.
+    identity: f32,
 }
 
 /// What a trained network has learned about decks.
 #[derive(Clone, Debug)]
 pub struct DeckNet {
-    /// How many cards there were when it was trained.
-    inputs: usize,
+    /// The number of each card it was trained with. A card nobody has published
+    /// a deck with yet has none, and is not expected.
     numbers: HashMap<&'static str, usize>,
-    seen: Layer,
-    hidden: Layer,
-    next: Layer,
+    identity: f32,
+    layers: Layers,
 }
 
 static OURS: LazyLock<DeckNet> = LazyLock::new(|| {
@@ -59,35 +60,21 @@ impl DeckNet {
     pub fn read(file: &[u8]) -> Result<Self, NetError> {
         let (heading, numbers): (Heading, _) = numbers_after_heading(file)?;
         let (count, width, hidden) = (heading.cards.len(), heading.width, heading.hidden);
-        let sizes = [(count, width), (width, hidden), (hidden, count)];
-        let expected = sizes.iter().map(|(from, to)| (from + 1) * to).sum();
-        let found = numbers.len();
-        if found != expected {
-            return Err(NetError::Size { found, expected });
-        }
-        let known = heading.cards.iter().zip(0..);
-        let mut numbers = numbers.into_iter();
-        let [seen, hidden, next] = sizes.map(|(from, to)| Layer::read(&mut numbers, from, to));
+        let layers = Layers::read(numbers, &[count, width, hidden, count])?;
+        let number = |(id, number): (String, usize)| match cards::find(&id) {
+            Some(def) => Ok((def.id, number)),
+            None => Err(NetError::NoSuchCard(id)),
+        };
         Ok(Self {
-            inputs: count,
-            // A card nobody has published a deck with yet is not expected.
-            numbers: known
-                .filter_map(|(id, number)| Some((cards::find(id)?.id, number)))
-                .collect(),
-            seen,
-            hidden,
-            next,
+            numbers: heading
+                .cards
+                .into_iter()
+                .zip(0..)
+                .map(number)
+                .collect::<Result<_, _>>()?,
+            identity: heading.identity,
+            layers,
         })
-    }
-
-    /// How well every card goes with a deck of these, by its number.
-    fn scores(&self, deck: &[f32]) -> Vec<f32> {
-        [&self.hidden, &self.next]
-            .into_iter()
-            .fold(self.seen.apply(deck), |mut inner, layer| {
-                cut_off_below_zero(&mut inner);
-                layer.apply(&inner)
-            })
     }
 }
 
@@ -118,6 +105,10 @@ pub struct DeckGuess<'a> {
     added: usize,
     /// How many cards are out of sight altogether.
     hidden: usize,
+    /// The identity's faction, and how many different agendas it may have from
+    /// each of the others.
+    faction: Faction,
+    from_each: Option<usize>,
     /// Agenda points the deck still needs.
     points: u32,
     /// What there is to go by for each facedown card, by candidate.
@@ -144,7 +135,7 @@ impl<'a> DeckGuess<'a> {
         let mut in_sight = in_sight(view);
         in_sight.extend(known.values());
         let mut candidates = Vec::new();
-        let mut deck = vec![0.0; net.inputs];
+        let mut deck = vec![0.0; net.numbers.len()];
         for def in cards::all().iter().filter(|def| def.side == identity.side) {
             let is = |other: &&&CardDef| other.id == def.id;
             let now = in_sight.iter().filter(is).count();
@@ -163,14 +154,11 @@ impl<'a> DeckGuess<'a> {
                 copies,
                 out_of_sight: copies - now,
                 limit,
-                points: match def.card_type {
-                    CardType::Agenda { points, .. } => points,
-                    _ => 0,
-                },
+                points: def.points(),
             });
         }
         if let Some(number) = net.numbers.get(identity.id) {
-            deck[*number] = IDENTITY;
+            deck[*number] = net.identity;
         }
         let points = candidates
             .iter()
@@ -186,6 +174,8 @@ impl<'a> DeckGuess<'a> {
             net,
             hidden: size.saturating_sub(in_sight.len()).max(1),
             points: needed.saturating_sub(points),
+            faction: identity.faction,
+            from_each: identity.agendas_from_each(),
             facedown: unknown
                 .map(|card| (card.id, Guesser::ours().weights(card, &defs)))
                 .collect(),
@@ -199,15 +189,15 @@ impl<'a> DeckGuess<'a> {
         guess
     }
 
-    /// The deck as far as it has been filled in.
-    pub fn list(&self) -> impl Iterator<Item = (&'static CardDef, usize)> {
-        let all = self.candidates.iter().map(|card| (card.def, card.copies));
-        all.filter(|(_, copies)| *copies > 0)
+    /// Works out what goes with the deck, once enough has been added to it.
+    fn keep_up(&mut self) {
+        if self.added >= AT_ONCE {
+            self.look_again();
+        }
     }
 
-    /// Works out what goes with the deck as it is now.
     fn look_again(&mut self) {
-        let scores = self.net.scores(&self.deck);
+        let scores = self.net.layers.apply(&self.deck);
         let of = |card: &Candidate| card.number.map_or(f32::NEG_INFINITY, |at| scores[at]);
         let best = self.candidates.iter().map(of).fold(f32::MIN, f32::max);
         self.chances = self
@@ -226,7 +216,21 @@ impl<'a> DeckGuess<'a> {
     fn has_room(&self, card: &Candidate) -> bool {
         // It may have one more point than it needs [1.4.6a].
         let points = card.points == 0 || self.points > 0 && card.points <= self.points + 1;
-        card.copies < card.limit && points
+        card.copies < card.limit && points && self.may_be_from_there(card)
+    }
+
+    /// Whether there are not enough other agendas from its faction yet.
+    fn may_be_from_there(&self, card: &Candidate) -> bool {
+        let faction = card.def.faction;
+        let foreign = faction != self.faction && !faction.is_neutral();
+        if card.points == 0 || card.copies > 0 || !foreign {
+            return true;
+        }
+        let others = self
+            .candidates
+            .iter()
+            .filter(|other| other.points > 0 && other.copies > 0 && other.def.faction == faction);
+        self.from_each.is_some_and(|most| others.count() < most)
     }
 
     fn add(&mut self, at: usize) {
@@ -237,13 +241,11 @@ impl<'a> DeckGuess<'a> {
             self.deck[number] += 1.0;
         }
         self.added += 1;
-        if self.added == AT_ONCE {
-            self.look_again();
-        }
     }
 
     /// Adds a card out of those that `may` be, if any can.
     fn add_one(&mut self, dice: f32, may: impl Fn(&Candidate) -> bool) -> Option<&'static CardDef> {
+        self.keep_up();
         let chances = self.candidates.iter().zip(&self.chances);
         let weights: Vec<f32> = chances
             .map(|(card, chance)| {
@@ -270,6 +272,7 @@ impl Hunch for DeckGuess<'_> {
         if let Some(known) = self.known.get(&card) {
             return known;
         }
+        self.keep_up();
         let here = self.facedown.get(&card);
         let weigh = |(at, card): (usize, &Candidate)| {
             if !suits(card.def) {
@@ -319,6 +322,13 @@ impl Hunch for DeckGuess<'_> {
         }
         found
     }
+
+    fn decklist(&self) -> Vec<(String, usize)> {
+        let there = self.candidates.iter().filter(|card| card.copies > 0);
+        there
+            .map(|card| (card.def.id.to_owned(), card.copies))
+            .collect()
+    }
 }
 
 /// One of these, as often as its weight says, unless they are all 0.
@@ -340,7 +350,8 @@ fn pick(weights: &[f32], dice: f32) -> Option<usize> {
 }
 
 /// Every card of the opponent's that the player can see now.
-pub(crate) fn in_sight(view: &View) -> Vec<&'static CardDef> {
+#[must_use]
+pub fn in_sight(view: &View) -> Vec<&'static CardDef> {
     let theirs = view.opponent.identity.def.side;
     let opponent = &view.opponent;
     let piles = [
@@ -349,7 +360,6 @@ pub(crate) fn in_sight(view: &View) -> Vec<&'static CardDef> {
         &opponent.score_area,
         &view.own.score_area,
         &view.own.searching,
-        &view.revealed,
     ];
     let piles = piles.into_iter().flatten().copied();
     let table = view
@@ -357,11 +367,10 @@ pub(crate) fn in_sight(view: &View) -> Vec<&'static CardDef> {
         .chain(&view.rig)
         .map(|installed| installed.card);
     let hosted = view.hosted.iter().map(|hosted| hosted.card);
-    let run = view
-        .run
-        .iter()
-        .flat_map(|run| run.left_there.iter().copied());
-    let seen = table.chain(hosted).chain(run).chain(view.accessing);
+    let seen = table
+        .chain(hosted)
+        .chain(view.left_there.iter().copied())
+        .chain(view.accessing);
     let seen = seen.chain(view.installing.map(|installing| installing.card));
     let seen = seen.filter_map(|card| card.known);
     let played = view.play_area.iter().map(|played| played.card);
@@ -381,40 +390,76 @@ mod tests {
     use super::*;
     use crate::decks::Matchup;
     use crate::runner::Runner;
-    use crate::{corp, scoreboard::Player};
+    use crate::{Scripted, scoreboard::play_and_tell};
 
     /// Every deck it makes up could be played, and has all that was seen.
     #[test]
     fn its_decks_follow_the_rules_and_fit_what_was_seen() {
         for seed in 0..4 {
             let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(seed);
-            let (mut game, _) = Game::new(setup).expect("the decks can be played");
-            let mut runner = Runner::default();
             let mut memories = [Memory::default(), Memory::default()];
-            while let Some(decision) = game.decision() {
+            let runner = &mut Runner::default();
+            play_and_tell(setup, &mut Scripted, runner, |game, events| {
+                for event in events {
+                    for side in [Side::Corp, Side::Runner] {
+                        memories[side as usize].saw(&event.seen_by(side));
+                    }
+                }
+                let Some(decision) = game.decision() else {
+                    return;
+                };
                 let side = decision.side;
-                let memory = &mut memories[side as usize];
                 let view = game.view(side);
-                memory.looked(&view);
+                memories[side as usize].looked(&view);
                 if game.choices_made() % 5 == 0 {
-                    check(&game, side, memory, &view);
+                    check(game, side, &memories[side as usize], &view);
                 }
-                let choice = corp::answer(&game).or_else(|| runner.answer(&game));
-                let choice = choice.expect("a player answers its own decisions");
-                for event in game.choose(choice).expect("players make legal choices") {
-                    runner.saw(&event.seen_by(Side::Runner));
-                    memories[Side::Corp as usize].saw(&event.seen_by(Side::Corp));
-                    memories[Side::Runner as usize].saw(&event.seen_by(Side::Runner));
-                }
-            }
+            });
+        }
+    }
+
+    /// Ampere may have agendas from every faction, but only so many.
+    #[test]
+    fn it_keeps_to_the_rules_of_the_identity() {
+        let ampere = cards::find("ampere_cybernetics_for_anyone").expect("it is in the game");
+        let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(1);
+        let (game, _) = Game::new(setup).expect("the decks can be played");
+        let view = game.view(Side::Runner);
+        let guess = DeckGuess::new(DeckNet::ours(), &Memory::default(), &view, ampere, 45);
+        for seed in 0..200_u32 {
+            let mut guess = guess.clone();
+            let mut dice = seed;
+            guess.elsewhere(45, &mut || {
+                dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (dice >> 8) as f32 / (1 << 24) as f32
+            });
+            let deck = Deck {
+                identity: ampere.id.to_owned(),
+                cards: guess.decklist(),
+                on_top: Vec::new(),
+            };
+            assert_eq!(broken(&deck), [], "{seed}");
+        }
+    }
+
+    /// Its cards may cost more influence than there is: that only makes the
+    /// guess a little less likely.
+    fn broken(deck: &Deck) -> Vec<DeckProblem> {
+        let problems = deck.problems().into_iter();
+        problems
+            .filter(|problem| !matches!(problem, DeckProblem::TooMuchInfluence { .. }))
+            .collect()
+    }
+
+    fn deck_of(game: &Game, side: Side) -> &Deck {
+        match side {
+            Side::Corp => &game.setup().corp,
+            Side::Runner => &game.setup().runner,
         }
     }
 
     fn check(game: &Game, side: Side, memory: &Memory, view: &View) {
-        let theirs = match side {
-            Side::Corp => &game.setup().runner,
-            Side::Runner => &game.setup().corp,
-        };
+        let theirs = deck_of(game, side.opponent());
         let size = theirs.cards.iter().map(|(_, copies)| copies).sum();
         let identity = cards::find(&theirs.identity).expect("it is in the game");
         let guess = DeckGuess::new(DeckNet::ours(), memory, view, identity, size);
@@ -422,26 +467,13 @@ mod tests {
             let mut guess = guess.clone();
             let other = game.imagine_with(seed, &mut guess);
             assert_eq!(other.view(side).turn, view.turn);
-            let deck = Deck {
-                identity: theirs.identity.clone(),
-                cards: guess
-                    .list()
-                    .map(|(def, copies)| (def.id.to_owned(), copies))
-                    .collect(),
-                on_top: Vec::new(),
-            };
+            let deck = deck_of(&other, side.opponent());
             let made_up: usize = deck.cards.iter().map(|(_, copies)| copies).sum();
             assert_eq!(made_up, size, "{side:?} on turn {}", view.turn);
             for def in in_sight(view) {
-                assert!(guess.list().any(|(card, _)| card.id == def.id));
+                assert!(deck.cards.iter().any(|(card, _)| card == def.id));
             }
-            // Its cards may cost more influence than there is: that only makes
-            // the guess a little less likely.
-            let problems = deck.problems().into_iter();
-            let problems: Vec<_> = problems
-                .filter(|problem| !matches!(problem, DeckProblem::TooMuchInfluence { .. }))
-                .collect();
-            assert!(problems.is_empty(), "{side:?}: {problems:?}");
+            assert_eq!(broken(deck), [], "{side:?}");
         }
     }
 }

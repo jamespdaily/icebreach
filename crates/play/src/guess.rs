@@ -13,7 +13,7 @@ use icebreach_engine::{
 };
 
 use crate::deck_guess::in_sight;
-use crate::net::{Layer, NetError, cut_off_below_zero, numbers_after_heading};
+use crate::net::{Layers, NetError, numbers_after_heading};
 
 /// Numbers about a place and a card that could be there.
 pub const NUMBERS: usize = PLACE_NUMBERS + CARD_NUMBERS;
@@ -36,7 +36,7 @@ pub struct Memory {
     /// The ice being approached.
     approaching: Option<ObjectId>,
     left_alone: HashMap<ObjectId, LeftAlone>,
-    /// The most copies of each of the opponent's cards seen at the same time.
+    /// The most copies of each card seen at the same time.
     most_seen: HashMap<&'static str, usize>,
 }
 
@@ -67,6 +67,19 @@ impl Memory {
                     self.known.insert(card.id, card.def);
                 }
             }
+            // It keeps being the same card for as long as it stays there.
+            Event::Revealed { cards, .. } => {
+                self.known
+                    .extend(cards.iter().map(|card| (card.id, card.def)));
+                self.saw_together(cards.iter().map(|card| card.def));
+            }
+            Event::Found { card, .. } => self.saw_together([card.def].into_iter()),
+            Event::SwappedIn { card, .. } => {
+                self.installed.insert(card.id, self.turn);
+                if let Some(card) = card.known {
+                    self.known.insert(card.id, card.def);
+                }
+            }
             Event::Rezzed { card } | Event::Derezzed { card } => {
                 self.known.insert(card.id, card.def);
             }
@@ -85,10 +98,15 @@ impl Memory {
     /// Takes note of what is on the table when the player has to decide.
     pub fn looked(&mut self, view: &View) {
         self.credits = view.opponent.credits;
-        let mut copies: HashMap<&str, usize> = HashMap::new();
         let facedown = self.facedown(view);
         let facedown = facedown.iter().filter_map(|card| card.known);
-        for def in in_sight(view).into_iter().chain(facedown) {
+        self.saw_together(in_sight(view).into_iter().chain(facedown));
+    }
+
+    /// Takes note of cards that could all be seen at the same time.
+    fn saw_together(&mut self, cards: impl Iterator<Item = &'static CardDef>) {
+        let mut copies: HashMap<&str, usize> = HashMap::new();
+        for def in cards {
             *copies.entry(def.id).or_default() += 1;
         }
         for (card, copies) in copies {
@@ -235,7 +253,7 @@ impl Facedown {
 /// What a trained network has learned about facedown cards.
 #[derive(Clone, Debug)]
 pub struct Guesser {
-    layers: Vec<Layer>,
+    layers: Layers,
 }
 
 static OURS: LazyLock<Guesser> = LazyLock::new(|| {
@@ -261,18 +279,8 @@ impl Guesser {
         if sizes.first() != Some(&NUMBERS) || sizes.last() != Some(&1) {
             return Err(NetError::Layout);
         }
-        let layers = || sizes.windows(2).map(|size| (size[0], size[1]));
-        let expected = layers().map(|(from, to)| (from + 1) * to).sum();
-        let found = numbers.len();
-        if found != expected {
-            return Err(NetError::Size { found, expected });
-        }
-        let mut numbers = numbers.into_iter();
-        Ok(Self {
-            layers: layers()
-                .map(|(from, to)| Layer::read(&mut numbers, from, to))
-                .collect(),
-        })
+        let layers = Layers::read(numbers, &sizes)?;
+        Ok(Self { layers })
     }
 
     /// How likely this card is to be each of these, to compare with each other,
@@ -281,22 +289,12 @@ impl Guesser {
     pub fn weights(&self, card: &Facedown, cards: &[&'static CardDef]) -> Vec<f32> {
         let scores: Vec<f32> = cards
             .iter()
-            .map(|def| self.score(card.as_card(def)))
+            .map(|def| self.layers.apply(&card.as_card(def))[0])
             .collect();
         let best = scores.iter().copied().fold(f32::MIN, f32::max);
         let shares: Vec<f32> = scores.iter().map(|score| (score - best).exp()).collect();
         let evenly = DOUBT * shares.iter().sum::<f32>() / shares.len() as f32;
         shares.iter().map(|share| share + evenly).collect()
-    }
-
-    fn score(&self, mut numbers: Vec<f32>) -> f32 {
-        for (at, layer) in self.layers.iter().enumerate() {
-            if at > 0 {
-                cut_off_below_zero(&mut numbers);
-            }
-            numbers = layer.apply(&numbers);
-        }
-        numbers[0]
     }
 }
 
@@ -307,27 +305,23 @@ mod tests {
     use super::*;
     use crate::decks::Matchup;
     use crate::runner::Runner;
-    use crate::{corp, scoreboard::Player};
+    use crate::{Scripted, scoreboard::play_and_tell};
 
-    /// Plays games and shows the Runner's view and memory at each of its choices.
+    /// Plays games and shows the Runner's memory at each of its choices.
     fn watch(seeds: std::ops::Range<u64>, mut check: impl FnMut(&Game, &Memory)) {
         for seed in seeds {
+            let mut memory = Memory::default();
             let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(seed);
-            let (mut game, _) = Game::new(setup).expect("the decks can be played");
-            let (mut runner, mut memory) = (Runner::default(), Memory::default());
-            while let Some(decision) = game.decision() {
-                if decision.side == Side::Runner {
+            let runner = &mut Runner::default();
+            play_and_tell(setup, &mut Scripted, runner, |game, events| {
+                for event in events {
+                    memory.saw(&event.seen_by(Side::Runner));
+                }
+                if game.decision().is_some_and(|it| it.side == Side::Runner) {
                     memory.looked(&game.view(Side::Runner));
-                    check(&game, &memory);
+                    check(game, &memory);
                 }
-                let choice = corp::answer(&game).or_else(|| runner.answer(&game));
-                let choice = choice.expect("a player answers its own decisions");
-                for event in game.choose(choice).expect("players make legal choices") {
-                    let event = event.seen_by(Side::Runner);
-                    runner.saw(&event);
-                    memory.saw(&event);
-                }
-            }
+            });
         }
     }
 
@@ -348,6 +342,55 @@ mod tests {
             }
         });
         assert!(remembered > 0, "nothing was ever remembered");
+    }
+
+    /// Whatever the Corp shows of a card stays with it.
+    #[test]
+    fn it_remembers_what_it_is_shown() {
+        let mut shown = 0;
+        watch(0..3, |game, memory| {
+            let corp = game.view(Side::Corp);
+            let view = game.view(Side::Runner);
+            for unknown in memory
+                .facedown(&view)
+                .iter()
+                .filter(|it| it.known.is_none())
+            {
+                let there = corp.in_servers().find(|there| there.card.id == unknown.id);
+                let card = there.expect("the Corp sees it").card;
+                let known = card.known.expect("the Corp knows");
+                let is_known = |memory: &Memory| {
+                    let facedown = memory.facedown(&view);
+                    let mut same = facedown.iter().filter(|it| it.id == unknown.id);
+                    same.any(|it| it.known.is_some_and(|def| def.id == known.def.id))
+                };
+                let revealed = Event::Revealed {
+                    side: Side::Corp,
+                    cards: vec![known],
+                };
+                let swapped = Event::SwappedIn {
+                    card,
+                    seen: true,
+                    old: card.id,
+                    back: card,
+                    faceup: false,
+                    to_archives: false,
+                };
+                for event in [revealed, swapped] {
+                    let mut memory = memory.clone();
+                    memory.saw(&event);
+                    assert!(is_known(&memory), "{event:?}");
+                    shown += 1;
+                }
+                let mut memory = memory.clone();
+                memory.saw(&Event::Found {
+                    side: Side::Corp,
+                    card: known,
+                });
+                assert!(memory.most_seen(known.def) > 0);
+            }
+        });
+        assert!(shown > 0, "nothing was ever face down");
     }
 
     #[test]

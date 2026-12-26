@@ -361,6 +361,11 @@ fn vera_picks_a_card_when_an_agenda_goes() {
     let pick = decision.options[0];
     choose(&mut game, pick);
     assert_eq!(hand_size(&game, Side::Runner), cards - 1);
+    // What it picked was revealed too, but is not in the grip any more.
+    let view = game.view(Side::Corp);
+    let left = view.left_there.iter().filter_map(|card| card.known);
+    let left = left.filter(|card| card.def.side == Side::Runner);
+    assert_eq!((view.revealed.len(), left.count()), (cards, cards - 1));
 }
 
 #[test]
