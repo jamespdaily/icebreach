@@ -2,12 +2,12 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_engine::{DecisionKind, Side};
+use icebreach_engine::{DecisionKind, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
-use icebreach_play::text::count;
+use icebreach_play::text::{count, numbers_line, type_line};
 
 use crate::cards::{Card, CardArt, Hovered};
-use crate::choices::{self, Face, Pen};
+use crate::choices::{self, Face, Pen, column};
 use crate::console;
 use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
@@ -768,7 +768,7 @@ pub fn look_closer(
     refused: Res<Refused>,
     cards: Query<(&Card, &Hovered)>,
     old: Query<Entity, With<Closer>>,
-    mut shown: Local<Option<(Name, Place, Vec<More>)>>,
+    mut shown: Local<Option<(Name, Place, Option<u32>, Vec<More>)>>,
 ) {
     let small = |card: &Card| !matches!(card.place.zone, Zone::Hand | Zone::Show);
     let mut pointed = cards
@@ -781,13 +781,18 @@ pub fn look_closer(
         } else {
             Vec::new()
         };
+        let piece = table.scene.board.piece(&place.key);
+        let gained = piece.map(|piece| piece.gained.join(", "));
+        let gained = gained.filter(|kinds| !kinds.is_empty());
+        more.extend(gained.map(|kinds| More::note(format!("Now also: {kinds}"))));
         more.extend(refused.about(&place.key).map(|why| More {
             says: why.to_owned(),
             costs: Vec::new(),
             detail: String::new(),
             kind: Kind::Refusal,
         }));
-        Some((place.name?, place.clone(), more))
+        let now = table.scene.number_now(&place.key);
+        Some((place.name?, place.clone(), now, more))
     });
     if reading == *shown {
         return;
@@ -796,7 +801,7 @@ pub fn look_closer(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let Some((name, place, more)) = reading else {
+    let Some((name, place, now, more)) = reading else {
         return;
     };
     let tall = if place.zone == Zone::Ice { ICE } else { CARD };
@@ -814,6 +819,7 @@ pub fn look_closer(
         &mut commands,
         Closer,
         name,
+        now,
         card,
         screen,
         card.0.x + card.1.x > screen.x,
@@ -870,11 +876,8 @@ fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
     });
     let mut all: Vec<More> = uses.collect();
     if place.hidden {
-        let servers = || table.scene.board.servers.iter();
-        let mut roots = servers().flat_map(|server| &server.root);
-        let mut ice = servers().flat_map(|server| &server.ice);
-        let root = roots.find(|card| card.id == place.key);
-        let ice = ice.find(|piece| piece.id == place.key);
+        let root = table.scene.board.in_root(&place.key);
+        let ice = table.scene.board.piece(&place.key);
         let advanced = root
             .map(|card| card.advancement)
             .or(ice.map(|piece| piece.advancement));
@@ -927,12 +930,14 @@ pub fn key_bar(wide: f32, colour: Color) -> impl Bundle {
     )
 }
 
-/// Writes what a card says beside it, on its left or its right. `from` and `to`
-/// are the corners of the card on a screen of this size.
+/// Writes what a card says beside it, on its left or its right. `now` is its
+/// [`number_now`](icebreach_play::show::Scene::number_now), if it is on the table.
+/// `from` and `to` are the corners of the card on a screen of this size.
 pub fn say_card(
     commands: &mut Commands,
     marker: impl Component,
     name: Name,
+    now: Option<u32>,
     (from, to): (Vec2, Vec2),
     screen: Vec2,
     on_left: bool,
@@ -972,7 +977,12 @@ pub fn say_card(
             Pickable::IGNORE,
         ))
         .with_children(|panel| {
-            panel.spawn(l.text(title(name), Size::Figure, INK));
+            panel
+                .spawn((column(AlignItems::Stretch, 2.0), Pickable::IGNORE))
+                .with_children(|top| {
+                    top.spawn(l.text(title(name), Size::Figure, INK));
+                    kind_and_numbers(top, name, now, l);
+                });
             for line in text_of(name) {
                 let row = Node {
                     flex_wrap: FlexWrap::Wrap,
@@ -1028,6 +1038,25 @@ pub fn say_card(
                     });
             }
         });
+}
+
+/// The line under a card's name.
+fn kind_and_numbers(panel: &mut ChildSpawnerCommands, name: Name, now: Option<u32>, l: &Letters) {
+    let Some(def) = cards::find(name) else {
+        return;
+    };
+    let line = Node {
+        justify_content: JustifyContent::SpaceBetween,
+        // Long ones each get a line of their own.
+        flex_wrap: FlexWrap::Wrap,
+        ..default()
+    };
+    panel.spawn(side_by_side(14.0, line)).with_children(|line| {
+        line.spawn(l.text(&type_line(def), Size::Words, SOFT));
+        if let Some(says) = numbers_line(def, now) {
+            line.spawn(l.text(&says, Size::Words, INK));
+        }
+    });
 }
 
 /// The line at the top saying what just happened.

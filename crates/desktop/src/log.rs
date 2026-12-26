@@ -558,6 +558,7 @@ pub fn tell(
         &mut commands,
         Told,
         name,
+        None,
         beside,
         screen,
         false,

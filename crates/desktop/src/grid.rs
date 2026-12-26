@@ -723,6 +723,7 @@ pub fn read(
         &mut commands,
         Reading,
         name,
+        None,
         (middle - half, middle + half),
         screen,
         // Never over the deck.

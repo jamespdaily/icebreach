@@ -28,12 +28,18 @@ pub const fn kind(def: &CardDef) -> &'static str {
         CardType::Agenda { .. } => "Agenda",
         CardType::Asset { .. } => "Asset",
         CardType::Upgrade { .. } => "Upgrade",
-        CardType::Ice { kind, .. } => match kind {
-            IceKind::Barrier => "Barrier",
-            IceKind::CodeGate => "Code gate",
-            IceKind::Sentry => "Sentry",
-            IceKind::Other => "Ice",
-        },
+        CardType::Ice { kind, .. } => ice_kind(kind),
+    }
+}
+
+/// What a kind of ice is called.
+#[must_use]
+pub const fn ice_kind(kind: IceKind) -> &'static str {
+    match kind {
+        IceKind::Barrier => "Barrier",
+        IceKind::CodeGate => "Code gate",
+        IceKind::Sentry => "Sentry",
+        IceKind::Other => "Ice",
     }
 }
 
@@ -233,6 +239,45 @@ pub fn subtype(subtype: Subtype) -> String {
         Subtype::Ai | Subtype::Ap => words.to_uppercase(),
         _ => words,
     }
+}
+
+/// What is printed between a card's name and its text: "ICE: Barrier, AP".
+#[must_use]
+pub fn type_line(def: &CardDef) -> String {
+    let kind = match def.card_type {
+        CardType::Ice { .. } => "ICE",
+        CardType::Program { .. } => "Program",
+        _ => kind(def),
+    };
+    let subtypes = def.subtypes.iter().map(|it| sentence(&subtype(*it)));
+    let subtypes: Vec<String> = subtypes.collect();
+    if subtypes.is_empty() {
+        return kind.to_owned();
+    }
+    format!("{kind}: {}", subtypes.join(", "))
+}
+
+/// The strength of ice or an icebreaker, or what an agenda is worth and how many
+/// advancements it needs. `now` is the strength or the advancements at the
+/// moment, if they can be other than printed.
+#[must_use]
+pub fn numbers_line(def: &CardDef, now: Option<u32>) -> Option<String> {
+    let printed = match def.card_type {
+        CardType::Agenda { requirement, .. } => requirement,
+        _ => def.strength()?,
+    };
+    let now = now.unwrap_or(printed);
+    let mut line = match def.card_type {
+        CardType::Agenda { points, .. } => {
+            let points = count(points as usize, "point");
+            format!("{points} for {}", count(now as usize, "advancement"))
+        }
+        _ => format!("Strength {now}"),
+    };
+    if now != printed {
+        line += &format!(", printed {printed}");
+    }
+    Some(line)
 }
 
 /// Where a player picks cards from. Nothing if it is plain to see.
@@ -1602,6 +1647,37 @@ fn bare(like: &Filter) -> String {
 mod tests {
     use super::*;
     use icebreach_engine::cards;
+
+    #[test]
+    fn a_card_says_what_kind_it_is_as_it_is_printed() {
+        for (card, line) in [
+            ("bran_1_0", "ICE: Barrier, Bioroid"),
+            ("whitespace", "ICE: Code gate"),
+            ("mayfly", "Program: Icebreaker, AI"),
+            ("nico_campaign", "Asset: Advertisement"),
+            ("sure_gamble", "Event"),
+        ] {
+            assert_eq!(type_line(cards::find(card).expect("a card")), line);
+        }
+    }
+
+    #[test]
+    fn a_card_says_its_strength_or_its_points() {
+        for (card, now, line) in [
+            ("bran_1_0", None, Some("Strength 6")),
+            ("bran_1_0", Some(4), Some("Strength 4, printed 6")),
+            ("offworld_office", None, Some("2 points for 4 advancements")),
+            (
+                "offworld_office",
+                Some(5),
+                Some("2 points for 5 advancements, printed 4"),
+            ),
+            ("nico_campaign", None, None),
+        ] {
+            let def = cards::find(card).expect("a card");
+            assert_eq!(numbers_line(def, now).as_deref(), line);
+        }
+    }
 
     #[test]
     fn what_is_written_to_the_runner_can_be_told_to_the_corp() {
