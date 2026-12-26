@@ -23,7 +23,8 @@ What works today:
 - Both sides, with three levels of difficulty. No account or connection needed.
 - An engine that enforces the rules, and says why a card cannot be played.
 - Undo, until something hidden is seen or something random happens.
-- A deck editor that knows the deckbuilding rules.
+- A deck editor that knows the deckbuilding rules, suggests cards that go
+  together and says why, and shows what a deck is short of.
 - Published decks from [NetrunnerDB](https://netrunnerdb.com), to browse, keep
   and play, each with its author and a link to its page.
 - A log of everything both players did, during a game and after it.
@@ -82,6 +83,13 @@ them once, sort them, and name the file after any command that plays:
 python tools/fetch_decks.py games/published
 python tools/pick_decks.py games/published games/simple/cards.json games/decks.json
 cargo run --release -p icebreach-play --example games -- simple 170000 games/real games/decks.json
+```
+
+The deck helper goes by counts from the same file of decks. Once there are decks
+with new cards in them, count again:
+
+```
+cargo run --release -p icebreach-play --example published -- games/decks.json crates/play/nets/published.bin
 ```
 
 This is an unofficial, non-commercial fan project. `CREDITS.md` lists the

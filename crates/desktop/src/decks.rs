@@ -11,8 +11,9 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::ui_render::prelude::MaterialNode;
 use icebreach_engine::{
-    CardDef, CardType, Deck, DeckProblem, Faction, Side, Subtype, agenda_points_for, cards,
+    CardDef, CardType, Deck, DeckProblem, Faction, IceKind, Side, Subtype, agenda_points_for, cards,
 };
+use icebreach_play::helper::{self, Need, Suggestion};
 use icebreach_play::show::{Name, title};
 use icebreach_play::text::{count, subtype};
 use icebreach_play::{Decklist, KINDS, kind_of, simplified};
@@ -22,6 +23,7 @@ use crate::choices::{Face, Look, Pen, picked_by};
 use crate::decklist::{Beside, columns};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::grid::{Carried, Cell, Grid, Item, POOL, PUBLISHED, SHELF, Shape, Under, cut, dot};
+use crate::helper::{COMPARED, SUGGESTED, Suggested, Topic, beside_others, over_suggested};
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, spot};
@@ -34,7 +36,7 @@ use crate::words::plain_text_of;
 pub const PANEL_LEFT: f32 = 1340.0;
 const PANEL_WIDE: f32 = 580.0;
 /// How wide everything in it is.
-const INSIDE: f32 = PANEL_WIDE - 52.0;
+pub const INSIDE: f32 = PANEL_WIDE - 52.0;
 
 /// Something to do with decks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +77,10 @@ pub enum Act {
     Remove(Name),
     Undo,
     Rename,
+    /// Shows cards that would go well in the deck.
+    Suggest(Topic),
+    /// Shows all of them again.
+    All,
     /// To where the decks were looked at from.
     Back,
 }
@@ -152,6 +158,8 @@ pub struct Editing {
     search: String,
     /// Its new name, while that is being typed.
     naming: Option<String>,
+    /// Only these cards are shown.
+    suggested: Option<Suggested>,
 }
 
 impl Bench {
@@ -194,6 +202,7 @@ impl Bench {
             hidden: Vec::new(),
             search: String::new(),
             naming: None,
+            suggested: None,
         });
     }
 
@@ -211,7 +220,7 @@ impl Bench {
         };
         let naming = editing.naming.take().is_some();
         let searching = !std::mem::take(&mut editing.search).is_empty();
-        naming || searching
+        naming || searching || editing.suggested.take().is_some()
     }
 
     fn is_naming(&self) -> bool {
@@ -341,6 +350,50 @@ impl Editing {
         true
     }
 
+    /// Whether a card is of a faction that is shown, and fits what was typed.
+    fn is_looked_for(&self, def: &CardDef, search: &str) -> bool {
+        let said = || {
+            let text = SEARCHED.get(def.id);
+            let text = text.expect("every card is there");
+            // Part of a word is only enough in a name, or "ice" would find
+            // everything that says "twice".
+            let title = simplified(def.title);
+            let found = |word: &str| begins_word(text, word) || title.contains(word);
+            search.split_whitespace().all(found)
+        };
+        !self.hidden.contains(&def.faction) && said()
+    }
+
+    /// The suggested cards that are being looked for.
+    fn suggestions<'a>(&'a self, from: &'a Suggested) -> impl Iterator<Item = &'a Suggestion> {
+        let search = simplified(&self.search);
+        let mut cards = from.cards.iter();
+        std::iter::from_fn(move || cards.find(|found| self.is_looked_for(found.card, &search)))
+    }
+
+    /// What the grid shows, and how.
+    fn cells(&self) -> (Vec<Cell>, Shape) {
+        let Some(suggested) = &self.suggested else {
+            let pool = self.pool().into_iter();
+            return (pool.map(|def| in_pool(self, def, None)).collect(), POOL);
+        };
+        let about = match suggested.topic {
+            Topic::With { card, .. } => cards::find(card),
+            Topic::More(_) => None,
+        };
+        let about = about.map(|def| Cell {
+            chosen: true,
+            // It is what this is about, even if there can't be more of it.
+            full: false,
+            ..in_pool(self, def, None)
+        });
+        let cells = self.suggestions(suggested).map(|found| {
+            let said = suggested.said_of(found);
+            in_pool(self, found.card, Some(said))
+        });
+        (about.into_iter().chain(cells).collect(), SUGGESTED)
+    }
+
     /// The cards that could be in it and are being looked for. Those of its own
     /// faction come first and neutral ones next, by kind and then by name.
     fn pool(&self) -> Vec<&'static CardDef> {
@@ -348,17 +401,7 @@ impl Editing {
         let search = simplified(&self.search);
         let wanted = |def: &&CardDef| {
             let kind = self.kind.is_none_or(|kind| kind_of(def) == kind);
-            let shown = !self.hidden.contains(&def.faction);
-            let said = || {
-                let text = SEARCHED.get(def.id);
-                let text = text.expect("every card is there");
-                // Part of a word is only enough in a name, or "ice" would
-                // find everything that says "twice".
-                let title = simplified(def.title);
-                let found = |word: &str| begins_word(text, word) || title.contains(word);
-                search.split_whitespace().all(found)
-            };
-            def.copies_with(identity) > 0 && kind && shown && said()
+            def.copies_with(identity) > 0 && kind && self.is_looked_for(def, &search)
         };
         let mut pool: Vec<_> = cards::all().iter().filter(wanted).collect();
         pool.sort_by_cached_key(|def| {
@@ -524,6 +567,12 @@ pub fn act(
                     bench.sure = true;
                 }
             }
+            Act::Back
+                if let Some(editing) = &mut bench.editing
+                    && editing.suggested.is_some() =>
+            {
+                editing.suggested = None;
+            }
             Act::Back => {
                 bench.leave(&mut library);
                 if !std::mem::take(&mut bench.making) {
@@ -553,6 +602,16 @@ pub fn act(
                             Some(number) => drop(hidden.remove(number)),
                             None => hidden.push(faction),
                         }
+                        false
+                    }
+                    Act::Suggest(topic) => {
+                        editing.suggested = Suggested::look(topic, &editing.list);
+                        // Left over from another search, it would hide most.
+                        editing.search.clear();
+                        false
+                    }
+                    Act::All => {
+                        editing.suggested = None;
                         false
                     }
                     Act::Add(card) => editing.change(card, true),
@@ -756,9 +815,10 @@ pub fn fill(
             (cells, shape, format!("{shown:?}"))
         }
         (Screen::Editor, Some(editing)) => {
-            let shown = (&editing.kind, &editing.hidden, &editing.search);
-            let cells = editing.pool().into_iter().map(|def| in_pool(editing, def));
-            (cells.collect(), POOL, format!("{:?} {shown:?}", editing.id))
+            let topic = editing.suggested.as_ref().map(|found| found.topic);
+            let shown = (&editing.kind, &editing.hidden, &editing.search, topic);
+            let (cells, shape) = editing.cells();
+            (cells, shape, format!("{:?} {shown:?}", editing.id))
         }
         _ => (Vec::new(), Shape::default(), String::new()),
     };
@@ -843,7 +903,11 @@ fn someone(side: Side) -> Vec<Cell> {
     cells.collect()
 }
 
-fn in_pool(editing: &Editing, def: &'static CardDef) -> Cell {
+fn in_pool(
+    editing: &Editing,
+    def: &'static CardDef,
+    suggested: Option<(Option<String>, String)>,
+) -> Cell {
     let held = editing.list.copies_of(def.id);
     let most = def.copies_with(editing.identity());
     Cell {
@@ -856,6 +920,7 @@ fn in_pool(editing: &Editing, def: &'static CardDef) -> Cell {
             most,
             influence: editing.list.influence_of(def),
             colour: colour_of(def.faction),
+            suggested,
         },
     }
 }
@@ -976,7 +1041,17 @@ pub fn draw(
             if published_tab {
                 over_published(page, &bench, &pen);
             }
-            if let Some(notice) = &bench.notice {
+            let suggested = editing.and_then(|editing| Some((editing, editing.suggested.as_ref()?)));
+            let nothing = suggested
+                .filter(|(editing, suggested)| editing.suggestions(suggested).next().is_none());
+            if let Some((_, suggested)) = nothing {
+                let words = if suggested.cards.is_empty() {
+                    "Too few published decks play it to tell."
+                } else {
+                    "None of these are what you are looking for."
+                };
+                say(page, words, Some(("All cards", Act::All)), 520.0, &mut pen);
+            } else if let Some(notice) = &bench.notice {
                 say(page, notice, None, LOW, &mut pen);
             } else if published_tab {
                 // The grid is only filled again after this.
@@ -1022,13 +1097,22 @@ pub fn draw(
                             &mut hexagons,
                             &letters,
                         );
-                        let top = about(panel, list, adding, &letters);
+                        let top = about(panel, list, adding, editing.is_some(), &letters);
+                        let compared = editing.and_then(|_| helper::compared(list));
+                        if let (Some(editing), Some(compared)) = (editing, &compared) {
+                            let said = problems_of(list, None).len() as f32 * 29.0;
+                            let top = over_keys(true) - said - 8.0 - COMPARED;
+                            let identity = editing.identity();
+                            let settled = is_settled(list);
+                            beside_others(panel, identity, compared, settled, top, &letters);
+                        }
                         panel
                             .spawn((spot(22.0, top), Pickable::IGNORE))
                             .with_children(|under| {
                                 let out = editing.is_some();
                                 let said = problems_of(list, published).len() as f32 * 29.0;
-                                let tall = over_keys(out) - said - 12.0 - top;
+                                let others = if compared.is_some() { COMPARED } else { 0.0 };
+                                let tall = over_keys(out) - said - others - 12.0 - top;
                                 let beside = Beside {
                                     adding,
                                     loose: out,
@@ -1136,7 +1220,7 @@ fn over_shelf(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
 }
 
 /// What to call a faction where there is little room.
-const fn short(faction: Faction) -> &'static str {
+pub const fn short(faction: Faction) -> &'static str {
     match faction {
         Faction::HaasBioroid => "HB",
         Faction::WeylandConsortium => "Weyland",
@@ -1335,6 +1419,10 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, p
                 );
             }
         });
+    if let Some(suggested) = &editing.suggested {
+        over_suggested(page, suggested, &editing.list, pen);
+        return;
+    }
     page.spawn(side_by_side(10.0, spot(44.0, 92.0)))
         .with_children(|kinds| {
             let ours = |kind: &&str| {
@@ -1424,7 +1512,7 @@ fn who(
                     .spawn(side_by_side(22.0, Node::default()))
                     .with_children(|line| {
                         line.spawn(l.text("Kept as you go", Size::Small, SOFT));
-                        link(line, "Decks like this", Act::Alike, l);
+                        link(line, "Decks like this", Act::Alike, (INK, light(TEAL)), l);
                     });
             } else if let Some(deck) = published {
                 let by = match (deck.by(), deck.day()) {
@@ -1436,22 +1524,28 @@ fn who(
             } else if let Some(source) = &list.source {
                 // It may have been changed a lot since.
                 let from = format!("From a deck by {}", cut(&source.by, 28));
-                link(words, &from, Act::OpenPage, l);
+                link(words, &from, Act::OpenPage, (INK, light(TEAL)), l);
             }
         });
 }
 
-/// Words that can be clicked, with the same line under them as a deck's name.
-fn link(parent: &mut ChildSpawnerCommands, words: &str, act: Act, l: &Letters) {
+/// Words that can be clicked, with a line under them as a deck's name has.
+pub fn link(
+    parent: &mut ChildSpawnerCommands,
+    words: &str,
+    act: Act,
+    (colour, under): (Color, Color),
+    l: &Letters,
+) {
     let mut link = parent.spawn((
         Node {
             border: UiRect::bottom(px(2)),
             ..default()
         },
-        BorderColor::all(light(TEAL)),
+        BorderColor::all(under),
         Hovered(false),
     ));
-    link.with_child(l.text(words, Size::Small, INK));
+    link.with_child(l.text(words, Size::Small, colour));
     picked_by(&mut link, Pick::Deck(act));
 }
 
@@ -1466,6 +1560,7 @@ fn about(
     panel: &mut ChildSpawnerCommands,
     list: &Decklist,
     adding: Option<Name>,
+    editing: bool,
     l: &Letters,
 ) -> f32 {
     let identity = cards::find(&list.deck.identity).expect("every deck has one");
@@ -1537,7 +1632,7 @@ fn about(
     } else {
         "Breaks"
     };
-    each.push((ice.to_owned(), SOFT));
+    each.push((ice.to_owned(), SOFT, None));
     if identity.side == Side::Corp {
         let points: u32 = list
             .deck
@@ -1567,27 +1662,35 @@ fn about(
         ] {
             let more = adding.is_some_and(|def| def.is(subtype));
             let number = subtypes(subtype) + usize::from(more);
-            each.push((format!("{name} {number}"), if more { LIME } else { INK }));
+            each.push((
+                format!("{name} {number}"),
+                if more { LIME } else { INK },
+                None,
+            ));
         }
     } else {
         // Whatever breaks anything breaks this too.
         let breaks = |def: &CardDef, subtype| {
             def.is_icebreaker() && (def.is(subtype) || def.is(Subtype::Ai))
         };
-        for (name, subtype) in [
-            ("Barrier", Subtype::Fracter),
-            ("Code gate", Subtype::Decoder),
-            ("Sentry", Subtype::Killer),
+        for (name, subtype, kind) in [
+            ("Barrier", Subtype::Fracter, IceKind::Barrier),
+            ("Code gate", Subtype::Decoder, IceKind::CodeGate),
+            ("Sentry", Subtype::Killer, IceKind::Sentry),
         ] {
+            let mut lacks = None;
             let mut cards = list.deck.cards.iter().filter_map(|(id, _)| cards::find(id));
             let (tick, colour) = if cards.any(|def| breaks(def, subtype)) {
                 ("\u{2713} ", INK)
             } else if adding.is_some_and(|def| breaks(def, subtype)) {
                 ("\u{2713} ", LIME)
+            } else if editing {
+                lacks = Some(Act::Suggest(Topic::More(Need::Breaks(kind))));
+                ("", if is_settled(list) { WARNING } else { SOFT })
             } else {
                 ("", SOFT.with_alpha(0.5))
             };
-            each.push((format!("{tick}{name}"), colour));
+            each.push((format!("{tick}{name}"), colour, lacks));
         }
     }
     let node = Node {
@@ -1596,11 +1699,30 @@ fn about(
         ..spot(22.0, top)
     };
     panel.spawn(side_by_side(0.0, node)).with_children(|row| {
-        for (words, colour) in each {
-            row.spawn(l.text(&words, Size::Words, colour));
+        for (words, colour, act) in each {
+            let mut word = row.spawn(Pickable::IGNORE);
+            word.insert(Node {
+                border: UiRect::bottom(px(if act.is_some() { 2 } else { 0 })),
+                ..default()
+            });
+            word.insert(BorderColor::all(colour));
+            word.with_child(l.text(&words, Size::Words, colour));
+            if let Some(act) = act {
+                word.insert((Pickable::default(), Hovered(false)));
+                picked_by(&mut word, Pick::Deck(act));
+            }
         }
     });
     top + 44.0
+}
+
+/// Whether there is enough in a deck to say what it lacks.
+fn is_settled(list: &Decklist) -> bool {
+    let identity = cards::find(&list.deck.identity);
+    identity.is_some_and(|def| match def.card_type {
+        CardType::Identity { minimum_deck_size } => 2 * list.size() >= minimum_deck_size,
+        _ => false,
+    })
 }
 
 fn bar(
@@ -2155,6 +2277,46 @@ mod tests {
             assert!(def.is_icebreaker());
             assert!(matches!(def.faction, Faction::Criminal | Faction::Shaper));
         }
+    }
+
+    #[test]
+    fn suggestions_are_shown_until_they_are_left() {
+        let (bench, library) = editing(Matchup::ANARCH_AGAINST_WEYLAND.runner());
+        let mut app = app(bench, library);
+        app.update();
+        let items = |app: &App| -> Vec<Item> {
+            let cells = &app.world().resource::<Grid>().cells;
+            cells.iter().map(|cell| cell.item).collect()
+        };
+        let all = items(&app);
+        let often = Topic::With {
+            card: "fermenter",
+            rarely: false,
+        };
+        doing(&mut app, &[Act::Suggest(often)]);
+        let found = items(&app);
+        assert_eq!(found[0], Item::Card("fermenter"));
+        assert!(found.contains(&Item::Card("cookbook")) && found.len() < all.len());
+        assert_eq!(app.world().resource::<Grid>().shape, SUGGESTED);
+        // They stay where they are as cards go in and out.
+        doing(
+            &mut app,
+            &[Act::Remove("fermenter"), Act::Add("verbal_plasticity")],
+        );
+        assert_eq!(items(&app), found);
+        // Factions can be left out of them too.
+        doing(&mut app, &[Act::Hide(Faction::Anarch)]);
+        assert!(!items(&app).contains(&Item::Card("cookbook")));
+        doing(&mut app, &[Act::Hide(Faction::Anarch), Act::Back]);
+        assert_eq!(items(&app), all);
+        assert_eq!(app.world().resource::<Table>().on, Screen::Editor);
+
+        let sentries = Topic::More(Need::Breaks(IceKind::Sentry));
+        doing(&mut app, &[Act::Suggest(sentries)]);
+        assert!(items(&app).contains(&Item::Card("botulus")));
+        assert!(app.world_mut().resource_mut::<Bench>().stop());
+        app.update();
+        assert_eq!(items(&app), all);
     }
 
     #[test]

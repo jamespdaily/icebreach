@@ -53,8 +53,13 @@ and not agreed on.
    Against Hard, in 100 games on each side, Hard won 67 as the Corp and 33 as
    the Runner, Normal 58 and 19, Easy 34 and 13. How they feel to a person is
    open.
-8. **Deck helper.** Suggests cards and finds synergies while a deck is built.
-   It can use the networks from self-play.
+8. **Deck helper.** Built, in the deck editor. "Goes with" on a card of the deck
+   shows what people often play with it, and what they rarely do though the rules
+   of both cards fit. Beside the deck is how much money, card draw and so on it
+   has next to published ones, and what it is short of can be clicked. How often
+   cards are played was counted from 5,528 published decks
+   (`nets/published.bin`); the decks themselves are not in the game. Open: trying
+   out decks in games between two computer players.
 9. **Balance pass** over the decks that come with the game.
 
 The network is trained beforehand and comes with the game as a file. Players

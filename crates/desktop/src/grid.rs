@@ -61,6 +61,8 @@ pub enum Under {
         most: usize,
         influence: u32,
         colour: LinearRgba,
+        /// Why it is suggested, if anything says so, and how many decks have it.
+        suggested: Option<(Option<String>, String)>,
     },
 }
 
@@ -502,6 +504,7 @@ fn caption(
             most,
             influence,
             colour,
+            suggested,
         } => {
             let row = Node {
                 width: percent(100),
@@ -535,6 +538,29 @@ fn caption(
                     row.spawn(dot(10.0, Color::from(*colour)));
                 }
             });
+            if let Some((why, share)) = suggested {
+                // As wide as there is room for between two cards.
+                let lines = Node {
+                    top: px(shape.wide * CARD + 38.0),
+                    left: px(-8),
+                    right: px(-8),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(px(8), px(4)),
+                    border_radius: BorderRadius::all(px(7)),
+                    ..below(Node::default()).1
+                };
+                card.spawn((Caption, lines, Pickable::IGNORE, crate::hud::plate()))
+                    .with_children(|lines| {
+                        for (words, colour) in [(why.as_ref(), LIME), (Some(share), SOFT)] {
+                            let Some(words) = words else { continue };
+                            lines.spawn((
+                                l.text(words, Size::Small, colour),
+                                TextLayout::justify(Justify::Center),
+                            ));
+                        }
+                    });
+            }
         }
     }
 }

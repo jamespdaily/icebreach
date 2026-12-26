@@ -20,6 +20,7 @@ mod decks;
 mod drag;
 mod game;
 mod grid;
+mod helper;
 mod hud;
 mod layout;
 mod lesson;

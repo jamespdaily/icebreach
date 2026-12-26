@@ -6,6 +6,7 @@ mod corp;
 pub mod deck_guess;
 mod decks;
 pub mod guess;
+pub mod helper;
 mod lesson;
 mod level;
 mod log;

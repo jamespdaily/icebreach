@@ -12,6 +12,7 @@ use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::decks::{Act, PANEL_LEFT};
 use crate::game::{Pick, Screen, Table};
 use crate::grid::{Carried, dot, loose};
+use crate::helper::Topic;
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING};
 use crate::layout::{CARD, SEAT, YOUR_SEAT};
 use crate::library::Library;
@@ -38,6 +39,10 @@ pub struct Printed(Name);
 /// The name itself, on its line.
 #[derive(Component)]
 pub struct Title(Name);
+
+/// Asks what goes with a card, and is there while its line is pointed at.
+#[derive(Component)]
+pub struct GoesWith(Name);
 
 /// The card whose name is being pointed at.
 #[derive(Component)]
@@ -273,6 +278,7 @@ fn group(
         .observe(pointed_at)
         .observe(left_alone);
         if beside.loose {
+            row.with_children(|line| goes_with(line, name, l));
             row.observe(
                 move |_: On<PointerClick>,
                       carried: Res<Carried>,
@@ -288,6 +294,44 @@ fn group(
     }
 }
 
+fn goes_with(line: &mut ChildSpawnerCommands, name: Name, l: &Letters) {
+    let topic = Topic::With {
+        card: name,
+        rarely: false,
+    };
+    line.spawn((
+        GoesWith(name),
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(0),
+            height: percent(100),
+            align_items: AlignItems::Center,
+            padding: UiRect::horizontal(px(9)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        },
+        BackgroundColor(LIME.mix(&PANEL, 0.82).with_alpha(1.0)),
+        BorderColor::all(LIME.with_alpha(0.6)),
+        Visibility::Hidden,
+    ))
+    .with_child((
+        l.text("Goes with", Size::Small, LIME),
+        TextLayout::no_wrap(),
+    ))
+    .observe(
+        move |mut click: On<PointerClick>,
+              carried: Res<Carried>,
+              mut picks: MessageWriter<Pick>| {
+            // Clicking the line itself takes the card out.
+            click.propagate(false);
+            if click.button == PointerButton::Primary && carried.0.is_none() {
+                picks.write(Pick::Deck(Act::Suggest(topic)));
+            }
+        },
+    );
+}
+
 /// Shows the card whose name is being pointed at, beside the list.
 pub fn show_front(
     mut commands: Commands,
@@ -296,6 +340,7 @@ pub fn show_front(
     carried: Res<Carried>,
     names: Query<(&Printed, &Hovered)>,
     mut titles: Query<(&Title, &mut TextColor)>,
+    mut keys: Query<(&GoesWith, &mut Visibility)>,
     old: Query<Entity, With<Front>>,
     mut shown: Local<Option<Name>>,
 ) {
@@ -309,6 +354,13 @@ pub fn show_front(
     for (Title(name), mut colour) in &mut titles {
         let lit = Some(*name) == pointed;
         colour.set_if_neq(TextColor(if lit { LIME } else { INK }));
+    }
+    for (GoesWith(name), mut shown) in &mut keys {
+        shown.set_if_neq(if Some(*name) == pointed {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
     for entity in &old {
         commands.entity(entity).despawn();
