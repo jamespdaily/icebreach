@@ -14,16 +14,18 @@ use icebreach_engine::{
     CardDef, CardType, Deck, DeckProblem, Faction, IceKind, Side, Subtype, agenda_points_for, cards,
 };
 use icebreach_play::helper::{self, Need, Suggestion};
-use icebreach_play::show::{Name, title};
+use icebreach_play::show::{self, Name, title};
 use icebreach_play::text::{count, subtype};
 use icebreach_play::{Decklist, KINDS, kind_of, simplified};
 
 use crate::cards::Hovered;
 use crate::choices::{Face, Look, Pen, picked_by};
-use crate::decklist::{Beside, columns};
+use crate::decklist::{Beside, can_be_read, columns};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::grid::{Carried, Cell, Grid, Item, POOL, PUBLISHED, SHELF, Shape, Under, cut, dot};
-use crate::helper::{COMPARED, SUGGESTED, Suggested, Topic, beside_others, over_suggested};
+use crate::helper::{
+    COMPARED, SUGGESTED, Suggested, Topic, beside_others, has_breaker, is_breaker, over_suggested,
+};
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, spot};
@@ -367,8 +369,8 @@ impl Editing {
     /// The suggested cards that are being looked for.
     fn suggestions<'a>(&'a self, from: &'a Suggested) -> impl Iterator<Item = &'a Suggestion> {
         let search = simplified(&self.search);
-        let mut cards = from.cards.iter();
-        std::iter::from_fn(move || cards.find(|found| self.is_looked_for(found.card, &search)))
+        let cards = from.cards.iter();
+        cards.filter(move |found| self.is_looked_for(found.card, &search))
     }
 
     /// What the grid shows, and how.
@@ -544,7 +546,7 @@ pub fn act(
             Act::Begin(who) => {
                 let name = title(who);
                 let id = library.add(Decklist {
-                    name: name.split_once(':').map_or(name, |(who, _)| who).to_owned(),
+                    name: show::short(name).to_owned(),
                     deck: Deck::new(who),
                     source: None,
                 });
@@ -891,11 +893,7 @@ fn someone(side: Side) -> Vec<Cell> {
         chosen: false,
         full: false,
         under: Under::Words {
-            name: def
-                .title
-                .split_once(':')
-                .map_or(def.title, |(who, _)| who)
-                .to_owned(),
+            name: show::short(def.title).to_owned(),
             about: faction_name(def.faction).unwrap_or("No faction").to_owned(),
             warning: false,
         },
@@ -1045,11 +1043,7 @@ pub fn draw(
             let nothing = suggested
                 .filter(|(editing, suggested)| editing.suggestions(suggested).next().is_none());
             if let Some((_, suggested)) = nothing {
-                let words = if suggested.cards.is_empty() {
-                    "Too few published decks play it to tell."
-                } else {
-                    "None of these are what you are looking for."
-                };
+                let words = suggested.why_none();
                 say(page, words, Some(("All cards", Act::All)), 520.0, &mut pen);
             } else if let Some(notice) = &bench.notice {
                 say(page, notice, None, LOW, &mut pen);
@@ -1099,9 +1093,15 @@ pub fn draw(
                         );
                         let top = about(panel, list, adding, editing.is_some(), &letters);
                         let compared = editing.and_then(|_| helper::compared(list));
+                        // Where what it breaks begins, above the keys.
+                        let said = problems_of(list, published).len() as f32 * 29.0;
+                        let mut bottom = over_keys(editing.is_some()) - said;
+                        // The cards themselves matter more.
+                        let room = bottom - COMPARED - 12.0 - top;
+                        let compared = compared.filter(|_| can_be_read(list, room));
                         if let (Some(editing), Some(compared)) = (editing, &compared) {
-                            let said = problems_of(list, None).len() as f32 * 29.0;
-                            let top = over_keys(true) - said - 8.0 - COMPARED;
+                            bottom -= COMPARED;
+                            let top = bottom - 8.0;
                             let identity = editing.identity();
                             let settled = is_settled(list);
                             beside_others(panel, identity, compared, settled, top, &letters);
@@ -1109,16 +1109,12 @@ pub fn draw(
                         panel
                             .spawn((spot(22.0, top), Pickable::IGNORE))
                             .with_children(|under| {
-                                let out = editing.is_some();
-                                let said = problems_of(list, published).len() as f32 * 29.0;
-                                let others = if compared.is_some() { COMPARED } else { 0.0 };
-                                let tall = over_keys(out) - said - others - 12.0 - top;
                                 let beside = Beside {
                                     adding,
-                                    loose: out,
+                                    loose: editing.is_some(),
                                     missing: published.map_or(&[], |deck| &deck.missing),
                                 };
-                                let room = Vec2::new(INSIDE, tall);
+                                let room = Vec2::new(INSIDE, bottom - 12.0 - top);
                                 columns(under, list, room, beside, &letters);
                             });
                         match published {
@@ -1260,7 +1256,7 @@ fn over_published(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
     let hint = "Type a name, a player or a card";
     search_field(page, field, &wanted.words, hint, true, pen.letters);
     if let Some((who, _)) = wanted.alike {
-        let who = title(who).split(':').next().unwrap_or_default();
+        let who = show::short(title(who));
         page.spawn(side_by_side(0.0, spot(478.0, 98.0)))
             .with_children(|toggle| {
                 let words = format!("Only {}", cut(who, 32));
@@ -1669,20 +1665,15 @@ fn about(
             ));
         }
     } else {
-        // Whatever breaks anything breaks this too.
-        let breaks = |def: &CardDef, subtype| {
-            def.is_icebreaker() && (def.is(subtype) || def.is(Subtype::Ai))
-        };
-        for (name, subtype, kind) in [
-            ("Barrier", Subtype::Fracter, IceKind::Barrier),
-            ("Code gate", Subtype::Decoder, IceKind::CodeGate),
-            ("Sentry", Subtype::Killer, IceKind::Sentry),
+        for (name, kind) in [
+            ("Barrier", IceKind::Barrier),
+            ("Code gate", IceKind::CodeGate),
+            ("Sentry", IceKind::Sentry),
         ] {
             let mut lacks = None;
-            let mut cards = list.deck.cards.iter().filter_map(|(id, _)| cards::find(id));
-            let (tick, colour) = if cards.any(|def| breaks(def, subtype)) {
+            let (tick, colour) = if has_breaker(list, kind) {
                 ("\u{2713} ", INK)
-            } else if adding.is_some_and(|def| breaks(def, subtype)) {
+            } else if adding.is_some_and(|def| is_breaker(def, kind)) {
                 ("\u{2713} ", LIME)
             } else if editing {
                 lacks = Some(Act::Suggest(Topic::More(Need::Breaks(kind))));

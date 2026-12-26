@@ -8,8 +8,7 @@ use icebreach_engine::{CardDef, Deck, Faction, Side, cards};
 use serde::{Deserialize, Serialize};
 
 use super::Need;
-use crate::Decklist;
-use crate::net::NetError;
+use crate::net::{NetError, expect_size, heading_of};
 
 /// What is known of the published decks.
 #[derive(Clone, Debug)]
@@ -19,7 +18,7 @@ pub struct Published {
 
 /// The decks of a faction or an identity.
 #[derive(Clone, Debug)]
-pub struct Group {
+pub(super) struct Group {
     about: About,
     /// The number of each card of its side.
     numbers: HashMap<&'static str, usize>,
@@ -35,8 +34,7 @@ struct About {
     side: Side,
     /// The identity, unless it is a whole faction.
     identity: Option<String>,
-    /// The number of its faction.
-    faction: String,
+    faction: Faction,
     decks: usize,
     /// What half of the decks have of each of [`Need::measures`].
     usual: Vec<(usize, usize)>,
@@ -46,21 +44,22 @@ struct About {
 struct Heading {
     /// The cards of the Corp's decks and those of the Runner's.
     cards: [Vec<String>; 2],
+    /// How many of those there were for each of [`Need::measures`], to notice
+    /// when something else counts than did for the decks.
+    fitting: [Vec<usize>; 2],
     groups: Vec<About>,
 }
 
+const FILE: &[u8] = include_bytes!("../../nets/published.bin");
+
 static OURS: LazyLock<Published> = LazyLock::new(|| {
-    let read = Published::read(include_bytes!("../../nets/published.bin"));
+    let read = Published::read(FILE);
     read.expect("it was counted for this version of the game")
 });
 
 /// How many pairs there are with these many cards before the second.
 const fn pairs(cards: usize) -> usize {
     cards * cards.saturating_sub(1) / 2
-}
-
-fn named(faction: Faction) -> String {
-    format!("{faction:?}")
 }
 
 const fn number_of(side: Side) -> usize {
@@ -72,8 +71,7 @@ const fn number_of(side: Side) -> usize {
 
 impl Published {
     /// What comes with the game.
-    #[must_use]
-    pub fn ours() -> &'static Self {
+    pub(super) fn ours() -> &'static Self {
         &OURS
     }
 
@@ -111,7 +109,12 @@ impl Published {
     /// Never: all of it can be written as JSON.
     #[must_use]
     pub fn write(&self) -> Vec<u8> {
+        let fitting = |side| {
+            let all = |need: Need| cards_of(side).filter(|def| need.is_met_by(def)).count();
+            Need::measures(side).map(all).to_vec()
+        };
         let heading = Heading {
+            fitting: [Side::Corp, Side::Runner].map(fitting),
             cards: [Side::Corp, Side::Runner]
                 .map(|side| cards_of(side).map(|def| def.id.to_owned()).collect()),
             groups: self
@@ -135,11 +138,9 @@ impl Published {
     /// # Errors
     ///
     /// If it is something else, or has cards that are not in the game.
-    pub fn read(file: &[u8]) -> Result<Self, NetError> {
-        let end = file.iter().position(|byte| *byte == b'\n');
-        let (heading, rest) = file.split_at(end.unwrap_or(file.len()));
-        let Heading { cards, groups } = serde_json::from_slice(heading)?;
-        let counts = rest.get(1..).unwrap_or_default().as_chunks().0;
+    pub(super) fn read(file: &[u8]) -> Result<Self, NetError> {
+        let (Heading { cards, groups, .. }, rest) = heading_of(file)?;
+        let counts = rest.as_chunks().0;
         let mut numbers = Vec::new();
         for side in cards {
             let known = side
@@ -165,10 +166,7 @@ impl Published {
             .map(size)
             .map(|(cards, both)| cards + both)
             .sum();
-        if counts.len() != expected {
-            let found = counts.len();
-            return Err(NetError::Size { found, expected });
-        }
+        expect_size(counts.len(), expected)?;
         let mut counts = counts.iter().map(|bytes| u16::from_le_bytes(*bytes));
         let groups = groups.into_iter().map(|about| {
             let (cards, both) = size(&about);
@@ -185,24 +183,21 @@ impl Published {
     }
 
     /// The decks with an identity of this faction.
-    #[must_use]
-    pub fn of_faction(&self, faction: Faction) -> Option<&Group> {
-        let name = named(faction);
+    pub(super) fn of_faction(&self, faction: Faction) -> Option<&Group> {
         self.groups
             .iter()
-            .find(|group| group.about.identity.is_none() && group.about.faction == name)
+            .find(|group| group.about.identity.is_none() && group.about.faction == faction)
     }
 
     /// The decks with this identity.
-    #[must_use]
-    pub fn of_identity(&self, identity: &str) -> Option<&Group> {
+    pub(super) fn of_identity(&self, identity: &str) -> Option<&Group> {
         self.groups
             .iter()
             .find(|group| group.about.identity.as_deref() == Some(identity))
     }
 
     /// The factions of one side, one by one.
-    pub fn of_side(&self, side: Side) -> impl Iterator<Item = &Group> {
+    pub(super) fn of_side(&self, side: Side) -> impl Iterator<Item = &Group> {
         self.groups
             .iter()
             .filter(move |group| group.about.identity.is_none() && group.about.side == side)
@@ -251,14 +246,7 @@ impl Group {
             }
         }
         let usual = Need::measures(side).map(|need| {
-            let count = |deck: &&Deck| {
-                need.count(&Decklist {
-                    name: String::new(),
-                    deck: (*deck).clone(),
-                    source: None,
-                })
-            };
-            let mut counts: Vec<_> = decks.iter().map(count).collect();
+            let mut counts: Vec<_> = decks.iter().map(|deck| need.count(deck)).collect();
             counts.sort_unstable();
             (counts[counts.len() / 4], counts[counts.len() * 3 / 4])
         });
@@ -266,7 +254,7 @@ impl Group {
             about: About {
                 side,
                 identity: identity.map(|def| def.id.to_owned()),
-                faction: named(faction),
+                faction,
                 decks: decks.len(),
                 usual: usual.to_vec(),
             },
@@ -277,8 +265,7 @@ impl Group {
     }
 
     /// How many decks there are.
-    #[must_use]
-    pub const fn decks(&self) -> usize {
+    pub(super) const fn decks(&self) -> usize {
         self.about.decks
     }
 
@@ -288,15 +275,13 @@ impl Group {
     }
 
     /// How many of them have a card.
-    #[must_use]
-    pub fn playing(&self, card: &str) -> usize {
+    pub(super) fn playing(&self, card: &str) -> usize {
         let number = self.numbers.get(card);
         number.map_or(0, |number| self.playing[*number].into())
     }
 
     /// How many have both of these, if this is a faction.
-    #[must_use]
-    pub fn both(&self, one: &str, other: &str) -> usize {
+    pub(super) fn both(&self, one: &str, other: &str) -> usize {
         let numbers = self.numbers.get(one).zip(self.numbers.get(other));
         let Some((one, other)) = numbers.filter(|(one, other)| one != other) else {
             return 0;
@@ -358,6 +343,23 @@ mod tests {
         let file = Published::count(&decks).write();
         assert!(Published::read(&file[..file.len() / 2]).is_err());
         assert!(Published::read(b"").is_err());
+    }
+
+    #[test]
+    fn the_same_cards_count_as_did_when_the_decks_were_counted() {
+        let (heading, _) = heading_of::<Heading>(FILE).expect("it can be read");
+        for side in [Side::Corp, Side::Runner] {
+            let number = number_of(side);
+            let there = heading.cards[number]
+                .iter()
+                .filter_map(|id| cards::find(id));
+            let fitting = Need::measures(side)
+                .map(|need| there.clone().filter(|def| need.is_met_by(def)).count());
+            assert_eq!(
+                heading.fitting[number], fitting,
+                "count the decks again, as the README says"
+            );
+        }
     }
 
     #[test]

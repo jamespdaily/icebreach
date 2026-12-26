@@ -2,10 +2,10 @@
 //! with one of theirs or that they lack, and how the deck stands next to others.
 
 use bevy::prelude::*;
-use icebreach_engine::{CardDef, IceKind, Side, cards};
+use icebreach_engine::{CardDef, IceKind, cards};
 use icebreach_play::Decklist;
 use icebreach_play::helper::{self, Compared, Measure, Need, Suggestion, Whose};
-use icebreach_play::show::{Name, title};
+use icebreach_play::show::{self, Name, title};
 
 use crate::choices::Pen;
 use crate::decks::{Act, INSIDE, link, short};
@@ -13,6 +13,7 @@ use crate::game::Pick;
 use crate::grid::{POOL, Shape};
 use crate::hud::{INK, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
 use crate::menu::spot;
+use crate::result::name_of;
 use crate::table::TEAL;
 
 /// How suggested cards are laid out, with room for why they are.
@@ -65,6 +66,17 @@ impl Suggested {
         })
     }
 
+    /// Why there are none.
+    pub const fn why_none(&self) -> &'static str {
+        match self.topic {
+            _ if !self.cards.is_empty() => "None of these are what you are looking for.",
+            Topic::With { rarely: true, .. } => {
+                "Nothing that its rules speak for is rarely played with it."
+            }
+            _ => "Too few published decks play it to tell.",
+        }
+    }
+
     /// What is written under one of them: why it is there, and how many decks
     /// have it.
     pub fn said_of(&self, found: &Suggestion) -> (Option<String>, String) {
@@ -87,19 +99,28 @@ fn whose(whose: Whose, identity: &CardDef) -> &'static str {
     match whose {
         Whose::Identity => called(identity),
         Whose::Faction => short(identity.faction),
-        Whose::Side => match identity.side {
-            Side::Runner => "Runner",
-            Side::Corp => "Corp",
-        },
+        Whose::Side => name_of(identity.side),
     }
 }
 
 /// What people call somebody: their nickname, if they have one.
 fn called(identity: &CardDef) -> &'static str {
-    let name = identity.title.split(':').next().unwrap_or_default();
+    let name = show::short(identity.title);
     let nickname = name.split_once('\u{201c}');
     let nickname = nickname.and_then(|(_, rest)| rest.split_once('\u{201d}'));
     nickname.map_or(name, |(nickname, _)| nickname)
+}
+
+/// Whether an icebreaker breaks this kind of ice. Other cards do too, but only
+/// now and then.
+pub fn is_breaker(def: &CardDef, kind: IceKind) -> bool {
+    def.is_icebreaker() && Need::Breaks(kind).is_met_by(def)
+}
+
+/// Whether a deck has one.
+pub fn has_breaker(list: &Decklist, kind: IceKind) -> bool {
+    let mut cards = list.deck.cards.iter().filter_map(|(id, _)| cards::find(id));
+    cards.any(|def| is_breaker(def, kind))
 }
 
 /// What these cards are, and how they were found.
@@ -107,7 +128,7 @@ fn heading(suggested: &Suggested, list: &Decklist) -> Option<(String, String)> {
     let identity = cards::find(&list.deck.identity)?;
     Some(match suggested.topic {
         Topic::With { card, .. } => {
-            let name = title(card).split(':').next().unwrap_or_default();
+            let name = show::short(title(card));
             let whose = whose(suggested.whose, identity);
             let about = match suggested.decks {
                 0 => "No published deck plays it yet".to_owned(),
@@ -130,17 +151,15 @@ fn heading(suggested: &Suggested, list: &Decklist) -> Option<(String, String)> {
                 Need::Breaks(IceKind::Other) => "Breaks other ICE",
             };
             let have = match need {
-                Need::Breaks(_) => {
-                    let mut ours = list.deck.cards.iter().filter_map(|(id, _)| cards::find(id));
-                    let one = ours.any(|def| def.is_icebreaker() && need.is_met_by(def));
-                    let said = if one {
+                Need::Breaks(kind) => {
+                    let said = if has_breaker(list, kind) {
                         "You have an icebreaker that does."
                     } else {
                         "None of your icebreakers do."
                     };
                     said.to_owned()
                 }
-                _ => match need.count(list) {
+                _ => match need.count(&list.deck) {
                     0 => "You have none.".to_owned(),
                     there => format!("You have {there}."),
                 },

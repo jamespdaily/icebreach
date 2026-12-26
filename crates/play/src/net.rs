@@ -534,14 +534,22 @@ pub(crate) const fn expect_size(found: usize, expected: usize) -> Result<(), Net
     Err(NetError::Size { found, expected })
 }
 
+/// Reads the first line of a file as JSON. Returns what follows it too.
+pub(crate) fn heading_of<T: DeserializeOwned>(file: &[u8]) -> Result<(T, &[u8]), NetError> {
+    let end = file.iter().position(|byte| *byte == b'\n');
+    let (heading, rest) = file.split_at(end.unwrap_or(file.len()));
+    Ok((
+        serde_json::from_slice(heading)?,
+        rest.get(1..).unwrap_or_default(),
+    ))
+}
+
 /// Reads the first line of a file as JSON, and what follows it as numbers.
 pub(crate) fn numbers_after_heading<T: DeserializeOwned>(
     file: &[u8],
 ) -> Result<(T, Vec<f32>), NetError> {
-    let end = file.iter().position(|byte| *byte == b'\n');
-    let (heading, rest) = file.split_at(end.unwrap_or(file.len()));
-    let heading = serde_json::from_slice(heading)?;
-    let numbers = rest.get(1..).unwrap_or_default().as_chunks().0.iter();
+    let (heading, rest) = heading_of(file)?;
+    let numbers = rest.as_chunks().0.iter();
     let numbers = numbers.map(|bytes| f32::from_le_bytes(*bytes)).collect();
     Ok((heading, numbers))
 }

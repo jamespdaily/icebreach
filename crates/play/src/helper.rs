@@ -8,13 +8,13 @@ mod published;
 mod reasons;
 
 use icebreach_engine::ability::{Constant, Stat};
-use icebreach_engine::{Ability, CardDef, Effect, IceKind, Side, Subtype, cards};
+use icebreach_engine::{Ability, CardDef, Deck, Effect, IceKind, Side, Subtype, cards};
 
 pub use published::Published;
-pub use reasons::reason;
 
 use crate::Decklist;
 use published::Group;
+use reasons::reason;
 
 /// The most cards that are suggested at once.
 const MOST: usize = 36;
@@ -41,7 +41,7 @@ pub enum Need {
     Ice,
     /// Ice that can end the run.
     EndsRuns,
-    /// Something that breaks this kind of ice.
+    /// Something that gets past this kind of ice.
     Breaks(IceKind),
 }
 
@@ -94,23 +94,32 @@ impl Need {
             }),
             Self::Breaks(wanted) => {
                 let mut effects = def.abilities.iter().flat_map(Ability::effects);
+                // Banner is a fracter that breaks nothing.
+                let made_for = match wanted {
+                    IceKind::Barrier => def.is(Subtype::Fracter),
+                    IceKind::CodeGate => def.is(Subtype::Decoder),
+                    IceKind::Sentry => def.is(Subtype::Killer),
+                    IceKind::Other => false,
+                };
                 def.side == Side::Runner
-                    && effects.any(|effect| {
-                        effect.all().any(|effect| match effect {
-                            Effect::Break { kind, .. } => kind.is_none_or(|kind| kind == wanted),
-                            Effect::BreakOnHost => true,
-                            _ => false,
-                        })
-                    })
+                    && (made_for
+                        || effects.any(|effect| {
+                            effect.all().any(|effect| match effect {
+                                Effect::Break { kind, .. } => {
+                                    kind.is_none_or(|kind| kind == wanted)
+                                }
+                                Effect::BreakOnHost => true,
+                                _ => false,
+                            })
+                        }))
             }
         }
     }
 
     /// How many cards of a deck are.
     #[must_use]
-    pub fn count(self, list: &Decklist) -> usize {
-        let ours = list
-            .deck
+    pub fn count(self, deck: &Deck) -> usize {
+        let ours = deck
             .cards
             .iter()
             .filter(|(id, _)| cards::find(id).is_some_and(|def| self.is_met_by(def)));
@@ -162,18 +171,33 @@ pub struct Partners {
     pub cards: Vec<Suggestion>,
 }
 
+/// These decks if there are any, or else all of the identity's side.
+fn or_side(
+    found: Option<(&'static Group, Whose)>,
+    identity: &CardDef,
+) -> (Vec<&'static Group>, Whose) {
+    found.map_or_else(
+        || {
+            let side = Published::ours().of_side(identity.side);
+            (side.collect(), Whose::Side)
+        },
+        |(group, whose)| (vec![group], whose),
+    )
+}
+
+/// How many of these decks play a card.
+fn playing(groups: &[&Group], card: &CardDef) -> usize {
+    groups.iter().map(|group| group.playing(card.id)).sum()
+}
+
 /// Cards that people often play with this one, or ones that they rarely do
 /// though the rules of both fit. Leaves out what `identity` may not have.
 #[must_use]
 pub fn partners(identity: &CardDef, card: &'static CardDef, rarely: bool) -> Partners {
-    let published = Published::ours();
-    let own = published.of_faction(identity.faction);
+    let own = Published::ours().of_faction(identity.faction);
     let own = own.filter(|group| group.playing(card.id) >= ENOUGH);
-    let (groups, whose): (Vec<&Group>, _) = match own {
-        Some(group) => (vec![group], Whose::Faction),
-        None => (published.of_side(identity.side).collect(), Whose::Side),
-    };
-    let decks: usize = groups.iter().map(|group| group.playing(card.id)).sum();
+    let (groups, whose) = or_side(own.map(|group| (group, Whose::Faction)), identity);
+    let decks = playing(&groups, card);
     let all = cards::all().iter();
     let others = all.filter(|def| def.id != card.id && def.copies_with(identity) > 0);
     let mut found: Vec<(f32, Suggestion)> = others
@@ -193,8 +217,7 @@ pub fn partners(identity: &CardDef, card: &'static CardDef, rarely: bool) -> Par
             let often = more > 2.0 * doubt && both >= ENOUGH / 4;
             let rank = if rarely {
                 let (strength, _) = why.as_ref().filter(|_| share <= RARE && !often)?;
-                let popular: usize = groups.iter().map(|group| group.playing(def.id)).sum();
-                strength + popular as f32 / 1e6
+                strength + playing(&groups, def) as f32 / 1e6
             } else {
                 often.then_some(more)?
             };
@@ -270,7 +293,7 @@ pub fn compared(list: &Decklist) -> Option<Compared> {
     let measures = Need::measures(identity.side).into_iter().zip(group.usual());
     let measures = measures.map(|(need, usual)| Measure {
         need,
-        there: need.count(list),
+        there: need.count(&list.deck),
         usual: *usual,
     });
     Some(Compared {
@@ -280,8 +303,15 @@ pub fn compared(list: &Decklist) -> Option<Compared> {
     })
 }
 
-fn is_close(card: &CardDef, other: &CardDef) -> bool {
-    reason(card, other).is_some_and(|(close, _)| close >= CLOSE)
+/// How close two cards are, if that is close enough to suggest one for the other.
+fn close(card: &CardDef, other: &CardDef) -> Option<f32> {
+    let (close, _) = reason(card, other)?;
+    (close >= CLOSE).then_some(close)
+}
+
+fn only_on_host(def: &CardDef) -> bool {
+    let mut effects = def.abilities.iter().flat_map(Ability::effects);
+    effects.any(|effect| effect.all().any(|inner| *inner == Effect::BreakOnHost))
 }
 
 /// Cards that a deck could get more of something from. Those that go with what
@@ -291,13 +321,7 @@ pub fn answers(list: &Decklist, need: Need) -> (Vec<Suggestion>, Whose) {
     let Some(identity) = cards::find(&list.deck.identity) else {
         return (Vec::new(), Whose::Side);
     };
-    let (groups, whose) = match like(identity) {
-        Some((group, whose)) => (vec![group], whose),
-        None => {
-            let side = Published::ours().of_side(identity.side);
-            (side.collect(), Whose::Side)
-        }
-    };
+    let (groups, whose) = or_side(like(identity), identity);
     let decks: usize = groups.iter().map(|group| group.decks()).sum();
     let there: Vec<_> = list
         .deck
@@ -309,25 +333,28 @@ pub fn answers(list: &Decklist, need: Need) -> (Vec<Suggestion>, Whose) {
         .iter()
         .filter(|def| need.is_met_by(def) && def.copies_with(identity) > 0);
     let wanted: Vec<_> = wanted.collect();
-    // What goes with nearly all of them speaks for none.
-    let telling = |other: &&&CardDef| {
-        let fits = wanted.iter().filter(|def| is_close(def, other)).count();
-        fits * 2 <= wanted.len()
-    };
-    let there: Vec<_> = there.iter().filter(telling).collect();
+    // How close each of those is to a card of the deck, unless nearly all are,
+    // which speaks for none.
+    let telling: Vec<(&str, Vec<Option<f32>>)> = there
+        .iter()
+        .map(|other| {
+            let near = wanted.iter().map(|def| close(def, other)).collect();
+            (other.title, near)
+        })
+        .filter(|(_, near): &(_, Vec<_>)| near.iter().flatten().count() * 2 <= near.len())
+        .collect();
     let mut found: Vec<(f32, Suggestion)> = wanted
         .iter()
-        .map(|def| {
-            let playing: usize = groups.iter().map(|group| group.playing(def.id)).sum();
-            let share = playing as f32 / decks.max(1) as f32;
-            let best = there
+        .enumerate()
+        .map(|(number, def)| {
+            let share = playing(&groups, def) as f32 / decks.max(1) as f32;
+            let near = telling
                 .iter()
-                .filter_map(|other| Some((reason(def, other)?.0, other.title)))
-                .filter(|(close, _)| *close >= CLOSE)
-                .max_by(|(one, _), (other, _)| one.total_cmp(other));
+                .filter_map(|(title, near)| Some((near[number]?, title)));
+            let best = near.max_by(|(one, _), (other, _)| one.total_cmp(other));
             let why = match (best, need) {
                 (Some((_, other)), _) => Some(format!("Goes with {other}")),
-                (None, Need::Breaks(_)) if def.is(Subtype::Trojan) => {
+                (None, Need::Breaks(_)) if only_on_host(def) => {
                     Some("Breaks only the ice it is on".to_owned())
                 }
                 _ => None,
@@ -368,6 +395,8 @@ mod tests {
         let sentries = Need::Breaks(IceKind::Sentry);
         assert!(fits(sentries, "botulus") && fits(sentries, "mayfly"));
         assert!(!fits(sentries, "cleaver"));
+        // This one stops barriers without breaking them.
+        assert!(fits(Need::Breaks(IceKind::Barrier), "banner") && !fits(sentries, "banner"));
     }
 
     #[test]

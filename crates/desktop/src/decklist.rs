@@ -25,6 +25,8 @@ const WIDE: f32 = 556.0;
 const TALL: f32 = 368.0;
 /// How high a line is, unless there are too many of them.
 const LINE: f32 = 25.0;
+/// How high it has to be to be read.
+const READABLE: f32 = 18.0;
 /// How wide a card is while its name is pointed at.
 const SHOWN: f32 = 316.0;
 
@@ -74,6 +76,11 @@ pub fn draw(
     }
 }
 
+/// How many lines each group needs, with one for what it is called.
+fn lengths<T>(groups: &[(&str, Vec<T>)]) -> Vec<usize> {
+    groups.iter().map(|(_, cards)| cards.len() + 1).collect()
+}
+
 /// Splits groups over two columns so that the longer one is as short as it can
 /// be. Returns how many go in the first, and how many lines the longer one has.
 fn halves(lengths: &[usize]) -> (usize, usize) {
@@ -85,6 +92,11 @@ fn halves(lengths: &[usize]) -> (usize, usize) {
     let first = (0..=lengths.len()).rev().min_by_key(|first| longer(*first));
     let first = first.unwrap_or(0);
     (first, longer(first))
+}
+
+/// Whether the lines of a deck can be read in columns this high.
+pub fn can_be_read(deck: &Decklist, high: f32) -> bool {
+    halves(&lengths(&deck.groups())).1 as f32 * READABLE <= high
 }
 
 fn list(commands: &mut Commands, deck: &Decklist, l: &Letters) {
@@ -145,8 +157,7 @@ pub fn columns(
         deck.set_copies(card, deck.copies_of(card) + 1);
     }
     let groups = deck.groups();
-    // Each has a line more for what it is called.
-    let mut lengths: Vec<_> = groups.iter().map(|(_, cards)| cards.len() + 1).collect();
+    let mut lengths = lengths(&groups);
     if !beside.missing.is_empty() {
         lengths.push(beside.missing.len() + 1);
     }
@@ -404,7 +415,7 @@ mod tests {
     #[test]
     fn every_deck_fits_beside_the_others() {
         for (file, deck) in icebreach_play::all_decks(icebreach_engine::Side::Runner) {
-            let lengths: Vec<_> = deck.groups().iter().map(|(_, c)| c.len() + 1).collect();
+            let lengths = lengths(&deck.groups());
             let (first, lines) = halves(&lengths);
             assert!(first <= lengths.len());
             let high = TALL / lines as f32;

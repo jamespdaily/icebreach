@@ -557,6 +557,11 @@ pub fn title(name: &str) -> &'static str {
     icebreach_engine::cards::find(name).map_or("", |def| def.title)
 }
 
+/// A title without what follows a colon, as those of identities have.
+pub fn short(title: &str) -> &str {
+    title.split_once(':').map_or(title, |(short, _)| short)
+}
+
 /// Whether a card is ice, which lies sideways.
 pub fn is_ice(name: &str) -> bool {
     icebreach_engine::cards::find(name).is_some_and(|def| def.is_ice())

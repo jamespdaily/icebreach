@@ -791,7 +791,7 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, learned: Learned, p
 fn standing(game: &Table) -> String {
     let scene = &game.scene;
     let they = title(game.identity(scene.you.opponent()));
-    let they = they.split_once(':').map_or(they, |(short, _)| short);
+    let they = icebreach_play::show::short(they);
     let (yours, theirs) = match scene.you {
         Side::Runner => (scene.points, scene.board.points),
         Side::Corp => (scene.board.points, scene.points),

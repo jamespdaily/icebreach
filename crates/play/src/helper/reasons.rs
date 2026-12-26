@@ -16,6 +16,8 @@ use icebreach_engine::{
 
 use super::Need;
 use crate::net::words;
+use crate::reading;
+use crate::show::short;
 use crate::text::{count, counter, damage, deck_of, sentence, subtype, within};
 
 /// A card that works with more of its side's cards than this says nothing about
@@ -50,35 +52,30 @@ struct Known {
 }
 
 static KNOWN: LazyLock<HashMap<&'static str, Known>> = LazyLock::new(|| {
-    let mut known: HashMap<_, _> = cards::all()
-        .iter()
-        .map(|def| {
-            let does = words(def)
-                .into_iter()
-                .filter_map(|word| Some(word.strip_prefix("does ")?.to_owned()));
-            let read = Known {
-                def,
-                does: does.collect(),
-                helps: Vec::new(),
-            };
-            (def.id, read)
-        })
-        .collect();
-    let helps: Vec<_> = cards::all()
-        .iter()
-        .map(|def| {
-            let mut helps = helps(def);
-            let ours = known.values().filter(|other| other.def.side == def.side);
-            for help in &mut helps {
-                let fit = ours.clone().filter(|other| help.is_for(other)).count();
-                help.share = fit as f32 / ours.clone().count() as f32;
-            }
-            helps.retain(|help| help.share <= COMMON);
-            (def.id, helps)
-        })
-        .collect();
-    for (id, helps) in helps {
-        if let Some(read) = known.get_mut(id) {
+    let read = |def: &'static CardDef| {
+        let does = words(def)
+            .into_iter()
+            .filter_map(|word| Some(word.strip_prefix("does ")?.to_owned()));
+        let known = Known {
+            def,
+            does: does.collect(),
+            helps: Vec::new(),
+        };
+        (def.id, known)
+    };
+    let mut known: HashMap<_, _> = cards::all().iter().map(read).collect();
+    for def in cards::all() {
+        let ours: Vec<_> = known
+            .values()
+            .filter(|other| other.def.side == def.side)
+            .collect();
+        let mut helps = helps(def);
+        for help in &mut helps {
+            let fit = ours.iter().filter(|other| help.is_for(other)).count();
+            help.share = fit as f32 / ours.len() as f32;
+        }
+        helps.retain(|help| help.share <= COMMON);
+        if let Some(read) = known.get_mut(def.id) {
             read.helps = helps;
         }
     }
@@ -99,25 +96,8 @@ impl Help {
 
 /// Whether a card is like this, unless that depends on how a game goes.
 fn fits(filter: &Filter, card: &Known) -> Option<bool> {
-    let def = card.def;
     Some(match filter {
-        Filter::Agenda => def.is_agenda(),
-        Filter::Asset => matches!(def.card_type, CardType::Asset { .. }),
-        Filter::Upgrade => matches!(def.card_type, CardType::Upgrade { .. }),
-        Filter::Operation => matches!(def.card_type, CardType::Operation { .. }),
-        Filter::Event => def.card_type == CardType::Event,
-        Filter::Advanceable => def.is_advanceable(),
-        Filter::Ice => def.is_ice(),
-        Filter::Program => matches!(def.card_type, CardType::Program { .. }),
-        Filter::Hardware => matches!(def.card_type, CardType::Hardware { .. }),
-        Filter::Resource => def.card_type == CardType::Resource,
-        Filter::Is(subtype) => def.is(*subtype),
-        Filter::Called(id) => def.id == *id,
-        Filter::Unique => def.unique,
         Filter::With(kind) => card.says(&format!("Place {kind:?}")),
-        Filter::TrashesItself => def.abilities.iter().any(Ability::trashes_itself),
-        Filter::PointsAtMost(most) => def.is_agenda() && def.points() <= *most,
-        Filter::CostAtLeast(least) => def.cost >= *least,
         Filter::Any | Filter::Rezzed | Filter::Unrezzed | Filter::NotInstalledThisTurn => {
             return None;
         }
@@ -136,6 +116,7 @@ fn fits(filter: &Filter, card: &Known) -> Option<bool> {
             }
             !all.contains(&Some(false))
         }
+        printed => reading::fits(printed, card.def),
     })
 }
 
@@ -152,14 +133,20 @@ fn helps(def: &'static CardDef) -> Vec<Help> {
     };
     let any = |_: &Known| true;
     for ability in &def.abilities {
-        if let Ability::When {
-            triggers, effects, ..
-        } = ability
-        {
-            for trigger in triggers {
-                if let Some((like, also, when)) = set_off(trigger) {
-                    add(like, also, format!("{} {when}", briefly(effects)));
-                }
+        let whenever = match ability {
+            Ability::When {
+                triggers, effects, ..
+            } => Some((triggers, effects)),
+            _ => None,
+        };
+        let watches = ability.effects().iter().flat_map(Effect::all);
+        let watches = watches.filter_map(|effect| match effect {
+            Effect::Whenever(watch) => Some((&watch.triggers, &watch.effects)),
+            _ => None,
+        });
+        for (triggers, effects) in whenever.into_iter().chain(watches) {
+            for (like, also, when) in triggers.iter().filter_map(set_off) {
+                add(like, also, format!("{} {when}", briefly(effects)));
             }
         }
         if let Ability::Always(constant) = ability
@@ -169,13 +156,6 @@ fn helps(def: &'static CardDef) -> Vec<Help> {
         }
         for effect in ability.effects().iter().flat_map(Effect::all) {
             match effect {
-                Effect::Whenever(watch) => {
-                    for trigger in &watch.triggers {
-                        if let Some((like, also, when)) = set_off(trigger) {
-                            add(like, also, format!("{} {when}", briefly(&watch.effects)));
-                        }
-                    }
-                }
                 Effect::Install(install) => {
                     if let Some(words) = installs(install, def.side) {
                         add(&install.like, any, words);
@@ -518,20 +498,15 @@ fn places_advancements(def: &CardDef) -> bool {
         .flat_map(Effect::all);
     effects.any(|effect| match effect {
         Effect::Place(Counter::Advancement, _, which) => *which != Which::This,
-        Effect::Pick(pick) => matches!(pick.then, Do::Place(Counter::Advancement, _)),
-        _ => false,
+        effect => reading::advances(effect),
     })
 }
 
 /// Whether something other than losing the card comes of the Corp purging virus
 /// counters.
 fn gains_from_purges(def: &CardDef) -> bool {
-    def.abilities.iter().any(|ability| match ability {
-        Ability::When {
-            triggers, effects, ..
-        } => triggers.contains(&Trigger::Purged) && effects[..] != [Effect::Trash(Which::This)],
-        _ => false,
-    })
+    let mut effects = reading::set_off_by(def, &Trigger::Purged);
+    effects.any(|effect| *effect != Effect::Trash(Which::This))
 }
 
 /// Whether the first card does more the more there are of the second.
@@ -556,7 +531,7 @@ fn counts(card: &Known, other: &Known) -> bool {
 fn all(card: &Known, other: &Known) -> Vec<(f32, String)> {
     let mut found = Vec::new();
     // What the other card does is said with its name, as "it" is taken.
-    let name = other.def.title.split(':').next().unwrap_or_default();
+    let name = short(other.def.title);
     let turned = |words: &str| format!("{name} {}", within(words));
     for help in card.helps.iter().filter(|help| help.is_for(other)) {
         found.push((1.0 - help.share, help.words.clone()));
@@ -652,6 +627,33 @@ mod tests {
         assert_eq!(why("sure_gamble", "botulus"), None);
         assert_eq!(why("botulus", "botulus"), None);
         assert_eq!(why("hedge_fund", "sure_gamble"), None);
+    }
+
+    #[test]
+    fn everything_that_is_looked_for_is_said_by_some_card() {
+        // They are the names of what cards do in the engine, so they change
+        // without a word when that does.
+        for word in [
+            "PaysFor",
+            "GiveTags",
+            "Tagged",
+            "TagsAtLeast",
+            "Tags",
+            "RemoveTags",
+            "StealthCredits",
+            "StealthForAccessed",
+            "VirusCounters",
+            "Place Virus",
+            "Place Power",
+            "Icebreakers",
+            "RezzedIce Harmonic",
+            "HardwareInRig Console",
+            "UniqueResources Connection",
+            "InHeap",
+        ] {
+            let said = |known: &Known| known.does.iter().any(|said| said.starts_with(word));
+            assert!(KNOWN.values().any(said), "{word}");
+        }
     }
 
     #[test]

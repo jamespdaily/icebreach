@@ -22,7 +22,7 @@ use crate::runner::Runner;
 use crate::scoreboard::Player;
 use crate::show::{
     self, Beat, BeatKind, CardShown, Ending, Prompt, RunShown, Scene, Shown, Spot, Standing,
-    TollShown,
+    TollShown, short,
 };
 use crate::story::Story;
 use crate::text::{self, count};
@@ -1372,7 +1372,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
     // Of an identity, the name before the epithet is enough.
     let own = |card| {
         let title = def(card).map_or("a hidden card", |def| def.title);
-        title.split(':').next().unwrap_or(title)
+        short(title)
     };
     let about = |card: ObjectId, label: String| Shown {
         label,
