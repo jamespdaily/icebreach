@@ -56,7 +56,7 @@ static NUMBERS: LazyLock<HashMap<&str, u16>> = LazyLock::new(|| {
     numbered.map(|(def, number)| (def.id, number)).collect()
 });
 
-fn number(def: &CardDef) -> u16 {
+pub(crate) fn number(def: &CardDef) -> u16 {
     NUMBERS[def.id]
 }
 
@@ -243,6 +243,45 @@ pub fn layout() -> [usize; 5] {
     ]
 }
 
+/// The words of what is printed on a card and what it does. Training goes by
+/// them, so that cards alike in those are alike to a network.
+#[must_use]
+pub fn words(def: &CardDef) -> Vec<String> {
+    let mut words = vec![
+        format!("side {:?}", def.side),
+        format!("faction {:?}", def.faction),
+        format!("unique {}", def.unique),
+    ];
+    // Both the number itself and each one below it, because 5 is more than 4.
+    let mut amount = |name: &str, amount: u32| {
+        words.push(format!("{name} is {amount}"));
+        words.extend((1..=amount.min(20)).map(|least| format!("{name} of {least}")));
+    };
+    amount("cost", def.cost);
+    let printed = format!("{:?}", def.card_type);
+    let mut parts = printed.split(|c: char| !c.is_alphanumeric() && c != '_');
+    let kind = parts.next().unwrap_or_default().to_owned();
+    let mut name = String::new();
+    for part in parts.filter(|part| !part.is_empty() && *part != "Some") {
+        match part.parse() {
+            Ok(number) => amount(&name, number),
+            Err(_) => part.clone_into(&mut name),
+        }
+    }
+    words.push(format!("type {kind}"));
+    words.extend(def.subtypes.iter().map(|subtype| format!("{subtype:?}")));
+    let does = format!("{:?}", def.abilities);
+    let does = does.split(|c: char| !c.is_alphanumeric() && c != '_');
+    let does: Vec<&str> = does.filter(|word| !word.is_empty()).collect();
+    words.extend(does.iter().map(|word| format!("does {word}")));
+    // What stands next to each other says who gains and how many.
+    words.extend(
+        does.windows(2)
+            .map(|two| format!("does {} {}", two[0], two[1])),
+    );
+    words
+}
+
 /// Why a trained network could not be read.
 #[derive(Debug, Error)]
 pub enum NetError {
@@ -309,18 +348,27 @@ impl Layer {
 
     pub(crate) fn apply(&self, input: &[f32]) -> Vec<f32> {
         let mut output = self.biases.clone();
+        self.add_to(&mut output, input);
+        output
+    }
+
+    /// Adds what these inputs come to, without the biases.
+    pub(crate) fn add_to(&self, output: &mut [f32], input: &[f32]) {
         let weights = self.weights.chunks_exact(output.len());
         for (input, weights) in input.iter().zip(weights) {
             // Many places are empty.
             if *input != 0.0 {
-                add(&mut output, weights, *input);
+                add(output, weights, *input);
             }
         }
-        output
+    }
+
+    pub(crate) const fn outputs(&self) -> usize {
+        self.biases.len()
     }
 }
 
-fn add(to: &mut [f32], what: &[f32], times: f32) {
+pub(crate) fn add(to: &mut [f32], what: &[f32], times: f32) {
     for (to, what) in to.iter_mut().zip(what) {
         *to += what * times;
     }

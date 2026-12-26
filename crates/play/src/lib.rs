@@ -1,6 +1,7 @@
 //! A whole game from either side against the computer, as plain data for a
 //! screen to draw: what there is to see, what may be picked, what happened.
 
+pub mod advice;
 mod corp;
 pub mod deck_guess;
 mod decks;
@@ -37,4 +38,4 @@ pub use log::{Line, Log, LogTurn, Word};
 pub use runner::Runner;
 pub use session::{Landing, RestoreError, Saved, Session};
 pub use story::{Story, Turn};
-pub use thinker::{Effort, Thinker};
+pub use thinker::{Effort, Thinker, Thought};

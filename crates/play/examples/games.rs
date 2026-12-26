@@ -23,7 +23,7 @@ use std::{env, mem, panic, thread};
 
 use icebreach_engine::{CardDef, CardType, Choice, DecisionKind, Deck, Event, Game};
 use icebreach_engine::{Setup, Side, cards};
-use icebreach_play::net::{self, Net, Placed, Position};
+use icebreach_play::net::{self, Net, Placed, Position, words};
 use icebreach_play::scoreboard::{Player, play_and_tell};
 use icebreach_play::watch::Watch;
 use icebreach_play::{DeckPool, Effort, Runner, Scripted, Thinker};
@@ -369,40 +369,4 @@ fn describe_cards(file: &Path) {
         .collect();
     let all = serde_json::json!({ "layout": net::layout(), "cards": described });
     fs::write(file, all.to_string()).expect("the cards can be written");
-}
-
-fn words(def: &CardDef) -> Vec<String> {
-    let mut words = vec![
-        format!("side {:?}", def.side),
-        format!("faction {:?}", def.faction),
-        format!("unique {}", def.unique),
-    ];
-    // Both the number itself and each one below it, because 5 is more than 4.
-    let mut amount = |name: &str, amount: u32| {
-        words.push(format!("{name} is {amount}"));
-        words.extend((1..=amount.min(20)).map(|least| format!("{name} of {least}")));
-    };
-    amount("cost", def.cost);
-    let printed = format!("{:?}", def.card_type);
-    let mut parts = printed.split(|c: char| !c.is_alphanumeric() && c != '_');
-    let kind = parts.next().unwrap_or_default().to_owned();
-    let mut name = String::new();
-    for part in parts.filter(|part| !part.is_empty() && *part != "Some") {
-        match part.parse() {
-            Ok(number) => amount(&name, number),
-            Err(_) => part.clone_into(&mut name),
-        }
-    }
-    words.push(format!("type {kind}"));
-    words.extend(def.subtypes.iter().map(|subtype| format!("{subtype:?}")));
-    let does = format!("{:?}", def.abilities);
-    let does = does.split(|c: char| !c.is_alphanumeric() && c != '_');
-    let does: Vec<&str> = does.filter(|word| !word.is_empty()).collect();
-    words.extend(does.iter().map(|word| format!("does {word}")));
-    // What stands next to each other says who gains and how many.
-    words.extend(
-        does.windows(2)
-            .map(|two| format!("does {} {}", two[0], two[1])),
-    );
-    words
 }

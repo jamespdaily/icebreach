@@ -85,6 +85,19 @@ pub struct Thinker {
     memory: Memory,
     /// What tells how good a game looks, if not the rules of thumb.
     net: Option<Arc<Net>>,
+    /// What it made of the last decision it thought about.
+    thoughts: Vec<Thought>,
+}
+
+/// What a player made of one of its choices.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thought {
+    /// The choice.
+    pub choice: Choice,
+    /// How well its games went on average. Only comparisons mean anything.
+    pub went: f32,
+    /// How many games it tried it in.
+    pub games: usize,
 }
 
 /// A choice being tried out, and how its games ended up.
@@ -114,6 +127,7 @@ impl Player for Thinker {
     fn answer(&mut self, game: &Game) -> Option<Choice> {
         let decision = game.decision().filter(|d| d.side == self.side)?;
         self.memory.looked(&game.view(self.side));
+        self.thoughts.clear();
         let usual = match self.side {
             Side::Corp => corp::answer(game),
             Side::Runner => self.runner.answer(game),
@@ -125,7 +139,9 @@ impl Player for Thinker {
         if choices.len() < 2 {
             return Some(usual);
         }
-        Some(self.think(game, usual, choices))
+        let (choice, thoughts) = self.think(game, usual, choices);
+        self.thoughts = thoughts;
+        Some(choice)
     }
 
     fn saw(&mut self, event: &Event) {
@@ -163,6 +179,7 @@ impl Thinker {
             runner: Runner::default(),
             memory: Memory::default(),
             net: None,
+            thoughts: Vec::new(),
         }
     }
 
@@ -196,7 +213,7 @@ impl Thinker {
     /// Tries everything out in the same imagined games, giving more of them to
     /// what looks best. What the simple player would do stays in to the end
     /// and is only passed over for something clearly better.
-    fn think(&self, game: &Game, usual: Choice, choices: Vec<Choice>) -> Choice {
+    fn think(&self, game: &Game, usual: Choice, choices: Vec<Choice>) -> (Choice, Vec<Thought>) {
         let last_turn = last_turn(game.turn() + self.effort.turns);
         let mut tried: Vec<Tried> = [usual]
             .into_iter()
@@ -206,6 +223,7 @@ impl Thinker {
                 results: Vec::new(),
             })
             .collect();
+        let mut dropped = Vec::new();
         let mut seeds = 0..;
         for round in 0..self.effort.rounds {
             let seeds: Vec<u64> = seeds
@@ -224,10 +242,23 @@ impl Thinker {
             }
             let rest = &mut tried[1..];
             rest.sort_by(|a, b| b.mean().total_cmp(&a.mean()));
-            tried.truncate(1 + tried.len() / 2);
+            dropped.extend(tried.split_off(1 + tried.len() / 2));
         }
         let best = tried[1..].iter().find(|other| other.beats(&tried[0]));
-        best.unwrap_or(&tried[0]).choice
+        let best = best.unwrap_or(&tried[0]).choice;
+        let thoughts = tried.iter().chain(&dropped).map(|tried| Thought {
+            choice: tried.choice,
+            went: tried.mean(),
+            games: tried.results.len(),
+        });
+        (best, thoughts.collect())
+    }
+
+    /// What it made of each choice the last time it was asked, which is nothing
+    /// if it did not have to think.
+    #[must_use]
+    pub fn thoughts(&self) -> &[Thought] {
+        &self.thoughts
     }
 
     /// How much better this choice looks to it than it is, the same every time it
