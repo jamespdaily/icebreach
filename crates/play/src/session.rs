@@ -76,7 +76,7 @@ enum Opponent {
     /// The Runner that does.
     Runner(Runner),
     /// One that thinks ahead.
-    Thinking(Thinker),
+    Thinking(Box<Thinker>),
     /// One on this side that does what a lesson needs.
     Scripted(Side, fn(&Game) -> Choice),
 }
@@ -96,7 +96,7 @@ impl Opponent {
             Side::Runner => Thinker::corp(effort),
             Side::Corp => Thinker::runner(effort),
         };
-        Self::Thinking(thinker.trained(Net::ours()))
+        Self::Thinking(Box::new(thinker.trained(Net::ours())))
     }
 }
 

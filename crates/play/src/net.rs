@@ -15,6 +15,7 @@ use icebreach_engine::{
     Card, CardDef, Counter, Game, InstalledView, ServerId, ServerView, Setup, Side, View, cards,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use thiserror::Error;
 
 use crate::thinker::outlook;
@@ -72,6 +73,25 @@ pub fn decks(setup: &Setup) -> Vec<Placed> {
             })
         })
         .collect()
+}
+
+/// The same, but this side's list is taken to be another.
+pub(crate) fn decks_with(
+    decks: &[Placed],
+    side: Side,
+    list: impl Iterator<Item = (&'static CardDef, usize)>,
+) -> Vec<Placed> {
+    let place = match side {
+        Side::Corp => DECKS[0],
+        Side::Runner => DECKS[1],
+    } as u8;
+    let others = decks.iter().filter(|card| card.place != place).copied();
+    let list = list.map(|(def, copies)| Placed {
+        card: number(def),
+        place,
+        count: copies as f32,
+    });
+    others.chain(list).collect()
 }
 
 impl Position {
@@ -269,21 +289,25 @@ pub struct Net {
 
 /// Every output is a weighted sum of all the inputs.
 #[derive(Clone, Debug)]
-struct Layer {
+pub(crate) struct Layer {
     /// All the weights of the first input, then of the next.
     weights: Vec<f32>,
     biases: Vec<f32>,
 }
 
 impl Layer {
-    fn read(numbers: &mut impl Iterator<Item = f32>, inputs: usize, outputs: usize) -> Self {
+    pub(crate) fn read(
+        numbers: &mut impl Iterator<Item = f32>,
+        inputs: usize,
+        outputs: usize,
+    ) -> Self {
         Self {
             weights: numbers.take(inputs * outputs).collect(),
             biases: numbers.take(outputs).collect(),
         }
     }
 
-    fn apply(&self, input: &[f32]) -> Vec<f32> {
+    pub(crate) fn apply(&self, input: &[f32]) -> Vec<f32> {
         let mut output = self.biases.clone();
         let weights = self.weights.chunks_exact(output.len());
         for (input, weights) in input.iter().zip(weights) {
@@ -302,10 +326,22 @@ fn add(to: &mut [f32], what: &[f32], times: f32) {
     }
 }
 
-fn cut_off_below_zero(numbers: &mut [f32]) {
+pub(crate) fn cut_off_below_zero(numbers: &mut [f32]) {
     for number in numbers {
         *number = number.max(0.0);
     }
+}
+
+/// Reads the first line of a file as JSON, and what follows it as numbers.
+pub(crate) fn numbers_after_heading<T: DeserializeOwned>(
+    file: &[u8],
+) -> Result<(T, Vec<f32>), NetError> {
+    let end = file.iter().position(|byte| *byte == b'\n');
+    let (heading, rest) = file.split_at(end.unwrap_or(file.len()));
+    let heading = serde_json::from_slice(heading)?;
+    let numbers = rest.get(1..).unwrap_or_default().as_chunks().0.iter();
+    let numbers = numbers.map(|bytes| f32::from_le_bytes(*bytes)).collect();
+    Ok((heading, numbers))
 }
 
 /// The one that comes with the game.
@@ -328,20 +364,10 @@ impl Net {
     ///
     /// If it is not a network for this version of the game.
     pub fn read(file: &[u8]) -> Result<Self, NetError> {
-        let end = file.iter().position(|byte| *byte == b'\n');
-        let (heading, rest) = file.split_at(end.unwrap_or(file.len()));
-        let heading: Heading = serde_json::from_slice(heading)?;
+        let (heading, numbers): (Heading, _) = numbers_after_heading(file)?;
         if heading.layout != layout() {
             return Err(NetError::Layout);
         }
-        let numbers: Vec<f32> = rest
-            .get(1..)
-            .unwrap_or_default()
-            .as_chunks()
-            .0
-            .iter()
-            .map(|bytes| f32::from_le_bytes(*bytes))
-            .collect();
         let width = heading.width;
         let into_server = PLACES_BY_SERVER * width + SERVER_NUMBERS;
         let into_hidden = PLACES * width + heading.server + TABLE_NUMBERS;

@@ -2,8 +2,8 @@
 //! games that fit what it can see, plays each a few turns on with the scripted
 //! Corp against the practice Runner, and takes the choice that comes out best.
 //!
-//! It never looks at the other player's cards: [`Game::imagine`] deals a new one every
-//! time.
+//! It never looks at the other player's cards or decklist: [`DeckGuess`] makes up
+//! what they might be, another time in every game.
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -16,6 +16,8 @@ use icebreach_engine::{
 };
 
 use crate::corp;
+use crate::deck_guess::{DeckGuess, DeckNet};
+use crate::guess::Memory;
 use crate::net::{self, Net, Placed, Position};
 use crate::reading;
 use crate::runner::Runner;
@@ -79,6 +81,8 @@ pub struct Thinker {
     effort: Effort,
     /// What the Runner knows from accesses, as far as this side can tell.
     runner: Runner,
+    /// What it has to go by when it guesses what it cannot see.
+    memory: Memory,
     /// What tells how good a game looks, if not the rules of thumb.
     net: Option<Arc<Net>>,
 }
@@ -109,6 +113,7 @@ impl Tried {
 impl Player for Thinker {
     fn answer(&mut self, game: &Game) -> Option<Choice> {
         let decision = game.decision().filter(|d| d.side == self.side)?;
+        self.memory.looked(&game.view(self.side));
         let usual = match self.side {
             Side::Corp => corp::answer(game),
             Side::Runner => self.runner.answer(game),
@@ -125,6 +130,7 @@ impl Player for Thinker {
 
     fn saw(&mut self, event: &Event) {
         self.runner.saw(event);
+        self.memory.saw(event);
     }
 }
 
@@ -155,6 +161,7 @@ impl Thinker {
             side: Side::Corp,
             effort,
             runner: Runner::default(),
+            memory: Memory::default(),
             net: None,
         }
     }
@@ -236,6 +243,18 @@ impl Thinker {
         self.effort.misjudges * (part(dice) - part(dice >> 16))
     }
 
+    /// What the opponent's deck might be.
+    fn deck_guess(&self, game: &Game) -> DeckGuess<'static> {
+        let setup = game.setup();
+        let deck = match self.side {
+            Side::Corp => &setup.runner,
+            Side::Runner => &setup.corp,
+        };
+        // Everyone can count the cards in a deck.
+        let size = deck.cards.iter().map(|(_, copies)| copies).sum();
+        DeckGuess::new(DeckNet::ours(), &self.memory, &game.view(self.side), size)
+    }
+
     /// Plays each choice in the game imagined for each seed. The results are by
     /// choice, then by seed, however many threads there are.
     fn imagine(
@@ -246,8 +265,11 @@ impl Thinker {
         last_turn: u32,
     ) -> Vec<Vec<f32>> {
         let judge = Judge::new(self.net.as_deref(), game);
+        let deck = self.deck_guess(game);
         let play = |seed: &u64| -> Vec<f32> {
-            let imagined = game.imagine(*seed);
+            let mut deck = deck.clone();
+            let imagined = game.imagine_with(*seed, &mut deck);
+            let judge = judge.with(self.side.opponent(), &deck);
             let play = |choice: &Choice| {
                 let looks = play_on(imagined.clone(), *choice, self.runner_for(*seed), last_turn);
                 let looks = judge.outlook(&looks);
@@ -296,6 +318,14 @@ impl<'a> Judge<'a> {
     fn new(net: Option<&'a Net>, game: &Game) -> Self {
         Self {
             net: net.map(|net| (net, net::decks(game.setup()))),
+        }
+    }
+
+    /// The same for a game in which this side has the deck that was guessed.
+    fn with(&self, side: Side, guess: &DeckGuess) -> Self {
+        let net = self.net.as_ref();
+        Self {
+            net: net.map(|(net, decks)| (*net, net::decks_with(decks, side, guess.list()))),
         }
     }
 
@@ -485,8 +515,8 @@ mod tests {
         }
     }
 
-    /// If the other player held other cards, and both decks lay in another
-    /// order, it would do exactly the same.
+    /// If the other player had another deck, and both lay in another order, it
+    /// would do exactly the same.
     #[test]
     fn it_does_not_cheat() {
         // Nor does what it gets wrong hang on what it cannot see.
@@ -497,7 +527,9 @@ mod tests {
             let side = thinker.side;
             let mut asked = 0;
             ask_about(1, thinker, |thinker, game, choice| {
-                let other = game.imagine(asked);
+                // Its own guess is a deck like any other that fits what it saw.
+                thinker.memory.looked(&game.view(side));
+                let other = game.imagine_with(asked, &mut thinker.deck_guess(game));
                 assert_eq!(thinker.answer(&other), Some(choice), "{side:?}");
                 asked += 1;
             });

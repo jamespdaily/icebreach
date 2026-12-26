@@ -20,8 +20,13 @@ and not agreed on.
    sure that is better. Neither a safer grip nor learning from games where both
    sides think harder, nor looking a round further, clearly won it more. It runs itself out of credits: in the 10
    flatlines by Measured Response looked at, it had 7 or fewer and needed 8.
-4. **Guessing hidden cards.** Being measured. The Runner goes by what it saw the
-   Corp do, and neither side knows the other's decklist any more.
+4. **Guessing hidden cards.** Built. Neither side knows the other's decklist any
+   more: a network that learned from published decks fills in what was not seen.
+   Another tells from how the Corp played a card what it might be. Against the
+   players before, who knew the lists, over 300 deals with decks neither had
+   seen, the Runner won 103 where it had won 91, and the Corp 198 where it had
+   won 209. Either could be luck. A Runner that sees every facedown card won 54
+   of 124 where the honest one won 41, so there is little more to gain here.
 5. **Self-play, and bluffing with it.** The network also suggests moves, and
    learns from what the search makes of them, against a pool of its older
    versions. The Corp comes first, since that is who the player meets.

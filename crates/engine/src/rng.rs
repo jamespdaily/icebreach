@@ -26,6 +26,12 @@ impl Rng {
         }
     }
 
+    /// Anything from 0 up to but not including 1.
+    pub fn fraction(&mut self) -> f32 {
+        const STEPS: usize = 1 << 24;
+        self.index(STEPS) as f32 / STEPS as f32
+    }
+
     pub fn shuffle<T>(&mut self, items: &mut [T]) {
         for last in (1..items.len()).rev() {
             items.swap(last, self.index(last + 1));

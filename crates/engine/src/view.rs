@@ -75,6 +75,8 @@ pub struct RunView {
     pub fund: u32,
     /// Cards accessed so far, including the current one.
     pub accessed: Vec<SeenCard>,
+    /// Those of them that are still in HQ, R&D or Archives.
+    pub left_there: Vec<SeenCard>,
 }
 
 /// An encounter with a piece of ice.
@@ -352,6 +354,15 @@ impl View {
                     accessed: breach.map_or_else(Vec::new, |breach| {
                         let seen = |accessed: &Accessed| accessed.seen_by(viewer);
                         breach.accessed.iter().map(seen).collect()
+                    }),
+                    left_there: breach.map_or_else(Vec::new, |breach| {
+                        let corp = &state.players[Side::Corp];
+                        let discard = corp.discard.iter().map(|discarded| &discarded.card);
+                        let central = corp.hand.iter().chain(&corp.deck).chain(discard);
+                        let still: Vec<_> = central.map(|card| card.id).collect();
+                        let left = breach.accessed.iter();
+                        let left = left.filter(|accessed| still.contains(&accessed.card.id));
+                        left.map(|accessed| accessed.seen_by(viewer)).collect()
                     }),
                 }
             }),

@@ -6,7 +6,10 @@ use common::{
     can_be_undone, choose, corp_deck, economy_game, install, installed, pass_to, play, runner_deck,
     started_with,
 };
-use icebreach_engine::{Cards, Choice, Counter, Destination, Event, Game, ServerId, Side};
+use icebreach_engine::{
+    CardDef, Cards, Choice, Counter, Destination, Event, Game, Hunch, ObjectId, ServerId, Side,
+    cards,
+};
 
 #[test]
 fn only_the_player_who_draws_sees_the_card() {
@@ -110,4 +113,40 @@ fn an_imagined_game_allows_for_counters_on_anything() {
         |game: &Game| installed(game, nico).map(|card| card.counters[Counter::Advancement]);
     assert_eq!(advancement(&game), Some(2));
     assert_eq!(advancement(&game.imagine(1)), Some(2));
+}
+
+/// The cards a player cannot see are what it takes them to be, and those it can
+/// see stay as they are.
+#[test]
+fn a_game_can_be_imagined_with_another_deck() {
+    struct AllIce;
+    impl Hunch for AllIce {
+        fn facedown(
+            &mut self,
+            _: ObjectId,
+            suits: &dyn Fn(&CardDef) -> bool,
+            _: &mut dyn FnMut() -> f32,
+        ) -> &'static CardDef {
+            let pharos = cards::find("pharos").expect("it is in the game");
+            assert!(suits(pharos));
+            assert!(!suits(cards::find("nico_campaign").expect("so is this")));
+            pharos
+        }
+
+        fn elsewhere(&mut self, count: usize, _: &mut dyn FnMut() -> f32) -> Vec<&'static CardDef> {
+            vec![cards::find("pharos").expect("it is in the game"); count]
+        }
+    }
+    let corp = corp_deck("palisade", 20).with("hedge_fund", 20);
+    let runner = runner_deck("sure_gamble", 40);
+    let mut game = started_with(corp, runner, &["palisade", "hedge_fund"]);
+    install(&mut game, "palisade", Destination::Server(ServerId::Hq));
+    play(&mut game, "hedge_fund");
+    pass_to(&mut game, Side::Runner);
+    let corp = game.imagine_with(1, &mut AllIce).view(Side::Corp);
+    let hand = corp.own.hand.iter().map(|card| card.def.id);
+    let table = corp.in_servers().filter_map(|card| card.card.known);
+    let hidden: Vec<_> = hand.chain(table.map(|card| card.def.id)).collect();
+    assert!(hidden.len() > 1 && hidden.iter().all(|card| *card == "pharos"));
+    assert_eq!(corp.own.discard[0].def.id, "hedge_fund");
 }

@@ -4,8 +4,25 @@ use crate::rng::Rng;
 use crate::state::State;
 use crate::{Card, CardDef, CardType, Counter, ObjectId, Side, cards};
 
+/// A player's own idea of what the cards it cannot see are, for one imagined
+/// game. `dice` gives another number from 0 up to 1 each time.
+pub trait Hunch {
+    /// What a facedown card on the table is. `suits` says whether the rules
+    /// allow a card there, or make it likely.
+    fn facedown(
+        &mut self,
+        card: ObjectId,
+        suits: &dyn Fn(&CardDef) -> bool,
+        dice: &mut dyn FnMut() -> f32,
+    ) -> &'static CardDef;
+
+    /// What this many of the opponent's cards anywhere else are, in any order.
+    /// This is asked last.
+    fn elsewhere(&mut self, count: usize, dice: &mut dyn FnMut() -> f32) -> Vec<&'static CardDef>;
+}
+
 /// A facedown card on the table, which could only be some kinds of card.
-struct Facedown<'a> {
+pub struct Facedown<'a> {
     card: &'a mut Card,
     ice: bool,
     advanced: bool,
@@ -33,7 +50,15 @@ impl State {
     /// Shuffles whatever `viewer` cannot see between the places it could be.
     /// Every object keeps its id and only what it is changes, so nothing that
     /// refers to a card goes astray.
-    pub fn redeal(&mut self, viewer: Side, seed: u64) {
+    ///
+    /// `fill` fills the places where the opponent's cards are: those on the
+    /// table, and those anywhere else.
+    pub fn redeal(
+        &mut self,
+        viewer: Side,
+        seed: u64,
+        fill: impl FnOnce(&mut Rng, Vec<Facedown>, Vec<&mut Card>),
+    ) {
         let mut rng = Rng::new(seed);
         self.rng = Rng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
         let accessed: Vec<ObjectId> = self
@@ -85,7 +110,7 @@ impl State {
                 }
             }
         }
-        deal(&mut rng, table, anywhere);
+        fill(&mut rng, table, anywhere);
         if viewer == Side::Runner && self.other_side.is_some() {
             let front = self.players[Side::Corp].identity.def.id;
             let backs = cards::all()
@@ -98,10 +123,34 @@ impl State {
     }
 }
 
+/// Fills these places with what a player thinks is there.
+pub fn deal_by_hunch(
+    rng: &mut Rng,
+    table: Vec<Facedown>,
+    anywhere: Vec<&mut Card>,
+    hunch: &mut dyn Hunch,
+) {
+    for place in table {
+        let id = place.card.id;
+        let any_likely = cards::all().iter().any(|def| place.is_likely(def));
+        let suits = |def: &CardDef| match any_likely {
+            true => place.is_likely(def),
+            false => place.could_be(def),
+        };
+        place.card.def = hunch.facedown(id, &suits, &mut || rng.fraction());
+    }
+    let mut pool = hunch.elsewhere(anywhere.len(), &mut || rng.fraction());
+    assert_eq!(pool.len(), anywhere.len(), "every place needs a card");
+    rng.shuffle(&mut pool);
+    for (card, def) in anywhere.into_iter().zip(pool) {
+        card.def = def;
+    }
+}
+
 /// Deals the cards in all these places out again. The roots of central servers
 /// are filled first, because only upgrades suit them. Everything else on the
 /// table suits every card that they do, so it always works out.
-fn deal(rng: &mut Rng, mut table: Vec<Facedown>, anywhere: Vec<&mut Card>) {
+pub fn deal(rng: &mut Rng, mut table: Vec<Facedown>, anywhere: Vec<&mut Card>) {
     let places = table.iter().map(|place| place.card.def);
     let mut pool: Vec<_> = places.chain(anywhere.iter().map(|card| card.def)).collect();
     // Sorted first, so that where the cards really are leaves no trace.
