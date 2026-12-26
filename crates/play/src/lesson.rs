@@ -1,12 +1,20 @@
 //! Learning the game by playing it: short positions with one new idea each, a
 //! goal, and a word about whatever the player can do next.
 
-use icebreach_engine::{DecisionKind, Destination, Game, ServerId, Side, cards};
+use icebreach_engine::{Choice, Game, Side};
 
 use crate::decks::{Matchup, Players};
 use crate::script::{Move, follow};
 use crate::session::Session;
-use crate::show::{Scene, Shown, Standing};
+use crate::show::{CardShown, Prompt, Scene, ServerShown, Standing};
+
+mod bluff_and_defend;
+mod build_and_score;
+mod danger;
+mod first_run;
+mod ice;
+mod right_breaker;
+mod where_to_run;
 
 /// One of the lessons, in the order they are best taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,10 +45,16 @@ pub struct Step {
 }
 
 /// Something on the table that hints stand next to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Beside {
     /// The server with this name.
-    Server(&'static str),
+    Server(String),
+    /// This card, by what names it on the table.
+    Card(String),
+    /// The player's own deck.
+    Deck,
+    /// The player's credits.
+    Credits,
     /// The key that ends the turn.
     EndTurn,
 }
@@ -54,29 +68,36 @@ pub struct Hint {
     pub text: String,
 }
 
+/// How a lesson went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// Whether the player reached the goal.
+    pub learned: bool,
+    /// What there is to say about it.
+    pub says: Hint,
+}
+
 /// What there is to say about a lesson.
 struct Info {
     word: &'static str,
     title: &'static str,
     about: &'static str,
     more: &'static str,
-    cards: [&'static str; 3],
     side: Side,
-    /// How it goes, if it can be taken yet.
-    plan: Option<Plan>,
-}
-
-/// What there is to a lesson that can be taken.
-struct Plan {
     goal: &'static str,
     /// What the player has to know before anything else.
-    about: &'static str,
-    /// Where it begins.
-    start: fn() -> Option<Game>,
-    /// What to say, for as long as the goal has not been reached.
-    step: fn(&Scene) -> Option<Step>,
-    /// What the player has learned, once it has.
-    learned: fn(&Scene) -> Option<Hint>,
+    first: &'static str,
+    /// Both decks, from the top.
+    corp: &'static [&'static str],
+    runner: &'static [&'static str],
+    /// How the game goes until the player takes over.
+    before: &'static [Move],
+    /// What the other side does from then on.
+    other: fn(&Game) -> Choice,
+    /// What to say while the player can do something and it is not over.
+    step: fn(&Scene, &Prompt) -> Option<Step>,
+    /// What there is to say once it is over.
+    outcome: fn(&Scene) -> Option<Outcome>,
 }
 
 impl Lesson {
@@ -93,13 +114,13 @@ impl Lesson {
 
     const fn info(self) -> &'static Info {
         match self {
-            Self::FirstRun => &FIRST_RUN,
-            Self::Ice => &ICE,
-            Self::RightBreaker => &RIGHT_BREAKER,
-            Self::Danger => &DANGER,
-            Self::WhereToRun => &WHERE_TO_RUN,
-            Self::BuildAndScore => &BUILD_AND_SCORE,
-            Self::BluffAndDefend => &BLUFF_AND_DEFEND,
+            Self::FirstRun => &first_run::INFO,
+            Self::Ice => &ice::INFO,
+            Self::RightBreaker => &right_breaker::INFO,
+            Self::Danger => &danger::INFO,
+            Self::WhereToRun => &where_to_run::INFO,
+            Self::BuildAndScore => &build_and_score::INFO,
+            Self::BluffAndDefend => &bluff_and_defend::INFO,
         }
     }
 
@@ -139,12 +160,6 @@ impl Lesson {
         self.info().more
     }
 
-    /// A few of the cards it is about.
-    #[must_use]
-    pub const fn cards(self) -> [&'static str; 3] {
-        self.info().cards
-    }
-
     /// The side the player learns to play.
     #[must_use]
     pub const fn side(self) -> Side {
@@ -157,49 +172,64 @@ impl Lesson {
         Matchup::STARTER.players()
     }
 
-    const fn plan(self) -> Option<&'static Plan> {
-        self.info().plan.as_ref()
-    }
-
-    /// Whether it can be taken yet.
-    #[must_use]
-    pub const fn is_ready(self) -> bool {
-        self.plan().is_some()
-    }
-
-    /// The one after it, if that can be taken yet.
+    /// The one after it.
     #[must_use]
     pub fn next(self) -> Option<Self> {
-        let next = Self::ALL.get(self.number()).copied();
-        next.filter(|lesson| lesson.is_ready())
+        Self::ALL.get(self.number()).copied()
     }
 
-    /// Begins it, if it can be taken yet.
+    /// Whether the player knows enough for a game of their own after it.
     #[must_use]
-    pub fn start(self) -> Option<Session> {
-        let game = (self.plan()?.start)().expect("a lesson's deal follows its script");
-        Some(Session::against_nobody(&game, self.side()))
+    pub const fn leads_to_a_game(self) -> bool {
+        matches!(self, Self::WhereToRun | Self::BluffAndDefend)
+    }
+
+    /// Begins it.
+    #[must_use]
+    pub fn start(self) -> Session {
+        let info = self.info();
+        let game = info.deal().expect("a lesson's deal follows its script");
+        Session::scripted(&game, info.side, info.other)
     }
 
     /// What the player has to do, and what they have to know for it.
     #[must_use]
-    pub fn goal(self) -> Option<(&'static str, &'static str)> {
-        self.plan().map(|plan| (plan.goal, plan.about))
+    pub const fn goal(self) -> (&'static str, &'static str) {
+        (self.info().goal, self.info().first)
     }
 
     /// What to say to the player now, if there is anything.
     #[must_use]
     pub fn step(self, scene: &Scene) -> Option<Step> {
-        if self.learned(scene).is_some() {
+        let prompt = scene.prompt.as_ref()?;
+        if self.outcome(scene).is_some() {
             return None;
         }
-        (self.plan()?.step)(scene)
+        (self.info().step)(scene, prompt).or_else(|| {
+            let mut options = prompt.options.iter();
+            let ends = options.any(|option| option.standing == Some(Standing::EndTurn));
+            ends.then(|| end_of_turn(scene))
+        })
     }
 
-    /// What the player has learned, once they have reached the goal.
+    /// How it went, once it is over.
     #[must_use]
-    pub fn learned(self, scene: &Scene) -> Option<Hint> {
-        (self.plan()?.learned)(scene)
+    pub fn outcome(self, scene: &Scene) -> Option<Outcome> {
+        (self.info().outcome)(scene).or_else(|| {
+            let ending = scene.ending.as_ref()?;
+            Some(failed(ending.title, &ending.detail))
+        })
+    }
+}
+
+impl Info {
+    fn deal(&self) -> Option<Game> {
+        let mut setup = Matchup::STARTER.setup(1);
+        setup.corp = setup.corp.topped(self.corp);
+        setup.runner = setup.runner.topped(self.runner);
+        let (mut game, _) = Game::new(setup).ok()?;
+        follow(&mut game, self.before)?;
+        Some(game)
     }
 }
 
@@ -210,302 +240,371 @@ fn hint(title: impl Into<String>, text: impl Into<String>) -> Hint {
     }
 }
 
-static FIRST_RUN: Info = Info {
-    word: "first-run",
-    title: "Your first run",
-    about: "Run a server, access a card, steal an agenda",
-    more: "The Corp has installed an agenda and left it unprotected. Run on it \
-           and steal it before anyone notices.",
-    cards: ["superconducting_hub", "offworld_office", "send_a_message"],
-    side: Side::Runner,
-    plan: Some(STEAL_IT),
-};
+fn learned(title: &str, text: impl Into<String>) -> Outcome {
+    Outcome {
+        learned: true,
+        says: hint(title, text),
+    }
+}
 
-static ICE: Info = Info {
-    word: "ice",
-    title: "Ice",
-    about: "Rezzing, subroutines and your first icebreaker",
-    more: "The Corp protects its servers with ice. See what it does to you, then \
-           install an icebreaker and pay your way through.",
-    cards: ["palisade", "cleaver", "whitespace"],
-    side: Side::Runner,
-    plan: None,
-};
+fn failed(title: &str, text: &str) -> Outcome {
+    Outcome {
+        learned: false,
+        says: hint(
+            title,
+            format!("{text} Take the lesson again to try something else."),
+        ),
+    }
+}
 
-static RIGHT_BREAKER: Info = Info {
-    word: "right-breaker",
-    title: "The right breaker",
-    about: "Barriers, code gates and sentries",
-    more: "Most icebreakers beat one kind of ice. Look at what protects the server, \
-           install the one that matches and raise its strength.",
-    cards: ["cleaver", "unity", "carmen"],
-    side: Side::Runner,
-    plan: None,
-};
+fn end_of_turn(scene: &Scene) -> Step {
+    let other = match scene.you {
+        Side::Runner => "End your turn. You get four new ones when the Corp is done.",
+        Side::Corp => "End your turn. You get three new ones when the Runner is done.",
+    };
+    tip(Beside::EndTurn, "You are out of clicks", other)
+}
 
-static DANGER: Info = Info {
-    word: "danger",
-    title: "Danger",
-    about: "Damage, traps and when to jack out",
-    more: "Some cards hurt you. Your grip is all that keeps you alive, so learn \
-           what to be afraid of and when to jack out.",
-    cards: ["urtica_cipher", "karuna", "diviner"],
-    side: Side::Runner,
-    plan: None,
-};
+fn tip(beside: Beside, title: &str, text: impl Into<String>) -> Step {
+    Step {
+        beside,
+        hints: vec![hint(title, text)],
+    }
+}
 
-static WHERE_TO_RUN: Info = Info {
-    word: "where-to-run",
-    title: "Where to run",
-    about: "HQ, R&D or a remote server: win a short game",
-    more: "Agendas can be in HQ, in R&D or in a remote server. Work out where they \
-           are and win from two points away.",
-    cards: ["jailbreak", "red_team", "overclock"],
-    side: Side::Runner,
-    plan: None,
-};
+/// Says this about a server.
+fn at(server: &str, title: &str, text: impl Into<String>) -> Option<Step> {
+    Some(tip(Beside::Server(server.to_owned()), title, text))
+}
 
-static BUILD_AND_SCORE: Info = Info {
-    word: "build-and-score",
-    title: "Build and score",
-    about: "Install, advance and score an agenda",
-    more: "Take the other side. Build a remote server, protect it, and advance an \
-           agenda in it until you can score.",
-    cards: ["offworld_office", "seamless_launch", "hedge_fund"],
-    side: Side::Corp,
-    plan: None,
-};
+/// Says this about a card in the player's hand, if they can use it now.
+fn holding(scene: &Scene, card: &str, title: &str, text: impl Into<String>) -> Option<Step> {
+    let options = &scene.prompt.as_ref()?.options;
+    let usable = |held: &&CardShown| options.iter().any(|option| option.is_about(&held.id));
+    let mut hand = scene.hand.iter().filter(usable);
+    let card = hand.find(|held| held.name == card)?;
+    Some(tip(Beside::Card(card.id.clone()), title, text))
+}
 
-static BLUFF_AND_DEFEND: Info = Info {
-    word: "bluff-and-defend",
-    title: "Bluff and defend",
-    about: "Place ice, set a trap, stop the Runner",
-    more: "The Runner can\u{2019}t see what you install. Make them pay for the wrong \
-           guess.",
-    cards: ["urtica_cipher", "manegarm_skunkworks", "tithe"],
-    side: Side::Corp,
-    plan: None,
-};
+/// Tells the player to take credits, for this.
+fn earn(text: impl Into<String>) -> Option<Step> {
+    Some(tip(Beside::Credits, "Take credits", text))
+}
 
-/// The agenda to steal in the first lesson, and where it is.
-const PRIZE: &str = "superconducting_hub";
-const REMOTE: &str = "Server 1";
+/// Tells the Runner to play Sure Gamble if they can, and to take credits if not.
+fn raise(scene: &Scene, gamble: impl Into<String>, otherwise: impl Into<String>) -> Option<Step> {
+    holding(scene, "sure_gamble", "Get money first", gamble).or_else(|| earn(otherwise))
+}
 
-const STEAL_IT: Plan = Plan {
-    goal: "Steal the agenda in Server 1",
-    about: "The Corp wins by scoring agendas. You win by stealing them.",
-    start: || {
-        let mut setup = Matchup::STARTER.setup(1);
-        // Nothing but the one agenda can be stolen for a long time.
-        setup.corp = setup.corp.topped(&[
-            "palisade",
-            "whitespace",
-            PRIZE,
-            "hedge_fund",
-            "government_subsidy",
-            "hedge_fund",
-            "seamless_launch",
-            "tithe",
-            "hedge_fund",
-            "karuna",
-            "government_subsidy",
-            "diviner",
-            "palisade",
-        ]);
-        setup.runner = setup.runner.topped(&[
-            "sure_gamble",
-            "cleaver",
-            "smartware_distributor",
-            "creative_commission",
-            "telework_contract",
-        ]);
-        let (mut game, _) = Game::new(setup).ok()?;
-        follow(
-            &mut game,
-            &[
-                Move::Install("palisade", Destination::Server(ServerId::Hq)),
-                Move::Install("whitespace", Destination::Server(ServerId::Rd)),
-                Move::Install(PRIZE, Destination::NewRemote),
-            ],
-        )?;
-        Some(game)
-    },
-    step: |scene| {
-        let prompt = scene.prompt.as_ref()?;
-        if let Some(run) = &scene.run {
-            if prompt.kind != DecisionKind::JackOut {
-                return None;
-            }
-            let hint = if run.server == REMOTE {
-                hint(
-                    "Breach the server",
-                    "Nothing is in your way. Continue to get in and access the card there. \
-                     If it is an agenda, you steal it.",
-                )
-            } else {
-                hint(
-                    "The agenda is here",
-                    format!(
-                        "You are running on {}. Have a look, or jack out and run on {REMOTE}.",
-                        run.server
-                    ),
-                )
-            };
-            return Some(Step {
-                beside: Beside::Server(REMOTE),
-                hints: vec![hint],
-            });
-        }
-        let can_run = |option: &Shown| option.server.as_deref() == Some(REMOTE);
-        if prompt.options.iter().any(can_run) {
-            return Some(Step {
-                beside: Beside::Server(REMOTE),
-                hints: vec![
-                    hint(
-                        "Run on this server",
-                        "The Corp hides its agendas in servers. It left no ice in front of \
-                         this one. Click it to run.",
-                    ),
-                    hint(
-                        "A run costs 1 [click]",
-                        "You get four clicks each turn, for runs and everything else.",
-                    ),
-                ],
-            });
-        }
-        let mut options = prompt.options.iter();
-        let ends = options.any(|option| option.standing == Some(Standing::EndTurn));
-        (ends && scene.clicks == 0).then(|| Step {
-            beside: Beside::EndTurn,
-            hints: vec![hint(
-                "You are out of clicks",
-                "End your turn. You get four new ones when the Corp is done.",
-            )],
-        })
-    },
-    learned: |scene| {
-        let stolen = scene.stolen.iter().find(|name| **name == PRIZE)?;
-        let title = cards::find(stolen)?.title;
-        Some(hint(
-            "You stole an agenda",
-            format!(
-                "{title} is worth 1 agenda point. Get to {} before the Corp does and you win.",
-                scene.points_to_win
-            ),
-        ))
-    },
-};
+/// What the Corp needs credits for once an agenda is installed.
+fn earn_to_advance() -> Option<Step> {
+    earn("Advancing costs a credit too. Click your credits to gain 1.")
+}
+
+/// Where the counters of Seamless Launch go.
+fn onto_the_agenda(server: &str) -> Option<Step> {
+    at(
+        server,
+        "Put them on the agenda",
+        "Click Offworld Office. The counters do nothing for ice.",
+    )
+}
+
+fn server<'a>(scene: &'a Scene, name: &str) -> Option<&'a ServerShown> {
+    let mut servers = scene.board.servers.iter();
+    servers.find(|server| server.name == name)
+}
+
+/// Whether the Runner has this installed.
+fn installed(scene: &Scene, card: &str) -> bool {
+    scene.rig.iter().any(|it| it.name == card)
+}
+
+/// Whether something that begins like this is on offer.
+fn offers(prompt: &Prompt, start: &str) -> bool {
+    let mut options = prompt.options.iter();
+    options.any(|option| option.label.starts_with(start))
+}
+
+/// Whether the player can break any subroutine now.
+fn can_break(prompt: &Prompt) -> bool {
+    let mut breaks = prompt
+        .options
+        .iter()
+        .filter_map(|option| option.breaks.as_ref());
+    breaks.any(|broken| broken.contains(&true))
+}
 
 #[cfg(test)]
 mod tests {
+    use icebreach_engine::DecisionKind;
+
     use super::*;
 
-    fn labels(session: &Session) -> Vec<String> {
-        let prompt = session.scene().prompt;
-        let options = prompt.map_or_else(Vec::new, |prompt| prompt.options);
-        options.into_iter().map(|option| option.label).collect()
+    /// Picks the first option that begins like each of these, and returns how
+    /// things stand after that.
+    fn play(session: &mut Session, words: &[&str]) -> Scene {
+        for start in words {
+            let prompt = session.scene().prompt.expect("the player is asked");
+            let mut options = prompt.options.iter();
+            let number = options.position(|option| option.label.starts_with(start));
+            session.choose(number.unwrap_or_else(|| panic!("no {start} in {:?}", prompt.options)));
+        }
+        session.scene()
     }
 
-    fn pick(session: &mut Session, label: &str) {
-        let all = labels(session);
-        let number = all.iter().position(|other| other == label);
-        session.choose(number.unwrap_or_else(|| panic!("{label} is not in {all:?}")));
+    /// The titles of what is said now.
+    fn said(lesson: Lesson, scene: &Scene) -> Vec<String> {
+        let hints = lesson.step(scene).map_or_else(Vec::new, |step| step.hints);
+        hints.into_iter().map(|hint| hint.title).collect()
+    }
+
+    /// Plays a lesson through, checking what is said before each of these.
+    fn follow(lesson: Lesson, path: &[(&str, &str)]) -> Outcome {
+        let mut session = lesson.start();
+        for (title, pick) in path {
+            let scene = session.scene();
+            assert_eq!(
+                said(lesson, &scene).first().map_or("", String::as_str),
+                *title
+            );
+            assert_eq!(lesson.outcome(&scene), None, "before {pick}");
+            play(&mut session, &[pick]);
+        }
+        let scene = session.scene();
+        assert_eq!(lesson.step(&scene), None);
+        lesson.outcome(&scene).expect("it is over")
     }
 
     #[test]
-    fn every_lesson_can_be_told_apart_and_has_real_cards() {
+    fn every_lesson_can_be_told_apart_and_begins() {
         for (i, lesson) in Lesson::ALL.into_iter().enumerate() {
             assert_eq!(lesson.number(), i + 1);
             assert_eq!(Lesson::named(lesson.word()), Some(lesson));
-            assert!(
-                lesson
-                    .cards()
-                    .iter()
-                    .all(|card| cards::find(card).is_some())
-            );
-            assert_eq!(lesson.start().is_some(), lesson.is_ready());
-            assert_eq!(lesson.goal().is_some(), lesson.is_ready());
+            let scene = lesson.start().scene();
+            assert_eq!(scene.you, lesson.side());
+            assert!(scene.yours() && lesson.step(&scene).is_some(), "{lesson:?}");
+            assert_eq!(lesson.outcome(&scene), None);
         }
     }
 
     #[test]
     fn the_first_lesson_ends_with_the_agenda_stolen() {
-        let lesson = Lesson::FirstRun;
-        let mut session = lesson.start().expect("it can be taken");
-        let scene = session.scene();
-        assert!(scene.yours() && scene.clicks == 4 && scene.credits == 5);
-        assert_eq!(scene.hand.len(), 5);
-        assert!(
-            session.log().shown().next().is_some(),
-            "the Corp's turn is told"
-        );
-        let step = lesson.step(&scene).expect("there is something to say");
-        assert_eq!((step.beside, step.hints.len()), (Beside::Server(REMOTE), 2));
-        assert!(lesson.learned(&scene).is_none());
-        pick(&mut session, "Run Server 1");
-        let step = lesson.step(&session.scene()).expect("there still is");
-        assert_eq!(step.hints[0].title, "Breach the server");
-        pick(&mut session, "Continue");
-        let scene = session.scene();
-        assert!(lesson.step(&scene).is_none());
-        let learned = lesson.learned(&scene).expect("the agenda was stolen");
-        assert!(
-            learned
-                .text
-                .contains("Superconducting Hub is worth 1 agenda point")
-        );
-        assert_eq!((scene.points, scene.points_to_win), (1, 6));
+        let path = [
+            ("Run on this server", "Run Server 1"),
+            ("Breach the server", "Continue"),
+        ];
+        assert!(follow(Lesson::FirstRun, &path).learned);
     }
 
     #[test]
     fn the_first_lesson_waits_for_a_player_who_does_something_else() {
         let lesson = Lesson::FirstRun;
-        let mut session = lesson.start().expect("it can be taken");
-        for _ in 0..4 {
-            pick(&mut session, "Gain 1 credit");
-        }
-        let step = lesson
-            .step(&session.scene())
-            .expect("there is something to say");
-        assert_eq!(step.beside, Beside::EndTurn);
-        pick(&mut session, "End turn");
+        let mut session = lesson.start();
+        let scene = play(&mut session, &["Gain 1 credit"; 4]);
+        assert_eq!(said(lesson, &scene), ["You are out of clicks"]);
+        play(&mut session, &["End turn"]);
         // Running on the wrong servers steals nothing and says where to go.
-        for (server, credits) in [("Run HQ", 9), ("Run R&D", 9), ("Run Archives", 9)] {
-            pick(&mut session, server);
-            let step = lesson
-                .step(&session.scene())
-                .expect("there is something to say");
-            assert_eq!(step.hints[0].title, "The agenda is here", "{server}");
+        for server in ["Run HQ", "Run R&D", "Run Archives"] {
+            let scene = play(&mut session, &[server]);
+            assert_eq!(said(lesson, &scene), ["The agenda is here"], "{server}");
             while session.scene().run.is_some() {
                 session.choose(0);
             }
             let scene = session.scene();
-            assert_eq!((scene.points, scene.credits), (0, credits), "{server}");
+            assert_eq!((scene.points, scene.credits), (0, 9), "{server}");
         }
-        for _ in 0..5 {
-            while !labels(&session).iter().any(|label| label == "End turn") {
-                session.choose(0);
-            }
-            pick(&mut session, "End turn");
+        play(&mut session, &["Gain 1 credit", "End turn"]);
+        for _ in 0..4 {
+            play(&mut session, &["Gain 1 credit"; 4]);
+            play(&mut session, &["End turn"]);
         }
-        let scene = session.scene();
-        assert!(scene.board.points == 0 && lesson.step(&scene).is_some());
-        pick(&mut session, "Run Server 1");
-        pick(&mut session, "Continue");
-        assert!(lesson.learned(&session.scene()).is_some());
+        let scene = play(&mut session, &["Run Server 1", "Continue"]);
+        assert!(
+            lesson
+                .outcome(&scene)
+                .is_some_and(|outcome| outcome.learned)
+        );
     }
 
     #[test]
     fn a_player_who_must_discard_is_not_told_to_end_the_turn() {
         let lesson = Lesson::FirstRun;
-        let mut session = lesson.start().expect("it can be taken");
-        for _ in 0..4 {
-            pick(&mut session, "Draw a card");
-        }
-        pick(&mut session, "End turn");
-        let scene = session.scene();
+        let mut session = lesson.start();
+        play(&mut session, &["Draw a card"; 4]);
+        let scene = play(&mut session, &["End turn"]);
         let asked = scene.prompt.as_ref().map(|prompt| prompt.kind);
         assert_eq!(asked, Some(DecisionKind::Discard));
         assert_eq!(lesson.step(&scene), None);
+    }
+
+    #[test]
+    fn ice_stops_the_runner_until_they_have_an_icebreaker() {
+        let path = [
+            ("Something protects this server", "Run Server 1"),
+            ("Get money first", "Play Sure Gamble"),
+            ("Install an icebreaker", "Install Cleaver"),
+            ("Run again", "Run Server 1"),
+            ("Break the subroutine", "Break the subroutine"),
+            ("You are past the ice", "Continue"),
+        ];
+        assert!(follow(Lesson::Ice, &path).learned);
+    }
+
+    #[test]
+    fn a_runner_with_too_few_credits_is_told_to_take_some() {
+        let lesson = Lesson::Ice;
+        let mut session = lesson.start();
+        let scene = play(&mut session, &["Install Cleaver"]);
+        assert_eq!(said(lesson, &scene), ["Something protects this server"]);
+        let scene = play(&mut session, &["Run Server 1"]);
+        assert_eq!(said(lesson, &scene), ["You can\u{2019}t pay for it"]);
+        let scene = play(&mut session, &["Let"]);
+        assert_eq!(said(lesson, &scene), ["Take credits"]);
+        let scene = play(&mut session, &["Gain 1 credit"]);
+        assert_eq!(said(lesson, &scene), ["Run again"]);
+    }
+
+    #[test]
+    fn each_kind_of_ice_takes_its_own_icebreaker() {
+        let path = [
+            ("Which one breaks a code gate?", "Install Unity"),
+            ("Run on it", "Run Server 1"),
+            ("Break the code gate", "Break both"),
+            ("One more piece of ice", "Continue"),
+            ("This one is a barrier", "Break"),
+            ("You are past the ice", "Continue"),
+        ];
+        assert!(follow(Lesson::RightBreaker, &path).learned);
+    }
+
+    const INTO_THE_TRAP: [(&str, &str); 3] = [
+        ("Agenda or trap?", "Run Server 1"),
+        ("Can you afford to look?", "Continue"),
+        ("", "Don"),
+    ];
+
+    #[test]
+    fn a_careful_runner_survives_the_trap_and_the_sentry() {
+        let mut path = INTO_THE_TRAP.to_vec();
+        path.extend([
+            ("Draw before you run", "Draw a card"),
+            ("Draw before you run", "Draw a card"),
+            ("Draw before you run", "Draw a card"),
+            ("You are out of clicks", "End turn"),
+            ("Now try this one", "Run Server 2"),
+            ("You can take 2 more", "Stay"),
+            ("You are past the ice", "Continue"),
+        ]);
+        assert!(follow(Lesson::Danger, &path).learned);
+    }
+
+    #[test]
+    fn a_careless_one_is_flatlined() {
+        let mut path = INTO_THE_TRAP.to_vec();
+        path.extend([
+            ("Draw before you run", "Run Server 2"),
+            ("Jack out!", "Stay"),
+        ]);
+        let outcome = follow(Lesson::Danger, &path);
+        assert!(!outcome.learned);
+        assert_eq!(outcome.says.title, "You were flatlined");
+    }
+
+    #[test]
+    fn the_short_game_can_be_won() {
+        let lesson = Lesson::WhereToRun;
+        let mut session = lesson.start();
+        let scene = session.scene();
+        assert_eq!((scene.points, scene.points_to_win), (4, 6));
+        assert_eq!(said(lesson, &scene), ["Where are the agendas?"]);
+        // The agenda is one of two cards in HQ. Trashing the other leaves it.
+        let through = ["Run HQ", "Break", "Continue"];
+        let scene = play(&mut session, &through);
+        assert!(scene.prompt.is_some_and(|it| it.title == "Nico Campaign"));
+        play(&mut session, &["Trash it"]);
+        let scene = play(&mut session, &through);
+        let outcome = lesson.outcome(&scene).expect("it is over");
+        assert!(outcome.learned && scene.points >= 6);
+    }
+
+    #[test]
+    fn an_agenda_is_scored_behind_ice() {
+        let path = [
+            ("Start with money", "Play Hedge Fund"),
+            (
+                "Build a remote server",
+                "Install Palisade protecting a new server",
+            ),
+            (
+                "Install the agenda behind it",
+                "Install Offworld Office in Server 1",
+            ),
+            ("You are out of clicks", "End turn"),
+            ("The Runner is here. Rez your ice", "Rez Palisade"),
+            ("Two for the price of one", "Play Seamless Launch"),
+            ("Put them on the agenda", "Offworld Office"),
+            ("Advance the agenda", "Advance Offworld Office"),
+            ("Advance the agenda", "Advance Offworld Office"),
+            ("Score it", "Score Offworld Office"),
+        ];
+        assert!(follow(Lesson::BuildAndScore, &path).learned);
+    }
+
+    #[test]
+    fn an_agenda_without_ice_is_stolen() {
+        let mut session = Lesson::BuildAndScore.start();
+        let bare = "Install Offworld Office in a new server";
+        let scene = play(&mut session, &["Play Hedge Fund", bare]);
+        assert_eq!(said(Lesson::BuildAndScore, &scene), ["Protect the server"]);
+        let mut session = Lesson::BuildAndScore.start();
+        let mut scene = play(
+            &mut session,
+            &[bare, "Gain 1 credit", "Gain 1 credit", "End turn"],
+        );
+        if scene.run.is_some() {
+            scene = play(&mut session, &["Let them in"]);
+        }
+        let outcome = Lesson::BuildAndScore.outcome(&scene).expect("it is over");
+        assert_eq!((outcome.learned, scene.points), (false, 2));
+    }
+
+    #[test]
+    fn a_trap_draws_the_runner_away_from_the_agenda() {
+        let path = [
+            ("Install the agenda", "Install Offworld Office in Server 1"),
+            ("Set a trap", "Install Urtica Cipher in a new server"),
+            ("Make it look like an agenda", "Advance Urtica Cipher"),
+            ("You are out of clicks", "End turn"),
+            ("They took the bait", "Let them in"),
+            ("Now finish it", "Play Seamless Launch"),
+            ("Put them on the agenda", "Offworld Office"),
+            ("Advance the agenda", "Advance Offworld Office"),
+            ("Advance the agenda", "Advance Offworld Office"),
+            ("Score it", "Score Offworld Office"),
+        ];
+        assert!(follow(Lesson::BluffAndDefend, &path).learned);
+    }
+
+    #[test]
+    fn an_agenda_that_looks_like_one_is_stolen() {
+        let lesson = Lesson::BluffAndDefend;
+        let mut session = lesson.start();
+        let advance = "Advance Offworld Office";
+        let mut scene = play(
+            &mut session,
+            &[
+                "Install Offworld Office in Server 1",
+                advance,
+                advance,
+                "End turn",
+            ],
+        );
+        while lesson.outcome(&scene).is_none() && scene.run.is_some() {
+            assert_eq!(said(lesson, &scene).len(), 1);
+            scene = play(&mut session, &["Let them"]);
+        }
+        let outcome = lesson.outcome(&scene).expect("it is over");
+        assert_eq!(outcome.says.title, "The Runner stole it");
     }
 }

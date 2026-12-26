@@ -83,7 +83,7 @@ fn main() -> AppExit {
             kept.sum_up();
             kept
         }
-        _ if let Some(lesson) = check.lesson.and_then(Table::teaching) => lesson,
+        _ if let Some(lesson) = check.lesson => Table::teaching(lesson),
         Screen::Game if check.punishing => {
             let session = Session::punishing(check.matchup, seed);
             Table::playing(check.matchup.players(), picked.level, session)
@@ -206,6 +206,7 @@ fn main() -> AppExit {
                 drag::light_area,
                 drag::draw_slots,
             ),
+            lesson::make_room,
             cards::frame
                 .run_if(resource_changed::<theme::Theme>.or_else(resource_changed::<game::Table>)),
             (counters::light, counters::throw_coins, counters::fly_coins).chain(),

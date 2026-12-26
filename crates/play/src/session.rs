@@ -20,7 +20,6 @@ use crate::plan::{self, Plan};
 use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
-use crate::script;
 use crate::show::{
     self, Beat, BeatKind, CardShown, Ending, Prompt, RunShown, Scene, Shown, Spot, Standing,
     TollShown,
@@ -78,9 +77,8 @@ enum Opponent {
     Runner(Runner),
     /// One that thinks ahead.
     Thinking(Thinker),
-    /// One that only takes credits, so that a player on the other side can take
-    /// their time.
-    Still(Side),
+    /// One on this side that does what a lesson needs.
+    Scripted(Side, fn(&Game) -> Choice),
 }
 
 impl Opponent {
@@ -108,16 +106,16 @@ impl Player for Opponent {
             Self::Corp => corp::answer(game),
             Self::Runner(runner) => runner.answer(game),
             Self::Thinking(thinker) => thinker.answer(game),
-            Self::Still(side) => {
-                let decision = game.decision().filter(|decision| decision.side == *side);
-                decision.map(|decision| script::quiet(&decision.options))
+            Self::Scripted(side, answer) => {
+                let asked = game.decision().is_some_and(|it| it.side == *side);
+                asked.then(|| answer(game))
             }
         }
     }
 
     fn saw(&mut self, event: &Event) {
         match self {
-            Self::Corp | Self::Still(_) => {}
+            Self::Corp | Self::Scripted(..) => {}
             Self::Runner(runner) => runner.saw(event),
             Self::Thinking(thinker) => thinker.saw(event),
         }
@@ -242,10 +240,11 @@ impl Session {
         Some(session.ok()?.begun())
     }
 
-    /// Lets the player go on from this position, against an opponent that only
-    /// takes credits.
-    pub(crate) fn against_nobody(game: &Game, you: Side) -> Self {
-        let session = Self::played_back(game.replay(), you, Opponent::Still(you.opponent()), None);
+    /// Lets the player go on from this position, against an opponent that answers
+    /// like this.
+    pub(crate) fn scripted(game: &Game, you: Side, answer: fn(&Game) -> Choice) -> Self {
+        let opponent = Opponent::Scripted(you.opponent(), answer);
+        let session = Self::played_back(game.replay(), you, opponent, None);
         session.expect("it was just played").begun()
     }
 

@@ -99,6 +99,16 @@ pub struct Layout {
     /// Ice that is being faced stands to the right of lanes this far to the left,
     /// and to the left of the others, and this high.
     pub hologram: (f32, f32),
+    /// The goal of a lesson, in pixels from the left.
+    pub goal: f32,
+    /// Hints about servers and cards, on a side with only one place that nothing
+    /// else needs.
+    pub hints: Option<Vec2>,
+    /// The corner of a hint about the key that ends the turn, and how much of its
+    /// own size it is moved by.
+    pub turn_hint: (Vec2, Vec2),
+    /// How a lesson went.
+    pub outcome: Vec2,
 }
 
 /// How high the middle of the Runner's grip is for the Corp, and the number of
@@ -156,6 +166,11 @@ static RUNNERS: Layout = Layout {
     saying: 8.0,
     words: 57.0,
     hologram: (-0.8, 1.12),
+    goal: 18.0,
+    hints: None,
+    turn_hint: (Vec2::new(5.14, -0.06), Vec2::new(-1.0, -0.5)),
+    // Right of the rig.
+    outcome: Vec2::new(1.75, -0.5),
 };
 
 static CORPS: Layout = Layout {
@@ -187,12 +202,18 @@ static CORPS: Layout = Layout {
     tagged: Vec2::new(6.41, 2.98),
     clicks: Vec2::new(7.0, 1.73),
     key: Vec2::new(6.24, 1.244),
-    lines: Vec2::new(1.9, 0.62),
+    lines: Vec2::new(0.65, 0.62),
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
     saying: 92.0,
     words: 41.0,
     hologram: (-0.9, -0.32),
+    // Past the stack and the heap.
+    goal: 342.0,
+    hints: Some(Vec2::new(3.5, -1.5)),
+    // Above the names of the servers.
+    turn_hint: (Vec2::new(5.14, 1.16), Vec2::new(-1.0, -1.0)),
+    outcome: Vec2::new(3.1, -1.5),
 };
 
 /// The part of the table a card is on.

@@ -10,8 +10,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use icebreach_engine::{CardType, Side};
-use icebreach_play::Players;
 use icebreach_play::show::Name;
+use icebreach_play::{Beside, Players};
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
@@ -971,7 +971,7 @@ pub fn outline(
     cards: Query<(&Card, &Hovered, &Parts)>,
     mut outlines: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    let hushed = table.hushed();
+    let told = table.told();
     for (card, hovered, parts) in &cards {
         let Ok((mut visible, mut material)) = outlines.get_mut(parts.outline) else {
             continue;
@@ -988,7 +988,12 @@ pub fn outline(
                     Zone::Hand if raised.0.is_some() => raised.0.as_ref() == Some(key),
                     _ => hovered.0,
                 };
-                let usable = (pointed || !hushed) && !playback.busy() && table.usable(key);
+                let meant = match &told {
+                    Some(Beside::Card(card)) => card == key,
+                    Some(_) => false,
+                    None => true,
+                };
+                let usable = (pointed || meant) && !playback.busy() && table.usable(key);
                 (usable, pointed)
             }
         };

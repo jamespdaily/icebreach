@@ -13,7 +13,7 @@ use icebreach_play::show::{
     Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
 };
 use icebreach_play::{
-    Hint, Landing, Lesson, Level, Log, Players, Runner, Scripted, Session, Step, Story,
+    Beside, Landing, Lesson, Level, Log, Outcome, Players, Runner, Scripted, Session, Step, Story,
 };
 
 use crate::decks::Act;
@@ -128,6 +128,8 @@ pub enum Go {
     Lesson(Lesson),
     /// Begins this lesson, or begins it again.
     Teach(Lesson),
+    /// To where a first game after the lessons begins, playing this side.
+    FirstGame(Side),
     /// To where this deck is changed.
     Edit(DeckId),
     /// To where decks are picked, with this one.
@@ -223,13 +225,12 @@ impl Table {
         table
     }
 
-    /// The beginning of a lesson, if it can be taken yet.
-    pub fn teaching(lesson: Lesson) -> Option<Self> {
-        let session = lesson.start()?;
-        Some(Self {
+    /// The beginning of a lesson.
+    pub fn teaching(lesson: Lesson) -> Self {
+        Self {
             lesson: Some(lesson),
-            ..Self::playing(Lesson::players(), Level::default(), session)
-        })
+            ..Self::playing(Lesson::players(), Level::default(), lesson.start())
+        }
     }
 
     /// The list of lessons, with one of them picked.
@@ -327,16 +328,15 @@ impl Table {
         self.taking()?.step(&self.scene)
     }
 
-    /// Whether only what the pointer is on lights up, so that nothing draws the
-    /// eye away from a hint.
-    pub fn hushed(&self) -> bool {
-        self.hints().is_some()
+    /// What hints stand next to. Then nothing else lights up unless the pointer
+    /// is on it, so that nothing draws the eye away from them.
+    pub fn told(&self) -> Option<Beside> {
+        self.hints().map(|step| step.beside)
     }
 
-    /// What the player has just learned, once they have reached the goal of a
-    /// lesson.
-    pub fn learned(&self) -> Option<Hint> {
-        self.taking()?.learned(&self.scene)
+    /// How the lesson being taken went, once it is over.
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.taking()?.outcome(&self.scene)
     }
 
     /// Plays on for some choices without showing them: it builds up a rig and
@@ -919,7 +919,7 @@ impl Table {
             self.log = session.log().clone();
         }
         // There is nothing left to do but go on to something else.
-        if self.learned().is_some() {
+        if self.outcome().is_some() {
             self.session = None;
             self.scene.prompt = None;
             self.scene.can_undo = false;
@@ -1264,7 +1264,7 @@ mod tests {
 
     #[test]
     fn a_lesson_ends_with_its_goal_and_not_with_a_result() {
-        let mut table = Table::teaching(Lesson::FirstRun).expect("it can be taken");
+        let mut table = Table::teaching(Lesson::FirstRun);
         assert!(!table.unfinished() && table.hints().is_some());
         for words in ["Run Server 1", "Continue"] {
             let options = table.options();
@@ -1275,7 +1275,7 @@ mod tests {
         }
         table.sum_up();
         assert_eq!(table.on, Screen::Game);
-        assert!(table.learned().is_some() && table.hints().is_none());
+        assert!(table.outcome().is_some_and(|it| it.learned) && table.hints().is_none());
         assert!(table.options().is_empty() && !table.scene.can_undo);
         // Nor can anything be dragged onto the table.
         let mut hand = table.scene.hand.iter();

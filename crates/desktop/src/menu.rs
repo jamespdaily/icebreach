@@ -68,6 +68,15 @@ impl fmt::Display for Picked {
 }
 
 impl Picked {
+    /// What to begin with, after the lessons about this side: the same decks.
+    fn first(you: Side) -> Self {
+        Self {
+            you,
+            level: Level::Easy,
+            ..Matchup::STARTER.into()
+        }
+    }
+
     /// The decks that are written like this.
     pub fn named(name: &str) -> Option<Self> {
         let (runner, corp) = name.split_once("-against-")?;
@@ -227,10 +236,12 @@ pub fn go(
             }
             Go::Lesson(lesson) => *table = Table::learning(lesson),
             Go::Teach(lesson) => {
-                if let Some(begun) = Table::teaching(lesson) {
-                    *playback = Playback::default();
-                    *table = begun;
-                }
+                *playback = Playback::default();
+                *table = Table::teaching(lesson);
+            }
+            Go::FirstGame(you) => {
+                *picked = Picked::first(you);
+                *table = picked.table(Screen::Matchup, &library);
             }
             Go::Table => table.look_back(),
             Go::Result => table.sum_up(),
@@ -1118,12 +1129,15 @@ mod tests {
         assert_eq!(to(Go::Learn), (Screen::Learn, first, true));
         let danger = (Screen::Learn, Some(Lesson::Danger), true);
         assert_eq!(to(Go::Lesson(Lesson::Danger)), danger);
-        // It can't be taken yet.
-        assert_eq!(to(Go::Teach(Lesson::Danger)), danger);
         assert_eq!(to(Go::Teach(Lesson::FirstRun)), (Screen::Game, first, true));
         assert_eq!(to(Go::Learn), (Screen::Learn, first, true));
         to(Go::Teach(Lesson::FirstRun));
         assert_eq!(to(Go::Home), (Screen::Home, None, true));
+        to(Go::Teach(Lesson::BluffAndDefend));
+        let first = to(Go::FirstGame(Side::Corp));
+        assert_eq!(first, (Screen::Matchup, None, true));
         assert_eq!(to(Go::Continue), (Screen::Game, None, false));
+        let picked = app.world().resource::<Picked>();
+        assert_eq!((picked.you, picked.level), (Side::Corp, Level::Easy));
     }
 }

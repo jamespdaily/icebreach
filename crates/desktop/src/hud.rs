@@ -422,13 +422,13 @@ pub fn draw(
         faces: &mut faces,
     };
     console::draw(&mut commands, &table, busy, &mut pen);
-    let over = !busy && (scene.ending.is_some() || table.learned().is_some());
+    let over = !busy && (scene.ending.is_some() || table.outcome().is_some());
     if let Some(taking) = table.taking() {
         lesson::guide(&mut commands, &table, taking, busy, &mut pen);
     }
     match table.taking() {
         _ if !over => choices::draw(&mut commands, &table, busy, &mut pen),
-        Some(taken) => lesson::go_on(&mut commands, taken, &mut pen),
+        Some(taken) => lesson::go_on(&mut commands, &table, taken, &mut pen),
         None => result::way_back(&mut commands, &mut pen),
     }
 }

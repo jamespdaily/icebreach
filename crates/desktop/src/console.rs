@@ -162,16 +162,14 @@ fn stats(line: &mut ChildSpawnerCommands, table: &Table, side: Side, theme: &The
         let board = &scene.board;
         let (of, colour) = (Some(board.points_to_win), light(theme.corp.accent));
         let points = stat(line, &l.agenda, board.points, of, colour, l);
+        ring(line, points, table, side);
         control_with(line.commands_mut(), points, Control::CorpPoints);
         return;
     }
     let (of, colour) = (Some(scene.points_to_win), light(theme.runner.clicks));
     let points = stat(line, &l.agenda, scene.points, of, colour, l);
     control_with(line.commands_mut(), points, Control::Points);
-    if table.learned().is_some() {
-        let ring = Outline::new(px(2), px(6), LIME);
-        line.commands_mut().entity(points).insert(ring);
-    }
+    ring(line, points, table, side);
     let (used, limit) = scene.memory;
     let memory = stat(line, &l.memory, used, Some(limit), light(TEAL), l);
     control_with(line.commands_mut(), memory, Control::Memory);
@@ -179,6 +177,14 @@ fn stats(line: &mut ChildSpawnerCommands, table: &Table, side: Side, theme: &The
         let core = stat(line, &l.core, scene.core_damage, None, RED, l);
         line.commands_mut().entity(core).insert(CoreDamage);
         control_with(line.commands_mut(), core, Control::CoreDamage);
+    }
+}
+
+/// Marks the points that the goal of a lesson was about.
+fn ring(line: &mut ChildSpawnerCommands, points: Entity, table: &Table, side: Side) {
+    if side == table.you() && table.outcome().is_some_and(|outcome| outcome.learned) {
+        let ring = Outline::new(px(2), px(6), LIME);
+        line.commands_mut().entity(points).insert(ring);
     }
 }
 
