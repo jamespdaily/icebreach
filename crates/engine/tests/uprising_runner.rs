@@ -3,9 +3,10 @@
 mod common;
 
 use common::{
-    CORP, HQ, RD, RIG, accessed, act, break_all, can_use, choose, clicks, credits, hand_size, heap,
-    in_hand, install, installed, kind, offers, on_card, play, quietly, quietly_against,
-    ready_to_act, run, run_through, runner_turn, strength, table, table_for, through, use_paid,
+    CENTRALS, CORP, HQ, RD, RIG, accessed, act, break_all, can_use, choose, clicks, credits,
+    hand_size, heap, in_hand, install, installed, kind, offers, on_card, play, quietly,
+    quietly_against, ready_to_act, run, run_through, runner_turn, strength, table, table_for,
+    through, use_paid,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Event, Game, ObjectId, Refusal, ServerId, Side,
@@ -543,6 +544,29 @@ fn paladin_poemu_costs_a_card_with_three_credits() {
     }
     quietly(&mut game, Side::Corp);
     assert!(game.view(Side::Runner).rig.is_empty());
+}
+
+#[test]
+fn a_card_poemu_trashes_no_longer_does_what_it_was_about_to() {
+    let mut game = runner_turn(&[], &["paladin_poemu", "jeitinho"]);
+    let poemu = install(&mut game, "paladin_poemu", RIG);
+    let jeitinho = install(&mut game, "jeitinho", RIG);
+    for _ in 0..3 {
+        a_turn_later(&mut game);
+    }
+    for server in CENTRALS {
+        run_through(&mut game, server, &[]);
+    }
+    while !offers(&game, Choice::Trigger(jeitinho)) {
+        let first = game.decision().expect("the turn ends").options[0];
+        choose(&mut game, first);
+    }
+    choose(&mut game, Choice::Trigger(poemu));
+    choose(&mut game, Choice::Target(jeitinho));
+    assert!(!offers(&game, Choice::Trigger(jeitinho)));
+    quietly(&mut game, Side::Corp);
+    assert_eq!(heap(&game), ["jeitinho"]);
+    assert!(game.view(Side::Runner).own.score_area.is_empty());
 }
 
 /// Installs a card, paying from other cards first.

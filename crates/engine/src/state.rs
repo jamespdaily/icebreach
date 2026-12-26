@@ -778,6 +778,11 @@ impl State {
         self.active_where(side, |_| true)
     }
 
+    /// Whether this card's abilities work now.
+    pub fn is_active(&self, card: Card) -> bool {
+        self.active_cards(card.def.side).any(|it| it.id == card.id)
+    }
+
     /// The active cards that print something in particular. Whether a card is
     /// blank takes long to find out, so only these are asked.
     pub fn active_where(
