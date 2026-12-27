@@ -89,7 +89,7 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
                 REMOTE,
                 "Break the code gate",
                 "Unity is already stronger than Whitespace. Each subroutine takes 1 credit. \
-                 Click one to leave it unbroken, if you can live with what it does.",
+                 Break both, or click just the one you can\u{2019}t live with.",
             ),
             "whitespace" => at(
                 REMOTE,

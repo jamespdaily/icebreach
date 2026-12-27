@@ -19,8 +19,12 @@ use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram, bar_z};
 use crate::table::{TEAL, at, seen};
 use crate::theme::Theme;
 
-/// More lines than this stand in several columns.
-const MOST_LINES: usize = 7;
+/// More answers than this stand in several columns.
+const MOST_ANSWERS: usize = 4;
+/// How wide each is.
+const ANSWER: f32 = 390.0;
+/// About how many letters of what is said about one fit on a line.
+const DETAIL: usize = 46;
 /// How much of its node's height a key fills. The rest is for its glow.
 const FILLED: f32 = 0.70;
 
@@ -319,27 +323,6 @@ impl Pen<'_> {
         key.id()
     }
 
-    fn line(&self, parent: &mut ChildSpawnerCommands, option: &Shown, number: usize) {
-        self.band(parent, Pick::Option(number), |inside| {
-            inside
-                .spawn((
-                    Node {
-                        align_items: AlignItems::Center,
-                        column_gap: px(7),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|row| {
-                    row.spawn(self.letters.text(&option.label, Size::Words, INK));
-                    self.letters.costs(row, &option.costs, Size::Words, LIME);
-                });
-            if !option.detail.is_empty() {
-                inside.spawn(self.letters.text(&option.detail, Size::Small, SOFT));
-            }
-        });
-    }
-
     /// Somewhere to go from here.
     pub fn row(&self, parent: &mut ChildSpawnerCommands, name: &str, about: &str, to: Go) {
         self.band(parent, Pick::Go(to), |inside| {
@@ -461,18 +444,18 @@ impl Pen<'_> {
         line.id()
     }
 
-    /// What the choice is about, over the lines there are to pick from.
-    fn list(
-        &self,
+    /// What the choice is about, over a key for each answer. The first is what the
+    /// player will usually want.
+    fn answers(
+        &mut self,
         parent: &mut ChildSpawnerCommands,
         title: &str,
         detail: &str,
-        lines: &[(usize, &Shown)],
+        answers: &[(usize, &Shown)],
     ) {
         if !(title.is_empty() && detail.is_empty()) {
-            // Long ones stop before the keys at the right.
             let words = Node {
-                max_width: px(500),
+                max_width: px(ANSWER),
                 ..column(AlignItems::Start, 0.0)
             };
             parent.spawn(backed()).with_children(|over| {
@@ -480,25 +463,60 @@ impl Pen<'_> {
                     .with_children(|words| self.heading(words, title, detail));
             });
         }
+        let columns = Node {
+            column_gap: px(14),
+            ..default()
+        };
         parent
-            .spawn((
-                Node {
-                    column_gap: px(14),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
+            .spawn((columns, Pickable::IGNORE))
             .with_children(|columns| {
-                for some in lines.chunks(MOST_LINES) {
+                for (i, some) in answers.chunks(MOST_ANSWERS).enumerate() {
                     columns
-                        .spawn((column(AlignItems::Stretch, 6.0), Pickable::IGNORE))
+                        .spawn((column(AlignItems::Start, 7.0), Pickable::IGNORE))
                         .with_children(|column| {
-                            for (number, option) in some {
-                                self.line(column, option, *number);
+                            for (j, (number, option)) in some.iter().enumerate() {
+                                let first = i == 0 && j == 0;
+                                let look = if first { Look::Main } else { Look::Other };
+                                self.answer(column, option, *number, look);
                             }
                         });
                 }
             });
+    }
+
+    fn answer(
+        &mut self,
+        parent: &mut ChildSpawnerCommands,
+        option: &Shown,
+        number: usize,
+        look: Look,
+    ) {
+        let lines = option.detail.chars().count().div_ceil(DETAIL);
+        let size = Vec2::new(ANSWER, 46.0 + 19.0 * lines as f32);
+        let key = self.around(parent, look, Cut::ToTheRight, size, |inside, l| {
+            let words = Node {
+                width: percent(100),
+                padding: UiRect::new(px(18), px(34), px(0), px(0)),
+                ..column(AlignItems::Start, 0.0)
+            };
+            inside
+                .spawn((words, Pickable::IGNORE))
+                .with_children(|words| {
+                    let row = Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(7),
+                        ..default()
+                    };
+                    words.spawn((row, Pickable::IGNORE)).with_children(|row| {
+                        row.spawn(l.text(&option.label, Size::Words, Color::WHITE));
+                        l.costs(row, &option.costs, Size::Words, Color::WHITE);
+                    });
+                    if !option.detail.is_empty() {
+                        words.spawn(l.text(&option.detail, Size::Small, INK));
+                    }
+                });
+        });
+        can_be_picked(parent, key, Pick::Option(number));
     }
 
     /// What else breaks the same subroutines, if anything does, to choose from.
@@ -542,7 +560,7 @@ impl Pen<'_> {
                     ..default()
                 };
                 let l = self.letters;
-                self.entry(row, node, bar, PANEL, Pick::Way(number), |inside| {
+                self.entry(row, node, bar, PANEL, Pick::Way(Some(number)), |inside| {
                     inside.spawn(l.text(&name, Size::Words, words));
                     l.costs(inside, &option.costs, Size::Words, LIME);
                 });
@@ -650,7 +668,7 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         };
         commands
             .spawn(hung(lines_at, Vec2::ZERO, AlignItems::Start))
-            .with_children(|list| pen.list(list, title, detail, &uses));
+            .with_children(|list| pen.answers(list, title, detail, &uses));
         keys(commands, table, None, &[], pen);
         return;
     }
@@ -671,68 +689,67 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         .filter(|run| run.at_ice)
         .and_then(|run| run.ice.as_ref());
     if let Some(ice) = facing {
-        // What to do about ice needs no asking: it is all there.
-        let way = table.way();
-        let (title, detail) = if prompt.options.iter().any(|option| option.breaks.is_some()) {
-            ("", "")
-        } else {
-            (prompt.title.as_str(), prompt.detail.as_str())
-        };
-        let others: Vec<_> = lines
-            .into_iter()
-            .filter(|(_, option)| option.breaks.is_none())
-            .collect();
-        commands
-            .spawn((
-                hung(Vec3::ZERO, Vec2::ZERO, AlignItems::Start),
-                Beside::Below(ice.subroutines.len()),
-                Visibility::Hidden,
-            ))
-            .remove::<Pin>()
-            .with_children(|list| {
-                if let Some(way) = way {
-                    pen.ways(list, table, prompt, way);
-                }
-                pen.list(list, title, detail, &others);
-            });
-        let breaking = way.map(|way| (way, short(&prompt.options[way], ice.subroutines.len())));
-        let keyed = breaking.iter().map(|(way, option)| (*way, option));
-        let keyed: Vec<_> = keyed.chain(going_on).collect();
-        keys(commands, table, None, &keyed, pen);
+        let best = table.way();
+        let whole = run.map_or(&[][..], |run| &run.broken);
+        let breaking = best.map(|way| (way, short(&prompt.options[way], whole)));
+        let others = lines.iter().filter(|(_, option)| option.breaks.is_none());
+        let answers = breaking.iter().map(|(way, option)| (*way, option));
+        // Going on without doing anything comes last.
+        let answers: Vec<_> = answers.chain(others.copied()).chain(going_on).collect();
+        // All there is to do about it is under what it does. A single way on is
+        // where it always is.
+        let asked = answers.len() > 1;
+        if asked {
+            commands
+                .spawn((
+                    hung(Vec3::ZERO, Vec2::ZERO, AlignItems::Start),
+                    Beside::Below(ice.subroutines.len()),
+                    Visibility::Hidden,
+                ))
+                .remove::<Pin>()
+                .with_children(|list| {
+                    if let Some(way) = best {
+                        pen.ways(list, table, prompt, way);
+                        pen.answers(list, "", "", &answers);
+                    } else {
+                        pen.answers(list, &prompt.title, &prompt.detail, &answers);
+                    }
+                });
+        }
+        keys(
+            commands,
+            table,
+            None,
+            if asked { &[] } else { &answers },
+            pen,
+        );
     } else if Grip::of(&table.scene) == Grip::Laid {
         // Over the cards it is about.
         across_the_middle(commands, 1.15, prompt, pen);
         keys(commands, table, None, &going_on, pen);
-    } else if lines.is_empty() && table.show.is_none() {
+    } else if lines.is_empty() && table.show.is_none() && going_on.len() < 2 {
         keys(commands, table, Some(prompt), &going_on, pen);
     } else {
         // One question is asked in one place. A single way on keeps its key, so that
         // it is always where it was.
-        if going_on.len() > 1 && !lines.is_empty() {
+        if going_on.len() > 1 {
             lines.append(&mut going_on);
-            lines.sort_by_key(|(number, _)| *number);
         }
-        let spot = match table.show {
-            Some(_) => BESIDE_CARD,
-            // To the left of the keys, and further for each column more.
-            None => {
-                let more = lines.len().saturating_sub(1) / MOST_LINES;
-                lines_at - Vec3::X * 3.1 * more as f32
-            }
-        };
         commands
-            .spawn(hung(spot, Vec2::ZERO, AlignItems::Start))
-            .with_children(|list| pen.list(list, &prompt.title, &prompt.detail, &lines));
+            .spawn(hung(lines_at, Vec2::ZERO, AlignItems::Start))
+            .with_children(|list| pen.answers(list, &prompt.title, &prompt.detail, &lines));
         keys(commands, table, None, &going_on, pen);
     }
 }
 
-/// A way to break ice with a name that fits on a key. Which subroutines it means
-/// is marked on those.
-fn short(option: &Shown, subroutines: usize) -> Shown {
-    let breaks = option.breaks.iter().flatten();
-    let label = match (breaks.filter(|broken| **broken).count(), subroutines) {
-        (_, 1) => "Break it",
+/// A way to break ice with a short name. Which subroutines it means is marked on
+/// those; `broken` is which of them already are.
+fn short(option: &Shown, broken: &[bool]) -> Shown {
+    let breaks = option.breaks.iter().flatten().filter(|breaks| **breaks);
+    let left = broken.iter().filter(|broken| !**broken).count();
+    let label = match (breaks.count(), left) {
+        (_, 1) if broken.len() == 1 => "Break it",
+        (some, all) if some == all && all < broken.len() => "Break the rest",
         (2, 2) => "Break both",
         (some, all) if some == all => "Break all",
         // In words, since the price comes after it.
@@ -746,9 +763,6 @@ fn short(option: &Shown, subroutines: usize) -> Shown {
         ..option.clone()
     }
 }
-
-/// Where they begin beside a card that is held up.
-const BESIDE_CARD: Vec3 = at(1.75, 1.75, 0.0);
 
 /// Asks about the cards on the table.
 fn across_the_middle(commands: &mut Commands, y: f32, prompt: &Prompt, pen: &Pen) {
@@ -871,12 +885,12 @@ pub enum Beside {
 }
 
 /// The name and strength of the ice being faced, and what it does. While the
-/// player can break it, `breaking` is what they are asked and how they mean to:
-/// clicking a subroutine changes whether that one is broken.
+/// player can break it, `breaking` is what they are asked and the way they have
+/// marked: clicking a subroutine marks it to be broken, or no longer.
 pub fn ice(
     commands: &mut Commands,
     run: &RunShown,
-    breaking: Option<(&Prompt, usize)>,
+    breaking: Option<(&Prompt, Option<usize>)>,
     colour: LinearRgba,
     l: &Letters,
 ) {
@@ -908,10 +922,13 @@ pub fn ice(
             let about = format!("{}, strength {}", ice.kind, ice.strength);
             name.spawn(l.text(&about, Size::Small, colour));
         });
-    let way = breaking.and_then(|(prompt, way)| prompt.options[way].breaks.as_deref());
+    let marked = breaking.and_then(|(prompt, way)| prompt.options[way?].breaks.as_deref());
     for (number, (main, more)) in ice.subroutines.iter().enumerate() {
-        let breaks = way.and_then(|way| way.get(number).copied());
-        let other = breaking.and_then(|(prompt, way)| prompt.way_changing(way, number));
+        let breaks = marked.is_some_and(|marked| marked[number]);
+        let other = breaking.and_then(|(prompt, way)| {
+            let other = prompt.way_changing(way, number);
+            (other != way).then_some((prompt, other))
+        });
         let mut node = band_node(if more.is_empty() { 9.0 } else { 4.0 });
         node.position_type = PositionType::Absolute;
         node.max_width = px(660);
@@ -922,7 +939,7 @@ pub fn ice(
             fading(PANEL, 0.92),
             GlobalZIndex(7),
         ));
-        if let Some(other) = other {
+        if let Some((_, other)) = other {
             line.insert((Pickable::default(), Hovered(false)))
                 .observe(pointed_at)
                 .observe(left_alone);
@@ -940,12 +957,20 @@ pub fn ice(
             .with_children(|row| {
                 row.spawn(l.subroutine());
                 row.spawn(l.text(main, Size::Words, INK));
-                let (says, colour) = match breaks {
-                    Some(true) => ("Breaks", LIME),
-                    Some(false) => ("Fires", RED),
-                    None => return,
-                };
-                row.spawn(l.text(says, Size::Small, colour));
+                match other {
+                    _ if breaks => {
+                        row.spawn(l.text("Breaks", Size::Small, LIME));
+                    }
+                    _ if marked.is_some() => {
+                        row.spawn(l.text("Fires", Size::Small, RED));
+                    }
+                    // What clicking it would mark.
+                    Some((prompt, Some(other))) => {
+                        row.spawn(l.text("Break", Size::Small, SOFT));
+                        l.costs(row, &prompt.options[other].costs, Size::Small, SOFT);
+                    }
+                    _ => {}
+                }
             });
             if !more.is_empty() {
                 line.spawn(l.text(more, Size::Small, SOFT));
@@ -1058,7 +1083,7 @@ pub fn light_subroutines(
         &mut BackgroundGradient,
     )>,
 ) {
-    let number = preview.0.or(table.way());
+    let number = preview.0.or(table.marked());
     let option = number.and_then(|number| table.options().get(number));
     let breaks = option.and_then(|option| option.breaks.as_ref());
     for mut bar in &mut bars {

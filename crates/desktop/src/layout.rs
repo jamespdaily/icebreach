@@ -103,8 +103,8 @@ pub struct Layout {
     pub hologram: (f32, f32),
     /// The goal of a lesson, in pixels from the right.
     pub goal: f32,
-    /// Hints about servers and cards, on a side with only one place that nothing
-    /// else needs.
+    /// The lower left corner of hints about servers and cards, on a side with only
+    /// one place that nothing else needs.
     pub hints: Option<Vec2>,
     /// The corner of a hint about the key that ends the turn, and how much of its
     /// own size it is moved by.
@@ -164,7 +164,7 @@ static RUNNERS: Layout = Layout {
     rig_widest: (1.08, 0.76),
     rig_rows: (0.58, -0.56),
     // Only a wide one reaches below what there is to choose from.
-    rig_ends: 2.2,
+    rig_ends: 5.3,
     stack: Vec2::new(5.2, -3.41),
     heap: Vec2::new(6.15, -3.41),
     pile: 0.74,
@@ -173,13 +173,13 @@ static RUNNERS: Layout = Layout {
     lower: 0.5,
     runner: Corner::near(RUNNERS_NET),
     corp: Corner::far(RUNNERS_NET),
-    stolen: Vec2::new(-6.6, -2.3),
+    stolen: Vec2::new(5.2, -2.1),
     scored: Vec2::new(-6.6, 1.8),
     lasting: Vec2::new(-5.0, 1.8),
     tagged: Vec2::new(-6.3, -1.04),
     clicks: Vec2::new(-4.3, -1.52),
     key: Vec2::new(6.24, -1.22),
-    lines: Vec2::new(2.35, -0.5),
+    lines: Vec2::new(-6.9, -1.85),
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
     saying: 8.0,
@@ -217,12 +217,12 @@ static CORPS: Layout = Layout {
     runner: Corner::far(CORPS_NET),
     corp: Corner::near(CORPS_NET),
     stolen: Vec2::new(-6.6, 3.1),
-    scored: Vec2::new(-6.6, -1.0),
-    lasting: Vec2::new(-5.0, -1.0),
+    scored: Vec2::new(5.95, -0.95),
+    lasting: Vec2::new(5.1, -0.95),
     tagged: Vec2::new(-6.31, 1.82),
     clicks: Vec2::new(-4.3, -0.216),
     key: Vec2::new(6.24, -2.0),
-    lines: Vec2::new(0.65, 0.62),
+    lines: Vec2::new(-6.9, -0.6),
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
     saying: 92.0,
@@ -230,7 +230,8 @@ static CORPS: Layout = Layout {
     hologram: (-0.9, -0.32),
     // Past the stack and the heap.
     goal: 336.0,
-    hints: Some(Vec2::new(-6.9, -1.55)),
+    // Under what there is to choose from.
+    hints: Some(Vec2::new(-6.9, -3.9)),
     turn_hint: (Vec2::new(5.14, -2.0), Vec2::new(-1.0, -0.5)),
     outcome: Vec2::new(-6.9, -1.55),
 };
@@ -1232,16 +1233,18 @@ mod tests {
     #[test]
     fn agendas_by_a_portrait_always_fit() {
         let (runners, corps) = (Layout::of(Side::Runner), Layout::of(Side::Corp));
+        // The edge of the picture.
+        let edge = 960.0 / 135.0;
         for count in 1..=7 {
             let reach = beside(count) * (count as f32 - 1.0) + 0.28;
-            assert!(corps.scored.x + reach < corps.lasting.x - 0.28);
+            assert!(corps.scored.x + reach < edge, "scored: {count}");
             assert!(runners.scored.x + reach < runners.lasting.x - 0.28);
-            assert!(runners.stolen.x + reach < runners.hand.0, "stolen: {count}");
+            assert!(runners.stolen.x + reach < edge, "stolen: {count}");
             assert!(corps.stolen.x + reach < corps.rig.0, "stolen: {count}");
         }
-        for layout in BOTH {
-            assert!(layout.lasting.x + 0.28 < layout.servers.0);
-        }
+        assert!(corps.servers.1 < corps.lasting.x - 0.28);
+        assert!(corps.lasting.x + 0.28 < corps.scored.x - 0.28);
+        assert!(runners.lasting.x + 0.28 < runners.servers.0);
     }
 
     #[test]

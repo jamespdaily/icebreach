@@ -382,7 +382,7 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
     let layout = table.layout();
     let scene = &table.scene;
     Some(match what {
-        Beside::Server(_) | Beside::Card(_) if let Some(spot) = layout.hints => (spot, Vec2::ZERO),
+        Beside::Server(_) | Beside::Card(_) if let Some(spot) = layout.hints => (spot, ABOVE),
         // Next to all of them, so that none is covered.
         Beside::Server(name) => {
             layout.lane_of(&scene.board, name)?;
@@ -405,6 +405,8 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
             let top = layout.pile * CARD / 2.0 + 0.4;
             (layout.stack + Vec2::new(-1.4, top), ABOVE)
         }
+        // What there is to choose from is in the same place.
+        Beside::Credits if table.menu.is_some() => return None,
         Beside::Credits => {
             let left = layout.corner(layout.you).portrait.x - 0.6;
             (Vec2::new(left, layout.under_clicks() - GAP), Vec2::ZERO)

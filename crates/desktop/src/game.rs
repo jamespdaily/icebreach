@@ -119,8 +119,8 @@ pub enum Pick {
     /// Lists the ways a card can be used.
     Menu(usize),
     CloseMenu,
-    /// Means to break the ice as this option does.
-    Way(usize),
+    /// Means to break the ice as this option does, or none of it.
+    Way(Option<usize>),
     Undo,
     /// The same two decks again.
     Rematch,
@@ -443,8 +443,14 @@ impl Table {
             .collect()
     }
 
+    /// The number of the option that breaks the subroutines the player has marked,
+    /// if they have marked any.
+    pub fn marked(&self) -> Option<usize> {
+        self.way
+    }
+
     /// The number of the option that breaks subroutines the way the player means
-    /// to, which is the best one until they say otherwise.
+    /// to, which is the best one until they mark some.
     pub fn way(&self) -> Option<usize> {
         let prompt = self.scene.prompt.as_ref()?;
         self.way.or(prompt.ways().next().map(|(number, _)| number))
@@ -1027,7 +1033,7 @@ pub fn pick(
             }
             Pick::Menu(number) => table.menu = table.options()[number].card.clone(),
             Pick::CloseMenu => table.menu = None,
-            Pick::Way(number) => table.way = Some(number),
+            Pick::Way(way) => table.way = way,
             Pick::Undo => {
                 if table.session.as_mut().is_some_and(Session::undo) {
                     table.story = None;

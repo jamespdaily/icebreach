@@ -294,17 +294,26 @@ impl Prompt {
     }
 
     /// The way most like this one that breaks a subroutine it leaves, or leaves
-    /// one it breaks, if there is any.
+    /// one it breaks. Without a way nothing is broken, and that is also what is
+    /// left when there is no such way.
     #[must_use]
-    pub fn way_changing(&self, way: usize, subroutine: usize) -> Option<usize> {
-        let from = &self.options[way];
-        let breaks = from.breaks.as_deref()?;
-        let changes = |other: &[bool]| other[subroutine] != breaks[subroutine];
-        let others = self.ways().filter(|(_, other)| changes(other));
+    pub fn way_changing(&self, way: Option<usize>, subroutine: usize) -> Option<usize> {
+        let from = way.map(|way| &self.options[way]);
+        let breaks = from.and_then(|from| from.breaks.as_deref());
+        let broken = |number: usize| breaks.is_some_and(|breaks| breaks[number]);
+        let others = self
+            .ways()
+            .filter(|(_, other)| other[subroutine] != broken(subroutine));
         others
             .min_by_key(|(number, other)| {
-                let changed = breaks.iter().zip(*other).filter(|(a, b)| a != b).count();
-                (changed, self.options[*number].with != from.with, *number)
+                let changed = other.iter().enumerate();
+                let changed = changed.filter(|(n, breaks)| **breaks != broken(*n)).count();
+                let with = &self.options[*number].with;
+                (
+                    changed,
+                    from.is_some_and(|from| from.with != *with),
+                    *number,
+                )
             })
             .map(|(number, _)| number)
     }
@@ -1702,11 +1711,16 @@ mod tests {
         };
         assert_eq!(prompt.ways().count(), 4);
         // With the same card if that can do it.
-        assert_eq!(prompt.way_changing(0, 1), Some(2));
-        assert_eq!(prompt.way_changing(1, 1), Some(3));
-        assert_eq!(prompt.way_changing(3, 1), Some(1));
-        // Nothing breaks only the second.
-        assert_eq!(prompt.way_changing(0, 0), None);
+        assert_eq!(prompt.way_changing(Some(0), 1), Some(2));
+        assert_eq!(prompt.way_changing(Some(1), 1), Some(3));
+        assert_eq!(prompt.way_changing(Some(3), 1), Some(1));
+        // Nothing breaks only the second: leaving the first leaves both, and
+        // breaking the second breaks both.
+        assert_eq!(prompt.way_changing(Some(0), 0), None);
+        assert_eq!(prompt.way_changing(None, 0), Some(2));
+        assert_eq!(prompt.way_changing(None, 1), Some(0));
+        // Back to breaking nothing.
+        assert_eq!(prompt.way_changing(Some(2), 0), None);
     }
 
     #[test]
