@@ -548,48 +548,96 @@ def lose():
     return room(mix(3.6, *parts), 2.0, 0.26)
 
 
-# --- Behind it all.
+# --- Behind it all. These are heard at once, so they share a beat and a bass, and
+# each ends as it begins so that it can go round.
+
+ROUND = 16
+BEAT = 60 / 90
+BASS = 36.7, 36.7, 43.7, 32.7, 36.7, 55
+
+
+def around(*parts):
+    """Like `mix`, but what is left over at the end is heard at the beginning."""
+    y = np.zeros((2, ROUND * RATE))
+    for at, loud, x in parts:
+        x = stereo(x) * loud
+        y[:, (int(at * RATE) + np.arange(x.shape[1])) % y.shape[1]] += x
+    return y
+
+
+def whole(pitch):
+    """The nearest pitch that fits into a round."""
+    return round(pitch * ROUND) / ROUND
 
 
 @sound(0.17)
 def city():
-    """A hum with a slow beat far off, and the odd fault. It ends as it begins, so
-    that it can go round."""
-    long, beat = 16, 60 / 90
-    t = span(long)
-    loop = np.zeros((2, len(t)))
-
-    def put(at, loud, x):
-        x = stereo(x) * loud
-        loop[:, (int(at * RATE) + np.arange(x.shape[1])) % loop.shape[1]] += x
-
+    """A hum with a slow beat far off, and the odd fault."""
+    t = span(ROUND)
     tones = (55, 0.4, 0, 1), (55.4, 0.3, 1, 2), (82.4, 0.25, 2, 1), (110, 0.22, 3, 3)
     tones += (164.8, 0.12, 4, 2), (220, 0.08, 5, 3)
-    whole = lambda pitch: round(pitch * long) / long
     wave = lambda side: sum(
         loud
         * np.sin(2 * np.pi * whole(pitch) * t + turn + side * 0.8)
-        * (1 + 0.35 * np.sin(2 * np.pi * slow / long * t + turn))
+        * (1 + 0.35 * np.sin(2 * np.pi * slow / ROUND * t + turn))
         for pitch, loud, turn, slow in tones
     )
     hum = np.stack([wave(0), wave(1)])
     f = np.fft.rfftfreq(len(t), 1 / RATE)
     shape = band(f, 400, 1.4) * 0.8 + band(f, 2600, 0.8) * 0.12
     air = [np.fft.irfft(np.fft.rfft(dice.standard_normal(len(t))) * shape) for _ in range(2)]
-    air = np.stack(air) * (1 + 0.5 * np.sin(4 * np.pi / long * t))
+    air = np.stack(air) * (1 + 0.5 * np.sin(4 * np.pi / ROUND * t))
     hum = hum / np.abs(hum).max() + air / np.abs(air).max() * 0.4
 
     far = fade(filtered(kick(), low_pass(lambda t: 220)), 0.008, 0.03)
-    notes = 36.7, 36.7, 43.7, 32.7, 36.7, 55
+    parts = []
     for k in range(24):
         if k % 4 == 0 or k % 8 == 5:
-            put(k * beat + (beat / 2 if k % 8 == 5 else 0), 0.55, far)
+            parts.append((k * BEAT + (BEAT / 2 if k % 8 == 5 else 0), 0.55, far))
         edge = lambda t: 230 + 140 * np.sin(k * 0.8) + 60 * np.sin(9 * t)
-        put(k * beat, 0.30, fade(growl(beat * 0.95, notes[k // 4], edge), 0.04, 0.05))
+        parts.append((k * BEAT, 0.30, fade(growl(BEAT * 0.95, BASS[k // 4], edge), 0.04, 0.05)))
     for at, side in ((3.1, -0.7), (7.75, 0.6), (12.4, -0.3), (14.2, 0.8)):
-        put(at, 0.10, stereo(chatter(0.16, 0.02, 600, 3500, 0.6), side))
-        put(at + 0.18, 0.07, stereo(static(0.08, 3500, 1, 0.03), -side))
-    return hum / np.abs(hum).max() * 0.55 + loop
+        parts.append((at, 0.10, stereo(chatter(0.16, 0.02, 600, 3500, 0.6), side)))
+        parts.append((at + 0.18, 0.07, stereo(static(0.08, 3500, 1, 0.03), -side)))
+    return hum / np.abs(hum).max() * 0.55 + around(*parts)
+
+
+@sound(0.16)
+def city_run():
+    """What a run adds: the bass runs, and the beat comes near."""
+    near = fade(filtered(kick(), low_pass(lambda t: 900)), 0.004, 0.03)
+    parts = []
+    for k in range(24 * 4):
+        at, note = k * BEAT / 4, 2 * BASS[k // 16]
+        if k % 4 == 0:
+            parts.append((at, 0.6, near))
+        # The fourth of each beat jumps up.
+        note *= 2 if k % 4 == 3 else 1
+        bright = 500 + 350 * np.sin(k * np.pi / 8) + (300 if k % 4 == 0 else 0)
+        x = growl(BEAT / 4 * 0.8, note, lambda t: bright * np.exp(-t / 0.07) + 160)
+        parts.append((at, 0.5, stereo(fade(x, 0.004, 0.03), 0.35 * (-1) ** k)))
+    return around(*parts)
+
+
+@sound(0.10)
+def city_deep():
+    """What the last of the ice adds: ticks, and a whine that gets nowhere."""
+    t = span(ROUND)
+    tones = (587.3, 0.5), (622.3, 0.4), (1174.7, 0.2), (1244.5, 0.15)
+    tremble = 0.6 + 0.4 * np.sin(2 * np.pi * whole(6) * t)
+    wave = lambda side: sum(a * np.sin(2 * np.pi * whole(p) * t + side * p) for p, a in tones)
+    whine = np.stack([wave(0), wave(1)]) * tremble
+    # It leans in over every four beats.
+    whine *= 0.35 + 0.65 * (t / (4 * BEAT) % 1) ** 2
+    whine = np.stack([filtered(side, low_pass(lambda t: 2400)) for side in whine])
+    parts = []
+    for k in range(24 * 4):
+        loud = (0.25, 0.5, 0.9, 0.5)[k % 4] * dice.uniform(0.7, 1)
+        tick = static(0.05, 6500, 0.8, 0.012)
+        parts.append((k * BEAT / 4, loud, stereo(tick, dice.uniform(-0.6, 0.6))))
+        if k % 16 == 14:
+            parts.append((k * BEAT / 4, 0.4, chatter(BEAT / 2, BEAT / 24, 900, 5000, 0.8)))
+    return whine / np.abs(whine).max() * 0.5 + around(*parts)
 
 
 def finished(x, peak):

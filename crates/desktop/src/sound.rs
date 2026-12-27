@@ -1,9 +1,13 @@
 //! What the game sounds like. Every sound is made by `tools/sounds.py`.
 
-use bevy::audio::Volume;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use bevy::audio::{AddAudioSource, ChannelCount, Decodable, Sample, SampleRate, Source, Volume};
 use bevy::prelude::*;
 use icebreach_engine::{DamageKind, Side};
-use icebreach_play::show::{Beat, BeatKind};
+use icebreach_play::show::{Beat, BeatKind, Scene};
 
 use crate::game::{Finished, Happened, Screen, Table};
 
@@ -229,49 +233,181 @@ impl FromWorld for Sounds {
     }
 }
 
-/// The hum of the city.
-#[derive(Component)]
-struct City;
+/// The parts of the hum behind a game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hum {
+    City,
+    /// The bass that runs along with the Runner.
+    Run,
+    /// What gets on their nerves the deeper they are.
+    Deep,
+}
+
+impl Hum {
+    const ALL: [Self; 3] = [Self::City, Self::Run, Self::Deep];
+
+    const fn file(self) -> &'static str {
+        match self {
+            Self::City => "sounds/city.ogg",
+            Self::Run => "sounds/city_run.ogg",
+            Self::Deep => "sounds/city_deep.ogg",
+        }
+    }
+
+    /// How much of it there is, by how deep a run is if there is one.
+    fn share(self, run: Option<f32>) -> f32 {
+        match (self, run) {
+            (Self::City, _) => 1.0,
+            (_, None) => 0.0,
+            (Self::Run, Some(deep)) => 0.6 + 0.4 * deep,
+            (Self::Deep, Some(deep)) => deep,
+        }
+    }
+}
+
+/// How much of the ice the run has behind it, from 0 to 1, if there is a run.
+/// Facing a piece of ice is halfway past it.
+fn depth(scene: &Scene) -> Option<f32> {
+    let run = scene.run.as_ref()?;
+    let mut servers = scene.board.servers.iter();
+    let all = servers.find(|server| server.name == run.server);
+    let all = all.map_or(0, |server| server.ice.len());
+    let left = run.ahead as f32 + if run.at_ice { 0.5 } else { 0.0 };
+    Some((1.0 - left / all.max(1) as f32).clamp(0.0, 1.0))
+}
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Sounds>()
-        .add_systems(Startup, begin_city)
-        .add_systems(Update, (sound.after(crate::game::play), hum));
+    app.add_audio_source::<Mix>()
+        .init_resource::<Sounds>()
+        .init_resource::<Wanted>()
+        .add_systems(Update, (begin_hum, (sound, hum).after(crate::game::play)));
 }
 
-fn begin_city(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.spawn((
-        City,
-        AudioPlayer::new(assets.load("sounds/city.ogg")),
-        PlaybackSettings::LOOP.with_volume(Volume::SILENT).paused(),
-    ));
+/// How loud each part of the hum should be, as the bits of a number. The sound
+/// card's thread reads it.
+#[derive(Resource, Clone, Default)]
+struct Wanted(Arc<[AtomicU32; Hum::ALL.len()]>);
+
+/// All of the hum as one sound. The parts share a beat, and as sounds of their
+/// own they would drift apart: each is fitted to the sound card packet by
+/// packet, and loses a little every time.
+#[derive(Asset, TypePath)]
+struct Mix {
+    parts: [AudioSource; Hum::ALL.len()],
+    wanted: Wanted,
 }
 
-/// Brings the city in when a game begins, and takes it away after.
-fn hum(
-    time: Res<Time>,
-    table: Res<Table>,
-    volumes: Res<Volumes>,
-    // There is none on a computer that can't play sounds.
-    city: Option<Single<&mut AudioSink, With<City>>>,
+impl Decodable for Mix {
+    type Decoder = Mixing;
+
+    fn decoder(&self) -> Mixing {
+        let round = |part: &AudioSource| -> Round { Box::new(part.decoder().repeat_infinite()) };
+        Mixing {
+            parts: self.parts.each_ref().map(round),
+            wanted: self.wanted.clone(),
+            loud: [0.0; Hum::ALL.len()],
+            right: false,
+        }
+    }
+}
+
+type Round = Box<dyn Source<Item = Sample> + Send>;
+
+/// The hum while it plays.
+struct Mixing {
+    parts: [Round; Hum::ALL.len()],
+    wanted: Wanted,
+    /// How loud each part is now.
+    loud: [f32; Hum::ALL.len()],
+    /// Whether the next sample is for the right ear.
+    right: bool,
+}
+
+impl Mixing {
+    const RATE: u32 = 48_000;
+    /// How much louder or quieter a part can get with each sample.
+    const STEP: f32 = 1.0 / (1.5 * Self::RATE as f32);
+}
+
+impl Iterator for Mixing {
+    type Item = Sample;
+
+    fn next(&mut self) -> Option<Sample> {
+        if !self.right {
+            for (loud, wanted) in self.loud.iter_mut().zip(&*self.wanted.0) {
+                let wanted = f32::from_bits(wanted.load(Ordering::Relaxed));
+                *loud += (wanted - *loud).clamp(-Self::STEP, Self::STEP);
+            }
+        }
+        self.right = !self.right;
+        // It waits where it is until it is heard again.
+        if self.loud == [0.0; Hum::ALL.len()] {
+            return Some(0.0);
+        }
+        let parts = self.parts.iter_mut().zip(self.loud);
+        Some(
+            parts
+                .map(|(part, loud)| part.next().unwrap_or(0.0) * loud)
+                .sum(),
+        )
+    }
+}
+
+impl Source for Mixing {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> ChannelCount {
+        ChannelCount::new(2).expect("two ears")
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        SampleRate::new(Self::RATE).expect("not zero")
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+/// Plays the hum once all its parts are there. It is silent at first.
+fn begin_hum(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    sources: Res<Assets<AudioSource>>,
+    wanted: Res<Wanted>,
+    mut mixes: ResMut<Assets<Mix>>,
+    mut coming: Local<Option<[Handle<AudioSource>; Hum::ALL.len()]>>,
+    mut begun: Local<bool>,
 ) {
-    let Some(mut city) = city else {
+    if *begun {
+        return;
+    }
+    let coming = coming.get_or_insert_with(|| Hum::ALL.map(|part| assets.load(part.file())));
+    let [Some(city), Some(run), Some(deep)] = coming.each_ref().map(|part| sources.get(part))
+    else {
         return;
     };
-    let wanted = if table.on == Screen::Game {
+    let mix = mixes.add(Mix {
+        parts: [city, run, deep].map(Clone::clone),
+        wanted: wanted.clone(),
+    });
+    commands.spawn(AudioPlayer(mix));
+    *begun = true;
+}
+
+/// Brings the hum in when a game begins, tightens it during a run, and takes it
+/// away after.
+fn hum(table: Res<Table>, volumes: Res<Volumes>, wanted: Res<Wanted>) {
+    let loud = if table.on == Screen::Game {
         volumes.background.factor()
     } else {
         0.0
     };
-    let now = city.volume().to_linear();
-    if now != wanted {
-        let step = time.delta_secs() / 1.5;
-        city.set_volume(Volume::Linear(now + (wanted - now).clamp(-step, step)));
-    }
-    if now == 0.0 && wanted == 0.0 {
-        city.pause();
-    } else {
-        city.play();
+    let run = depth(&table.scene);
+    for (part, wanted) in Hum::ALL.into_iter().zip(&*wanted.0) {
+        wanted.store((loud * part.share(run)).to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -327,30 +463,54 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
-    use bevy::audio::Decodable;
+    use icebreach_play::{Matchup, Session};
 
     use super::*;
 
     const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
 
+    fn read(file: &str) -> AudioSource {
+        let bytes = std::fs::read(Path::new(ASSETS).join(file)).expect("the sound is there");
+        AudioSource {
+            bytes: bytes.into(),
+        }
+    }
+
     /// How many samples there are for both ears.
     fn length(file: &str) -> usize {
-        let bytes = std::fs::read(Path::new(ASSETS).join(file)).expect("the sound is there");
-        let source = AudioSource {
-            bytes: bytes.into(),
+        read(file).decoder().count() / 2
+    }
+
+    #[test]
+    fn the_hum_is_silent_until_it_is_wanted_and_then_goes_round() {
+        let mix = Mix {
+            parts: Hum::ALL.map(|part| read(part.file())),
+            wanted: Wanted::default(),
         };
-        source.decoder().count() / 2
+        let mut playing = mix.decoder();
+        assert!(playing.by_ref().take(1000).all(|sample| sample == 0.0));
+        for wanted in &*mix.wanted.0 {
+            wanted.store(0.5_f32.to_bits(), Ordering::Relaxed);
+        }
+        let round = 2 * 16 * 48_000;
+        let first: Vec<_> = playing.by_ref().take(round).collect();
+        let second: Vec<_> = playing.by_ref().take(round).collect();
+        // It has come in by then.
+        let after = round / 8;
+        assert!(first[after..] == second[after..]);
+        assert!(second.iter().any(|sample| sample.abs() > 0.05));
+        assert!(second.iter().all(|sample| sample.abs() < 0.5));
     }
 
     #[test]
     fn every_sound_is_there_and_can_be_played() {
-        let mut files = BTreeSet::from(["sounds/city.ogg".to_owned()]);
+        let mut files: BTreeSet<_> = Hum::ALL.map(|part| part.file().to_owned()).into();
         for (place, sound) in Sound::ALL.into_iter().enumerate() {
             assert_eq!(sound as usize, place);
             assert!(length(sound.file()) > 0, "{sound:?}");
             files.insert(sound.file().to_owned());
         }
-        assert_eq!(files.len(), Sound::ALL.len() + 1);
+        assert_eq!(files.len(), Sound::ALL.len() + Hum::ALL.len());
         let folder = std::fs::read_dir(Path::new(ASSETS).join("sounds")).expect("a folder");
         let there = folder.map(|file| {
             let name = file.expect("a file").file_name();
@@ -360,8 +520,10 @@ mod tests {
     }
 
     #[test]
-    fn the_city_goes_round_without_a_gap() {
-        assert_eq!(length("sounds/city.ogg"), 16 * 48_000);
+    fn the_hum_goes_round_together_and_without_a_gap() {
+        for part in Hum::ALL {
+            assert_eq!(length(part.file()), 16 * 48_000, "{part:?}");
+        }
     }
 
     #[test]
@@ -402,5 +564,35 @@ mod tests {
         assert!(!Sound::Encounter.repeats(Some(Sound::Run)));
         assert!(Sound::JackOut.repeats(Some(Sound::JackOut)));
         assert!(!Sound::Broken.repeats(Some(Sound::Broken)));
+    }
+
+    #[test]
+    fn the_hum_tightens_on_the_way_to_the_server() {
+        let mut steps = BTreeSet::new();
+        for (seed, matchup) in Matchup::ALL.into_iter().enumerate() {
+            let mut session = Session::between(matchup, seed as u64);
+            for turn in 0..160 {
+                let scene = session.scene();
+                let Some(prompt) = &scene.prompt else {
+                    break;
+                };
+                session.choose((turn * 31 + seed * 17) % prompt.options.len());
+                let deep = depth(&scene);
+                assert_eq!(deep.is_some(), scene.run.is_some());
+                let (Some(run), Some(deep)) = (&scene.run, deep) else {
+                    continue;
+                };
+                assert!((0.0..=1.0).contains(&deep));
+                assert!(deep == 1.0 || !run.successful, "nothing is left to pass");
+                assert!(deep < 1.0 || !run.at_ice, "there is ice in the way");
+                steps.insert((deep * 100.0) as u32);
+            }
+        }
+        assert!(steps.len() > 3, "{steps:?}");
+        for part in [Hum::Run, Hum::Deep] {
+            assert_eq!(part.share(None), 0.0);
+            assert!(part.share(Some(0.2)) < part.share(Some(0.8)));
+        }
+        assert_eq!(Hum::City.share(None), Hum::City.share(Some(1.0)));
     }
 }
