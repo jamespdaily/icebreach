@@ -210,12 +210,12 @@ impl Trial {
         (won.count(), self.with(number, bouts).count())
     }
 
-    /// The others from the hardest.
+    /// The others from the hardest, and those not played yet at the end.
     fn hardest(&self) -> Vec<usize> {
         let mut all: Vec<_> = (0..self.others.len()).collect();
         let share = |number: &usize| {
             let (won, of) = self.won(*number, &self.now.bouts);
-            won * 1000 / of.max(1)
+            (of == 0, won * 1000 / of.max(1))
         };
         all.sort_by_key(share);
         all
