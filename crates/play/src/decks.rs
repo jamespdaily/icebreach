@@ -182,6 +182,17 @@ fn without_marks(line: &str) -> String {
 }
 
 impl Decklist {
+    /// Whether it is one of the smaller decks for learning the game.
+    #[must_use]
+    pub fn is_starter(&self) -> bool {
+        // Others have no limit to their influence either.
+        const THEIRS: [&str; 2] = [
+            "the_catalyst_convention_breaker",
+            "the_syndicate_profit_over_principle",
+        ];
+        THEIRS.contains(&&*self.deck.identity)
+    }
+
     /// Writes it down the way [`Decklist::read`] reads it.
     #[must_use]
     pub fn written(&self) -> String {
@@ -609,14 +620,10 @@ impl Players {
     /// starter decks, which are smaller, and otherwise 7 [1.17.2].
     #[must_use]
     pub fn setup(&self, seed: u64) -> Setup {
-        let is_starter = |deck: &Deck| {
-            let identity = cards::find(&deck.identity);
-            identity.is_some_and(|identity| identity.influence_limit.is_none())
-        };
         let (corp, runner) = (&self.corp.deck, &self.runner.deck);
         Setup {
             seed,
-            points_to_win: if is_starter(corp) && is_starter(runner) {
+            points_to_win: if self.corp.is_starter() && self.runner.is_starter() {
                 6
             } else {
                 7
@@ -787,6 +794,15 @@ mod tests {
     use super::*;
 
     /// The Corp picks one of its three other sides in secret.
+    #[test]
+    fn only_the_starter_decks_play_to_six_points() {
+        for matchup in Matchup::ALL {
+            let points = matchup.players().setup(1).points_to_win;
+            let starter = matchup == Matchup::STARTER;
+            assert_eq!(points, if starter { 6 } else { 7 }, "{matchup}");
+        }
+    }
+
     #[test]
     fn every_side_of_an_identity_can_turn_up() {
         let melies = "melies_u_only_the_brightest";

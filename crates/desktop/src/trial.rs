@@ -376,8 +376,7 @@ fn mixed(decks: impl Iterator<Item = Shelved>) -> Vec<Shelved> {
     let mut seen = Vec::new();
     let mut decks: Vec<_> = decks
         .filter_map(|deck| {
-            let identity = cards::find(identity(&deck.1))?;
-            identity.influence_limit?;
+            let identity = cards::find(identity(&deck.1)).filter(|_| !deck.1.is_starter())?;
             if !seen.contains(&(identity.faction, identity.id)) {
                 seen.push((identity.faction, identity.id));
             }
@@ -1230,6 +1229,12 @@ mod tests {
             let others = mixed(library.built_in(side));
             assert_eq!(others.len(), OTHERS);
             assert_eq!(different(others.iter().cloned()).len(), OTHERS);
+            // Those without a limit to their influence are not left out.
+            let every =
+                different(library.built_in(side).filter(|(_, list)| {
+                    list.name.starts_with("Nova") || list.name.starts_with("Amp")
+                }));
+            assert_eq!(mixed(every.into_iter()).len(), 1);
             assert!(
                 others
                     .iter()

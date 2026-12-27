@@ -64,7 +64,12 @@ and not agreed on.
    thinks less than on Hard there: in one trial the same things stood out with
    full thinking, though that won 48 in 100 instead of 40, and the numbers
    against single decks were rough.
-9. **Balance pass** over the decks that come with the game.
+9. **Balance pass** over the decks that come with the game. Begun: over 3,813
+   quick games, each Runner deck against each Corp deck, the Corp won 65%. What
+   to change is still to be agreed on. `examples/balance.rs` plays them again.
+   - By quick games from about 13,000 positions, a credit is worth about 1 win
+     in 100, whether it is the 5th or the 10th. The network that judges games
+     thinks those past the 6th worth less than half that to the Runner.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.
