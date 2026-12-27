@@ -454,6 +454,7 @@ impl Pen<'_> {
         title: &str,
         detail: &str,
         answers: &[(usize, &Shown)],
+        usual: bool,
     ) {
         let columns = answers.len().div_ceil(MOST_ANSWERS).max(1);
         // It begins at the spot, or as much higher as it takes to end on the screen.
@@ -471,14 +472,20 @@ impl Pen<'_> {
                     panel
                         .spawn(row(colour))
                         .with_children(|words| self.heading(words, Size::Title, title, detail));
-                    self.answers(panel, answers, MOST_ANSWERS);
+                    self.answers(panel, answers, MOST_ANSWERS, usual);
                 });
             });
     }
 
-    /// A line for each answer, this many in a column. The first is what the player
-    /// will usually want.
-    fn answers(&self, panel: &mut ChildSpawnerCommands, answers: &[(usize, &Shown)], most: usize) {
+    /// A line for each answer, this many in a column. The first stands out if it is
+    /// what the player will usually want.
+    fn answers(
+        &self,
+        panel: &mut ChildSpawnerCommands,
+        answers: &[(usize, &Shown)],
+        most: usize,
+        usual: bool,
+    ) {
         panel.spawn((
             Node {
                 height: px(1),
@@ -500,7 +507,8 @@ impl Pen<'_> {
                         .spawn((node, Pickable::IGNORE))
                         .with_children(|column| {
                             for (j, (number, option)) in some.iter().enumerate() {
-                                self.answer(column, option, *number, i == 0 && j == 0);
+                                let first = i == 0 && j == 0;
+                                self.answer(column, option, *number, usual && first);
                             }
                         });
                 }
@@ -730,7 +738,7 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         } else {
             ("Choose one", "")
         };
-        pen.question(commands, layout.lines, title, detail, &uses);
+        pen.question(commands, layout.lines, title, detail, &uses, false);
         keys(commands, table, None, &[], pen);
         return;
     }
@@ -770,9 +778,23 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
             &prompt.title,
             &prompt.detail,
             &lines,
+            one_is_usual(prompt.kind),
         );
         keys(commands, table, None, &going_on, pen);
     }
+}
+
+/// Whether the first answer is what a player will usually want, as with doing
+/// something or not. In a list of cards or of effects none is better than another.
+fn one_is_usual(kind: DecisionKind) -> bool {
+    matches!(
+        kind,
+        DecisionKind::Window
+            | DecisionKind::JackOut
+            | DecisionKind::Pay
+            | DecisionKind::TrashAccessed
+            | DecisionKind::Steal
+    )
 }
 
 /// The run and the ice, while some is being faced.
@@ -994,7 +1016,7 @@ pub fn ice(commands: &mut Commands, table: &Table, busy: bool, art: &CardArt, pe
                         });
                     }
                 }
-                pen.answers(panel, &answers, answers.len());
+                pen.answers(panel, &answers, answers.len(), one_is_usual(prompt.kind));
             });
         });
 }
