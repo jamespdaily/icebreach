@@ -517,7 +517,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
         turn: 0.0,
     });
     places.extend(scene.stolen.iter().enumerate().map(|(i, &name)| Place {
-        key: format!("stolen {i}"),
+        key: agenda_key(Side::Runner, i),
         name: Some(name),
         hidden: false,
         side: Side::Corp,
@@ -909,6 +909,14 @@ impl Layout {
     }
 }
 
+/// What the card of an agenda in this side's score area goes by.
+pub fn agenda_key(side: Side, number: usize) -> String {
+    match side {
+        Side::Runner => format!("stolen {number}"),
+        Side::Corp => format!("scored {number}"),
+    }
+}
+
 fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
     let mut places = vec![Place {
         key: "corp".to_owned(),
@@ -934,7 +942,7 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
         turn: 0.0,
     }));
     places.extend(board.scored.iter().enumerate().map(|(i, &name)| Place {
-        key: format!("scored {i}"),
+        key: agenda_key(Side::Corp, i),
         name: Some(name),
         hidden: false,
         side: Side::Corp,

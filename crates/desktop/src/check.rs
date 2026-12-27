@@ -22,6 +22,8 @@
 //! - `film folder` takes one of every frame from then on, 80 ms apart, until
 //!   `cut`
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
+//! - `steal offworld_office` and `score offworld_office` show that agenda going to
+//!   a score area
 //! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
@@ -46,10 +48,11 @@ use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorMoved, WindowEvent};
 
-use icebreach_engine::Side;
+use icebreach_engine::{Side, cards};
+use icebreach_play::show::{Beat, BeatKind};
 use icebreach_play::{Lesson, Matchup};
 
-use crate::game::{Pick, Playback, Screen, Table};
+use crate::game::{Happened, Pick, Playback, Screen, Table};
 use crate::menu::Picked;
 use crate::settings::{self, Backgrounds};
 use crate::table::at;
@@ -265,6 +268,29 @@ pub fn drive(
         table.scene.core_damage = amount.parse().unwrap_or(0);
     } else if let Some(amount) = step.strip_prefix("tags ") {
         table.scene.tags = amount.parse().unwrap_or(0);
+    } else if let Some((how, agenda)) = step.split_once(' ')
+        && matches!(how, "steal" | "score")
+        && let Some(agenda) = cards::find(agenda)
+    {
+        let points = agenda.points();
+        let runner = how == "steal";
+        let scene = &mut table.scene;
+        let kind = if runner {
+            scene.stolen.push(agenda.id);
+            scene.points += points;
+            BeatKind::Stolen
+        } else {
+            scene.board.scored.push(agenda.id);
+            scene.board.points += points;
+            BeatKind::Scored
+        };
+        commands.write_message(Happened(Beat {
+            kind,
+            runner,
+            amount: points,
+            cards: vec![agenda.id],
+            ..Beat::default()
+        }));
     } else if let Some(amount) = step.strip_prefix("publicity ") {
         table.scene.board.bad_publicity = amount.parse().unwrap_or(0);
     } else if let Some(count) = step.strip_prefix("grip ") {

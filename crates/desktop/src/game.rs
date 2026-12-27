@@ -20,6 +20,7 @@ use crate::decks::Act;
 use crate::drag::Dropped;
 use crate::layout::Layout;
 use crate::library::DeckId;
+use crate::moment;
 
 /// What the player is doing at the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -878,9 +879,9 @@ impl Table {
                 self.show = first;
                 1.3
             }
-            (BeatKind::Stolen, _) => {
+            (BeatKind::Stolen | BeatKind::Scored, _) => {
                 self.show = None;
-                1.6
+                moment::LASTS
             }
             (BeatKind::RunMoved, _) => {
                 if let Some(run) = &mut scene.run {
@@ -908,10 +909,6 @@ impl Table {
                 scene.runners_turn = runner;
                 self.show = None;
                 1.0
-            }
-            (BeatKind::Scored, _) => {
-                self.show = None;
-                2.0
             }
             (BeatKind::Mulliganed | BeatKind::PutOnBottom | BeatKind::Damage(_), false)
             | (

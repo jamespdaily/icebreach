@@ -29,6 +29,7 @@ mod likes;
 mod log;
 mod menu;
 mod mesh;
+mod moment;
 mod netrunnerdb;
 mod older;
 mod places;
@@ -128,6 +129,7 @@ fn main() -> AppExit {
         shafts::plugin,
         choices::plugin,
         menu::plugin,
+        moment::plugin,
         result::plugin,
         sound::plugin,
     ))
