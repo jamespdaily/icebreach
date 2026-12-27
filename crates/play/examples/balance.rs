@@ -12,32 +12,20 @@ use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use icebreach_engine::{Side, cards};
-use icebreach_play::Decklist;
+use icebreach_engine::Side;
 use icebreach_play::trial::{against, likely, play};
+use icebreach_play::{Decklist, all_decks};
 
 /// The decks of one side with the names of their files. The two for learning
 /// are left out.
-fn decks(side: Side) -> Vec<(String, Arc<Decklist>)> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("decks");
-    let files = fs::read_dir(folder).expect("the decks are there");
-    let mut decks: Vec<_> = files
-        .filter_map(|file| {
-            let file = file.expect("a file").path();
-            let list = fs::read_to_string(&file).expect("a deck");
-            let list = Decklist::read(&list).expect("a deck");
-            let identity = cards::find(&list.deck.identity).expect("an identity");
-            let name = file.file_stem()?.to_str()?.to_owned();
-            let ours = identity.side == side && !list.is_starter();
-            ours.then(|| (name, Arc::new(list)))
-        })
-        .collect();
-    decks.sort_by(|(one, _), (other, _)| one.cmp(other));
-    decks
+fn decks(side: Side) -> Vec<(&'static str, Arc<Decklist>)> {
+    all_decks(side)
+        .filter(|(_, list)| !list.is_starter())
+        .map(|(name, list)| (name, Arc::new(list.clone())))
+        .collect()
 }
 
 fn main() {
@@ -61,9 +49,9 @@ fn main() {
     // Every pair once before any plays again, so that it is even at any time.
     for time in 0..times {
         for (runner, list) in &runners {
-            let corp = |number| &*corps[against(number, lists.len())].0;
+            let corp = |number| corps[against(number, lists.len())].0;
             let missing: Vec<_> = (time * all..(time + 1) * all)
-                .filter(|number| !known.contains(&(&**runner, corp(*number), time)))
+                .filter(|number| !known.contains(&(*runner, corp(*number), time)))
                 .collect();
             let going = AtomicBool::new(true);
             play(list, Side::Runner, &lists, &missing, &going, |bout| {

@@ -185,12 +185,12 @@ impl Decklist {
     /// Whether it is one of the smaller decks for learning the game.
     #[must_use]
     pub fn is_starter(&self) -> bool {
-        // Others have no limit to their influence either.
-        const THEIRS: [&str; 2] = [
-            "the_catalyst_convention_breaker",
-            "the_syndicate_profit_over_principle",
-        ];
-        THEIRS.contains(&&*self.deck.identity)
+        // No other identity allows so few cards. Having no limit to its influence
+        // is nothing special: Nova and Ampère have none either.
+        const FEW: usize = 30;
+        cards::find(&self.deck.identity).is_some_and(|identity| {
+            matches!(identity.card_type, CardType::Identity { minimum_deck_size } if minimum_deck_size <= FEW)
+        })
     }
 
     /// Writes it down the way [`Decklist::read`] reads it.
@@ -793,7 +793,6 @@ mod tests {
 
     use super::*;
 
-    /// The Corp picks one of its three other sides in secret.
     #[test]
     fn only_the_starter_decks_play_to_six_points() {
         for matchup in Matchup::ALL {
@@ -803,6 +802,7 @@ mod tests {
         }
     }
 
+    /// The Corp picks one of its three other sides in secret.
     #[test]
     fn every_side_of_an_identity_can_turn_up() {
         let melies = "melies_u_only_the_brightest";
