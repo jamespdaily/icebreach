@@ -34,6 +34,8 @@ pub struct RunnerLook {
     /// The middle of the light that travels along a run.
     pub hot: LinearRgba,
     pub clicks: LinearRgba,
+    /// What bursts from an agenda they get. The last is for its points.
+    sparks: [Color; 3],
     /// The place behind their cards.
     place: &'static Place,
 }
@@ -43,6 +45,8 @@ pub struct RunnerLook {
 pub struct CorpLook {
     /// The light their servers stand in, and their numbers.
     pub accent: LinearRgba,
+    /// What bursts from an agenda they get. The last is for its points.
+    sparks: [Color; 3],
     /// The place behind their cards.
     place: &'static Place,
 }
@@ -54,6 +58,11 @@ static LONER: RunnerLook = RunnerLook {
     accent: rgb(1.0, 0.015, 0.30),
     hot: rgb(1.0, 0.45, 0.65),
     clicks: rgb(0.36, 0.08, 1.0),
+    sparks: [
+        Color::srgb(1.0, 0.18, 0.56),
+        Color::srgb(0.64, 0.30, 1.0),
+        Color::srgb(1.0, 0.80, 0.92),
+    ],
     place: &places::RUNNER_CITY,
 };
 
@@ -62,6 +71,11 @@ static ANARCH: RunnerLook = RunnerLook {
     accent: rgb(1.0, 0.13, 0.015),
     hot: rgb(1.0, 0.62, 0.25),
     clicks: rgb(1.0, 0.36, 0.03),
+    sparks: [
+        Color::srgb(1.0, 0.24, 0.55),
+        Color::srgb(0.21, 0.89, 1.0),
+        Color::srgb(1.0, 0.89, 0.24),
+    ],
     place: &places::ANARCH,
 };
 
@@ -70,6 +84,11 @@ static CRIMINAL: RunnerLook = RunnerLook {
     accent: rgb(0.02, 0.30, 1.0),
     hot: rgb(0.45, 0.75, 1.0),
     clicks: rgb(0.03, 0.42, 1.0),
+    sparks: [
+        Color::srgb(0.18, 0.48, 1.0),
+        Color::srgb(0.50, 0.36, 1.0),
+        Color::srgb(0.72, 0.93, 1.0),
+    ],
     place: &places::CRIMINAL,
 };
 
@@ -78,6 +97,11 @@ static SHAPER: RunnerLook = RunnerLook {
     accent: rgb(0.04, 0.80, 0.12),
     hot: rgb(0.60, 1.0, 0.55),
     clicks: rgb(0.08, 0.85, 0.16),
+    sparks: [
+        Color::srgb(0.16, 0.86, 0.36),
+        Color::srgb(0.10, 0.80, 0.78),
+        Color::srgb(0.86, 1.0, 0.40),
+    ],
     place: &places::SHAPER,
 };
 
@@ -86,30 +110,55 @@ static SHAPER: RunnerLook = RunnerLook {
 /// It has no place of its own, so it is in the city.
 static MEGACORP: CorpLook = CorpLook {
     accent: rgb(0.05, 0.75, 1.0),
+    sparks: [
+        Color::srgb(0.16, 0.74, 1.0),
+        Color::srgb(0.30, 0.45, 1.0),
+        Color::srgb(0.90, 0.98, 1.0),
+    ],
     place: &places::CORP_CITY,
 };
 
 /// Weyland builds things that last: a city, and the elevator that leaves it.
 static WEYLAND: CorpLook = CorpLook {
     accent: rgb(0.10, 0.90, 0.58),
+    sparks: [
+        Color::srgb(0.16, 0.86, 0.62),
+        Color::srgb(1.0, 0.68, 0.24),
+        Color::srgb(0.88, 1.0, 0.94),
+    ],
     place: &places::WEYLAND,
 };
 
 /// Haas-Bioroid makes people: violet light in a clean room.
 static HAAS_BIOROID: CorpLook = CorpLook {
     accent: rgb(0.45, 0.20, 1.0),
+    sparks: [
+        Color::srgb(0.56, 0.45, 1.0),
+        Color::srgb(0.52, 0.88, 1.0),
+        Color::srgb(1.0, 1.0, 1.0),
+    ],
     place: &places::HAAS_BIOROID,
 };
 
 /// Jinteki grows them: deep red.
 static JINTEKI: CorpLook = CorpLook {
     accent: rgb(1.0, 0.07, 0.08),
+    sparks: [
+        Color::srgb(1.0, 0.20, 0.24),
+        Color::srgb(1.0, 0.56, 0.66),
+        Color::srgb(1.0, 0.92, 0.88),
+    ],
     place: &places::JINTEKI,
 };
 
 /// NBN is always on the air: amber screens.
 static NBN: CorpLook = CorpLook {
     accent: rgb(1.0, 0.55, 0.04),
+    sparks: [
+        Color::srgb(1.0, 0.66, 0.10),
+        Color::srgb(1.0, 0.36, 0.60),
+        Color::srgb(1.0, 0.96, 0.72),
+    ],
     place: &places::NBN,
 };
 
@@ -139,6 +188,14 @@ impl Theme {
         match side {
             Side::Runner => self.runner.accent,
             Side::Corp => self.corp.accent,
+        }
+    }
+
+    /// The colours that burst from an agenda this side gets.
+    pub fn sparks_of(&self, side: Side) -> [Color; 3] {
+        match side {
+            Side::Runner => self.runner.sparks,
+            Side::Corp => self.corp.sparks,
         }
     }
 

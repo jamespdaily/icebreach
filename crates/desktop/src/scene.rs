@@ -365,7 +365,7 @@ pub fn stir(
             BeatKind::RunBegan | BeatKind::RunSucceeded | BeatKind::RunEnded => {
                 (runner.accent, 1.2)
             }
-            BeatKind::Stolen | BeatKind::Scored => (LinearRgba::rgb(1.0, 0.6, 0.1), 2.0),
+            BeatKind::Stolen | BeatKind::Scored => (mine, 2.0),
             _ => continue,
         };
         *wave = Some((colour.to_vec3() * power, 0.0, on.unwrap_or(0.0)));
