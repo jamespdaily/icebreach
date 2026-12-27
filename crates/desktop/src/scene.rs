@@ -361,9 +361,7 @@ pub fn stir(
         });
         let (colour, power) = match beat.kind {
             BeatKind::Turn => (mine, 1.5),
-            BeatKind::NetDamage | BeatKind::MeatDamage | BeatKind::CoreDamage => {
-                (LinearRgba::rgb(1.0, 0.03, 0.05), 1.6)
-            }
+            BeatKind::Damage(_) => (LinearRgba::rgb(1.0, 0.03, 0.05), 1.6),
             BeatKind::RunBegan | BeatKind::RunSucceeded | BeatKind::RunEnded => {
                 (runner.accent, 1.2)
             }

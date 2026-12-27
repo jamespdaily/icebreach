@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_engine::{DecisionKind, Replay, Side};
+use icebreach_engine::{DamageKind, DecisionKind, Replay, Side};
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{
     Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
@@ -111,6 +111,13 @@ enum Told {
 /// Something has just happened on the table.
 #[derive(Message, Clone)]
 pub struct Happened(pub Beat);
+
+/// The game has just been played to its end.
+#[derive(Message, Clone, Copy)]
+pub struct Finished {
+    /// Whether the player won it.
+    pub won: bool,
+}
 
 /// The player picked one of the options, by its number.
 #[derive(Message, Clone, Copy)]
@@ -560,7 +567,7 @@ impl Table {
     /// The same, but for the cards nobody can see come and go.
     fn change_most(&mut self, beat: &Beat) -> f32 {
         // The player knows what they did themselves.
-        let mine = beat.runner == (self.scene.you == Side::Runner);
+        let mine = beat.is_by(self.scene.you);
         if let Some(board) = &beat.board {
             self.scene.board = board.clone();
         }
@@ -650,18 +657,12 @@ impl Table {
             }
             (BeatKind::Drew, false) if mine => 0.5,
             (BeatKind::Drew, false) => 0.2,
-            (
-                BeatKind::Discarded
-                | BeatKind::NetDamage
-                | BeatKind::MeatDamage
-                | BeatKind::CoreDamage,
-                true,
-            ) => {
+            (BeatKind::Discarded | BeatKind::Damage(_), true) => {
                 for &name in &beat.cards {
                     self.leave_hand(Some(name));
                     self.scene.heap.push(name);
                 }
-                if beat.kind == BeatKind::CoreDamage {
+                if beat.kind == BeatKind::Damage(DamageKind::Core) {
                     self.scene.core_damage += beat.amount;
                 }
                 if beat.kind == BeatKind::Discarded {
@@ -912,14 +913,7 @@ impl Table {
                 self.show = None;
                 2.0
             }
-            (
-                BeatKind::Mulliganed
-                | BeatKind::PutOnBottom
-                | BeatKind::NetDamage
-                | BeatKind::MeatDamage
-                | BeatKind::CoreDamage,
-                false,
-            )
+            (BeatKind::Mulliganed | BeatKind::PutOnBottom | BeatKind::Damage(_), false)
             | (
                 BeatKind::Trace
                 | BeatKind::Traced
@@ -991,7 +985,7 @@ impl Table {
 /// How many seconds it takes to notice and read a beat. The player knows what
 /// they did themselves, but not what their opponent is up to.
 fn time_to_read(beat: &Beat, scene: &Scene) -> f32 {
-    let mine = beat.runner == (scene.you == Side::Runner);
+    let mine = beat.is_by(scene.you);
     let theirs = !mine || !scene.yours();
     match beat.kind {
         BeatKind::Turn if mine => 1.2,
@@ -1076,6 +1070,7 @@ pub fn play(
     mut table: ResMut<Table>,
     mut playback: ResMut<Playback>,
     mut happened: MessageWriter<Happened>,
+    mut finished: MessageWriter<Finished>,
 ) {
     if !playback.behind {
         return;
@@ -1093,6 +1088,9 @@ pub fn play(
             }
             playback.behind = false;
             table.catch_up();
+            if table.scene.ending.is_some() {
+                finished.write(Finished { won: table.won() });
+            }
             table.sum_up();
             return;
         };
@@ -1126,6 +1124,7 @@ mod tests {
             .insert_resource(playback)
             .init_resource::<Time>()
             .add_message::<Happened>()
+            .add_message::<Finished>()
             .add_systems(Update, play);
         while app.world().resource::<Playback>().busy() {
             let on = app.world().resource::<Table>().on;
@@ -1136,6 +1135,13 @@ mod tests {
         }
         let table = app.world().resource::<Table>();
         assert!(table.on == Screen::Result && table.story.is_some());
+        let won = table.won();
+        // Looking at the table again does not end the game once more.
+        app.world_mut().resource_mut::<Table>().look_back();
+        app.update();
+        let mut finished = app.world_mut().resource_mut::<Messages<Finished>>();
+        let finished: Vec<bool> = finished.drain().map(|it| it.won).collect();
+        assert_eq!(finished, [won]);
     }
 
     #[test]

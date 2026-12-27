@@ -9,7 +9,7 @@ use icebreach_play::{Lesson, Level};
 use crate::check::Check;
 use crate::choices::picked_by;
 use crate::game::{Go, Pick, Screen, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light};
+use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light, side_by_side};
 use crate::lesson::Learned;
 use crate::menu::Picked;
 use crate::saves::write_whole;
@@ -324,12 +324,11 @@ fn loudness(
     chosen: Loudness,
     which: fn(&mut Volumes) -> &mut Loudness,
 ) {
-    let line = Node {
-        align_items: AlignItems::Center,
+    let node = Node {
         padding: UiRect::left(px(18)),
         ..default()
     };
-    panel.spawn(line).with_children(|line| {
+    panel.spawn(side_by_side(0.0, node)).with_children(|line| {
         line.spawn((
             Node {
                 flex_grow: 1.0,
@@ -350,10 +349,8 @@ fn loudness(
                 BackgroundColor(Color::WHITE.with_alpha(if on { 0.08 } else { 0.0 })),
             ))
             .with_child(l.text(loud.says(), Size::Small, if on { LIME } else { SOFT }))
-            .observe(move |_: On<PointerClick>, mut now: ResMut<Volumes>| {
-                if *which(now.bypass_change_detection()) != loud {
-                    *which(&mut now) = loud;
-                }
+            .observe(move |_: On<PointerClick>, now: ResMut<Volumes>| {
+                now.map_unchanged(which).set_if_neq(loud);
             });
         }
     });

@@ -169,6 +169,7 @@ fn main() -> AppExit {
     .init_resource::<run::RunArt>()
     .init_resource::<hud::Letters>()
     .add_message::<Happened>()
+    .add_message::<game::Finished>()
     .add_message::<Pick>()
     .add_message::<drag::Dropped>()
     .add_systems(Startup, (look, hud::set_up))

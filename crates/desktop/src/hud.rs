@@ -2,7 +2,7 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
-use icebreach_engine::{DecisionKind, Side, cards};
+use icebreach_engine::{DamageKind, DecisionKind, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::{count, numbers_line, type_line};
 
@@ -792,7 +792,7 @@ pub fn pop(
 ) {
     if happened
         .read()
-        .any(|Happened(beat)| beat.kind == BeatKind::CoreDamage)
+        .any(|Happened(beat)| beat.kind == BeatKind::Damage(DamageKind::Core))
     {
         *left = 1.0;
     }
@@ -1526,13 +1526,10 @@ pub fn hurt(
     mut edge: Single<&mut BorderColor, With<Hurt>>,
     mut left: Local<f32>,
 ) {
-    if happened.read().any(|Happened(beat)| {
-        let damage = matches!(
-            beat.kind,
-            BeatKind::NetDamage | BeatKind::MeatDamage | BeatKind::CoreDamage
-        );
-        damage && beat.amount > 0
-    }) {
+    if happened
+        .read()
+        .any(|Happened(beat)| matches!(beat.kind, BeatKind::Damage(_)) && beat.amount > 0)
+    {
         *left = 1.0;
     }
     if *left > 0.0 {

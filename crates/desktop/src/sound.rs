@@ -2,10 +2,10 @@
 
 use bevy::audio::Volume;
 use bevy::prelude::*;
-use icebreach_engine::Side;
+use icebreach_engine::{DamageKind, Side};
 use icebreach_play::show::{Beat, BeatKind};
 
-use crate::game::{Happened, Screen, Table};
+use crate::game::{Finished, Happened, Screen, Table};
 
 /// How loud something is, as the player chose.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -168,7 +168,7 @@ impl Sound {
             BeatKind::Trashed | BeatKind::TrashedFromDeck | BeatKind::Discarded => Self::Trash,
             BeatKind::Rezzed if beat.ice.is_some() => Self::RezIce,
             BeatKind::Rezzed => Self::Rez,
-            BeatKind::Turn if beat.runner == (you == Side::Runner) => Self::Turn,
+            BeatKind::Turn if beat.is_by(you) => Self::Turn,
             BeatKind::RunBegan => Self::Run,
             BeatKind::IceEncountered => Self::Encounter,
             BeatKind::SubroutineBroken => Self::Broken,
@@ -180,9 +180,9 @@ impl Sound {
             BeatKind::JackedOut => Self::JackOut,
             // How many of the runs were successful.
             BeatKind::RunEnded if !some => Self::JackOut,
-            BeatKind::NetDamage if some => Self::NetDamage,
-            BeatKind::MeatDamage if some => Self::MeatDamage,
-            BeatKind::CoreDamage if some => Self::CoreDamage,
+            BeatKind::Damage(DamageKind::Net) if some => Self::NetDamage,
+            BeatKind::Damage(DamageKind::Meat) if some => Self::MeatDamage,
+            BeatKind::Damage(DamageKind::Core) if some => Self::CoreDamage,
             BeatKind::TagsTaken if some => Self::Tag,
             BeatKind::Stolen => Self::Steal,
             BeatKind::Scored if you == Side::Corp => Self::OwnScore,
@@ -218,15 +218,14 @@ const THEIRS: f32 = 0.6;
 /// The same sound twice within this many seconds is heard once.
 const TOGETHER: f32 = 0.06;
 
-/// Every sound, kept ready so that none comes late.
+/// Every sound in the order of `Sound`, kept ready so that none comes late.
 #[derive(Resource)]
-struct Sounds(Vec<(Sound, Handle<AudioSource>)>);
+struct Sounds([Handle<AudioSource>; Sound::ALL.len()]);
 
 impl FromWorld for Sounds {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>();
-        let ready = Sound::ALL.map(|sound| (sound, assets.load(sound.file())));
-        Self(ready.into())
+        Self(Sound::ALL.map(|sound| assets.load(sound.file())))
     }
 }
 
@@ -284,8 +283,8 @@ fn sound(
     volumes: Res<Volumes>,
     sounds: Res<Sounds>,
     mut happened: MessageReader<Happened>,
+    mut finished: MessageReader<Finished>,
     mut last: Local<Option<(Sound, f32)>>,
-    mut over: Local<bool>,
     mut chosen: Local<Option<Loudness>>,
 ) {
     let you = table.scene.you;
@@ -300,15 +299,12 @@ fn sound(
         if together || sound.repeats(before.map(|(it, _)| it)) {
             continue;
         }
-        let mine = beat.runner == (you == Side::Runner);
-        let quiet = sound.common() && !mine;
+        let quiet = sound.common() && !beat.is_by(you);
         heard.push((sound, if quiet { THEIRS } else { 1.0 }));
     }
-    let ended = table.on == Screen::Game && table.scene.ending.is_some();
-    if ended && !*over {
-        heard.push((if table.won() { Sound::Win } else { Sound::Lose }, 1.0));
+    for &Finished { won } in finished.read() {
+        heard.push((if won { Sound::Win } else { Sound::Lose }, 1.0));
     }
-    *over = ended;
     // Whoever changes how loud it is wants to know how loud that is.
     let before = chosen.replace(volumes.effects);
     if before.is_some_and(|before| before != volumes.effects) {
@@ -319,12 +315,10 @@ fn sound(
         return;
     }
     for (sound, how) in heard {
-        if let Some((_, source)) = sounds.0.iter().find(|(it, _)| *it == sound) {
-            commands.spawn((
-                AudioPlayer(source.clone()),
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(loud * how)),
-            ));
-        }
+        commands.spawn((
+            AudioPlayer(sounds.0[sound as usize].clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(loud * how)),
+        ));
     }
 }
 
@@ -351,7 +345,8 @@ mod tests {
     #[test]
     fn every_sound_is_there_and_can_be_played() {
         let mut files = BTreeSet::from(["sounds/city.ogg".to_owned()]);
-        for sound in Sound::ALL {
+        for (place, sound) in Sound::ALL.into_iter().enumerate() {
+            assert_eq!(sound as usize, place);
             assert!(length(sound.file()) > 0, "{sound:?}");
             files.insert(sound.file().to_owned());
         }

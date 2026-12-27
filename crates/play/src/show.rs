@@ -506,9 +506,7 @@ pub enum BeatKind {
     RunEnded,
     Recovered,
     LookedUp,
-    NetDamage,
-    MeatDamage,
-    CoreDamage,
+    Damage(DamageKind),
 }
 
 /// Something that happened, for the table to animate.
@@ -541,6 +539,13 @@ pub struct Beat {
     /// Everything that had happened by then.
     #[serde(skip)]
     pub log: Log,
+}
+
+impl Beat {
+    /// Whether this side did it.
+    pub fn is_by(&self, side: Side) -> bool {
+        self.runner == (side == Side::Runner)
+    }
 }
 
 /// What the Corp sees of its own hand, and of the Runner's cards that are not
@@ -1605,15 +1610,15 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             amount,
             cards,
         } => {
-            let (kind, word) = match kind {
-                DamageKind::Net => (BeatKind::NetDamage, "net"),
-                DamageKind::Meat => (BeatKind::MeatDamage, "meat"),
-                DamageKind::Core => (BeatKind::CoreDamage, "core"),
+            let word = match kind {
+                DamageKind::Net => "net",
+                DamageKind::Meat => "meat",
+                DamageKind::Core => "core",
             };
             Beat {
                 cards: names(cards),
                 say: format!("{amount} {word} damage trashed {}", list(&titles(cards))),
-                ..plain(kind, Side::Runner, *amount)
+                ..plain(BeatKind::Damage(*kind), Side::Runner, *amount)
             }
         }
         Event::TagsTaken { amount } => Beat {

@@ -167,8 +167,8 @@ def chatter(long, step, low, high, on=0.75):
     return fade(tone * np.convolve(there, np.ones(48) / 48, "same"))
 
 
-def static(long, middle, wide, decay, hold=6):
-    return crush(noise(long, lambda t, f: band(f, middle, wide) * np.exp(-t / decay)), hold, 4)
+def static(long, middle, wide, decay):
+    return crush(noise(long, lambda t, f: band(f, middle, wide) * np.exp(-t / decay)), 6, 4)
 
 
 # --- What several sounds share.
