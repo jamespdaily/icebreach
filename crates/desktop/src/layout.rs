@@ -731,46 +731,63 @@ struct Row {
 }
 
 /// Icebreakers and other programs, nearest to the servers, over hardware and
-/// resources. Few cards lie in one row and are large; many shrink to make room.
+/// resources. Few cards, or those of only one of these rows, lie in one row. They
+/// are large, and shrink to make room.
 fn rows(kinds: &[Vec<Copies>; 4], layout: &Layout) -> (f32, Vec<Row>) {
     const BETWEEN_KINDS: f32 = 0.34;
     const ONE_ROW: usize = 6;
-    let (left, right) = layout.rig;
-    let one_row = kinds.iter().map(Vec::len).sum::<usize>() <= ONE_ROW;
-    // Those of one column begin at the same place.
-    let (columns, widest, (upper, lower)): (&[&[usize]], _, _) = if one_row {
-        (&[&[0], &[1], &[2], &[3]], layout.rig_widest.0, (0.0, 0.0))
+    let any = |row: &[usize]| row.iter().any(|&kind| !kinds[kind].is_empty());
+    let few = kinds.iter().map(Vec::len).sum::<usize>() <= ONE_ROW;
+    let one_row = few || !any(&[0, 1]) || !any(&[2, 3]);
+    let (upper, lower) = layout.rig_rows;
+    let (in_rows, widest): (&[(&[usize], f32)], f32) = if one_row {
+        (&[(&[0, 1, 2, 3], 0.0)], layout.rig_widest.0)
     } else {
-        (&[&[0, 2], &[1, 3]], layout.rig_widest.1, layout.rig_rows)
+        (&[(&[0, 1], upper), (&[2, 3], lower)], layout.rig_widest.1)
     };
-    let columns: Vec<&[usize]> = columns
+    let cards = |kind: usize| kinds[kind].iter().map(copies_wide).sum::<f32>();
+    let gaps = |kind: usize| GAP * kinds[kind].len().saturating_sub(1) as f32;
+    let breaks = |row: &[usize]| {
+        let there = row.iter().filter(|&&kind| !kinds[kind].is_empty()).count();
+        BETWEEN_KINDS * there.saturating_sub(1) as f32
+    };
+
+    let (left, right) = layout.rig;
+    let room = right - left;
+    let fits = |row: &[usize]| {
+        let between = row.iter().map(|&kind| gaps(kind)).sum::<f32>() + breaks(row);
+        (room - between) / row.iter().map(|&kind| cards(kind)).sum::<f32>().max(1.0)
+    };
+    let width = in_rows
         .iter()
-        .copied()
-        .filter(|column| column.iter().any(|&kind| !kinds[kind].is_empty()))
-        .collect();
-    let breaks = BETWEEN_KINDS * columns.len().saturating_sub(1) as f32;
-    let wide = |width: f32, kind: &Vec<Copies>| {
-        let cards: f32 = kind.iter().map(copies_wide).sum();
-        cards * width + GAP * kind.len().saturating_sub(1) as f32
-    };
-    let across = |width: f32, column: &[usize]| {
-        let each = column.iter().map(|&kind| wide(width, &kinds[kind]));
-        each.fold(0.0, f32::max)
-    };
-    let whole = |width| columns.iter().map(|it| across(width, it)).sum::<f32>() + breaks;
-    // Which kind of a column is wider can depend on how wide a card is.
-    let width = (0..=100)
-        .map(|less| widest * (1.0 - 0.008 * less as f32))
-        .find(|width| whole(*width) <= right - left)
-        .unwrap_or(0.2 * widest);
-    let mut x = (left + right - whole(width)) / 2.0;
+        .map(|(row, _)| fits(row))
+        .fold(widest, f32::min);
+    let wide = |kind: usize| cards(kind) * width + gaps(kind);
+
+    // What is below something else begins where that does, if there is room.
+    let columns = [wide(0).max(wide(2)), wide(1).max(wide(3))];
+    let second = columns[0] + BETWEEN_KINDS;
+    let aligned = !one_row && any(&[0, 2]) && any(&[1, 3]) && second + columns[1] <= room;
     let mut rows = Vec::new();
-    for column in columns {
-        for (&kind, off) in column.iter().zip([upper, lower]) {
+    for (row, off) in in_rows {
+        let whole = if aligned {
+            second + columns[1]
+        } else {
+            row.iter().map(|&kind| wide(kind)).sum::<f32>() + breaks(row)
+        };
+        let begins = (left + right - whole) / 2.0;
+        let mut x = begins;
+        for (column, &kind) in row.iter().enumerate() {
+            if kinds[kind].is_empty() {
+                continue;
+            }
+            if aligned && column == 1 {
+                x = begins + second;
+            }
             let y = layout.rig_y + off;
             rows.push(Row { kind, left: x, y });
+            x += wide(kind) + BETWEEN_KINDS;
         }
-        x += across(width, column) + BETWEEN_KINDS;
     }
     (width, rows)
 }
@@ -1120,6 +1137,39 @@ mod tests {
             let places = rig(&[breaker(0), apart], BOTH[0]);
             assert!(!overlap(&places[0], &places[1], CARD));
         }
+    }
+
+    #[test]
+    fn cards_only_shrink_where_there_is_no_room() {
+        let layout = BOTH[0];
+        let some = |kinds: &[(&'static str, usize)]| {
+            let kinds = kinds.iter();
+            let each = kinds.flat_map(|&(kind, count)| std::iter::repeat_n(kind, count));
+            let cards = each.enumerate().map(|(id, kind)| named(id, kind));
+            rig(&cards.collect::<Vec<_>>(), layout)
+        };
+        // No row is left empty.
+        for only in [
+            some(&[("Resource", 7)]),
+            some(&[("Icebreaker", 3), ("Program", 4)]),
+            some(&[("Hardware", 1), ("Resource", 6)]),
+        ] {
+            assert!(only.iter().all(|place| place.at.y == layout.rig_y));
+            assert!(only[0].width > layout.rig_widest.1);
+        }
+        // Those in one row take no room from the other.
+        let apart = some(&[("Icebreaker", 5), ("Resource", 8)]);
+        assert_eq!(apart[0].width, layout.rig_widest.1);
+        // Hardware begins where the icebreakers do, and resources where the other
+        // programs do.
+        let all = some(&[
+            ("Icebreaker", 3),
+            ("Program", 2),
+            ("Hardware", 1),
+            ("Resource", 3),
+        ]);
+        assert_eq!(all[0].at.x, all[5].at.x);
+        assert_eq!(all[3].at.x, all[6].at.x);
     }
 
     #[test]
