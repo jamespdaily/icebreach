@@ -148,8 +148,8 @@ static RUNNERS: Layout = Layout {
     root_y: 3.10,
     root: 0.77,
     names: 0.28,
-    // Right of what both sides have.
-    rig: (-3.72, 5.3),
+    // Right of what both sides have, and left of the stolen agendas.
+    rig: (-3.72, 4.85),
     rig_y: -1.32,
     rig_widest: (1.08, 0.76),
     rig_rows: (0.58, -0.56),
@@ -1233,6 +1233,7 @@ mod tests {
             assert!(runners.stolen.x + reach < edge, "stolen: {count}");
             assert!(corps.stolen.x + reach < corps.rig.0, "stolen: {count}");
         }
+        assert!(runners.rig.1 < runners.stolen.x - 0.28);
         assert!(corps.servers.1 < corps.lasting.x - 0.28);
         assert!(corps.lasting.x + 0.28 < corps.scored.x - 0.28);
         assert!(runners.lasting.x + 0.28 < runners.servers.0);

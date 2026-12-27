@@ -5,11 +5,13 @@ use bevy::prelude::*;
 use icebreach_play::show::{BeatKind, Name};
 
 use crate::cards::{Card, CardArt};
+use crate::choices::PANEL_WIDE;
 use crate::game::{Happened, Table};
+use crate::hud::HEIGHT as SCREEN;
 use crate::layout::{CARD, ICE, Lane, Layout, Zone};
-use crate::log::{EDGE, Opened};
+use crate::log::{self, Opened};
 use crate::mesh::Shape;
-use crate::table::{Furniture, HALF_TURN, Soft, at, ease, glow, seen, shine};
+use crate::table::{Furniture, HALF_TURN, Soft, VIEW, at, ease, glow, seen, shine};
 use crate::theme::Theme;
 
 /// How wide the ice is thrown up, and how tall.
@@ -17,8 +19,8 @@ pub const WIDTH: f32 = 2.1;
 pub const HEIGHT: f32 = WIDTH * ICE;
 /// Where its words begin, from its middle.
 pub const BESIDE: f32 = WIDTH / 2.0 + 0.24;
-/// How much room there is for them.
-const WORDS: f32 = 3.0;
+/// How much room they need, from its edge.
+const WORDS: f32 = 0.3 + PANEL_WIDE / SCREEN * VIEW.y;
 /// Where the first subroutine is from its middle, and the next from there.
 fn bar_z(number: usize) -> f32 {
     -0.06 + 0.37 * number as f32
@@ -265,7 +267,12 @@ pub fn project(
         return;
     };
     let (last, y) = layout.hologram;
-    let x = stands(lane, last, log.0) / NEARER;
+    let edge = if log.0 {
+        log::free(layout.you)
+    } else {
+        VIEW.x / 2.0
+    };
+    let x = stands(lane, last, edge) / NEARER;
     let colour = cards.glow_of(ice.name);
     let unbroken = (0..ice.subroutines.len()).filter(|&at| run.broken.get(at) != Some(&true));
     if let Some(hologram) = standing {
@@ -290,20 +297,18 @@ pub fn project(
 }
 
 /// Where ice is thrown up, from left to right: beside its lane and clear of it,
-/// with room to the right for its words, and clear of the log if that is open.
-fn stands(lane: Lane, last: f32, log: bool) -> f32 {
+/// with room for its words before this edge. It covers some of its lane if there is
+/// no room beside it.
+fn stands(lane: Lane, last: f32, edge: f32) -> f32 {
     let half = WIDTH * NEARER / 2.0;
     let aside = lane.width / 2.0 + 0.1 + half;
     let (right, left) = (lane.x + aside, lane.x - aside - WORDS);
-    let most = if log {
-        EDGE - 0.1 - half - WORDS
-    } else {
-        f32::MAX
-    };
+    let least = half + 0.1 - VIEW.x / 2.0;
+    let most = edge - 0.1 - half - WORDS;
     if lane.x < last && right <= most {
         right
     } else {
-        left.min(most)
+        left.min(most).max(least)
     }
 }
 
@@ -469,6 +474,29 @@ pub fn fly(
         place.rotate_y(step * 5.0);
         if shard.left < 0.3 {
             place.scale *= 1.0 - (step * 6.0).min(0.9);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use icebreach_engine::Side;
+
+    use super::*;
+    use crate::layout::Layout;
+
+    #[test]
+    fn ice_and_its_words_stay_on_the_screen() {
+        let half = WIDTH * NEARER / 2.0;
+        for you in [Side::Runner, Side::Corp] {
+            let layout = Layout::of(you);
+            for edge in [VIEW.x / 2.0, log::free(you)] {
+                for lane in (3..=12).flat_map(|servers| layout.lanes(servers)) {
+                    let x = stands(lane, layout.hologram.0, edge);
+                    assert!(x - half > -VIEW.x / 2.0, "{you:?} {lane:?}: {x}");
+                    assert!(x + half + WORDS < edge, "{you:?} {lane:?}: {x}");
+                }
+            }
         }
     }
 }

@@ -14,17 +14,20 @@ use crate::cards::{Card, CardArt, Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
 use crate::game::{Go, Pick, Playback, Preview, Table};
 use crate::hud::{
-    INK, LIME, Letters, PANEL, Pin, RED, Redrawn, SOFT, Size, backed, light, plate, side_by_side,
+    HEIGHT as SCREEN, INK, LIME, Letters, PANEL, Pin, RED, Redrawn, SOFT, Size, backed, light,
+    plate, side_by_side,
 };
 use crate::layout::{Grip, Layout};
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram};
-use crate::table::{TEAL, at, seen};
+use crate::table::{TEAL, VIEW, at, seen};
 use crate::theme::Theme;
 
 /// More answers than this stand in several columns.
 const MOST_ANSWERS: usize = 4;
 /// How wide a panel is, for each column.
-const PANEL_WIDE: f32 = 420.0;
+pub const PANEL_WIDE: f32 = 420.0;
+/// How low on the table one may end.
+const FOOT: f32 = -3.92;
 /// How much of its node's height a key fills. The rest is for its glow.
 const FILLED: f32 = 0.70;
 
@@ -447,26 +450,35 @@ impl Pen<'_> {
     fn question(
         &self,
         commands: &mut Commands,
-        spot: Vec3,
+        spot: Vec2,
         title: &str,
         detail: &str,
         answers: &[(usize, &Shown)],
     ) {
+        let columns = answers.len().div_ceil(MOST_ANSWERS).max(1);
+        // It begins at the spot, or as much higher as it takes to end on the screen.
+        let foot = at(spot.x, FOOT, 0.0);
         commands
-            .spawn(hung(spot, Vec2::ZERO, AlignItems::Start))
+            .spawn(hung(foot, Vec2::new(0.0, -1.0), AlignItems::Start))
+            .insert(Node {
+                position_type: PositionType::Absolute,
+                min_height: px((spot.y - FOOT) / VIEW.y * SCREEN),
+                ..column(AlignItems::Start, 0.0)
+            })
             .with_children(|over| {
-                over.spawn(panel(answers.len())).with_children(|panel| {
+                over.spawn(panel(columns)).with_children(|panel| {
                     let colour = light(self.theme.clicks());
                     panel
                         .spawn(row(colour))
                         .with_children(|words| self.heading(words, Size::Title, title, detail));
-                    self.answers(panel, answers);
+                    self.answers(panel, answers, MOST_ANSWERS);
                 });
             });
     }
 
-    /// A line for each answer. The first is what the player will usually want.
-    fn answers(&self, panel: &mut ChildSpawnerCommands, answers: &[(usize, &Shown)]) {
+    /// A line for each answer, this many in a column. The first is what the player
+    /// will usually want.
+    fn answers(&self, panel: &mut ChildSpawnerCommands, answers: &[(usize, &Shown)], most: usize) {
         panel.spawn((
             Node {
                 height: px(1),
@@ -479,7 +491,7 @@ impl Pen<'_> {
         panel
             .spawn((Node::default(), Pickable::IGNORE))
             .with_children(|columns| {
-                for (i, some) in answers.chunks(MOST_ANSWERS).enumerate() {
+                for (i, some) in answers.chunks(most).enumerate() {
                     let node = Node {
                         width: px(PANEL_WIDE),
                         ..column(AlignItems::Stretch, ROWS_APART)
@@ -621,9 +633,8 @@ fn band_node() -> Node {
 }
 
 /// One dark sheet behind everything there is to say and do about one thing, with
-/// room for this many answers. Each line in it has a bar of light at its left.
-fn panel(answers: usize) -> impl Bundle {
-    let columns = answers.div_ceil(MOST_ANSWERS).max(1);
+/// this many columns of answers. Each line in it has a bar of light at its left.
+fn panel(columns: usize) -> impl Bundle {
     let stops = [(1.0, 0.0), (1.0, 80.0), (0.94, 100.0)];
     let stops = stops.map(|(dark, along)| ColorStop::percent(PANEL.with_alpha(dark), along));
     (
@@ -707,7 +718,6 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         return;
     };
     let layout = table.layout();
-    let lines_at = at(layout.lines.x, layout.lines.y, 0.0);
     let options = prompt.options.iter().enumerate();
     if let Some(card) = &table.menu {
         let uses: Vec<_> = options
@@ -720,7 +730,7 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         } else {
             ("Choose one", "")
         };
-        pen.question(commands, lines_at, title, detail, &uses);
+        pen.question(commands, layout.lines, title, detail, &uses);
         keys(commands, table, None, &[], pen);
         return;
     }
@@ -754,7 +764,13 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
             lines.append(&mut going_on);
             lines.sort_by_key(|(number, _)| *number);
         }
-        pen.question(commands, lines_at, &prompt.title, &prompt.detail, &lines);
+        pen.question(
+            commands,
+            layout.lines,
+            &prompt.title,
+            &prompt.detail,
+            &lines,
+        );
         keys(commands, table, None, &going_on, pen);
     }
 }
@@ -787,7 +803,8 @@ fn about_ice(table: &Table, run: &RunShown, prompt: &Prompt) -> Vec<(usize, Show
 /// A way to break ice with a short name. Which subroutines it means is marked on
 /// those; `broken` is which of them already are.
 fn short(option: &Shown, broken: &[bool]) -> Shown {
-    let breaks = option.breaks.iter().flatten().filter(|breaks| **breaks);
+    let breaks = option.breaks.iter().flatten().zip(broken);
+    let breaks = breaks.filter(|(breaks, broken)| **breaks && !**broken);
     let left = broken.iter().filter(|broken| !**broken).count();
     let label = match (breaks.count(), left) {
         (_, 1) if broken.len() == 1 => "Break it",
@@ -950,7 +967,7 @@ pub fn ice(commands: &mut Commands, table: &Table, busy: bool, art: &CardArt, pe
         ))
         .remove::<Pin>()
         .with_children(|beside| {
-            beside.spawn(panel(answers.len())).with_children(|panel| {
+            beside.spawn(panel(1)).with_children(|panel| {
                 panel.spawn(row(colour)).with_children(|name| {
                     name.spawn(l.text(ice.title, Size::Title, INK));
                     let about = format!("{}, strength {}", ice.kind, ice.strength);
@@ -977,7 +994,7 @@ pub fn ice(commands: &mut Commands, table: &Table, busy: bool, art: &CardArt, pe
                         });
                     }
                 }
-                pen.answers(panel, &answers);
+                pen.answers(panel, &answers, answers.len());
             });
         });
 }
@@ -995,10 +1012,9 @@ fn subroutine(
 ) {
     let marked = breaking.and_then(|(prompt, way)| prompt.options[way?].breaks.as_deref());
     let breaks = marked.is_some_and(|marked| marked[number]);
-    let other = breaking.filter(|_| !broken).and_then(|(prompt, way)| {
-        let other = prompt.way_changing(way, number);
-        (other != way).then_some((prompt, other))
-    });
+    let other = breaking
+        .filter(|_| !broken)
+        .and_then(|(prompt, way)| Some((prompt, prompt.way_changing(way, number)?)));
     let mut line = panel.spawn((
         Subroutine { number, broken },
         row_node(),
@@ -1184,6 +1200,23 @@ mod tests {
     use bevy::picking::pointer::{Location, PointerId};
 
     use super::*;
+
+    #[test]
+    fn a_way_to_break_counts_only_what_still_stands() {
+        let named = |breaks: [bool; 4], broken: [bool; 4]| {
+            let way = Shown {
+                breaks: Some(breaks.to_vec()),
+                ..Shown::default()
+            };
+            short(&way, &broken).label
+        };
+        // A way also says what was broken before.
+        let one_broken = [true, false, false, false];
+        assert_eq!(named([true; 4], one_broken), "Break the rest");
+        assert_eq!(named([true, true, true, false], one_broken), "Break two");
+        assert_eq!(named([true, true, false, false], one_broken), "Break one");
+        assert_eq!(named([true; 4], [false; 4]), "Break all");
+    }
 
     #[test]
     fn only_the_first_button_picks() {

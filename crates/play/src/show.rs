@@ -295,16 +295,16 @@ impl Prompt {
 
     /// The way most like this one that breaks a subroutine it leaves, or leaves
     /// one it breaks. Without a way nothing is broken, and that is also what is
-    /// left when there is no such way.
+    /// left when nothing else leaves it. `None` if it cannot be broken.
     #[must_use]
-    pub fn way_changing(&self, way: Option<usize>, subroutine: usize) -> Option<usize> {
+    pub fn way_changing(&self, way: Option<usize>, subroutine: usize) -> Option<Option<usize>> {
         let from = way.map(|way| &self.options[way]);
         let breaks = from.and_then(|from| from.breaks.as_deref());
         let broken = |number: usize| breaks.is_some_and(|breaks| breaks[number]);
         let others = self
             .ways()
             .filter(|(_, other)| other[subroutine] != broken(subroutine));
-        others
+        let nearest = others
             .min_by_key(|(number, other)| {
                 let changed = other.iter().enumerate();
                 let changed = changed.filter(|(n, breaks)| **breaks != broken(*n)).count();
@@ -315,7 +315,8 @@ impl Prompt {
                     *number,
                 )
             })
-            .map(|(number, _)| number)
+            .map(|(number, _)| number);
+        (nearest.is_some() || broken(subroutine)).then_some(nearest)
     }
 }
 
@@ -1711,16 +1712,23 @@ mod tests {
         };
         assert_eq!(prompt.ways().count(), 4);
         // With the same card if that can do it.
-        assert_eq!(prompt.way_changing(Some(0), 1), Some(2));
-        assert_eq!(prompt.way_changing(Some(1), 1), Some(3));
-        assert_eq!(prompt.way_changing(Some(3), 1), Some(1));
+        assert_eq!(prompt.way_changing(Some(0), 1), Some(Some(2)));
+        assert_eq!(prompt.way_changing(Some(1), 1), Some(Some(3)));
+        assert_eq!(prompt.way_changing(Some(3), 1), Some(Some(1)));
         // Nothing breaks only the second: leaving the first leaves both, and
         // breaking the second breaks both.
-        assert_eq!(prompt.way_changing(Some(0), 0), None);
-        assert_eq!(prompt.way_changing(None, 0), Some(2));
-        assert_eq!(prompt.way_changing(None, 1), Some(0));
+        assert_eq!(prompt.way_changing(Some(0), 0), Some(None));
+        assert_eq!(prompt.way_changing(None, 0), Some(Some(2)));
+        assert_eq!(prompt.way_changing(None, 1), Some(Some(0)));
         // Back to breaking nothing.
-        assert_eq!(prompt.way_changing(Some(2), 0), None);
+        assert_eq!(prompt.way_changing(Some(2), 0), Some(None));
+        // Nothing breaks the second here, whatever is marked.
+        let first_only = Prompt {
+            options: prompt.options[2..].to_vec(),
+            ..prompt
+        };
+        assert_eq!(first_only.way_changing(Some(0), 1), None);
+        assert_eq!(first_only.way_changing(None, 1), None);
     }
 
     #[test]

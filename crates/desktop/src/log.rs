@@ -28,11 +28,27 @@ const SECRET: Color = Color::srgb(1.0, 0.87, 0.50);
 /// How far one notch of the wheel goes.
 const NOTCH: f32 = 100.0;
 
-/// How far the panel is from the right of the screen, and how wide it is.
-const RIGHT: f32 = 18.0;
+/// How wide the panel is, and how far from the top of the screen.
 const WIDE: f32 = 392.0;
-/// How far across the table it reaches.
-pub const EDGE: f32 = VIEW.x / 2.0 - (RIGHT + WIDE) / HEIGHT * VIEW.y;
+const TOP: f32 = 76.0;
+
+/// How far it is from the right of the screen, and how tall: clear of the keys that
+/// end the turn or go on, which are higher up for the Corp.
+const fn place(you: Side) -> (f32, f32) {
+    match you {
+        Side::Runner => (18.0, 420.0),
+        Side::Corp => (300.0, 364.0),
+    }
+}
+
+/// How far across the table there is room for ice that is being faced while the
+/// panel is open. For the Corp that is all lower than the panel.
+pub const fn free(you: Side) -> f32 {
+    match you {
+        Side::Runner => VIEW.x / 2.0 - (place(you).0 + WIDE) / HEIGHT * VIEW.y,
+        Side::Corp => VIEW.x / 2.0,
+    }
+}
 
 /// Whether the panel is open.
 #[derive(Resource, Default)]
@@ -107,7 +123,7 @@ pub fn draw(
             button(&mut commands, opened.0);
         }
         if playing && opened.0 {
-            *list = Some(panel(&mut commands, l));
+            *list = Some(panel(&mut commands, table.scene.you, l));
         }
     } else if !table.is_changed() {
         return;
@@ -159,19 +175,18 @@ fn button(commands: &mut Commands, opened: bool) {
 }
 
 /// The empty panel. Returns what the turns go into.
-fn panel(commands: &mut Commands, l: &Letters) -> Entity {
-    // Down to the key that ends the turn.
-    const SIZE: Vec2 = Vec2::new(WIDE, 572.0);
-    const TOP: f32 = 54.0;
+fn panel(commands: &mut Commands, you: Side, l: &Letters) -> Entity {
+    const NAME: f32 = 54.0;
+    let (right, tall) = place(you);
     let mut list = Entity::PLACEHOLDER;
     commands
         .spawn((
             Panel,
             Node {
-                width: px(SIZE.x),
-                height: px(SIZE.y),
+                width: px(WIDE),
+                height: px(tall),
                 border: UiRect::left(px(4)),
-                ..spot_right(RIGHT, 76.0)
+                ..spot_right(right, TOP)
             },
             BackgroundColor(PANEL.with_alpha(0.985)),
             BorderColor::all(light(TEAL)),
@@ -182,7 +197,7 @@ fn panel(commands: &mut Commands, l: &Letters) -> Entity {
                 .spawn((
                     Node {
                         width: percent(100),
-                        height: px(TOP),
+                        height: px(NAME),
                         padding: UiRect::axes(px(16), px(0)),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::SpaceBetween,
@@ -194,8 +209,8 @@ fn panel(commands: &mut Commands, l: &Letters) -> Entity {
                     top.spawn(l.text("Log", Size::Figure, INK));
                     top.spawn(l.text("L to close", Size::Small, SOFT));
                 });
-            let size = Vec2::new(SIZE.x - 4.0, SIZE.y - TOP);
-            list = scrolled(panel, Vec2::new(0.0, TOP), size, true);
+            let size = Vec2::new(WIDE - 4.0, tall - NAME);
+            list = scrolled(panel, Vec2::new(0.0, NAME), size, true);
         });
     list
 }
