@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use icebreach_engine::{Event, IceKind, Replay, ServerId, Side, Subtype, WinReason, cards};
+use icebreach_engine::{Event, IceKind, Replay, ServerId, Side, WinReason, cards};
 
 use crate::scoreboard::{Played, Rate, play_and_tell};
 use crate::show::Name;
@@ -15,6 +15,9 @@ use crate::{Decklist, Effort, Players, Thinker};
 
 /// No other games have these numbers.
 const FIRST_SEED: u64 = 1 << 50;
+
+/// Less than this happened by chance.
+const LEAST: u32 = 10;
 
 /// How hard both sides think. Over 200 games this found the same things to be
 /// wrong with a deck as thinking as hard as an opponent does at the table, in a
@@ -42,6 +45,12 @@ impl Stopped {
     #[must_use]
     pub fn share(self) -> f32 {
         self.ended as f32 / self.met.max(1) as f32
+    }
+
+    /// The same, or nothing if it was not met often enough to say.
+    #[must_use]
+    pub fn known_share(self) -> f32 {
+        if self.met < LEAST { 0.0 } else { self.share() }
     }
 
     const fn add(&mut self, more: Self) {
@@ -256,14 +265,16 @@ impl Losses {
     pub const fn all(self) -> usize {
         self.agendas + self.flatlined + self.decked + self.other
     }
+
+    /// Whether flatlines are worth doing something about.
+    #[must_use]
+    pub const fn has_many_flatlines(self) -> bool {
+        self.flatlined >= 5 && self.flatlined * 4 >= self.all()
+    }
 }
 
 /// The kinds of ice that a deck has to get past.
-pub const KINDS_OF_ICE: [(IceKind, Subtype); 3] = [
-    (IceKind::Barrier, Subtype::Barrier),
-    (IceKind::CodeGate, Subtype::CodeGate),
-    (IceKind::Sentry, Subtype::Sentry),
-];
+pub const KINDS_OF_ICE: [IceKind; 3] = [IceKind::Barrier, IceKind::CodeGate, IceKind::Sentry];
 
 /// Every piece of ice that was encountered, and how that went over all games.
 #[must_use]
@@ -279,34 +290,44 @@ pub fn ice_in(bouts: &[Bout]) -> BTreeMap<Name, Stopped> {
 /// more than one.
 #[must_use]
 pub fn by_kind(ice: &BTreeMap<Name, Stopped>) -> [Stopped; 3] {
-    KINDS_OF_ICE.map(|(_, subtype)| {
+    KINDS_OF_ICE.map(|kind| {
         let mut all = Stopped::default();
-        for (_, stopped) in of_kind(ice, subtype) {
+        for (_, stopped) in of_kind(ice, kind) {
             all.add(stopped);
         }
         all
     })
 }
 
-/// The ice with this subtype.
+/// Whether each kind of ice stops the deck clearly more often than the others.
+#[must_use]
+pub fn stands_out(kinds: &[Stopped; 3]) -> [bool; 3] {
+    std::array::from_fn(|number| {
+        let others = (0..kinds.len()).filter(|other| *other != number);
+        let next = others
+            .map(|other| kinds[other].known_share())
+            .fold(0.0, f32::max);
+        kinds[number].ended >= LEAST && kinds[number].share() > next * 1.25
+    })
+}
+
+/// The ice of this kind.
 pub fn of_kind(
     ice: &BTreeMap<Name, Stopped>,
-    subtype: Subtype,
+    kind: IceKind,
 ) -> impl Iterator<Item = (Name, Stopped)> + '_ {
-    let is_one = move |name: &str| cards::find(name).is_some_and(|def| def.is(subtype));
+    let is_one = move |name: &str| cards::find(name).is_some_and(|def| def.is_kind(kind));
     let ice = ice.iter().map(|(name, stopped)| (*name, *stopped));
     ice.filter(move |(name, _)| is_one(name))
 }
 
-/// The agenda points that were stolen from each server in all games, most first.
+/// The agenda points that were stolen from each server in all games.
 #[must_use]
-pub fn stolen_in(bouts: &[Bout]) -> Vec<(ServerId, u32)> {
+pub fn stolen_in(bouts: &[Bout]) -> BTreeMap<ServerId, u32> {
     let mut all = BTreeMap::<_, u32>::new();
     for (server, points) in bouts.iter().flat_map(|bout| &bout.stolen) {
         *all.entry(*server).or_default() += points;
     }
-    let mut all: Vec<_> = all.into_iter().collect();
-    all.sort_by_key(|(_, points)| std::cmp::Reverse(*points));
     all
 }
 
@@ -415,5 +436,17 @@ mod tests {
         let (least, most) = likely(79, 200);
         assert!((least - 0.33).abs() < 0.01 && (most - 0.464).abs() < 0.01);
         assert!(likely(20, 20).1 == 1.0);
+    }
+
+    #[test]
+    fn only_what_is_clearly_worse_stands_out() {
+        let out = |kinds: [u32; 3]| stands_out(&kinds.map(|ended| Stopped { met: 100, ended }));
+        assert_eq!(out([16, 27, 16]), [false, true, false]);
+        assert_eq!(out([16, 18, 16]), [false, false, false]);
+        assert_eq!(out([1, 5, 1]), [false, false, false]);
+        // One that was hardly met says nothing about the others.
+        let once = Stopped { met: 1, ended: 1 };
+        let [many, few] = [90, 30].map(|ended| Stopped { met: 300, ended });
+        assert_eq!(stands_out(&[many, few, once]), [true, false, false]);
     }
 }

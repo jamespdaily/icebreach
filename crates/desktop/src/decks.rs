@@ -9,7 +9,6 @@ use bevy::clipboard::Clipboard;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use bevy::ui_render::prelude::MaterialNode;
 use icebreach_engine::{
     CardDef, CardType, Deck, DeckProblem, Faction, IceKind, Side, Subtype, agenda_points_for, cards,
 };
@@ -29,7 +28,7 @@ use crate::helper::{
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::likes::{Sort, Stats, this_year};
-use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, spot};
+use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, portrait, spot};
 use crate::netrunnerdb::{Paste, Published, Search, Site, State, begins_word, open_page};
 use crate::table::TEAL;
 use crate::theme::{Theme, accent, colour_of};
@@ -218,10 +217,10 @@ impl Bench {
         });
     }
 
-    /// The deck that is being changed, and whose it is.
-    pub fn changing(&self) -> Option<(DeckId, Side, &Decklist)> {
+    /// The deck that is being changed.
+    pub fn changing(&self) -> Option<(DeckId, &Decklist)> {
         let editing = self.editing.as_ref()?;
-        Some((editing.id, side_of(&editing.list), &editing.list))
+        Some((editing.id, &editing.list))
     }
 
     /// Makes it have the same cards as another.
@@ -1191,7 +1190,7 @@ pub fn draw(
                             }
                             None => {
                                 let sure = bench.sure;
-                                what_to_do(panel, id, list, (editing, trying), sure, &mut pen);
+                                what_to_do(panel, id, list, editing, trying, sure, &mut pen);
                             }
                         }
                     }
@@ -1531,18 +1530,8 @@ fn who(
     hexagons: &mut Assets<Hexagon>,
     l: &Letters,
 ) {
-    const REACH: f32 = 54.0;
     let name = identity(list);
-    let picture = portraits.of(name).clone();
-    panel.spawn((
-        MaterialNode(hexagons.add(Hexagon::portrait(accent(name), REACH, picture))),
-        Node {
-            width: px(4.0 * REACH),
-            height: px(4.0 * REACH),
-            ..spot(74.0 - 2.0 * REACH, 78.0 - 2.0 * REACH)
-        },
-        Pickable::IGNORE,
-    ));
+    portrait(panel, name, (74.0, 78.0), 54.0, portraits, hexagons);
     let naming = editing.and_then(|editing| editing.naming.as_ref());
     panel
         .spawn((
@@ -1586,7 +1575,12 @@ fn who(
             if naming.is_some() {
                 words.spawn(l.text("Enter keeps the name", Size::Small, SOFT));
             } else if failed {
-                words.spawn(l.text("This could not be saved", Size::Small, WARNING));
+                words
+                    .spawn(side_by_side(18.0, Node::default()))
+                    .with_children(|line| {
+                        line.spawn(l.text("This could not be saved", Size::Small, WARNING));
+                        link(line, "Copy as text", Act::CopyText, (INK, light(TEAL)), l);
+                    });
             } else if editing.is_some() {
                 words
                     .spawn(side_by_side(18.0, Node::default()))
@@ -1954,7 +1948,8 @@ fn what_to_do(
     panel: &mut ChildSpawnerCommands,
     id: DeckId,
     list: &Decklist,
-    (editing, trying): (Option<&Editing>, bool),
+    editing: Option<&Editing>,
+    trying: bool,
     sure: bool,
     pen: &mut Pen,
 ) {
@@ -1994,14 +1989,18 @@ fn what_to_do(
             large_key(panel, words, pick, pen);
         }
     }
+    // The deck is only changed next to the cards.
+    if trying {
+        return;
+    }
     panel.spawn(side_by_side(0.0, node)).with_children(|keys| {
         let mut small = |words, pick| small_key(keys, words, pick, pen);
         match editing {
             Some(editing) => {
-                if !editing.before.is_empty() && !trying {
+                if !editing.before.is_empty() {
                     small("Undo", Pick::Deck(Act::Undo));
                 }
-                if ready && !trying {
+                if ready {
                     small("Test it", Pick::Deck(Act::Trial(Do::Open)));
                 }
             }

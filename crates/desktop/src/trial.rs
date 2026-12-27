@@ -2,20 +2,20 @@
 //! others while the player watches the results come in, and what gets in its way
 //! is said with a way to do something about it.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use bevy::prelude::*;
-use bevy::ui_render::prelude::MaterialNode;
 use icebreach_engine::{IceKind, ServerId, Side, WinReason, cards};
 use icebreach_play::helper::Need;
 use icebreach_play::show::{Name, title};
-use icebreach_play::text::count;
+use icebreach_play::text::{count, ice_kind};
 use icebreach_play::trial::{
     self, Bout, KINDS_OF_ICE, Losses, Stopped, against, better, by_kind, ice_in, likely, of_kind,
-    stolen_in,
+    stands_out, stolen_in,
 };
 use icebreach_play::{Decklist, Players};
 
@@ -25,12 +25,12 @@ use crate::game::{Pick, Screen, Table};
 use crate::grid::cut;
 use crate::helper::{Topic, called};
 use crate::hud::{INK, LIME, Letters, PANEL, PINK, SOFT, Size, WARNING, light, side_by_side};
-use crate::library::{DeckId, Library, Shelved};
+use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::likes::Sort;
-use crate::menu::{Hexagon, Portraits, identity, page, spot};
+use crate::menu::{Hexagon, Portraits, identity, page, portrait, spot};
 use crate::netrunnerdb::{Search, Site, State};
 use crate::table::TEAL;
-use crate::theme::{Theme, colour_of};
+use crate::theme::{Theme, accent};
 
 /// How many decks one is tried out against.
 const OTHERS: usize = 10;
@@ -107,7 +107,7 @@ pub struct Trials {
     /// The last is the one that is shown.
     all: Vec<Trial>,
     /// The deck there is no trial of yet, because its opponents are not known.
-    waiting: Option<(DeckId, Side, Decklist)>,
+    waiting: Option<(DeckId, Decklist)>,
     playing: Option<Playing>,
 }
 
@@ -117,17 +117,11 @@ fn same_cards(one: &Decklist, other: &Decklist) -> bool {
 }
 
 impl Trial {
-    fn new(
-        deck: DeckId,
-        side: Side,
-        against: Against,
-        list: Decklist,
-        others: Vec<Shelved>,
-    ) -> Self {
+    fn new(deck: DeckId, against: Against, list: Decklist, others: Vec<Shelved>) -> Self {
         let bouts = Vec::new();
         Self {
             deck,
-            side,
+            side: side_of(&list),
             against,
             others,
             now: Tested { list, bouts },
@@ -146,6 +140,8 @@ impl Trial {
             && same_cards(&before.list, list)
         {
             std::mem::swap(&mut self.now, before);
+            // Those of the change may have hardly begun.
+            self.before.take_if(|before| before.bouts.len() < ENOUGH);
         } else {
             let list = list.clone();
             let bouts = Vec::new();
@@ -226,11 +222,10 @@ impl Trial {
     }
 
     /// The games before the change that were played again since.
-    fn compared(&self) -> Option<Vec<Bout>> {
-        let before = self.before.as_ref()?;
+    fn compared(&self) -> Option<&[Bout]> {
+        let before = &self.before.as_ref()?.bouts;
         let last = self.now.bouts.last()?.number;
-        let same = before.bouts.iter().filter(|bout| bout.number <= last);
-        Some(same.cloned().collect())
+        Some(&before[..before.partition_point(|bout| bout.number <= last)])
     }
 
     /// How a game against one of the others was lost, rather by a flatline.
@@ -255,11 +250,16 @@ impl Trials {
     }
 
     /// Shows the trial of a deck, or prepares a new one.
-    fn open(&mut self, deck: DeckId, side: Side, list: &Decklist) {
+    fn open(&mut self, deck: DeckId, list: &Decklist, library: &Library) {
         self.playing = None;
+        // The player's own decks may have been changed since as well.
+        let own = own(library, side_of(list).opponent());
+        self.all.retain(|trial| {
+            trial.against != Against::Own || trial.deck != deck || trial.others == own
+        });
         let there = |trial: &Trial| trial.deck == deck && trial.against == self.against;
         let Some(place) = self.all.iter().position(there) else {
-            self.waiting = Some((deck, side, list.clone()));
+            self.waiting = Some((deck, list.clone()));
             return;
         };
         self.waiting = None;
@@ -276,21 +276,17 @@ impl Trials {
     /// Finds opponents if there are none yet, and plays on. Returns whether
     /// anything is new.
     fn go_on(&mut self, library: &Library) -> bool {
-        if let Some((deck, side, list)) = &self.waiting {
-            let they = side.opponent();
+        if let Some((deck, list)) = &self.waiting {
+            let they = side_of(list).opponent();
             let (others, heard) = match self.against {
                 Against::Liked => liked(&mut self.site, they),
                 Against::BuiltIn => (Some(mixed(library.built_in(they))), false),
-                Against::Own => {
-                    let own = library.own(they);
-                    let own = own.filter(|(_, list)| list.deck.problems().is_empty());
-                    (Some(own.take(OTHERS).collect()), false)
-                }
+                Against::Own => (Some(own(library, they)), false),
             };
             let Some(others) = others.filter(|others| !others.is_empty()) else {
                 return heard;
             };
-            let trial = Trial::new(*deck, *side, self.against, list.clone(), others);
+            let trial = Trial::new(*deck, self.against, list.clone(), others);
             self.all.push(trial);
             self.waiting = None;
             return true;
@@ -348,8 +344,16 @@ fn liked(site: &mut Site, side: Side) -> (Option<Vec<Shelved>>, bool) {
             let shown = site.found().count();
             (None, site.want_more(shown) || heard)
         }
-        State::Tired | State::All | State::Unreachable => (Some(found), heard),
+        State::Tired | State::All => (Some(found), heard),
+        // The rest may come if it is tried again.
+        State::Unreachable => (None, heard),
     }
+}
+
+/// The player's own decks that can be played.
+fn own(library: &Library, side: Side) -> Vec<Shelved> {
+    let own = library.playable(side).filter(|(id, _)| id.is_own());
+    own.take(OTHERS).collect()
 }
 
 /// The first decks of these, no two with the same identity.
@@ -369,19 +373,16 @@ fn different(decks: impl Iterator<Item = Shelved>) -> Vec<Shelved> {
 
 /// Decks of every faction in turn. The small ones for learning are left out.
 fn mixed(decks: impl Iterator<Item = Shelved>) -> Vec<Shelved> {
-    let faction = |deck: &Shelved| {
-        let identity = cards::find(identity(&deck.1))?;
-        identity.influence_limit?;
-        Some(identity.faction)
-    };
-    let mut before = Vec::new();
+    let mut seen = Vec::new();
     let mut decks: Vec<_> = decks
         .filter_map(|deck| {
-            let faction = faction(&deck)?;
-            before.push((faction, identity(&deck.1)));
-            let mut same: Vec<_> = before.iter().filter(|(it, _)| *it == faction).collect();
-            same.dedup();
-            Some((same.len(), deck))
+            let identity = cards::find(identity(&deck.1))?;
+            identity.influence_limit?;
+            if !seen.contains(&(identity.faction, identity.id)) {
+                seen.push((identity.faction, identity.id));
+            }
+            let same = seen.iter().filter(|(it, _)| *it == identity.faction);
+            Some((same.count(), deck))
         })
         .collect();
     decks.sort_by_key(|(turn, _)| *turn);
@@ -401,20 +402,12 @@ pub fn act(
             continue;
         };
         match what {
-            Do::Open | Do::Against(_) | Do::ChangeBack => {
-                if what == Do::ChangeBack
-                    && let Some(before) = trials.shown().and_then(|trial| trial.before.as_ref())
-                {
+            Do::Open => {}
+            Do::Against(against) => trials.against = against,
+            Do::ChangeBack => {
+                if let Some(before) = trials.shown().and_then(|trial| trial.before.as_ref()) {
                     bench.change_to(&before.list, &mut library);
                 }
-                if let Do::Against(against) = what {
-                    trials.against = against;
-                }
-                let Some((deck, side, list)) = bench.changing() else {
-                    continue;
-                };
-                trials.open(deck, side, list);
-                table.on = Screen::Trial;
             }
             Do::GoOn => {
                 trials.site.go_on();
@@ -426,12 +419,14 @@ pub fn act(
                     }
                     trial.stopped = false;
                 }
+                continue;
             }
             Do::Stop => {
                 trials.playing = None;
                 if let Some(trial) = trials.all.last_mut() {
                     trial.stopped = true;
                 }
+                continue;
             }
             Do::See(number) => {
                 let Some(trial) = trials.shown() else {
@@ -447,7 +442,12 @@ pub fn act(
                     Some(shown) => *table = shown,
                     None => warn!("That game could not be played back"),
                 }
+                continue;
             }
+        }
+        if let Some((deck, list)) = bench.changing() {
+            trials.open(deck, list, &library);
+            table.on = Screen::Trial;
         }
     }
 }
@@ -491,7 +491,7 @@ pub fn draw(
     mut due: Local<bool>,
 ) {
     /// In seconds, as small games end several times a second.
-    const REST: f32 = 0.3;
+    const REST: f32 = 0.5;
     if table.on != Screen::Trial {
         if keys.take().is_some() {
             for (entity, _) in &old {
@@ -593,6 +593,11 @@ impl Head {
                 "The decks that come with Icebreach are always there.",
                 Some(("Try again", Do::GoOn)),
             ),
+            (Against::Liked, state @ (State::All | State::Tired)) => (
+                "No tournament deck that can be played was found",
+                "The decks that come with Icebreach are always there.",
+                (state == State::Tired).then_some(("Look further", Do::GoOn)),
+            ),
             (Against::Liked, _) => ("Looking for decks on NetrunnerDB\u{2026}", "", None),
             (Against::Own, _) => (
                 "None of your own decks can play against it",
@@ -649,9 +654,6 @@ fn over(page: &mut ChildSpawnerCommands, head: &Head, against: Against, pen: &mu
     }
 }
 
-/// What is said about how something was before, if the deck was changed.
-type Was = Option<String>;
-
 struct Brush<'a> {
     portraits: &'a Portraits,
     hexagons: &'a mut Assets<Hexagon>,
@@ -665,7 +667,8 @@ struct Bar {
     name: &'static str,
     long: f32,
     says: String,
-    was: Was,
+    /// How it was before the deck was changed.
+    was: Option<String>,
     out: bool,
 }
 
@@ -701,7 +704,7 @@ impl Brush<'_> {
         };
         let compared = trial.compared();
         for (place, number) in order.into_iter().enumerate() {
-            self.opponent(page, trial, number, place, compared.as_deref());
+            self.opponent(page, trial, number, place, compared);
         }
         if playing || trial.now.bouts.is_empty() {
             block(page, (LEFT, BOXES), Vec2::new(WIDE, 62.0), PANEL);
@@ -713,7 +716,7 @@ impl Brush<'_> {
         for left in [LEFT, SECOND] {
             block(page, (left, BOXES), BOX, PANEL);
         }
-        if let (Some(before), Some(compared)) = (&trial.before, &compared) {
+        if let (Some(before), Some(compared)) = (&trial.before, compared) {
             self.changes(page, trial, before);
             self.effects(page, trial, compared);
         } else {
@@ -779,19 +782,8 @@ impl Brush<'_> {
         }
     }
 
-    fn portrait(&mut self, page: &mut ChildSpawnerCommands, who: Name, place: (f32, f32)) {
-        const REACH: f32 = 34.0;
-        let colour = cards::find(who).map_or(LinearRgba::WHITE, |def| colour_of(def.faction));
-        let picture = self.portraits.of(who).clone();
-        page.spawn((
-            MaterialNode(self.hexagons.add(Hexagon::portrait(colour, REACH, picture))),
-            Node {
-                width: px(4.0 * REACH),
-                height: px(4.0 * REACH),
-                ..spot(place.0 - 2.0 * REACH, place.1 - 2.0 * REACH)
-            },
-            Pickable::IGNORE,
-        ));
+    fn portrait(&mut self, page: &mut ChildSpawnerCommands, who: Name, middle: (f32, f32)) {
+        portrait(page, who, middle, 34.0, self.portraits, self.hexagons);
     }
 
     fn opponent(
@@ -810,7 +802,7 @@ impl Brush<'_> {
         let top = 314.0 + (place / 5) as f32 * 172.0;
         let (_, list) = &trial.others[number];
         let who = identity(list);
-        let colour = cards::find(who).map_or(LinearRgba::WHITE, |def| colour_of(def.faction));
+        let colour = accent(who);
         block(page, (left, top), SIZE, PANEL);
         block(page, (left, top), Vec2::new(4.0, SIZE.y), colour.into());
         self.portrait(page, who, (left + 46.0, top + 46.0));
@@ -937,15 +929,17 @@ impl Brush<'_> {
         let left = LEFT + 22.0;
         let below = (left, BOXES + 82.0);
         if trial.side == Side::Corp {
-            let stolen = stolen_in(bouts);
-            let bars = places(&stolen, None);
-            let says = match (stolen.first(), bars.iter().any(|bar| bar.out)) {
-                (Some((server, _)), true) => {
-                    format!("Most agendas are stolen from {}", server_name(*server))
-                }
-                _ => "Where agendas are stolen".to_owned(),
+            let bars = places(&stolen_in(bouts), None);
+            let says = match bars.iter().find(|bar| bar.out) {
+                Some(bar) => format!("Most agendas are stolen from {}", bar.name),
+                None => "Where agendas are stolen".to_owned(),
             };
-            self.heading(page, LEFT, &says, "Share of the agenda points that were stolen");
+            self.heading(
+                page,
+                LEFT,
+                &says,
+                "Share of the agenda points that were stolen",
+            );
             self.bars(page, below, &bars);
             let act = Act::Suggest(Topic::More(Need::EndsRuns));
             self.link(
@@ -958,11 +952,14 @@ impl Brush<'_> {
         }
         let ice = ice_in(bouts);
         let kinds = by_kind(&ice);
-        let worst =
-            (0..3).max_by(|one, other| kinds[*one].share().total_cmp(&kinds[*other].share()));
+        let worst = (0..3).max_by(|one, other| {
+            kinds[*one]
+                .known_share()
+                .total_cmp(&kinds[*other].known_share())
+        });
         let worst = worst.expect("there are three");
         let bars = kinds_of_ice(&kinds, None);
-        let (kind, subtype) = KINDS_OF_ICE[worst];
+        let kind = KINDS_OF_ICE[worst];
         let says = match kind {
             _ if !bars[worst].out => "What stops its runs",
             IceKind::Barrier => "Barriers stop it",
@@ -976,7 +973,7 @@ impl Brush<'_> {
             "How often each kind of ice ended a run that met it",
         );
         self.bars(page, below, &bars);
-        let mut most: Vec<_> = of_kind(&ice, subtype).collect();
+        let mut most: Vec<_> = of_kind(&ice, kind).collect();
         most.sort_by_key(|(_, stopped)| std::cmp::Reverse(stopped.ended));
         for (number, (name, stopped)) in most.into_iter().take(2).enumerate() {
             let (left, top) = (left + number as f32 * 290.0, BOXES + 194.0);
@@ -995,8 +992,7 @@ impl Brush<'_> {
     fn losses(&mut self, page: &mut ChildSpawnerCommands, trial: &Trial) {
         let bouts = &trial.now.bouts;
         let losses = Losses::of(bouts, trial.side);
-        let ours = trial.side == Side::Runner;
-        let flat = ours && losses.flatlined >= 5 && losses.flatlined * 4 >= losses.all();
+        let flat = trial.side == Side::Runner && losses.has_many_flatlines();
         let lost = |number: &usize| {
             let lost = trial.with(*number, bouts);
             let lost = lost.filter(|bout| {
@@ -1107,10 +1103,13 @@ impl Brush<'_> {
         self.heading(page, SECOND, "What it did", about);
         self.bars(page, below, &bars);
         if trial.side == Side::Runner {
-            let flat = |bouts| Losses::of(bouts, trial.side).flatlined;
+            let flat = |bouts: &[Bout]| {
+                let flatlined = Losses::of(bouts, trial.side).flatlined;
+                percent_of(flatlined as f32 / bouts.len().max(1) as f32)
+            };
             let top = below.1 + 126.0;
             words(page, (below.0, top), "Flatlined", Size::Small, INK, self.l);
-            let now = count(flat(bouts), "time");
+            let now = format!("in {} of the games", flat(bouts));
             words(page, (below.0 + 110.0, top), &now, Size::Small, INK, self.l);
             let was = format!("was {}", flat(before));
             words(
@@ -1129,7 +1128,7 @@ impl Trial {
     /// Whether the change made it better, if it was changed.
     fn verdict(&self) -> Option<String> {
         let before = self.compared().filter(|bouts| !bouts.is_empty())?;
-        let better = better(&self.now.bouts, &before, self.side)?;
+        let better = better(&self.now.bouts, before, self.side)?;
         let won = before.iter().filter(|bout| bout.won_by(self.side)).count();
         let was = percent_of(won as f32 / before.len() as f32);
         let clear = self.now.bouts.len() >= ENOUGH && better.is_clear();
@@ -1147,41 +1146,27 @@ fn names(who: Name) -> (&'static str, &'static str) {
     (cards::find(who).map_or("", called), about)
 }
 
-const fn server_name(server: ServerId) -> &'static str {
-    match server {
-        ServerId::Hq => "HQ",
-        ServerId::Rd => "R&D",
-        ServerId::Archives => "Archives",
-        ServerId::Remote(_) => "remotes",
-    }
-}
-
 fn kinds_of_ice(kinds: &[Stopped; 3], before: Option<&[Stopped; 3]>) -> Vec<Bar> {
-    /// Fewer runs than this say little.
-    const LEAST: u32 = 10;
     /// Longer than any deck should need.
     const LONGEST: f32 = 0.5;
-    let shares = kinds.map(Stopped::share);
-    let bars = ["Barrier", "Code gate", "Sentry"].into_iter().enumerate();
-    bars.map(|(number, name)| {
-        let others = shares.iter().enumerate().filter(|(it, _)| *it != number);
-        let next = others.map(|(_, share)| *share).fold(0.0, f32::max);
-        Bar {
-            name,
-            long: shares[number] / LONGEST,
-            says: percent_of(shares[number]),
-            was: before.map(|kinds| format!("was {}", percent_of(kinds[number].share()))),
-            out: kinds[number].ended >= LEAST && shares[number] > next * 1.25,
-        }
+    let out = stands_out(kinds);
+    let bars = KINDS_OF_ICE.into_iter().enumerate();
+    bars.map(|(number, kind)| Bar {
+        name: ice_kind(kind),
+        long: kinds[number].share() / LONGEST,
+        says: percent_of(kinds[number].share()),
+        was: before.map(|kinds| format!("was {}", percent_of(kinds[number].share()))),
+        out: out[number],
     })
     .collect()
 }
 
-fn places(stolen: &[(ServerId, u32)], before: Option<&[(ServerId, u32)]>) -> Vec<Bar> {
-    let share = |stolen: &[(ServerId, u32)], server: ServerId| {
-        let all: u32 = stolen.iter().map(|(_, points)| points).sum();
-        let there = stolen.iter().find(|(it, _)| *it == server);
-        there.map_or(0.0, |(_, points)| *points as f32 / all.max(1) as f32)
+type Stolen = BTreeMap<ServerId, u32>;
+
+fn places(stolen: &Stolen, before: Option<&Stolen>) -> Vec<Bar> {
+    let share = |stolen: &Stolen, server| {
+        let all: u32 = stolen.values().sum();
+        stolen.get(&server).copied().unwrap_or(0) as f32 / all.max(1) as f32
     };
     let servers = [
         ("HQ", ServerId::Hq),
@@ -1196,7 +1181,7 @@ fn places(stolen: &[(ServerId, u32)], before: Option<&[(ServerId, u32)]>) -> Vec
             long: there,
             says: percent_of(there),
             was: before.map(|before| format!("was {}", percent_of(share(before, server)))),
-            out: there >= 0.5,
+            out: there > 0.5,
         }
     });
     bars.collect()
@@ -1257,7 +1242,7 @@ mod tests {
     fn games_are_played_stopped_and_shown() {
         let (mut trials, library) = trials();
         let (deck, list) = some(&library, Side::Runner);
-        trials.open(deck, Side::Runner, &list);
+        trials.open(deck, &list, &library);
         assert!(trials.shown().is_none());
         let some_games = |trials: &Trials| {
             let lost = |trial: &Trial| (0..OTHERS).any(|number| trial.lost(number).is_some());
@@ -1277,6 +1262,22 @@ mod tests {
     }
 
     #[test]
+    fn own_decks_are_the_ones_there_are_now() {
+        let (mut trials, mut library) = trials();
+        trials.against = Against::Own;
+        let (deck, list) = some(&library, Side::Runner);
+        let others = |trials: &Trials| trials.shown().map(|trial| trial.others.len());
+        trials.open(deck, &list, &library);
+        assert!(!trials.go_on(&library) && others(&trials).is_none());
+        for number in 1..3 {
+            library.add(Decklist::clone(&some(&library, Side::Corp).1));
+            trials.open(deck, &list, &library);
+            trials.go_on(&library);
+            assert_eq!(others(&trials), Some(number));
+        }
+    }
+
+    #[test]
     fn a_change_is_compared_and_can_be_taken_back() {
         let (_, library) = trials();
         let (deck, list) = some(&library, Side::Runner);
@@ -1287,13 +1288,7 @@ mod tests {
         let tell = |bout| bouts.lock().expect("nobody fell over").push(bout);
         trial::play(&list, Side::Runner, &few, &[0, 1], &going, tell);
         let bouts = bouts.into_inner().expect("nobody fell over");
-        let mut trial = Trial::new(
-            deck,
-            Side::Runner,
-            Against::BuiltIn,
-            Decklist::clone(&list),
-            others,
-        );
+        let mut trial = Trial::new(deck, Against::BuiltIn, Decklist::clone(&list), others);
         // Two games are not enough to go by.
         for bout in bouts.clone() {
             trial.take_in(bout);
@@ -1306,6 +1301,11 @@ mod tests {
             trial.take_in(Bout { number, ..bout });
         }
         assert!(trial.missing().is_empty());
+        // A change that was hardly tried is forgotten when it is taken back.
+        trial.heed(&changed(&list));
+        trial.take_in(bouts[0].clone());
+        trial.heed(&list);
+        assert!(trial.before.is_none() && trial.missing().is_empty());
         trial.goal = 2 * GAMES;
         trial.heed(&changed(&list));
         assert_eq!(trial.missing().len(), GAMES as usize);
@@ -1321,17 +1321,5 @@ mod tests {
         trial.heed(&list);
         assert_eq!(trial.now.bouts.len(), GAMES as usize);
         assert!(trial.missing().is_empty());
-    }
-
-    #[test]
-    fn only_what_is_clearly_worse_stands_out() {
-        let stopped = |ended| Stopped { met: 100, ended };
-        let out = |kinds: [u32; 3]| {
-            let bars = kinds_of_ice(&kinds.map(stopped), None);
-            bars.iter().map(|bar| bar.out).collect::<Vec<_>>()
-        };
-        assert_eq!(out([16, 27, 16]), [false, true, false]);
-        assert_eq!(out([16, 18, 16]), [false, false, false]);
-        assert_eq!(out([1, 5, 1]), [false, false, false]);
     }
 }

@@ -347,7 +347,7 @@ fn keys(
     mut bench: ResMut<decks::Bench>,
 ) {
     // Letters are for typing where decks are looked for and changed.
-    let typing = matches!(table.on, Screen::Decks | Screen::Editor | Screen::Trial);
+    let decks = table.on.is_among_decks();
     if keys.just_pressed(KeyCode::F11) {
         window.mode = match window.mode {
             WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
@@ -357,7 +357,7 @@ fn keys(
     if keys.just_pressed(KeyCode::Space) {
         playback.hurry();
     }
-    if keys.just_pressed(KeyCode::KeyU) && !typing {
+    if keys.just_pressed(KeyCode::KeyU) && !decks {
         picks.write(Pick::Undo);
     }
     if keys.just_pressed(KeyCode::KeyL) && table.on == Screen::Game {
@@ -370,7 +370,6 @@ fn keys(
             return;
         }
         let nothing = table.menu.is_none() && dragging.0.is_none();
-        let decks = matches!(table.on, Screen::Decks | Screen::Editor | Screen::Trial);
         let before_a_game = matches!(table.on, Screen::Matchup | Screen::Learn);
         if decks && !settings.0 {
             if table.on == Screen::Trial || !bench.stop() {

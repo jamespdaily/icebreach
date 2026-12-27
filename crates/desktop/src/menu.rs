@@ -400,6 +400,27 @@ impl Hexagon {
     }
 }
 
+/// Someone's portrait around this place, in the colour of their faction.
+pub fn portrait(
+    page: &mut ChildSpawnerCommands,
+    who: Name,
+    (left, top): (f32, f32),
+    reach: f32,
+    portraits: &Portraits,
+    hexagons: &mut Assets<Hexagon>,
+) {
+    let picture = portraits.of(who).clone();
+    page.spawn((
+        MaterialNode(hexagons.add(Hexagon::portrait(accent(who), reach, picture))),
+        Node {
+            width: px(4.0 * reach),
+            height: px(4.0 * reach),
+            ..spot(left - 2.0 * reach, top - 2.0 * reach)
+        },
+        Pickable::IGNORE,
+    ));
+}
+
 /// Someone to play as or against. `None` is a surprise.
 #[derive(Component, Clone, Copy)]
 pub struct Choice {

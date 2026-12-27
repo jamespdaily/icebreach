@@ -7,7 +7,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -644,11 +644,7 @@ impl Site {
     /// What is known of the likes, from the player's own folder if that is
     /// newer than the game.
     fn likes(&mut self) -> Arc<Likes> {
-        let read = || {
-            let file = self.folder.as_ref().map(|folder| folder.join(LIKES));
-            let kept = file.and_then(|file| fs::read_to_string(file).ok());
-            Arc::new(Likes::latest(kept.as_deref(), today()))
-        };
+        let read = || Arc::new(kept_likes(self.folder.as_deref()));
         self.likes.get_or_insert_with(read).clone()
     }
 
@@ -658,9 +654,8 @@ impl Site {
         let likes = self.likes();
         if let (None, Some(folder)) = (&self.newer, self.folder.clone()) {
             let (done, newer) = channel();
-            let days = likes.days_to_ask(today());
-            if !days.is_empty() {
-                thread::spawn(move || ask_for_likes(&folder, &likes, &days, &done));
+            if !likes.days_to_ask(today()).is_empty() {
+                thread::spawn(move || ask_for_likes(&folder, &done));
             }
             self.newer = Some(Mutex::new(newer));
         }
@@ -884,13 +879,27 @@ fn from_before(folder: &Path, wanted: &[u128]) -> Option<Page> {
 /// The file that the likes are kept in.
 const LIKES: &str = "likes.txt";
 
-/// Asks for the likes of the decks of these days, a day at a time while the
-/// player does something else, and keeps them.
-fn ask_for_likes(folder: &Path, likes: &Likes, days: &[String], done: &Sender<Likes>) {
+fn kept_likes(folder: Option<&Path>) -> Likes {
+    let kept = folder.and_then(|folder| fs::read_to_string(folder.join(LIKES)).ok());
+    Likes::latest(kept.as_deref(), today())
+}
+
+/// Asks for the likes that are not known yet, a day at a time while the player
+/// does something else, and keeps them.
+fn ask_for_likes(folder: &Path, done: &Sender<Likes>) {
     /// In days, in case the game is closed before the end.
     const KEEP_AFTER: usize = 10;
     let agent = agent();
-    let mut likes = likes.clone();
+    // Decks are looked for in more than one place, and the second is told what
+    // the first found out.
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _alone = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut likes = kept_likes(Some(folder));
+    let days = likes.days_to_ask(today());
+    if days.is_empty() {
+        drop(done.send(likes));
+        return;
+    }
     for some in days.chunks(KEEP_AFTER) {
         let mut answered = true;
         for day in some {

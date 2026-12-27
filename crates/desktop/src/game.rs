@@ -41,6 +41,13 @@ pub enum Screen {
     Result,
 }
 
+impl Screen {
+    /// Whether decks are looked at or changed here, away from any table.
+    pub const fn is_among_decks(self) -> bool {
+        matches!(self, Self::Decks | Self::Editor | Self::Trial)
+    }
+}
+
 /// What the line on the result screen is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Chart {
