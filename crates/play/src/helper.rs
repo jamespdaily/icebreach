@@ -7,7 +7,7 @@
 mod published;
 mod reasons;
 
-use icebreach_engine::ability::{Constant, Stat, Which};
+use icebreach_engine::ability::{Change, Constant, Preventable, Scope, Stat, Which};
 use icebreach_engine::{Ability, CardDef, Counter, Deck, Effect, IceKind, Side, Subtype, cards};
 
 pub use published::Published;
@@ -43,6 +43,8 @@ pub enum Need {
     EndsRuns,
     /// Something that gets past this kind of ice.
     Breaks(IceKind),
+    /// Something that keeps damage from flatlining the Runner.
+    Safety,
 }
 
 impl Need {
@@ -97,6 +99,22 @@ impl Need {
                     .all()
                     .any(|effect| matches!(effect, Effect::EndRun))
             }),
+            Self::Safety => {
+                let prevents = def.abilities.iter().any(|ability| {
+                    let what = Preventable::NetDamage;
+                    matches!(ability, Ability::Prevents { what: it, .. } if *it == what)
+                });
+                let larger = |change: &Change| {
+                    change.stat == Stat::MaximumHandSize
+                        && !change.less
+                        && matches!(change.of, Scope::This)
+                };
+                def.side == Side::Runner
+                    && (prevents
+                        || def
+                            .constants()
+                            .any(|c| matches!(c, Constant::Change(change) if larger(change))))
+            }
             Self::Breaks(wanted) => {
                 let mut effects = def.abilities.iter().flat_map(Ability::effects);
                 // Banner is a fracter that breaks nothing.
@@ -386,6 +404,15 @@ mod tests {
 
     fn card(id: &str) -> &'static CardDef {
         cards::find(id).expect("it is a card")
+    }
+
+    #[test]
+    fn more_cards_in_hand_keep_the_runner_safe() {
+        let safe = |def: &&CardDef| Need::Safety.is_met_by(def);
+        let ids: Vec<_> = cards::all().iter().filter(safe).map(|def| def.id).collect();
+        assert!(ids.contains(&"t400_memory_diamond"));
+        let theirs = |id: &&&str| card(id).side == Side::Corp;
+        assert_eq!(ids.iter().find(theirs), None);
     }
 
     #[test]

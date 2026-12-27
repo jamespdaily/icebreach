@@ -139,7 +139,8 @@ fn read(text: &str) -> Result<Table> {
 
 /// Writes the game down whenever it has moved on, until its end has been seen.
 pub fn keep(table: Res<Table>, shelf: Res<Shelf>, mut last: Local<Option<Saved>>) {
-    if !table.is_changed() || shelf.0.is_none() {
+    // The end of a game that a deck was tried out in is not that of the player's.
+    if !table.is_changed() || shelf.0.is_none() || table.tried_out {
         return;
     }
     // Lessons are short enough to begin again.
@@ -229,6 +230,18 @@ pub mod tests {
             Matchup::STARTER.players(),
             false,
         ));
+        app.update();
+        assert!(
+            folder
+                .shelf()
+                .take_up()
+                .expect("nothing is wrong")
+                .is_some()
+        );
+        // Nor does the end of one that the computer played.
+        let mut ended = Table::played_out(Matchup::STARTER.players(), Level::Hard, 1);
+        ended.tried_out = true;
+        app.insert_resource(ended);
         app.update();
         assert!(
             folder

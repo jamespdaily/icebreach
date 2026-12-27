@@ -159,7 +159,7 @@ pub struct Rate {
 
 impl Rate {
     /// The average of these, each worth between -1 and 1.
-    fn of(values: &[f64]) -> Self {
+    pub(crate) fn of(values: &[f64]) -> Self {
         // Fewer than 2 games say nothing about luck.
         let count = values.len().max(2) as f64;
         let mean = values.iter().sum::<f64>() / count;

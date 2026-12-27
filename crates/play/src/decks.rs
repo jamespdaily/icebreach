@@ -199,6 +199,23 @@ impl Decklist {
         self.name == other.name && self.contents() == other.contents()
     }
 
+    /// The cards that there are more or fewer copies of here than in the other,
+    /// and how many. Those that were added come first.
+    #[must_use]
+    pub fn changes_from(&self, other: &Self) -> Vec<(&'static CardDef, i32)> {
+        let both = self.deck.cards.iter().chain(&other.deck.cards);
+        let mut changes: Vec<_> = both
+            .filter_map(|(id, _)| {
+                let copies = |list: &Self| i32::try_from(list.copies_of(id)).ok();
+                Some((cards::find(id)?, copies(self)? - copies(other)?))
+            })
+            .filter(|(_, more)| *more != 0)
+            .collect();
+        changes.sort_by_key(|(def, more)| (*more < 0, def.title));
+        changes.dedup_by_key(|(def, _)| def.id);
+        changes
+    }
+
     fn contents(&self) -> String {
         let title = |id: &str| cards::find(id).map_or("", |def| def.title);
         let mut text = format!("{}\n\n{}\n", self.name, title(&self.deck.identity));
@@ -558,6 +575,16 @@ pub struct Players {
 }
 
 impl Players {
+    /// This deck, which is for this side, against another.
+    #[must_use]
+    pub fn of(side: Side, ours: Arc<Decklist>, other: Arc<Decklist>) -> Self {
+        let (corp, runner) = match side {
+            Side::Corp => (ours, other),
+            Side::Runner => (other, ours),
+        };
+        Self { corp, runner }
+    }
+
     /// Every card that can turn up, once each.
     #[must_use]
     pub fn cards(&self) -> Vec<&'static CardDef> {

@@ -104,7 +104,7 @@ fn whose(whose: Whose, identity: &CardDef) -> &'static str {
 }
 
 /// What people call somebody: their nickname, if they have one.
-fn called(identity: &CardDef) -> &'static str {
+pub fn called(identity: &CardDef) -> &'static str {
     let name = show::short(identity.title);
     let nickname = name.split_once('\u{201c}');
     let nickname = nickname.and_then(|(_, rest)| rest.split_once('\u{201d}'));
@@ -149,6 +149,7 @@ fn heading(suggested: &Suggested, list: &Decklist) -> Option<(String, String)> {
                 Need::Breaks(IceKind::CodeGate) => "Breaks code gates",
                 Need::Breaks(IceKind::Sentry) => "Breaks sentries",
                 Need::Breaks(IceKind::Other) => "Breaks other ICE",
+                Need::Safety => "Keeps you from being flatlined",
             };
             let have = match need {
                 Need::Breaks(kind) => {
@@ -271,6 +272,7 @@ fn row(
         Need::Ice => "ICE",
         Need::EndsRuns => "Ends the run",
         Need::Breaks(_) => "Breaks",
+        Need::Safety => "Protection",
     };
     let colour = if low { WARNING } else { INK };
     panel

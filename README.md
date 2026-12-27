@@ -25,6 +25,8 @@ What works today:
 - Undo, until something hidden is seen or something random happens.
 - A deck editor that knows the deckbuilding rules, suggests cards that go
   together and says why, and shows what a deck is short of.
+- Deck tests: the computer plays a deck against ten others and says what gets in
+  its way.
 - Published decks from [NetrunnerDB](https://netrunnerdb.com), to browse, keep
   and play, each with its author, its likes and a link to its page.
 - A log of everything both players did, during a game and after it.

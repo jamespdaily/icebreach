@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_engine::{DecisionKind, Side};
+use icebreach_engine::{DecisionKind, Replay, Side};
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{
     Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
@@ -32,6 +32,8 @@ pub enum Screen {
     Decks,
     /// Changing one of them.
     Editor,
+    /// Having the computer try it out.
+    Trial,
     /// Looking through the lessons.
     Learn,
     Game,
@@ -77,6 +79,8 @@ pub struct Table {
     breaking: Option<String>,
     /// The lesson being taken, or the one picked from their list.
     pub lesson: Option<Lesson>,
+    /// The computer played this game to try a deck out, and it is only shown.
+    pub tried_out: bool,
 }
 
 /// What is still to be played out.
@@ -151,6 +155,8 @@ pub enum Go {
     Table,
     /// How that game went.
     Result,
+    /// Back to the games a deck was tried out in.
+    Trial,
     /// The same game, told by this line.
     Chart(Chart),
     /// Writes the game that is over to a file of its own.
@@ -253,10 +259,19 @@ impl Table {
         play_and_tell(players.setup(seed), &mut corp, &mut runner, |game, _| {
             last = Some(game.replay());
         });
-        let session = last.and_then(Session::resume);
+        let session = last.and_then(|replay| Session::resume(replay, Side::Runner));
         let mut table = Self::playing(players, level, session.expect("it was just played"));
         table.sum_up();
         table
+    }
+
+    /// How a game went that a deck was tried out in, from this side.
+    pub fn tried_out(players: Players, you: Side, replay: Replay) -> Option<Self> {
+        let session = Session::resume(replay, you)?;
+        let mut table = Self::playing(players, Level::default(), session);
+        table.tried_out = true;
+        table.sum_up();
+        Some(table)
     }
 
     /// A table without a game on it, only whoever would play. The opponent can
@@ -286,6 +301,7 @@ impl Table {
             way: None,
             breaking: None,
             lesson: None,
+            tried_out: false,
         }
     }
 

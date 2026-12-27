@@ -229,10 +229,11 @@ impl Session {
         Self::from_game(game, Side::Runner, Opponent::Corp)
     }
 
-    /// Picks up a saved game, unless it was played under other rules.
+    /// Picks up a saved game from this side, unless it was played under other
+    /// rules.
     #[must_use]
-    pub fn resume(replay: Replay) -> Option<Self> {
-        let session = Self::played_back(replay, Side::Runner, Opponent::Corp, None);
+    pub fn resume(replay: Replay, you: Side) -> Option<Self> {
+        let session = Self::played_back(replay, you, Opponent::simple(you), None);
         Some(session.ok()?.begun())
     }
 
@@ -2610,7 +2611,10 @@ mod tests {
             session.choose(0);
         }
         let saved = serde_json::to_string(&session.replay()).expect("plain data");
-        let resumed = Session::resume(serde_json::from_str(&saved).expect("just saved"));
+        let resumed = Session::resume(
+            serde_json::from_str(&saved).expect("just saved"),
+            Side::Runner,
+        );
         let scene = |session: &Session| {
             let mut scene = session.scene();
             // Only choices made since resuming can be taken back.

@@ -179,13 +179,20 @@ pub fn draw(
             ))
             .with_children(|keys| {
                 let size = Vec2::new(380.0, 96.0);
-                pen.wide_key(keys, "Rematch", None, Look::Main, size, Pick::Rematch);
-                for (words, look, to) in [
-                    ("Change decks", Look::Other, Go::Matchup),
-                    ("See the table", Look::Dark, Go::Table),
-                    ("Home", Look::Dark, Go::Home),
-                    ("Save game file", Look::Dark, Go::KeepGame),
-                ] {
+                let (main, others): (_, &[_]) = if table.tried_out {
+                    let back = ("Back to the test", Pick::Go(Go::Trial));
+                    (back, &[("See the table", Look::Dark, Go::Table)])
+                } else {
+                    let others = &[
+                        ("Change decks", Look::Other, Go::Matchup),
+                        ("See the table", Look::Dark, Go::Table),
+                        ("Home", Look::Dark, Go::Home),
+                        ("Save game file", Look::Dark, Go::KeepGame),
+                    ];
+                    (("Rematch", Pick::Rematch), others)
+                };
+                pen.wide_key(keys, main.0, None, Look::Main, size, main.1);
+                for &(words, look, to) in others {
                     pen.key(keys, words, &[], look, Some(Pick::Go(to)));
                 }
             });

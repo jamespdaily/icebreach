@@ -164,7 +164,7 @@ pub fn fetch(
     mut picked: Local<Option<(Players, f32)>>,
     mut loaded: Local<Option<Players>>,
 ) {
-    if matches!(table.on, Screen::Decks | Screen::Editor) {
+    if matches!(table.on, Screen::Decks | Screen::Editor | Screen::Trial) {
         return;
     }
     let same = picked

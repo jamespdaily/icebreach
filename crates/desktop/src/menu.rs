@@ -243,6 +243,7 @@ pub fn go(
                 *picked = Picked::first(you);
                 *table = picked.table(Screen::Matchup, &library);
             }
+            Go::Trial => *table = picked.table(Screen::Trial, &library),
             Go::Table => table.look_back(),
             Go::Result => table.sum_up(),
             Go::Chart(chart) => table.chart = chart,

@@ -40,6 +40,7 @@ mod settings;
 mod shafts;
 mod table;
 mod theme;
+mod trial;
 mod turn;
 mod why_not;
 mod words;
@@ -141,6 +142,7 @@ fn main() -> AppExit {
     .insert_resource(library)
     .insert_resource(bench)
     .insert_resource(netrunnerdb::Site::new(check.folder()))
+    .insert_resource(trial::Trials::new(check.folder()))
     .init_resource::<grid::Grid>()
     .init_resource::<grid::Carried>()
     .init_resource::<settings::Open>()
@@ -179,7 +181,7 @@ fn main() -> AppExit {
             (
                 game::land,
                 game::pick,
-                (menu::go, decks::act).chain(),
+                (menu::go, trial::act, decks::act, trial::go_on).chain(),
                 game::play,
                 lesson::note,
                 drag::forget,
@@ -239,6 +241,7 @@ fn main() -> AppExit {
                     decks::fill,
                     decks::browse,
                     decks::draw,
+                    trial::draw,
                     (grid::scroll, grid::lay_out, grid::carry, grid::read).chain(),
                     decklist::draw,
                     decklist::show_front,
@@ -344,7 +347,7 @@ fn keys(
     mut bench: ResMut<decks::Bench>,
 ) {
     // Letters are for typing where decks are looked for and changed.
-    let typing = matches!(table.on, Screen::Decks | Screen::Editor);
+    let typing = matches!(table.on, Screen::Decks | Screen::Editor | Screen::Trial);
     if keys.just_pressed(KeyCode::F11) {
         window.mode = match window.mode {
             WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
@@ -367,10 +370,10 @@ fn keys(
             return;
         }
         let nothing = table.menu.is_none() && dragging.0.is_none();
-        let decks = matches!(table.on, Screen::Decks | Screen::Editor);
+        let decks = matches!(table.on, Screen::Decks | Screen::Editor | Screen::Trial);
         let before_a_game = matches!(table.on, Screen::Matchup | Screen::Learn);
         if decks && !settings.0 {
-            if !bench.stop() {
+            if table.on == Screen::Trial || !bench.stop() {
                 picks.write(Pick::Deck(decks::Act::Back));
             }
         } else if settings.0 || nothing && !before_a_game {

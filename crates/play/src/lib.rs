@@ -25,6 +25,7 @@ mod story;
 mod tactics;
 pub mod text;
 mod thinker;
+pub mod trial;
 pub mod watch;
 mod worth;
 

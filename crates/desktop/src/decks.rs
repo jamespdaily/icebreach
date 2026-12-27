@@ -33,6 +33,7 @@ use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, spot
 use crate::netrunnerdb::{Paste, Published, Search, Site, State, begins_word, open_page};
 use crate::table::TEAL;
 use crate::theme::{Theme, accent, colour_of};
+use crate::trial::Do;
 use crate::words::plain_text_of;
 
 /// Where the deck itself begins, at the right of everything else.
@@ -88,6 +89,8 @@ pub enum Act {
     Suggest(Topic),
     /// Shows all of them again.
     All,
+    /// Something about trying the deck out.
+    Trial(Do),
     /// To where the decks were looked at from.
     Back,
 }
@@ -213,6 +216,21 @@ impl Bench {
             naming: None,
             suggested: None,
         });
+    }
+
+    /// The deck that is being changed, and whose it is.
+    pub fn changing(&self) -> Option<(DeckId, Side, &Decklist)> {
+        let editing = self.editing.as_ref()?;
+        Some((editing.id, side_of(&editing.list), &editing.list))
+    }
+
+    /// Makes it have the same cards as another.
+    pub fn change_to(&mut self, list: &Decklist, library: &mut Library) {
+        if let Some(editing) = &mut self.editing {
+            editing.before.push(editing.list.clone());
+            editing.list.deck = list.deck.clone();
+            library.change(editing.id, editing.list.clone());
+        }
     }
 
     /// Whether Escape has something to stop here, which it then does.
@@ -593,6 +611,10 @@ pub fn act(
                     bench.sure = true;
                 }
             }
+            // Back to the cards as they were left.
+            Act::Back if table.on == Screen::Trial => table.on = Screen::Editor,
+            // That was read already.
+            Act::Trial(_) => {}
             Act::Back
                 if let Some(editing) = &mut bench.editing
                     && editing.suggested.is_some() =>
@@ -617,6 +639,10 @@ pub fn act(
                 let Some(editing) = &mut bench.editing else {
                     continue;
                 };
+                // The deck is only changed next to the cards.
+                if table.on == Screen::Trial {
+                    table.on = Screen::Editor;
+                }
                 let changed = match act {
                     Act::Kind(kind) => {
                         editing.kind = kind;
@@ -1038,7 +1064,7 @@ pub fn draw(
     };
     let (editing, chosen) = match table.on {
         Screen::Decks => (None, bench.chosen),
-        Screen::Editor => (bench.editing.as_ref(), None),
+        Screen::Editor | Screen::Trial => (bench.editing.as_ref(), None),
         _ => return,
     };
     // The place behind is only a backdrop here.
@@ -1063,6 +1089,7 @@ pub fn draw(
         _ => None,
     };
     let published = chosen.and_then(|id| site.find(id));
+    let trying = table.on == Screen::Trial;
     commands
         .spawn((
             Page,
@@ -1070,6 +1097,7 @@ pub fn draw(
         ))
         .with_children(|page| {
             match editing {
+                Some(_) if trying => over(page, 150.0),
                 Some(editing) => over_pool(page, editing, grid.cells.len(), &pen),
                 None => over_shelf(page, &bench, &pen),
             }
@@ -1077,7 +1105,8 @@ pub fn draw(
             if published_tab {
                 over_published(page, &bench, &pen);
             }
-            let suggested = editing.and_then(|editing| Some((editing, editing.suggested.as_ref()?)));
+            let suggested = editing.filter(|_| !trying);
+            let suggested = suggested.and_then(|editing| Some((editing, editing.suggested.as_ref()?)));
             let nothing = suggested
                 .filter(|(editing, suggested)| editing.suggestions(suggested).next().is_none());
             if let Some((_, suggested)) = nothing {
@@ -1149,7 +1178,7 @@ pub fn draw(
                             .with_children(|under| {
                                 let beside = Beside {
                                     adding,
-                                    loose: editing.is_some(),
+                                    loose: editing.is_some() && !trying,
                                     missing: published.map_or(&[], |deck| &deck.missing),
                                 };
                                 let room = Vec2::new(INSIDE, bottom - 12.0 - top);
@@ -1160,7 +1189,10 @@ pub fn draw(
                                 let copy = library.copy_of(list);
                                 what_to_do_with(panel, deck, copy, &mut pen);
                             }
-                            None => what_to_do(panel, id, list, editing, bench.sure, &mut pen),
+                            None => {
+                                let sure = bench.sure;
+                                what_to_do(panel, id, list, (editing, trying), sure, &mut pen);
+                            }
                         }
                     }
                     None => {
@@ -1557,10 +1589,11 @@ fn who(
                 words.spawn(l.text("This could not be saved", Size::Small, WARNING));
             } else if editing.is_some() {
                 words
-                    .spawn(side_by_side(22.0, Node::default()))
+                    .spawn(side_by_side(18.0, Node::default()))
                     .with_children(|line| {
                         line.spawn(l.text("Kept as you go", Size::Small, SOFT));
                         link(line, "Decks like this", Act::Alike, (INK, light(TEAL)), l);
+                        link(line, "Copy as text", Act::CopyText, (INK, light(TEAL)), l);
                     });
             } else if let Some(deck) = published {
                 let by = match (deck.by(), deck.day()) {
@@ -1921,7 +1954,7 @@ fn what_to_do(
     panel: &mut ChildSpawnerCommands,
     id: DeckId,
     list: &Decklist,
-    editing: Option<&Editing>,
+    (editing, trying): (Option<&Editing>, bool),
     sure: bool,
     pen: &mut Pen,
 ) {
@@ -1965,10 +1998,12 @@ fn what_to_do(
         let mut small = |words, pick| small_key(keys, words, pick, pen);
         match editing {
             Some(editing) => {
-                if !editing.before.is_empty() {
+                if !editing.before.is_empty() && !trying {
                     small("Undo", Pick::Deck(Act::Undo));
                 }
-                small("Copy as text", Pick::Deck(Act::CopyText));
+                if ready && !trying {
+                    small("Test it", Pick::Deck(Act::Trial(Do::Open)));
+                }
             }
             None if id.is_own() => {
                 if ready {

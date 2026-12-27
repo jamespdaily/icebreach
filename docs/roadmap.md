@@ -58,8 +58,12 @@ and not agreed on.
    of both cards fit. Beside the deck is how much money, card draw and so on it
    has next to published ones, and what it is short of can be clicked. How often
    cards are played was counted from 7,785 published decks
-   (`nets/published.bin`); the decks themselves are not in the game. Open: trying
-   out decks in games between two computer players.
+   (`nets/published.bin`); the decks themselves are not in the game. "Test it"
+   has the computer play 200 quick games with the deck against ten others, says
+   what gets in its way, and compares it once cards were changed. The computer
+   thinks less than on Hard there: in one trial the same things stood out with
+   full thinking, though that won 48 in 100 instead of 40, and the numbers
+   against single decks were rough.
 9. **Balance pass** over the decks that come with the game.
 
 The network is trained beforehand and comes with the game as a file. Players
@@ -97,8 +101,8 @@ first four are any good.
 - **Game review.** Step back through a game and see the turns that decided it.
 - **Advice.** Ask what the network would do and how much better it is. It only
   goes by what the player can see, and can be turned off.
-- **Deck statistics.** How often each deck wins, against what, and with which
-  cards.
+- **Deck statistics.** How often each deck wins in the player's own games, and
+  against what.
 - **A run of games.** Start with a small deck, beat one rival after another and
   pick new cards in between. The biggest of these, so after the rest is solid.
 

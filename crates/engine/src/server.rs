@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Card, Counter, IceKind, ObjectId};
 
 /// Names a server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ServerId {
     /// The Corp's hand.
     Hq,
