@@ -406,17 +406,8 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
             (layout.stack + Vec2::new(-1.4, top), ABOVE)
         }
         Beside::Credits => {
-            let corner = layout.corner(layout.you);
-            (
-                Vec2::new(
-                    corner.portrait.x - 0.6,
-                    layout
-                        .over_credits()
-                        .max(corner.portrait.y + corner.size / 2.0)
-                        + GAP,
-                ),
-                ABOVE,
-            )
+            let left = layout.corner(layout.you).portrait.x - 0.6;
+            (Vec2::new(left, layout.under_clicks() - GAP), Vec2::ZERO)
         }
         Beside::EndTurn => layout.turn_hint,
     })

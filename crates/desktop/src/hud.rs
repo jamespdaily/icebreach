@@ -1430,9 +1430,9 @@ fn ending_note(scene: &Scene, can: bool) -> String {
 fn by_console(table: &Table, side: Side) -> Vec3 {
     let console = table.layout().corner(side).console;
     if side == table.you() {
-        at(console.x + 1.0, table.layout().over_credits() + 0.42, 0.0)
+        at(console.x + 1.0, table.layout().under_clicks() - 0.36, 0.0)
     } else {
-        at(console.x + 1.0, console.y - 1.0, 0.0)
+        at(console.x + 1.0, console.y + 0.36, 0.0)
     }
 }
 

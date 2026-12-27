@@ -62,6 +62,8 @@ pub struct Layout {
     rig_y: f32,
     rig_widest: (f32, f32),
     rig_rows: (f32, f32),
+    /// It ends here for as long as there is room to its left.
+    rig_ends: f32,
     pub stack: Vec2,
     pub heap: Vec2,
     /// How wide cards in the stack and heap are.
@@ -79,7 +81,7 @@ pub struct Layout {
     lasting: Vec2,
     /// Across the Runner, while they are tagged.
     pub tagged: Vec2,
-    /// The right end of the clicks left, beside the credits.
+    /// The right end of the clicks left, under what the player has.
     pub clicks: Vec2,
     /// What ends the turn.
     pub key: Vec2,
@@ -116,26 +118,38 @@ pub struct Layout {
 pub const GRIP_Y: f32 = 4.22;
 pub const GRIP_COUNT_Y: f32 = 3.50;
 
-/// The corner that is the player's. What they look at and click on every turn is
-/// beside it.
-const NEAR: Corner = Corner {
-    portrait: Vec2::new(-6.4, -3.0),
-    size: 1.14,
-    console: Vec2::new(-5.88, -2.70),
-    credits: Vec2::new(-5.59, -2.92),
-};
+impl Corner {
+    /// The player's own, right under the net. What they look at and click on every
+    /// turn is there.
+    const fn near(net: f32) -> Self {
+        let y = net - 0.74;
+        Self {
+            portrait: Vec2::new(-6.4, y),
+            size: 1.14,
+            console: Vec2::new(-5.88, y + 0.30),
+            credits: Vec2::new(-5.59, y + 0.08),
+        }
+    }
 
-/// The opponent's, right above it.
-const FAR: Corner = Corner {
-    portrait: Vec2::new(-6.41, 3.2),
-    size: 1.0,
-    console: Vec2::new(-5.97, 3.51),
-    credits: Vec2::new(-5.68, 3.3),
-};
+    /// The opponent's, right over the net, so that both can be seen at a glance.
+    const fn far(net: f32) -> Self {
+        let y = net + 0.80;
+        Self {
+            portrait: Vec2::new(-6.41, y),
+            size: 1.0,
+            console: Vec2::new(-5.97, y + 0.31),
+            credits: Vec2::new(-5.68, y + 0.10),
+        }
+    }
+}
+
+/// Where the Runner's cards, the Corp's and the net between them meet.
+const RUNNERS_NET: f32 = -0.06;
+const CORPS_NET: f32 = 1.244;
 
 static RUNNERS: Layout = Layout {
     you: Side::Runner,
-    net: -0.06,
+    net: RUNNERS_NET,
     inwards: 1.0,
     runner_place: (-2.178, 4.237),
     corp_place: (2.044, 4.504),
@@ -144,28 +158,28 @@ static RUNNERS: Layout = Layout {
     root_y: 3.10,
     root: 0.77,
     names: 0.28,
-    // Centred under the servers, so only a wide one reaches below what there is to
-    // choose from.
-    rig: (-5.45, 3.65),
+    // Right of what both sides have.
+    rig: (-3.72, 5.3),
     rig_y: -1.32,
-    rig_widest: (1.08, 0.70),
-    rig_rows: (0.42, -0.62),
+    rig_widest: (1.08, 0.76),
+    rig_rows: (0.58, -0.56),
+    // Only a wide one reaches below what there is to choose from.
+    rig_ends: 2.2,
     stack: Vec2::new(5.2, -3.41),
     heap: Vec2::new(6.15, -3.41),
     pile: 0.74,
-    // Between their credits and the stack.
-    hand: (-3.25, 4.0),
+    hand: (-4.4, 4.0),
     hand_y: -3.2,
     lower: 0.5,
-    runner: NEAR,
-    corp: FAR,
-    stolen: Vec2::new(-6.6, -0.72),
-    scored: Vec2::new(-6.6, 1.3),
-    lasting: Vec2::new(-5.0, 1.3),
-    tagged: Vec2::new(-6.3, -3.24),
-    clicks: Vec2::new(-3.94, -2.42),
+    runner: Corner::near(RUNNERS_NET),
+    corp: Corner::far(RUNNERS_NET),
+    stolen: Vec2::new(-6.6, -2.3),
+    scored: Vec2::new(-6.6, 1.8),
+    lasting: Vec2::new(-5.0, 1.8),
+    tagged: Vec2::new(-6.3, -1.04),
+    clicks: Vec2::new(-4.3, -1.52),
     key: Vec2::new(6.24, -1.22),
-    lines: Vec2::new(1.9, -0.5),
+    lines: Vec2::new(2.35, -0.5),
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
     saying: 8.0,
@@ -180,11 +194,11 @@ static RUNNERS: Layout = Layout {
 
 static CORPS: Layout = Layout {
     you: Side::Corp,
-    net: 1.244,
+    net: CORPS_NET,
     inwards: -1.0,
     runner_place: (2.044, 4.237),
     corp_place: (-1.375, 5.25),
-    servers: (-6.24, 3.36),
+    servers: (-3.75, 4.4),
     ice: (-1.02, 0.40),
     root_y: -2.044,
     root: 0.785,
@@ -193,19 +207,20 @@ static CORPS: Layout = Layout {
     rig_y: 2.33,
     rig_widest: (0.86, 0.60),
     rig_rows: (0.45, -0.45),
+    rig_ends: 4.25,
     stack: Vec2::new(5.2, 2.70),
     heap: Vec2::new(6.1, 2.70),
     pile: 0.69,
-    hand: (-2.2, 4.6),
+    hand: (-4.6, 4.6),
     hand_y: -3.6,
     lower: 0.25,
-    runner: FAR,
-    corp: NEAR,
-    stolen: Vec2::new(-6.6, 1.98),
-    scored: Vec2::new(5.95, -0.95),
-    lasting: Vec2::new(5.1, -0.95),
-    tagged: Vec2::new(-6.31, 2.98),
-    clicks: Vec2::new(-2.35, -2.92),
+    runner: Corner::far(CORPS_NET),
+    corp: Corner::near(CORPS_NET),
+    stolen: Vec2::new(-6.6, 3.1),
+    scored: Vec2::new(-6.6, -1.0),
+    lasting: Vec2::new(-5.0, -1.0),
+    tagged: Vec2::new(-6.31, 1.82),
+    clicks: Vec2::new(-4.3, -0.216),
     key: Vec2::new(6.24, -2.0),
     lines: Vec2::new(0.65, 0.62),
     edge: -2.95,
@@ -215,9 +230,9 @@ static CORPS: Layout = Layout {
     hologram: (-0.9, -0.32),
     // Past the stack and the heap.
     goal: 336.0,
-    hints: Some(Vec2::new(3.5, -1.5)),
+    hints: Some(Vec2::new(-6.9, -1.55)),
     turn_hint: (Vec2::new(5.14, -2.0), Vec2::new(-1.0, -0.5)),
-    outcome: Vec2::new(3.1, -1.5),
+    outcome: Vec2::new(-6.9, -1.55),
 };
 
 /// The part of the table a card is on.
@@ -275,11 +290,9 @@ pub fn ice_width(lane: Lane) -> f32 {
 }
 
 impl Layout {
-    /// How high the player's credits and clicks reach.
-    pub fn over_credits(&self) -> f32 {
-        const HALF_A_CLICK: f32 = 0.16;
-        let console = self.corner(self.you).console.y;
-        console.max(self.clicks.y + HALF_A_CLICK)
+    /// The lower edge of everything the player has.
+    pub fn under_clicks(&self) -> f32 {
+        self.clicks.y - 0.16
     }
 
     /// The table as this side sees it.
@@ -784,7 +797,8 @@ fn rows(kinds: &[Vec<Copies>; 4], layout: &Layout) -> (f32, Vec<Row>) {
         } else {
             row.iter().map(|&kind| wide(kind)).sum::<f32>() + breaks(row)
         };
-        let begins = (left + right - whole) / 2.0;
+        // In the middle of the screen, if it can be.
+        let begins = (-whole / 2.0).min(layout.rig_ends - whole).max(left);
         let mut x = begins;
         for (column, &kind) in row.iter().enumerate() {
             if kinds[kind].is_empty() {
@@ -1202,10 +1216,7 @@ mod tests {
             }
         }
         let runner = Layout::of(Side::Runner);
-        assert!(runner.hand.0 > runner.clicks.x);
         assert!(runner.hand.1 < runner.stack.x - runner.pile / 2.0);
-        let corp = Layout::of(Side::Corp);
-        assert!(corp.hand.0 > corp.clicks.x);
     }
 
     #[test]
@@ -1223,12 +1234,14 @@ mod tests {
         let (runners, corps) = (Layout::of(Side::Runner), Layout::of(Side::Corp));
         for count in 1..=7 {
             let reach = beside(count) * (count as f32 - 1.0) + 0.28;
-            assert!(corps.scored.x + reach < 7.11, "scored: {count}");
+            assert!(corps.scored.x + reach < corps.lasting.x - 0.28);
             assert!(runners.scored.x + reach < runners.lasting.x - 0.28);
-            assert!(runners.stolen.x + reach < runners.rig.0, "stolen: {count}");
+            assert!(runners.stolen.x + reach < runners.hand.0, "stolen: {count}");
             assert!(corps.stolen.x + reach < corps.rig.0, "stolen: {count}");
         }
-        assert!(runners.lasting.x + 0.28 < runners.servers.0);
+        for layout in BOTH {
+            assert!(layout.lasting.x + 0.28 < layout.servers.0);
+        }
     }
 
     #[test]
