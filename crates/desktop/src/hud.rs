@@ -15,7 +15,6 @@ use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
 use crate::lesson;
 use crate::likes::Stats;
-use crate::menu::spot;
 use crate::result;
 use crate::shafts::ServerPad;
 use crate::table::{CAMERA, TEAL, VIEW, at};
@@ -952,9 +951,9 @@ fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
     all
 }
 
-/// A key in the top left corner, this far from the side, for the bars that go on
+/// A key in the top right corner, this far from the side, for the bars that go on
 /// it.
-pub fn corner_key(marker: impl Component, left: f32, back: Color) -> impl Bundle {
+pub fn corner_key(marker: impl Component, right: f32, back: Color) -> impl Bundle {
     (
         marker,
         Node {
@@ -965,7 +964,10 @@ pub fn corner_key(marker: impl Component, left: f32, back: Color) -> impl Bundle
             justify_content: JustifyContent::Center,
             row_gap: px(5),
             border_radius: BorderRadius::all(px(8)),
-            ..spot(left, 18.0)
+            position_type: PositionType::Absolute,
+            right: px(right),
+            top: px(18),
+            ..default()
         },
         BackgroundColor(back),
         GlobalZIndex(12),
@@ -1430,7 +1432,7 @@ fn by_console(table: &Table, side: Side) -> Vec3 {
     if side == table.you() {
         at(console.x + 1.0, table.layout().over_credits() + 0.42, 0.0)
     } else {
-        at(console.x - 0.75, console.y - 1.0, 0.0)
+        at(console.x + 1.0, console.y - 1.0, 0.0)
     }
 }
 

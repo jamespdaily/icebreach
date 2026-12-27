@@ -28,11 +28,11 @@ const SECRET: Color = Color::srgb(1.0, 0.87, 0.50);
 /// How far one notch of the wheel goes.
 const NOTCH: f32 = 100.0;
 
-/// How far the panel is from the left of the screen, and how wide it is.
-const LEFT: f32 = 18.0;
+/// How far the panel is from the right of the screen, and how wide it is.
+const RIGHT: f32 = 18.0;
 const WIDE: f32 = 392.0;
 /// How far across the table it reaches.
-pub const EDGE: f32 = (LEFT + WIDE) / HEIGHT * VIEW.y - VIEW.x / 2.0;
+pub const EDGE: f32 = VIEW.x / 2.0 - (RIGHT + WIDE) / HEIGHT * VIEW.y;
 
 /// Whether the panel is open.
 #[derive(Resource, Default)]
@@ -160,7 +160,8 @@ fn button(commands: &mut Commands, opened: bool) {
 
 /// The empty panel. Returns what the turns go into.
 fn panel(commands: &mut Commands, l: &Letters) -> Entity {
-    const SIZE: Vec2 = Vec2::new(WIDE, 760.0);
+    // Down to the key that ends the turn.
+    const SIZE: Vec2 = Vec2::new(WIDE, 572.0);
     const TOP: f32 = 54.0;
     let mut list = Entity::PLACEHOLDER;
     commands
@@ -170,7 +171,10 @@ fn panel(commands: &mut Commands, l: &Letters) -> Entity {
                 width: px(SIZE.x),
                 height: px(SIZE.y),
                 border: UiRect::left(px(4)),
-                ..spot(LEFT, 76.0)
+                position_type: PositionType::Absolute,
+                right: px(RIGHT),
+                top: px(76),
+                ..default()
             },
             BackgroundColor(PANEL.with_alpha(0.985)),
             BorderColor::all(light(TEAL)),
@@ -561,7 +565,7 @@ pub fn tell(
         None,
         beside,
         screen,
-        false,
+        true,
         &more,
         &letters,
     );

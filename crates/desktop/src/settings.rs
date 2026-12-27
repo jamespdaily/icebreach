@@ -204,13 +204,18 @@ pub fn draw(
     }
     let l = &*letters;
     // Under its button, or beside the line that opened it at home.
-    let (left, top) = if playing { (18, 74) } else { (640, 560) };
+    let (left, right, top) = if playing {
+        (auto(), px(18), 74)
+    } else {
+        (px(640), auto(), 560)
+    };
     commands
         .spawn((
             Drawn,
             Node {
                 position_type: PositionType::Absolute,
-                left: px(left),
+                left,
+                right,
                 top: px(top),
                 width: px(440),
                 flex_direction: FlexDirection::Column,

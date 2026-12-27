@@ -42,8 +42,10 @@ fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
     let scene = &table.scene;
     let accent = pen.theme.accent_of(side);
     commands
-        .spawn(beside(table.layout().corner(side).console, AlignItems::End))
-        .insert(UiTransform::from_translation(Val2::percent(-100.0, 0.0)))
+        .spawn(beside(
+            table.layout().corner(side).console,
+            AlignItems::Start,
+        ))
         .with_children(|console| {
             // Dark enough for white to be read on any faction's colour.
             let look = Look::Plain(accent * 0.45);
@@ -51,7 +53,7 @@ fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
                 console,
                 None,
                 look,
-                Cut::ToTheLeft,
+                Cut::ToTheRight,
                 FAR_CREDITS,
                 |blade, l| {
                     blade
@@ -63,13 +65,13 @@ fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
             );
             let l = pen.letters;
             let mut line = console.spawn(side_by_side(16.0, Node::default()));
-            line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
-            line.insert(fading_to_the_left());
+            line.insert(line_node(FAR_CREDITS.x));
+            line.insert(fading(PANEL, 0.86));
             line.with_children(|line| stats(line, table, side, &pen.theme, l));
             if side == Side::Corp && scene.board.bad_publicity > 0 {
                 let mut line = console.spawn(side_by_side(0.0, Node::default()));
-                line.insert(line_node(FAR_CREDITS.x, JustifyContent::End));
-                line.insert(fading_to_the_left());
+                line.insert(line_node(FAR_CREDITS.x));
+                line.insert(fading(PANEL, 0.86));
                 line.with_children(|line| publicity(line, scene, l));
             }
         });
@@ -120,7 +122,7 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
 
             let l = pen.letters;
             let mut line = console.spawn(side_by_side(20.0, Node::default()));
-            line.insert(line_node(NEAR_CREDITS.x + 60.0, JustifyContent::Start));
+            line.insert(line_node(NEAR_CREDITS.x + 60.0));
             line.insert(fading(PANEL, 0.86));
             line.with_children(|line| {
                 stats(line, table, side, &pen.theme, l);
@@ -315,19 +317,12 @@ fn beside(spot: Vec2, side: AlignItems) -> impl Bundle {
 }
 
 /// A line of numbers under the credits.
-fn line_node(width: f32, side: JustifyContent) -> Node {
+fn line_node(width: f32) -> Node {
     Node {
         min_width: px(width),
         padding: UiRect::axes(px(20), px(4)),
         column_gap: px(20),
         align_items: AlignItems::Center,
-        justify_content: side,
         ..default()
     }
-}
-
-fn fading_to_the_left() -> BackgroundGradient {
-    let stops = [(0.0, 0.0), (0.8, 24.0), (0.88, 100.0)];
-    let stops = stops.map(|(dark, along)| ColorStop::percent(PANEL.with_alpha(dark), along));
-    BackgroundGradient::from(LinearGradient::to_right(stops.into()))
 }

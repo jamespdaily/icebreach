@@ -99,7 +99,7 @@ pub struct Layout {
     /// Ice that is being faced stands to the right of lanes this far to the left,
     /// and to the left of the others, and this high.
     pub hologram: (f32, f32),
-    /// The goal of a lesson, in pixels from the left.
+    /// The goal of a lesson, in pixels from the right.
     pub goal: f32,
     /// Hints about servers and cards, on a side with only one place that nothing
     /// else needs.
@@ -125,11 +125,12 @@ const NEAR: Corner = Corner {
     credits: Vec2::new(-5.59, -2.92),
 };
 
+/// The opponent's, right above it.
 const FAR: Corner = Corner {
-    portrait: Vec2::new(6.41, 3.2),
+    portrait: Vec2::new(-6.41, 3.2),
     size: 1.0,
-    console: Vec2::new(5.97, 3.51),
-    credits: Vec2::new(5.2, 3.3),
+    console: Vec2::new(-5.97, 3.51),
+    credits: Vec2::new(-5.68, 3.3),
 };
 
 static RUNNERS: Layout = Layout {
@@ -138,7 +139,7 @@ static RUNNERS: Layout = Layout {
     inwards: 1.0,
     runner_place: (-2.178, 4.237),
     corp_place: (2.044, 4.504),
-    servers: (-6.6, 4.75),
+    servers: (-4.5, 6.85),
     ice: (2.09, 0.84),
     root_y: 3.10,
     root: 0.77,
@@ -159,8 +160,8 @@ static RUNNERS: Layout = Layout {
     runner: NEAR,
     corp: FAR,
     stolen: Vec2::new(-6.6, -0.72),
-    scored: Vec2::new(6.18, 1.3),
-    lasting: Vec2::new(5.2, 2.0),
+    scored: Vec2::new(-6.6, 1.3),
+    lasting: Vec2::new(-5.0, 1.3),
     tagged: Vec2::new(-6.3, -3.24),
     clicks: Vec2::new(-3.94, -2.42),
     key: Vec2::new(6.24, -1.22),
@@ -188,22 +189,22 @@ static CORPS: Layout = Layout {
     root_y: -2.044,
     root: 0.785,
     names: 0.96,
-    rig: (-4.5, 3.85),
+    rig: (-4.1, 4.25),
     rig_y: 2.33,
     rig_widest: (0.86, 0.60),
     rig_rows: (0.45, -0.45),
-    stack: Vec2::new(-6.0, 2.70),
-    heap: Vec2::new(-5.1, 2.70),
+    stack: Vec2::new(5.2, 2.70),
+    heap: Vec2::new(6.1, 2.70),
     pile: 0.69,
     hand: (-2.2, 4.6),
     hand_y: -3.6,
     lower: 0.25,
     runner: FAR,
     corp: NEAR,
-    stolen: Vec2::new(4.35, 1.98),
+    stolen: Vec2::new(-6.6, 1.98),
     scored: Vec2::new(5.95, -0.95),
     lasting: Vec2::new(5.1, -0.95),
-    tagged: Vec2::new(6.41, 2.98),
+    tagged: Vec2::new(-6.31, 2.98),
     clicks: Vec2::new(-2.35, -2.92),
     key: Vec2::new(6.24, -2.0),
     lines: Vec2::new(0.65, 0.62),
@@ -213,7 +214,7 @@ static CORPS: Layout = Layout {
     words: 41.0,
     hologram: (-0.9, -0.32),
     // Past the stack and the heap.
-    goal: 342.0,
+    goal: 336.0,
     hints: Some(Vec2::new(3.5, -1.5)),
     turn_hint: (Vec2::new(5.14, -2.0), Vec2::new(-1.0, -0.5)),
     outcome: Vec2::new(3.1, -1.5),
@@ -1219,20 +1220,15 @@ mod tests {
 
     #[test]
     fn agendas_by_a_portrait_always_fit() {
+        let (runners, corps) = (Layout::of(Side::Runner), Layout::of(Side::Corp));
         for count in 1..=7 {
             let reach = beside(count) * (count as f32 - 1.0) + 0.28;
-            for layout in BOTH {
-                assert!(layout.scored.x + reach < 7.11, "scored: {count}");
-            }
-            let runners = Layout::of(Side::Runner);
+            assert!(corps.scored.x + reach < 7.11, "scored: {count}");
+            assert!(runners.scored.x + reach < runners.lasting.x - 0.28);
             assert!(runners.stolen.x + reach < runners.rig.0, "stolen: {count}");
-            let corps = Layout::of(Side::Corp);
-            assert!(corps.stolen.x - 0.28 > corps.rig.1, "stolen");
-            assert!(
-                corps.stolen.x + reach < corps.runner.console.x,
-                "stolen: {count}"
-            );
+            assert!(corps.stolen.x + reach < corps.rig.0, "stolen: {count}");
         }
+        assert!(runners.lasting.x + 0.28 < runners.servers.0);
     }
 
     #[test]

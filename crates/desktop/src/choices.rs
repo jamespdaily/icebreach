@@ -58,7 +58,6 @@ pub enum Cut {
     Pointed,
     /// Straight where it comes out from a portrait, and slanting at its other end.
     ToTheRight,
-    ToTheLeft,
     Straight,
 }
 
@@ -67,7 +66,6 @@ impl Cut {
         match self {
             Self::Pointed => 0.0,
             Self::ToTheRight => 1.0,
-            Self::ToTheLeft => -1.0,
             Self::Straight => 2.0,
         }
     }

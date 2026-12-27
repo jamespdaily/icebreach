@@ -285,12 +285,12 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
     let layout = table.layout();
     let outcome = table.outcome().filter(|_| !busy);
     commands
-        .spawn((Redrawn, page(Vec2::new(800.0, 1080.0), 7)))
+        .spawn((Redrawn, page(Vec2::new(1920.0, 1080.0), 7)))
         .with_children(|page| {
             page.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(layout.goal),
+                    right: px(layout.goal),
                     top: px(84),
                     ..column(AlignItems::Start, 12.0)
                 },
@@ -325,7 +325,10 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
             page.spawn((
                 Node {
                     column_gap: px(8),
-                    ..spot(132.0, 20.0)
+                    position_type: PositionType::Absolute,
+                    right: px(132),
+                    top: px(20),
+                    ..default()
                 },
                 Pickable::IGNORE,
             ))

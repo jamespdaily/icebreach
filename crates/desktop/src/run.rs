@@ -295,13 +295,15 @@ fn stands(lane: Lane, last: f32, log: bool) -> f32 {
     let half = WIDTH * NEARER / 2.0;
     let aside = lane.width / 2.0 + 0.1 + half;
     let (right, left) = (lane.x + aside, lane.x - aside - WORDS);
-    let least = if log { EDGE + 0.1 + half } else { f32::MIN };
-    // There is no room to the left of the first servers beside the log.
-    let covers = least + half + WORDS > lane.x + lane.width / 2.0;
-    if lane.x < last || covers {
-        right.max(least)
+    let most = if log {
+        EDGE - 0.1 - half - WORDS
     } else {
-        left.max(least)
+        f32::MAX
+    };
+    if lane.x < last && right <= most {
+        right
+    } else {
+        left.min(most)
     }
 }
 
