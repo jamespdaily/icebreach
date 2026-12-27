@@ -79,7 +79,7 @@ pub struct Layout {
     lasting: Vec2,
     /// Across the Runner, while they are tagged.
     pub tagged: Vec2,
-    /// The clicks left, over what ends the turn.
+    /// The right end of the clicks left, beside the credits.
     pub clicks: Vec2,
     /// What ends the turn.
     pub key: Vec2,
@@ -116,18 +116,14 @@ pub struct Layout {
 pub const GRIP_Y: f32 = 4.22;
 pub const GRIP_COUNT_Y: f32 = 3.50;
 
-impl Corner {
-    /// The player's own, with its portrait this far to the right. All that they
-    /// look at and click on every turn is around it.
-    const fn near(x: f32) -> Self {
-        Self {
-            portrait: Vec2::new(x, -3.0),
-            size: 1.14,
-            console: Vec2::new(x + 0.52, -2.70),
-            credits: Vec2::new(x + 0.81, -2.92),
-        }
-    }
-}
+/// The corner that is the player's. What they look at and click on every turn is
+/// beside it.
+const NEAR: Corner = Corner {
+    portrait: Vec2::new(-6.4, -3.0),
+    size: 1.14,
+    console: Vec2::new(-5.88, -2.70),
+    credits: Vec2::new(-5.59, -2.92),
+};
 
 const FAR: Corner = Corner {
     portrait: Vec2::new(6.41, 3.2),
@@ -153,21 +149,21 @@ static RUNNERS: Layout = Layout {
     rig_y: -1.32,
     rig_widest: (1.08, 0.70),
     rig_rows: (0.42, -0.62),
-    stack: Vec2::new(5.72, -3.41),
-    heap: Vec2::new(6.6, -3.41),
+    stack: Vec2::new(-3.3, -3.41),
+    heap: Vec2::new(4.75, -3.41),
     pile: 0.74,
-    // Between their credits and the stack.
-    hand: (-4.4, 1.9),
+    // Between the stack and the heap.
+    hand: (-2.68, 4.25),
     hand_y: -3.2,
     lower: 0.5,
-    runner: Corner::near(2.74),
+    runner: NEAR,
     corp: FAR,
-    stolen: Vec2::new(6.18, -0.56),
+    stolen: Vec2::new(-6.6, -0.72),
     scored: Vec2::new(6.18, 1.3),
     lasting: Vec2::new(5.2, 2.0),
-    tagged: Vec2::new(2.78, -3.24),
-    clicks: Vec2::new(5.2, -2.42),
-    key: Vec2::new(6.24, -1.22),
+    tagged: Vec2::new(-6.3, -3.24),
+    clicks: Vec2::new(-3.94, -2.42),
+    key: Vec2::new(6.24, -2.0),
     lines: Vec2::new(1.9, -0.5),
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
@@ -176,7 +172,7 @@ static RUNNERS: Layout = Layout {
     hologram: (-0.8, 1.12),
     goal: 18.0,
     hints: None,
-    turn_hint: (Vec2::new(5.14, -1.22), Vec2::new(-1.0, -0.5)),
+    turn_hint: (Vec2::new(5.14, -2.0), Vec2::new(-1.0, -0.5)),
     // Right of the rig.
     outcome: Vec2::new(1.75, -0.5),
 };
@@ -199,17 +195,17 @@ static CORPS: Layout = Layout {
     stack: Vec2::new(-6.0, 2.70),
     heap: Vec2::new(-5.1, 2.70),
     pile: 0.69,
-    hand: (-4.2, 3.6),
+    hand: (-2.2, 4.6),
     hand_y: -3.6,
     lower: 0.25,
     runner: FAR,
-    corp: Corner::near(4.52),
+    corp: NEAR,
     stolen: Vec2::new(4.35, 1.98),
-    scored: Vec2::new(6.18, 0.5),
-    lasting: Vec2::new(5.2, 0.5),
+    scored: Vec2::new(5.95, -0.95),
+    lasting: Vec2::new(5.1, -0.95),
     tagged: Vec2::new(6.41, 2.98),
-    clicks: Vec2::new(7.0, -2.42),
-    key: Vec2::new(6.24, -0.87),
+    clicks: Vec2::new(-2.35, -2.92),
+    key: Vec2::new(6.24, -2.0),
     lines: Vec2::new(0.65, 0.62),
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
@@ -219,7 +215,7 @@ static CORPS: Layout = Layout {
     // Past the stack and the heap.
     goal: 342.0,
     hints: Some(Vec2::new(3.5, -1.5)),
-    turn_hint: (Vec2::new(5.14, -0.87), Vec2::new(-1.0, -0.5)),
+    turn_hint: (Vec2::new(5.14, -2.0), Vec2::new(-1.0, -0.5)),
     outcome: Vec2::new(3.1, -1.5),
 };
 
@@ -1197,10 +1193,11 @@ mod tests {
                 }
             }
         }
-        let (runner, corp) = (Layout::of(Side::Runner), Layout::of(Side::Corp));
-        for (layout, corner) in [(runner, &runner.runner), (corp, &corp.corp)] {
-            assert!(layout.hand.1 < corner.portrait.x - corner.size / 2.0);
-        }
+        let runner = Layout::of(Side::Runner);
+        assert!(runner.hand.0 > runner.stack.x + runner.pile / 2.0);
+        assert!(runner.hand.1 < runner.heap.x - runner.pile / 2.0);
+        let corp = Layout::of(Side::Corp);
+        assert!(corp.hand.0 > corp.clicks.x);
     }
 
     #[test]
@@ -1221,8 +1218,7 @@ mod tests {
                 assert!(layout.scored.x + reach < 7.11, "scored: {count}");
             }
             let runners = Layout::of(Side::Runner);
-            assert!(runners.stolen.x - 0.28 > runners.rig.1, "stolen");
-            assert!(runners.stolen.x + reach < 7.11, "stolen: {count}");
+            assert!(runners.stolen.x + reach < runners.rig.0, "stolen: {count}");
             let corps = Layout::of(Side::Corp);
             assert!(corps.stolen.x - 0.28 > corps.rig.1, "stolen");
             assert!(
