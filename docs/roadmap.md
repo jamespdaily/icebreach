@@ -20,6 +20,10 @@ and not agreed on.
    sure that is better. Neither a safer grip nor learning from games where both
    sides think harder, nor looking a round further, clearly won it more. It runs itself out of credits: in the 10
    flatlines by Measured Response looked at, it had 7 or fewer and needed 8.
+   Being poor goes with losing but does not explain it: over 400 deals, valuing
+   credits or installed cards more, or running Archives less, changed how often it
+   won by 2 points at most, give or take 3. It loses to most of the Corp's decks,
+   though some are much harder for it than others.
 4. **Guessing hidden cards.** Built. Neither side knows the other's decklist any
    more: a network that learned from published decks fills in what was not seen.
    Another tells from how the Corp played a card what it might be. Against the
