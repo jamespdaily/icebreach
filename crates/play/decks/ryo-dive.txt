@@ -25,7 +25,7 @@ Resource (12)
 
 Program (12)
 2x Buzzsaw
-3x Corsair
+3x Cleaver
 2x Hantu
 2x Lampades
 2x Leech

@@ -21,10 +21,10 @@ Resource (5)
 3x Telework Contract
 
 Program (15)
+3x Cleaver
 2x Conduit
-2x Corsair
 2x Echelon
 2x Read-Write Share
-2x Sipa
+1x Sipa
 3x Stowaway
 2x Unity

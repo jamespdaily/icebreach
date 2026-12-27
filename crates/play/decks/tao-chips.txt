@@ -23,9 +23,9 @@ Resource (9)
 
 Program (16)
 2x Carmen
+2x Cleaver
 2x Conduit
 2x Cordyceps
 2x Euler
 3x Mantle
-2x Penrose
 3x Self-modifying Code
