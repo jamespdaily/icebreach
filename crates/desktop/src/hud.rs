@@ -1527,7 +1527,11 @@ pub fn hurt(
     mut left: Local<f32>,
 ) {
     if happened.read().any(|Happened(beat)| {
-        matches!(beat.kind, BeatKind::Damage | BeatKind::CoreDamage) && beat.amount > 0
+        let damage = matches!(
+            beat.kind,
+            BeatKind::NetDamage | BeatKind::MeatDamage | BeatKind::CoreDamage
+        );
+        damage && beat.amount > 0
     }) {
         *left = 1.0;
     }

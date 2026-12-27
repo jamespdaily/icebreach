@@ -63,8 +63,8 @@ KEYS
   F11  Full screen
   U    Take back the last choice, if nothing was revealed since. Ctrl+Z takes back
        a change to a deck.
-  Esc  Settings, where you can change the backgrounds or go home. So does the
-       button in the top left corner.
+  Esc  Settings, where you can change the backgrounds and how loud the game is,
+       or go home. So does the button in the top right corner.
 
 This is an unofficial, non-commercial fan project. It is not made or endorsed
 by Null Signal Games. CREDITS.md lists the artists whose work it uses.

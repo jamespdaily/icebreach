@@ -13,6 +13,7 @@ use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, lig
 use crate::lesson::Learned;
 use crate::menu::Picked;
 use crate::saves::write_whole;
+use crate::sound::{Loudness, Volumes};
 use crate::table::TEAL;
 
 /// Which pictures lie behind the cards.
@@ -87,6 +88,7 @@ pub fn heed(stops: Res<Stops>, mut table: ResMut<Table>) {
 pub struct Remembered {
     pub backgrounds: Backgrounds,
     pub stops: Stops,
+    pub volumes: Volumes,
     pub picked: Picked,
     pub learned: Learned,
 }
@@ -108,10 +110,15 @@ impl Remembered {
         let backgrounds = value("backgrounds").and_then(Backgrounds::named);
         let mut stops = Stops::ALL.into_iter();
         let stops = stops.find(|stops| value("stops") == Some(stops.word()));
+        let loudness = |name| value(name).and_then(Loudness::named).unwrap_or_default();
         let decks = value("decks").and_then(Picked::named);
         Self {
             backgrounds: backgrounds.unwrap_or(usual.backgrounds),
             stops: stops.unwrap_or(usual.stops),
+            volumes: Volumes {
+                effects: loudness("effects"),
+                background: loudness("background"),
+            },
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
                 level: value("level").and_then(Level::named).unwrap_or_default(),
@@ -133,9 +140,11 @@ impl Remembered {
 
     fn written(self) -> String {
         format!(
-            "backgrounds = {}\nstops = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
+            "backgrounds = {}\nstops = {}\neffects = {}\nbackground = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
             self.backgrounds.word(),
             self.stops.word(),
+            self.volumes.effects.word(),
+            self.volumes.background.word(),
             self.picked,
             match self.picked.you {
                 Side::Corp => "corp",
@@ -182,13 +191,14 @@ pub fn draw(
     open: Res<Open>,
     backgrounds: Res<Backgrounds>,
     stops: Res<Stops>,
+    volumes: Res<Volumes>,
     table: Res<Table>,
     letters: Res<Letters>,
     old: Query<Entity, With<Drawn>>,
     mut drawn_on: Local<Option<Screen>>,
 ) {
     let moved = drawn_on.replace(table.on) != Some(table.on);
-    let chosen = backgrounds.is_changed() || stops.is_changed();
+    let chosen = backgrounds.is_changed() || stops.is_changed() || volumes.is_changed();
     if !open.is_changed() && !chosen && !moved {
         return;
     }
@@ -207,7 +217,7 @@ pub fn draw(
     let (left, right, top) = if playing {
         (auto(), px(18), 74)
     } else {
-        (px(640), auto(), 560)
+        (px(640), auto(), 470)
     };
     commands
         .spawn((
@@ -245,6 +255,11 @@ pub fn draw(
                     },
                 );
             }
+            panel.spawn(l.text("Sound", Size::Figure, INK));
+            loudness(panel, l, "Effects", volumes.effects, |now| &mut now.effects);
+            loudness(panel, l, "Background", volumes.background, |now| {
+                &mut now.background
+            });
             if playing {
                 panel.spawn((
                     Node {
@@ -301,6 +316,49 @@ fn choice<'a>(
     line
 }
 
+/// How loud one of the two is, on a line of its own.
+fn loudness(
+    panel: &mut ChildSpawnerCommands,
+    l: &Letters,
+    name: &str,
+    chosen: Loudness,
+    which: fn(&mut Volumes) -> &mut Loudness,
+) {
+    let line = Node {
+        align_items: AlignItems::Center,
+        padding: UiRect::left(px(18)),
+        ..default()
+    };
+    panel.spawn(line).with_children(|line| {
+        line.spawn((
+            Node {
+                flex_grow: 1.0,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_child(l.text(name, Size::Words, INK));
+        for loud in Loudness::ALL {
+            let on = loud == chosen;
+            line.spawn((
+                Node {
+                    padding: UiRect::axes(px(9), px(7)),
+                    border: UiRect::bottom(px(3)),
+                    ..default()
+                },
+                BorderColor::all(if on { LIME } else { SOFT.with_alpha(0.25) }),
+                BackgroundColor(Color::WHITE.with_alpha(if on { 0.08 } else { 0.0 })),
+            ))
+            .with_child(l.text(loud.says(), Size::Small, if on { LIME } else { SOFT }))
+            .observe(move |_: On<PointerClick>, mut now: ResMut<Volumes>| {
+                if *which(now.bypass_change_detection()) != loud {
+                    *which(&mut now) = loud;
+                }
+            });
+        }
+    });
+}
+
 /// Opens and closes the settings during a game.
 fn button(commands: &mut Commands, colour: Color) {
     commands
@@ -317,11 +375,12 @@ fn button(commands: &mut Commands, colour: Color) {
 pub fn keep(
     backgrounds: Res<Backgrounds>,
     stops: Res<Stops>,
+    volumes: Res<Volumes>,
     picked: Res<Picked>,
     learned: Res<Learned>,
     check: Res<Check>,
 ) {
-    let new = backgrounds.is_changed() || stops.is_changed();
+    let new = backgrounds.is_changed() || stops.is_changed() || volumes.is_changed();
     let new = new || picked.is_changed() || learned.is_changed();
     if !new || backgrounds.is_added() || check.scripted() {
         return;
@@ -329,6 +388,7 @@ pub fn keep(
     let chosen = Remembered {
         backgrounds: *backgrounds,
         stops: *stops,
+        volumes: *volumes,
         picked: *picked,
         learned: *learned,
     };
@@ -358,6 +418,10 @@ mod tests {
                 let chosen = Remembered {
                     backgrounds,
                     stops,
+                    volumes: Volumes {
+                        effects: Loudness::Off,
+                        background: Loudness::High,
+                    },
                     picked,
                     learned: Learned::new(vec![Lesson::FirstRun, Lesson::Danger], true),
                 };

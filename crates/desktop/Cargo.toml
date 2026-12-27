@@ -29,6 +29,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "ui_picking",
     "jpeg",
     "system_clipboard",
+    "bevy_audio",
+    "vorbis",
 ] }
 
 [lints]

@@ -38,6 +38,7 @@ mod saves;
 mod scene;
 mod settings;
 mod shafts;
+mod sound;
 mod table;
 mod theme;
 mod trial;
@@ -64,6 +65,7 @@ fn main() -> AppExit {
     let settings::Remembered {
         backgrounds,
         stops,
+        volumes,
         picked,
         learned,
     } = if check.scripted() {
@@ -127,6 +129,7 @@ fn main() -> AppExit {
         choices::plugin,
         menu::plugin,
         result::plugin,
+        sound::plugin,
     ))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
@@ -137,6 +140,7 @@ fn main() -> AppExit {
     .insert_resource(theme::Theme::new(&table, backgrounds))
     .insert_resource(backgrounds)
     .insert_resource(stops)
+    .insert_resource(volumes)
     .insert_resource(picked)
     .insert_resource(learned)
     .insert_resource(library)

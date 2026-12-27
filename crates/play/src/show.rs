@@ -506,7 +506,8 @@ pub enum BeatKind {
     RunEnded,
     Recovered,
     LookedUp,
-    Damage,
+    NetDamage,
+    MeatDamage,
     CoreDamage,
 }
 
@@ -1605,8 +1606,8 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             cards,
         } => {
             let (kind, word) = match kind {
-                DamageKind::Net => (BeatKind::Damage, "net"),
-                DamageKind::Meat => (BeatKind::Damage, "meat"),
+                DamageKind::Net => (BeatKind::NetDamage, "net"),
+                DamageKind::Meat => (BeatKind::MeatDamage, "meat"),
                 DamageKind::Core => (BeatKind::CoreDamage, "core"),
             };
             Beat {

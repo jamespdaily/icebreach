@@ -650,7 +650,13 @@ impl Table {
             }
             (BeatKind::Drew, false) if mine => 0.5,
             (BeatKind::Drew, false) => 0.2,
-            (BeatKind::Discarded | BeatKind::Damage | BeatKind::CoreDamage, true) => {
+            (
+                BeatKind::Discarded
+                | BeatKind::NetDamage
+                | BeatKind::MeatDamage
+                | BeatKind::CoreDamage,
+                true,
+            ) => {
                 for &name in &beat.cards {
                     self.leave_hand(Some(name));
                     self.scene.heap.push(name);
@@ -909,7 +915,8 @@ impl Table {
             (
                 BeatKind::Mulliganed
                 | BeatKind::PutOnBottom
-                | BeatKind::Damage
+                | BeatKind::NetDamage
+                | BeatKind::MeatDamage
                 | BeatKind::CoreDamage,
                 false,
             )

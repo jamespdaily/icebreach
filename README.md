@@ -58,6 +58,7 @@ its artists, who are named in [`CREDITS.md`](CREDITS.md).
 - `tools/train.py`: trains the network that judges games, see below.
 - `tools/self_play.py`: has the network that suggests moves learn from playing
   itself. The top of the file says how.
+- `tools/sounds.py`: makes every sound in the game.
 - `docs/rules`: the rules model, and what each System Gateway card needs from the engine.
 
 Run the checks with `cargo test`, `cargo clippy --all-targets` and `cargo fmt --check`.
