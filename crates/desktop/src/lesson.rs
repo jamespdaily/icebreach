@@ -405,7 +405,13 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
         Beside::Credits => {
             let corner = layout.corner(layout.you);
             (
-                corner.portrait + Vec2::new(-0.6, corner.size / 2.0 + GAP),
+                Vec2::new(
+                    corner.portrait.x - 0.6,
+                    layout
+                        .over_credits()
+                        .max(corner.portrait.y + corner.size / 2.0)
+                        + GAP,
+                ),
                 ABOVE,
             )
         }

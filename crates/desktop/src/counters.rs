@@ -19,6 +19,9 @@ const MOST_COINS: u32 = 10;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
     Credits,
+    /// Any of the clicks that are left. Drawing is what most of them are spent on
+    /// that has no card to point at.
+    Clicks,
     EndTurn,
     Tag,
     /// The Runner's deck, and the Corp's.
@@ -35,6 +38,7 @@ impl Control {
     pub fn option(self, table: &Table) -> Option<usize> {
         match self {
             Self::Credits => table.standing(Standing::GainCredit),
+            Self::Clicks => table.standing(Standing::Draw),
             Self::EndTurn => table.standing(Standing::EndTurn),
             Self::Tag => table.standing(Standing::RemoveTag),
             Self::Stack if table.you() == Side::Runner => table.standing(Standing::Draw),

@@ -656,7 +656,7 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         keys(commands, table, None, &[], pen);
         return;
     }
-    let (going_on, lines): (Vec<_>, Vec<_>) = options
+    let (mut going_on, mut lines): (Vec<_>, Vec<_>) = options
         // Servers are picked on the table, and ending the turn has its own key.
         .filter(|(_, option)| option.server.is_none() || prompt.kind == DecisionKind::Detour)
         .filter(|(_, option)| option.standing != Some(Standing::EndTurn))
@@ -708,6 +708,12 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     } else if lines.is_empty() && table.show.is_none() {
         keys(commands, table, Some(prompt), &going_on, pen);
     } else {
+        // One question is asked in one place. A single way on keeps its key, so that
+        // it is always where it was.
+        if going_on.len() > 1 && !lines.is_empty() {
+            lines.append(&mut going_on);
+            lines.sort_by_key(|(number, _)| *number);
+        }
         let spot = match table.show {
             Some(_) => BESIDE_CARD,
             // To the left of the keys, and further for each column more.

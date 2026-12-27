@@ -1305,6 +1305,25 @@ fn explained(control: Control, table: &Table) -> Explained {
             format!("and {} more for this run only", scene.run_credits),
         ),
         Control::Credits => plain(credits, String::new()),
+        Control::Clicks => {
+            let left = if corp {
+                scene.board.clicks
+            } else {
+                scene.clicks
+            };
+            let deck = if corp { scene.board.deck } else { scene.deck };
+            if can {
+                plain(
+                    "Draw a card".to_owned(),
+                    format!("{} left", count(deck, "card")),
+                )
+            } else {
+                plain(
+                    format!("{} left", count(left as usize, "click")),
+                    String::new(),
+                )
+            }
+        }
         Control::EndTurn => plain(
             match (scene.yours(), scene.you) {
                 (true, _) => "End turn",
@@ -1409,7 +1428,7 @@ fn ending_note(scene: &Scene, can: bool) -> String {
 fn by_console(table: &Table, side: Side) -> Vec3 {
     let console = table.layout().corner(side).console;
     if side == table.you() {
-        at(console.x + 1.0, console.y + 0.42, 0.0)
+        at(console.x + 1.0, table.layout().over_credits() + 0.42, 0.0)
     } else {
         at(console.x - 0.75, console.y - 1.0, 0.0)
     }
@@ -1454,7 +1473,7 @@ pub fn explain(
             let x = lane.map_or(0.0, |lane| lane.x);
             (at(x, layout.root_y + 0.95, 0.0), LIME)
         }
-        Control::Credits => (by_console(&table, table.you()), LIME),
+        Control::Credits | Control::Clicks => (by_console(&table, table.you()), LIME),
         Control::Tag => (runners, WARNING),
         Control::Memory | Control::Points => (runners, SOFT),
         Control::CorpPoints => (by_console(&table, Side::Corp), SOFT),

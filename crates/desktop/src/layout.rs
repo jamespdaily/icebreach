@@ -149,11 +149,11 @@ static RUNNERS: Layout = Layout {
     rig_y: -1.32,
     rig_widest: (1.08, 0.70),
     rig_rows: (0.42, -0.62),
-    stack: Vec2::new(-3.3, -3.41),
-    heap: Vec2::new(4.75, -3.41),
+    stack: Vec2::new(5.2, -3.41),
+    heap: Vec2::new(6.15, -3.41),
     pile: 0.74,
-    // Between the stack and the heap.
-    hand: (-2.68, 4.25),
+    // Between their credits and the stack.
+    hand: (-3.25, 4.0),
     hand_y: -3.2,
     lower: 0.5,
     runner: NEAR,
@@ -163,7 +163,7 @@ static RUNNERS: Layout = Layout {
     lasting: Vec2::new(5.2, 2.0),
     tagged: Vec2::new(-6.3, -3.24),
     clicks: Vec2::new(-3.94, -2.42),
-    key: Vec2::new(6.24, -2.0),
+    key: Vec2::new(6.24, -1.22),
     lines: Vec2::new(1.9, -0.5),
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
@@ -172,7 +172,7 @@ static RUNNERS: Layout = Layout {
     hologram: (-0.8, 1.12),
     goal: 18.0,
     hints: None,
-    turn_hint: (Vec2::new(5.14, -2.0), Vec2::new(-1.0, -0.5)),
+    turn_hint: (Vec2::new(5.14, -1.22), Vec2::new(-1.0, -0.5)),
     // Right of the rig.
     outcome: Vec2::new(1.75, -0.5),
 };
@@ -274,6 +274,13 @@ pub fn ice_width(lane: Lane) -> f32 {
 }
 
 impl Layout {
+    /// How high the player's credits and clicks reach.
+    pub fn over_credits(&self) -> f32 {
+        const HALF_A_CLICK: f32 = 0.16;
+        let console = self.corner(self.you).console.y;
+        console.max(self.clicks.y + HALF_A_CLICK)
+    }
+
     /// The table as this side sees it.
     pub const fn of(side: Side) -> &'static Self {
         match side {
@@ -1194,8 +1201,8 @@ mod tests {
             }
         }
         let runner = Layout::of(Side::Runner);
-        assert!(runner.hand.0 > runner.stack.x + runner.pile / 2.0);
-        assert!(runner.hand.1 < runner.heap.x - runner.pile / 2.0);
+        assert!(runner.hand.0 > runner.clicks.x);
+        assert!(runner.hand.1 < runner.stack.x - runner.pile / 2.0);
         let corp = Layout::of(Side::Corp);
         assert!(corp.hand.0 > corp.clicks.x);
     }

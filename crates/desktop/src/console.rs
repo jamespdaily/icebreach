@@ -1,6 +1,6 @@
 //! The numbers of both sides. What each has comes out from behind its portrait:
 //! credits, and under them how close it is to winning and whatever else it has.
-//! The clicks that are left are over the key that ends the turn.
+//! The clicks that are left are beside the player's credits, and draw a card.
 
 use bevy::prelude::*;
 use icebreach_engine::Side;
@@ -262,12 +262,13 @@ fn clicks(commands: &mut Commands, table: &Table, pen: &mut Pen) {
         ))
         .with_children(|clicks| {
             for i in 0..left.max(usual) {
-                let (look, ink) = if i < left {
-                    (Look::Plain(colour * 0.8), INK)
+                let (look, ink, control) = if i < left {
+                    let control = scene.yours().then_some(Control::Clicks);
+                    (Look::Plain(colour * 0.8), INK, control)
                 } else {
-                    (Look::Dark, SOFT.with_alpha(0.35))
+                    (Look::Dark, SOFT.with_alpha(0.35), None)
                 };
-                pen.shape(clicks, None, look, Cut::Pointed, CLICK, |click, l| {
+                pen.shape(clicks, control, look, Cut::Pointed, CLICK, |click, l| {
                     click.spawn(l.symbol(&l.click, 26.0, ink));
                 });
             }
