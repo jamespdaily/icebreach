@@ -462,19 +462,15 @@ pub fn draw(
             ));
         }
     }
-    if let Some(run) = &scene.run {
-        let named = run.ice.as_ref().map(|ice| art.glow_of(ice.name));
-        let prompt = scene.prompt.as_ref().filter(|_| !busy);
-        let breaking = prompt.map(|prompt| (prompt, table.marked()));
-        let colour = named.unwrap_or(LinearRgba::WHITE);
-        choices::ice(&mut commands, run, breaking, colour, l);
-    }
     let theme = *theme;
     let mut pen = Pen {
         letters: l,
         theme,
         faces: &mut faces,
     };
+    if let Some(ice) = scene.run.as_ref().and_then(|run| run.ice.as_ref()) {
+        choices::ice(&mut commands, &table, busy, art.glow_of(ice.name), &pen);
+    }
     console::draw(&mut commands, &table, busy, &mut pen);
     let over = !busy && (scene.ending.is_some() || table.outcome().is_some());
     if let Some(taking) = table.taking() {

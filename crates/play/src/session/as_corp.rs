@@ -156,8 +156,8 @@ pub fn offers(game: &Game, begun: u32) -> Vec<Offer> {
             shown: Shown {
                 goes_on: true,
                 ..plain(
-                    "No more stops this run",
-                    "Nothing else of yours is used until the run ends.",
+                    "Don\u{2019}t ask again this run",
+                    "You use nothing else until it ends.",
                 )
             },
             choices: vec![Choice::Pass],

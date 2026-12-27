@@ -20,7 +20,7 @@ pub const BESIDE: f32 = WIDTH / 2.0 + 0.24;
 /// How much room there is for them.
 const WORDS: f32 = 3.0;
 /// Where the first subroutine is from its middle, and the next from there.
-pub fn bar_z(number: usize) -> f32 {
+fn bar_z(number: usize) -> f32 {
     -0.06 + 0.37 * number as f32
 }
 /// How high it floats.
