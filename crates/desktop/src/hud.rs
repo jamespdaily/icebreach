@@ -12,7 +12,7 @@ use crate::console;
 use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
-use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
+use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, places};
 use crate::lesson;
 use crate::likes::Stats;
 use crate::menu::spot_right;
@@ -655,18 +655,18 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         ];
         (id.clone(), on.to_vec(), note)
     });
-    let on_agendas = |zone: &'static str, on: &[u32]| {
+    let on_agendas = |side: Side, on: &[u32]| {
         let agendas = on.iter().enumerate();
         let agendas = agendas.map(|(i, &agenda)| {
             let on = vec![(counted(agenda), Some(&l.agenda), INK)];
-            (format!("{zone} {i}"), on, String::new())
+            (agenda_key(side, i), on, String::new())
         });
         agendas.collect::<Vec<_>>()
     };
     let identity = vec![(counted(scene.board.on_identity), None, POWER)];
     let counts: Vec<_> = counts
-        .chain(on_agendas("scored", &scene.board.on_scored))
-        .chain(on_agendas("stolen", &scene.on_stolen))
+        .chain(on_agendas(Side::Corp, &scene.board.on_scored))
+        .chain(on_agendas(Side::Runner, &scene.on_stolen))
         .chain([("corp".to_owned(), identity, String::new())])
         .filter(|(_, on, note)| !note.is_empty() || on.iter().any(|(count, ..)| !count.is_empty()))
         .collect();

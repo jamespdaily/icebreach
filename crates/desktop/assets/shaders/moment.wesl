@@ -10,11 +10,11 @@ struct Burst {
     // Where the middle of the card is and how wide it is, for a screen of 1920 by
     // 1080 measured from its middle. Then how badly the picture is torn, up to 1.
     card: vec4<f32>,
-    // How many seconds ago it began, how much of it is left while it ends, and how
-    // far the band is open.
+    // How many seconds ago it began, how much of it is left while it ends, how far
+    // the band is open, and how many pixels there are to one of that screen.
     time: vec4<f32>,
     // The points they had, those they have now, and those they need.
-    points: vec4<f32>,
+    points: vec3<f32>,
 }
 
 @group(1) @binding(0) var<uniform> burst: Burst;
@@ -25,8 +25,9 @@ const TALL: f32 = 1.4;
 const TURN: f32 = 6.2831853;
 // How many shards fit around the card.
 const SHARDS: f32 = 64.0;
-// When everything hits.
+// When everything hits, and how long after that the shards are gone.
 const HIT: f32 = 0.08;
+const GONE: f32 = 1.7;
 // Where the burst comes from, which is where the card is held.
 const MIDDLE: vec2<f32> = vec2(0.0, -40.0);
 // Half the band's height.
@@ -53,7 +54,7 @@ fn shards(under: vec4<f32>, p: vec2<f32>, since: f32) -> vec4<f32> {
     let away = length(out);
     let around = (atan2(out.y, out.x) / TURN + 0.5) * SHARDS;
     let shot = 1.0 - exp(-since * 7.0);
-    let fading = 1.0 - smoothstep(0.9, 1.7, since);
+    let fading = 1.0 - smoothstep(0.9, GONE, since);
     var all = under;
     for (var k = -1; k <= 1; k++) {
         let at = floor(around) + f32(k);
@@ -150,6 +151,9 @@ fn card(under: vec4<f32>, p: vec2<f32>, after: f32, scale: f32) -> vec4<f32> {
         return all;
     }
     let slip = torn(on.y, after);
+    if slip == 0.0 && outside > 0.5 {
+        return all;
+    }
     let step = 1.0 / (wide * scale);
     let shown = vec2(on.x - slip, on.y);
     var inside = clamp(0.5 - outside, 0.0, 1.0);
@@ -171,7 +175,7 @@ fn card(under: vec4<f32>, p: vec2<f32>, after: f32, scale: f32) -> vec4<f32> {
 
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
-    let scale = min(in.size.x / 1920.0, in.size.y / 1080.0);
+    let scale = max(burst.time.w, 0.01);
     let p = (in.uv - 0.5) * in.size / scale;
     let after = burst.time.x;
     let left = burst.time.y;
@@ -188,7 +192,9 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         let ring = abs(around - 1500.0 * (1.0 - exp(-since * 3.4)));
         let wave = exp(-ring / 34.0) * 0.6 * exp(-since * 3.2);
         all = over(all, burst.first.rgb, (wave + 0.2 * exp(-since * 12.0)) * left);
-        all = mix(all, shards(all, p, since), left);
+        if since < GONE {
+            all = mix(all, shards(all, p, since), left);
+        }
     }
 
     let y = abs(p.y - MIDDLE.y) - BAND * open;

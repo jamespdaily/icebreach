@@ -10,8 +10,8 @@ use icebreach_play::show::BeatKind;
 use crate::cards::Card;
 use crate::game::{Happened, Playback, Screen, Table};
 use crate::hud::{INK, Letters, SOFT, Size};
-use crate::layout::{CARD, Zone};
-use crate::table::at;
+use crate::layout::{CARD, agenda_key};
+use crate::table::{at, seen};
 use crate::theme::Theme;
 
 /// How many seconds the agenda is held up.
@@ -29,22 +29,25 @@ const BESIDE: f32 = 276.0;
 pub fn plugin(app: &mut App) {
     app.add_plugins(UiMaterialPlugin::<Burst>::default())
         .add_systems(Startup, get_ready)
-        .add_systems(Update, (hold_up, play_out).chain().after(crate::game::play));
+        .add_systems(
+            Update,
+            (hold_up, play_out).chain().after(crate::cards::deal),
+        );
 }
 
-#[derive(Clone, Copy, PartialEq, ShaderType)]
+#[derive(Clone, Copy, Default, PartialEq, ShaderType)]
 struct Numbers {
     first: Vec4,
     second: Vec4,
     third: Vec4,
     card: Vec4,
     time: Vec4,
-    points: Vec4,
+    points: Vec3,
 }
 
 /// All that is drawn of a moment but its words.
 #[derive(Asset, AsBindGroup, Clone, TypePath)]
-pub struct Burst {
+struct Burst {
     #[uniform(0)]
     numbers: Numbers,
     #[texture(1)]
@@ -63,12 +66,8 @@ impl UiMaterial for Burst {
 fn get_ready(mut commands: Commands, mut bursts: ResMut<Assets<Burst>>) {
     let nothing = Burst {
         numbers: Numbers {
-            first: Vec4::ZERO,
-            second: Vec4::ZERO,
-            third: Vec4::ZERO,
             card: HELD.extend(0.0),
-            time: Vec4::ZERO,
-            points: Vec4::ZERO,
+            ..default()
         },
         front: Handle::default(),
     };
@@ -86,34 +85,45 @@ fn get_ready(mut commands: Commands, mut bursts: ResMut<Assets<Burst>>) {
 
 /// An agenda being held up.
 #[derive(Component)]
-pub struct Moment {
+struct Moment {
     /// Who got it.
     side: Side,
+    /// What its card on the table goes by.
+    key: String,
     after: f32,
+    /// Whether the mouse was pressed while it was held up, and not yet let go.
+    pressed: bool,
     /// For how long it has been on its way to the score area.
     leaving: Option<f32>,
 }
 
 impl Moment {
-    fn new(side: Side) -> Self {
+    fn new(side: Side, key: String) -> Self {
         Self {
             side,
+            key,
             after: 0.0,
+            pressed: false,
             leaving: None,
         }
     }
 
-    /// Lets it go on for some seconds. Returns whether the player just sent the
-    /// card on its way by pressing something.
-    fn go_on(&mut self, seconds: f32, pressed: bool) -> bool {
+    /// Whether the player just clicked to send the card on its way. That is when
+    /// they let go: any sooner, and the rest of the click could use a card.
+    fn clicked(&mut self, down: bool, up: bool) -> bool {
         // Whatever was pressed as it began was meant for something else.
-        let sent = pressed && self.after > 0.0 && self.leaving.is_none();
+        self.pressed |= down && self.after > 0.0;
+        up && std::mem::take(&mut self.pressed) && self.leaving.is_none()
+    }
+
+    /// Lets it go on for some seconds, or sends the card on its way.
+    fn go_on(&mut self, seconds: f32, send: bool) {
+        let sent = send && self.after > 0.0;
         self.after += seconds;
         self.leaving = match self.leaving {
             Some(leaving) => Some(leaving + seconds),
             None => (sent || self.after >= STAYS).then_some(0.0),
         };
-        sent
     }
 
     fn over(&self) -> bool {
@@ -159,19 +169,24 @@ impl Moment {
 
 /// The words beside the card, and which way they slide in from.
 #[derive(Component)]
-pub struct Beside(f32);
+struct Beside(f32);
 
 /// A copy of the words that shakes behind them, and to which side.
 #[derive(Component)]
-pub struct Ghost(f32);
+struct Ghost(f32);
 
-/// The points of both sides, the Runner's first.
-#[derive(Default)]
-pub struct Points(u32, u32);
+/// How many points a side had before an agenda of this worth. What the agenda
+/// did at once can have changed the points too, so what the table last showed
+/// counts, unless that had the agenda in it already.
+fn points_before(shown: u32, has: u32, worth: u32) -> u32 {
+    shown.min(has.saturating_sub(worth))
+}
 
 /// Begins a moment.
-pub fn hold_up(
+fn hold_up(
     mut commands: Commands,
+    // The points the table showed a frame ago, the Runner's first.
+    mut shown: Local<(u32, u32)>,
     mut happened: MessageReader<Happened>,
     table: Res<Table>,
     theme: Res<Theme>,
@@ -179,7 +194,6 @@ pub fn hold_up(
     assets: Res<AssetServer>,
     mut bursts: ResMut<Assets<Burst>>,
     old: Query<Entity, With<Moment>>,
-    mut before: Local<Points>,
 ) {
     let scene = &table.scene;
     for Happened(beat) in happened.read() {
@@ -194,10 +208,15 @@ pub fn hold_up(
         for entity in &old {
             commands.entity(entity).despawn();
         }
-        let (had, has, needs) = match side {
-            Side::Runner => (before.0, scene.points, scene.points_to_win),
-            Side::Corp => (before.1, scene.board.points, scene.board.points_to_win),
+        let (shown, has, needs, agendas) = match side {
+            Side::Runner => (shown.0, scene.points, scene.points_to_win, &scene.stolen),
+            Side::Corp => {
+                let board = &scene.board;
+                (shown.1, board.points, board.points_to_win, &board.scored)
+            }
         };
+        let had = points_before(shown, has, beat.amount);
+        let key = agenda_key(side, agendas.len().saturating_sub(1));
         let colours = theme.sparks_of(side);
         let [first, second, third] = colours.map(|colour| colour.to_linear().to_vec4());
         let burst = Burst {
@@ -205,9 +224,8 @@ pub fn hold_up(
                 first,
                 second,
                 third,
-                card: Vec4::ZERO,
-                time: Vec4::ZERO,
-                points: Vec3::new(had as f32, has as f32, needs as f32).extend(0.0),
+                points: Vec3::new(had as f32, has as f32, needs as f32),
+                ..default()
             },
             front: assets.load(format!("fronts/{agenda}.jpg")),
         };
@@ -219,7 +237,7 @@ pub fn hold_up(
         let count = format!("{whose} {has} of {needs} points");
         commands
             .spawn((
-                Moment::new(side),
+                Moment::new(side, key),
                 MaterialNode(bursts.add(burst)),
                 Node {
                     position_type: PositionType::Absolute,
@@ -253,7 +271,7 @@ pub fn hold_up(
                     .with_child(letters.text(&count, Size::Figure, SOFT));
             });
     }
-    *before = Points(scene.points, scene.board.points);
+    *shown = (scene.points, scene.board.points);
 }
 
 /// A line that begins beside the card, to its left or its right, this far from
@@ -277,7 +295,7 @@ fn beside(way: f32, top: f32) -> impl Bundle {
 
 /// Lets a moment go on, and has the card fly to its score area. A click or the
 /// space bar sends it there at once.
-pub fn play_out(
+fn play_out(
     mut commands: Commands,
     time: Res<Time>,
     table: Res<Table>,
@@ -286,6 +304,7 @@ pub fn play_out(
     mouse: Res<ButtonInput<MouseButton>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     window: Single<&Window>,
+    scale: Res<UiScale>,
     mut moments: Query<(Entity, &mut Moment, &MaterialNode<Burst>)>,
     mut bursts: ResMut<Assets<Burst>>,
     mut cards: Query<(&Card, &mut Visibility)>,
@@ -294,21 +313,23 @@ pub fn play_out(
 ) {
     let mut coming = None;
     for (entity, mut moment, burst) in &mut moments {
-        let pressed = keys.just_pressed(KeyCode::Space) || mouse.just_pressed(MouseButton::Left);
-        if moment.go_on(time.delta_secs().min(0.1), pressed) {
+        let left = MouseButton::Left;
+        let clicked = moment.clicked(mouse.just_pressed(left), mouse.just_released(left));
+        // The space bar hurries everything on by itself.
+        if clicked {
             playback.hurry();
         }
+        let send = clicked || keys.just_pressed(KeyCode::Space);
+        moment.go_on(time.delta_secs().min(0.1), send);
         if moment.over() || table.on != Screen::Game {
             commands.entity(entity).despawn();
             continue;
         }
-        let key = newest(&table, moment.side);
-        let place = cards.iter().find(|(card, _)| card.place.key == key);
+        let place = cards.iter().find(|(card, _)| card.place.key == moment.key);
         let place = place.map(|(card, _)| &card.place);
         let spot = |x, y| {
             let spot = camera.0.world_to_viewport(camera.1, at(x, y, 0.0)).ok()?;
-            let scale = (window.width() / 1920.0).min(window.height() / 1080.0);
-            Some((spot - window.size() / 2.0) / scale)
+            Some((spot - window.size() / 2.0) / scale.0)
         };
         // Without a place to go to, it goes away where it is.
         let to = place.and_then(|place| {
@@ -318,9 +339,10 @@ pub fn play_out(
         });
         let card = moment.card(to.unwrap_or(HELD * Vec3::new(1.0, 1.0, 0.0)));
         let open = moment.open();
+        let pixels = scale.0 * window.scale_factor();
         if let Some(mut burst) = bursts.get_mut(&burst.0) {
             burst.numbers.card = card.extend(moment.torn());
-            burst.numbers.time = Vec4::new(moment.after, 1.0 - moment.gone(), open, 0.0);
+            burst.numbers.time = Vec4::new(moment.after, 1.0 - moment.gone(), open, pixels);
         }
         for (Beside(way), mut line) in &mut lines {
             line.scale.y = open;
@@ -331,28 +353,13 @@ pub fn play_out(
             let shake = (tick * 2.3 + way).sin() * 13.0 * moment.torn();
             ghost.translation = Val2::px(way * 5.0 + shake, way * -3.0);
         }
-        coming = Some(key);
+        coming = Some(moment.key.clone());
     }
-    // It must not lie there already while it is still being held up.
+    // It must not lie there already while it is still being held up. Any card is
+    // seen again after that, as this one may have gone elsewhere since.
     for (card, mut visible) in &mut cards {
-        if matches!(card.place.zone, Zone::Stolen | Zone::Scored) {
-            let hidden = coming.as_ref() == Some(&card.place.key);
-            visible.set_if_neq(if hidden {
-                Visibility::Hidden
-            } else {
-                Visibility::Inherited
-            });
-        }
+        visible.set_if_neq(seen(coming.as_ref() != Some(&card.place.key)));
     }
-}
-
-/// What the card is called that a side added to its score area last.
-fn newest(table: &Table, side: Side) -> String {
-    let (area, agendas) = match side {
-        Side::Runner => ("stolen", &table.scene.stolen),
-        Side::Corp => ("scored", &table.scene.board.scored),
-    };
-    format!("{area} {}", agendas.len().saturating_sub(1))
 }
 
 #[cfg(test)]
@@ -363,7 +370,7 @@ mod tests {
 
     #[test]
     fn an_agenda_is_held_up_and_then_ends_in_its_score_area() {
-        let mut moment = Moment::new(Side::Corp);
+        let mut moment = Moment::new(Side::Corp, String::new());
         let mut seconds = 0.0;
         while !moment.over() {
             moment.go_on(0.05, false);
@@ -380,7 +387,7 @@ mod tests {
 
     #[test]
     fn it_can_be_sent_on_at_once() {
-        let mut moment = Moment::new(Side::Runner);
+        let mut moment = Moment::new(Side::Runner, String::new());
         // The key that hurried on to it is not meant for it.
         moment.go_on(0.1, true);
         assert_eq!(moment.leaving, None);
@@ -390,9 +397,31 @@ mod tests {
     }
 
     #[test]
+    fn a_click_sends_it_on_when_the_button_is_let_go() {
+        let mut moment = Moment::new(Side::Corp, String::new());
+        // This one began before the agenda was held up.
+        assert!(!moment.clicked(true, false));
+        moment.go_on(0.1, false);
+        assert!(!moment.clicked(false, true));
+        assert!(!moment.clicked(true, false));
+        assert!(moment.clicked(false, true));
+        moment.go_on(0.1, true);
+        assert!(!moment.clicked(true, true), "it is on its way already");
+    }
+
+    #[test]
+    fn every_point_an_agenda_brings_is_new() {
+        assert_eq!(points_before(2, 4, 2), 2);
+        // It was worth more as soon as it was scored.
+        assert_eq!(points_before(1, 3, 1), 1);
+        // The table showed it a little early.
+        assert_eq!(points_before(4, 4, 2), 2);
+    }
+
+    #[test]
     fn only_a_stolen_agenda_is_torn_and_it_can_be_read_in_between() {
         let torn = |side, after| {
-            let mut moment = Moment::new(side);
+            let mut moment = Moment::new(side, String::new());
             moment.go_on(after, false);
             moment.torn()
         };

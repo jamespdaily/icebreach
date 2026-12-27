@@ -1142,10 +1142,14 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 ..plain(BeatKind::Advanced, Side::Corp, 1)
             }
         }
-        Event::Scored { card, .. } => Beat {
+        Event::Scored { card, points } => Beat {
             cards: vec![card.def.id],
             say: format!("The Corp scored {}", card.def.title),
-            ..plain(BeatKind::Scored, Side::Corp, 0)
+            ..plain(
+                BeatKind::Scored,
+                Side::Corp,
+                u32::try_from(*points).unwrap_or(0),
+            )
         },
         Event::RunBegan { server, .. } => Beat {
             server: named(*server),
@@ -1263,10 +1267,14 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             }),
             ..plain(BeatKind::Accessed, Side::Runner, 0)
         },
-        Event::Stolen { card, .. } => Beat {
+        Event::Stolen { card, points } => Beat {
             cards: vec![card.def.id],
             say: format!("You stole {}", card.def.title),
-            ..plain(BeatKind::Stolen, Side::Runner, 0)
+            ..plain(
+                BeatKind::Stolen,
+                Side::Runner,
+                u32::try_from(*points).unwrap_or(0),
+            )
         },
         Event::Trashed { side, card, .. } => Beat {
             cards: name(card).into_iter().collect(),

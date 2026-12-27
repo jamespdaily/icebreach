@@ -48,7 +48,7 @@ use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorMoved, WindowEvent};
 
-use icebreach_engine::{CardType, Side, cards};
+use icebreach_engine::{Side, cards};
 use icebreach_play::show::{Beat, BeatKind};
 use icebreach_play::{Lesson, Matchup};
 
@@ -272,10 +272,7 @@ pub fn drive(
         && matches!(how, "steal" | "score")
         && let Some(agenda) = cards::find(agenda)
     {
-        let points = match agenda.card_type {
-            CardType::Agenda { points, .. } => points,
-            _ => 0,
-        };
+        let points = agenda.points();
         let runner = how == "steal";
         let scene = &mut table.scene;
         let kind = if runner {
@@ -290,6 +287,7 @@ pub fn drive(
         commands.write_message(Happened(Beat {
             kind,
             runner,
+            amount: points,
             cards: vec![agenda.id],
             ..Beat::default()
         }));
