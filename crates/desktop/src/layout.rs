@@ -28,9 +28,8 @@ const CLEAR_OF_ICE: f32 = 1.3;
 
 /// Where one side's identity and numbers are.
 pub struct Corner {
-    /// The middle of the portrait, and how large it is.
+    /// The middle of the portrait.
     pub portrait: Vec2,
-    pub size: f32,
     /// Where the credits come out from behind it, and the middle of the number.
     pub console: Vec2,
     pub credits: Vec2,
@@ -79,11 +78,9 @@ pub struct Layout {
     stolen: Vec2,
     scored: Vec2,
     lasting: Vec2,
-    /// Across the Runner, while they are tagged.
-    pub tagged: Vec2,
     /// The right end of the clicks left, under what the player has.
     pub clicks: Vec2,
-    /// What ends the turn.
+    /// What ends the turn or goes on, at the end of the net.
     pub key: Vec2,
     /// Where things to choose between begin that are about nothing on the table.
     pub lines: Vec2,
@@ -122,26 +119,26 @@ impl Corner {
     /// The player's own, right under the net. What they look at and click on every
     /// turn is there.
     const fn near(net: f32) -> Self {
-        let y = net - 0.74;
-        Self {
-            portrait: Vec2::new(-6.4, y),
-            size: 1.14,
-            console: Vec2::new(-5.88, y + 0.30),
-            credits: Vec2::new(-5.59, y + 0.08),
-        }
+        Self::at(net - 0.74)
     }
 
     /// The opponent's, right over the net, so that both can be seen at a glance.
     const fn far(net: f32) -> Self {
-        let y = net + 0.80;
+        Self::at(net + 0.80)
+    }
+
+    /// Both are alike, and one is right over the other.
+    const fn at(y: f32) -> Self {
         Self {
-            portrait: Vec2::new(-6.41, y),
-            size: 1.0,
-            console: Vec2::new(-5.97, y + 0.31),
-            credits: Vec2::new(-5.68, y + 0.10),
+            portrait: Vec2::new(-6.4, y),
+            console: Vec2::new(-5.88, y + 0.30),
+            credits: Vec2::new(-5.59, y + 0.08),
         }
     }
 }
+
+/// How large a portrait is.
+const PORTRAIT: f32 = 1.14;
 
 /// Where the Runner's cards, the Corp's and the net between them meet.
 const RUNNERS_NET: f32 = -0.06;
@@ -153,7 +150,7 @@ static RUNNERS: Layout = Layout {
     inwards: 1.0,
     runner_place: (-2.178, 4.237),
     corp_place: (2.044, 4.504),
-    servers: (-4.5, 6.85),
+    servers: (-4.3, 6.85),
     ice: (2.09, 0.84),
     root_y: 3.10,
     root: 0.77,
@@ -174,11 +171,10 @@ static RUNNERS: Layout = Layout {
     runner: Corner::near(RUNNERS_NET),
     corp: Corner::far(RUNNERS_NET),
     stolen: Vec2::new(5.2, -2.1),
-    scored: Vec2::new(-6.6, 1.8),
-    lasting: Vec2::new(-5.0, 1.8),
-    tagged: Vec2::new(-6.3, -1.04),
+    scored: Vec2::new(-6.6, 1.9),
+    lasting: Vec2::new(-5.0, 1.9),
     clicks: Vec2::new(-4.3, -1.52),
-    key: Vec2::new(6.24, -1.22),
+    key: Vec2::new(6.24, RUNNERS_NET - 0.08),
     lines: Vec2::new(-6.9, -1.85),
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
@@ -187,7 +183,7 @@ static RUNNERS: Layout = Layout {
     hologram: (-0.8, 1.12),
     goal: 18.0,
     hints: None,
-    turn_hint: (Vec2::new(5.14, -1.22), Vec2::new(-1.0, -0.5)),
+    turn_hint: (Vec2::new(5.14, RUNNERS_NET - 0.08), Vec2::new(-1.0, -0.5)),
     // Right of the rig.
     outcome: Vec2::new(1.75, -0.5),
 };
@@ -216,12 +212,11 @@ static CORPS: Layout = Layout {
     lower: 0.25,
     runner: Corner::far(CORPS_NET),
     corp: Corner::near(CORPS_NET),
-    stolen: Vec2::new(-6.6, 3.1),
+    stolen: Vec2::new(-6.6, 3.2),
     scored: Vec2::new(5.95, -0.95),
     lasting: Vec2::new(5.1, -0.95),
-    tagged: Vec2::new(-6.31, 1.82),
     clicks: Vec2::new(-4.3, -0.216),
-    key: Vec2::new(6.24, -2.0),
+    key: Vec2::new(6.24, CORPS_NET),
     lines: Vec2::new(-6.9, -0.6),
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
@@ -232,7 +227,7 @@ static CORPS: Layout = Layout {
     goal: 336.0,
     // Under what there is to choose from.
     hints: Some(Vec2::new(-6.9, -3.9)),
-    turn_hint: (Vec2::new(5.14, -2.0), Vec2::new(-1.0, -0.5)),
+    turn_hint: (Vec2::new(5.14, CORPS_NET), Vec2::new(-1.0, -0.5)),
     outcome: Vec2::new(-6.9, -1.55),
 };
 
@@ -522,7 +517,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
         zone: Zone::Identity,
         at: layout.runner.portrait,
         height: 0.1,
-        width: layout.runner.size,
+        width: PORTRAIT,
         turn: 0.0,
     });
     places.extend(scene.stolen.iter().enumerate().map(|(i, &name)| Place {
@@ -927,7 +922,7 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
         zone: Zone::Identity,
         at: layout.corp.portrait,
         height: 0.1,
-        width: layout.corp.size,
+        width: PORTRAIT,
         turn: 0.0,
     }];
     // Between the servers and the Corp's identity, for as long as they are in force.

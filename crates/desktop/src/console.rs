@@ -17,9 +17,10 @@ use crate::layout::Grip;
 use crate::table::{TEAL, at};
 use crate::theme::Theme;
 
-const NEAR_CREDITS: Vec2 = Vec2::new(272.0, 60.0);
-const FAR_CREDITS: Vec2 = Vec2::new(172.0, 54.0);
-const TAGS: Vec2 = Vec2::new(188.0, 40.0);
+/// As far as the clicks reach, and clear of the servers.
+const CREDITS: Vec2 = Vec2::new(214.0, 60.0);
+/// No wider than the portrait it lies across.
+const TAGS: Vec2 = Vec2::new(148.0, 34.0);
 const CLICK: Vec2 = Vec2::new(48.0, 42.0);
 /// How many clicks a turn has. Those that were spent are still shown, dark.
 const RUNNER_CLICKS: u32 = 4;
@@ -27,8 +28,21 @@ const CORP_CLICKS: u32 = 3;
 
 pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     let you = table.you();
-    far(commands, table, you.opponent(), pen);
-    near(commands, table, you, busy, pen);
+    let usable = !busy && Control::Credits.option(table).is_some();
+    let look = if usable { Look::Other } else { Look::Dark };
+    console(
+        commands,
+        table,
+        you,
+        look,
+        Some((Control::Credits, usable)),
+        pen,
+    );
+    // The opponent's is only there to be read, and dark enough for white to be read
+    // on any faction's colour.
+    let theirs = you.opponent();
+    let look = Look::Plain(pen.theme.accent_of(theirs) * 0.45);
+    console(commands, table, theirs, look, None, pen);
     if table.scene.tags > 0 {
         tagged(commands, table, busy, pen);
     }
@@ -37,70 +51,35 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     }
 }
 
-/// What the opponent has, which is only there to be read.
-fn far(commands: &mut Commands, table: &Table, side: Side, pen: &mut Pen) {
+/// What a side has. If clicking the credits can gain another, `control` is what does
+/// that, and whether it can now.
+fn console(
+    commands: &mut Commands,
+    table: &Table,
+    side: Side,
+    look: Look,
+    control: Option<(Control, bool)>,
+    pen: &mut Pen,
+) {
     let scene = &table.scene;
-    let accent = pen.theme.accent_of(side);
     commands
         .spawn(beside(
             table.layout().corner(side).console,
             AlignItems::Start,
         ))
         .with_children(|console| {
-            // Dark enough for white to be read on any faction's colour.
-            let look = Look::Plain(accent * 0.45);
             pen.shape(
                 console,
-                None,
+                control.map(|(control, _)| control),
                 look,
                 Cut::ToTheRight,
-                FAR_CREDITS,
-                |blade, l| {
-                    blade
-                        .spawn(side_by_side(9.0, Node::default()))
-                        .with_children(|row| {
-                            purse(row, scene, side, 32.0, INK, l);
-                        });
-                },
-            );
-            let l = pen.letters;
-            let mut line = console.spawn(side_by_side(16.0, Node::default()));
-            line.insert(line_node(FAR_CREDITS.x));
-            line.insert(fading(PANEL, 0.86));
-            line.with_children(|line| stats(line, table, side, &pen.theme, l));
-            if side == Side::Corp && scene.board.bad_publicity > 0 {
-                let mut line = console.spawn(side_by_side(0.0, Node::default()));
-                line.insert(line_node(FAR_CREDITS.x));
-                line.insert(fading(PANEL, 0.86));
-                line.with_children(|line| publicity(line, scene, l));
-            }
-        });
-}
-
-/// What the player has. Clicking the credits gains another.
-fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mut Pen) {
-    let scene = &table.scene;
-    let usable = !busy && Control::Credits.option(table).is_some();
-    commands
-        .spawn(beside(
-            table.layout().corner(side).console,
-            AlignItems::Start,
-        ))
-        .with_children(|console| {
-            let look = if usable { Look::Other } else { Look::Dark };
-            let control = Some(Control::Credits);
-            pen.shape(
-                console,
-                control,
-                look,
-                Cut::ToTheRight,
-                NEAR_CREDITS,
+                CREDITS,
                 |blade, l| {
                     blade
                         .spawn((
                             Node {
                                 width: percent(100),
-                                padding: UiRect::new(px(18), px(46), px(0), px(0)),
+                                padding: UiRect::new(px(18), px(40), px(0), px(0)),
                                 align_items: AlignItems::Center,
                                 justify_content: JustifyContent::SpaceBetween,
                                 ..default()
@@ -110,10 +89,8 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
                         .with_children(|blade| {
                             blade
                                 .spawn(side_by_side(10.0, Node::default()))
-                                .with_children(|row| {
-                                    purse(row, scene, side, 36.0, LIME, l);
-                                });
-                            if usable {
+                                .with_children(|row| purse(row, scene, side, l));
+                            if control.is_some_and(|(_, usable)| usable) {
                                 blade.spawn(l.text("+1", Size::Figure, INK));
                             }
                         });
@@ -122,7 +99,7 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
 
             let l = pen.letters;
             let mut line = console.spawn(side_by_side(20.0, Node::default()));
-            line.insert(line_node(NEAR_CREDITS.x + 60.0));
+            line.insert(line_node(CREDITS.x));
             line.insert(fading(PANEL, 0.86));
             line.with_children(|line| {
                 stats(line, table, side, &pen.theme, l);
@@ -133,20 +110,13 @@ fn near(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mu
         });
 }
 
-/// The credits of a side, and in this colour what the Runner has only for the run.
-fn purse(
-    row: &mut ChildSpawnerCommands,
-    scene: &Scene,
-    side: Side,
-    symbol: f32,
-    more: Color,
-    l: &Letters,
-) {
-    row.spawn(l.symbol(&l.credit, symbol, INK));
+/// The credits of a side, and in lime what the Runner has only for the run.
+fn purse(row: &mut ChildSpawnerCommands, scene: &Scene, side: Side, l: &Letters) {
+    row.spawn(l.symbol(&l.credit, 36.0, INK));
     row.spawn(l.text(&credits(scene, side).to_string(), Size::Purse, INK));
     if side == Side::Runner && scene.run_credits > 0 {
         let extra = format!("+{}", scene.run_credits);
-        row.spawn(l.text(&extra, Size::Figure, more));
+        row.spawn(l.text(&extra, Size::Figure, LIME));
     }
 }
 
@@ -199,9 +169,9 @@ fn publicity(line: &mut ChildSpawnerCommands, scene: &Scene, l: &Letters) {
     ));
 }
 
-/// A strip across the Runner's portrait: the Corp knows who they are.
+/// A strip across the foot of the Runner's portrait, clear of the numbers beside it: the Corp knows who they are.
 fn tagged(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
-    let spot = table.layout().tagged;
+    let spot = table.layout().corner(Side::Runner).portrait - Vec2::Y * 0.36;
     let usable = !busy && Control::Tag.option(table).is_some();
     let look = if usable { Look::Warning } else { Look::Warned };
     commands
@@ -234,7 +204,7 @@ fn tagged(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
                     };
                     let dark = Color::srgb(0.13, 0.06, 0.0);
                     strip
-                        .spawn((l.text(&words, Size::Strong, dark), TextLayout::no_wrap()))
+                        .spawn((l.text(&words, Size::Words, dark), TextLayout::no_wrap()))
                         .remove::<TextShadow>();
                 },
             );

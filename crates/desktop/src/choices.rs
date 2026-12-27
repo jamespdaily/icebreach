@@ -844,7 +844,7 @@ fn across_the_middle(commands: &mut Commands, y: f32, prompt: &Prompt, pen: &Pen
         .with_children(|band| pen.heading(band, &prompt.title, detail.trim()));
 }
 
-/// The keys at the right, one under the other, and what they are about over them.
+/// The keys at the right, one under the other, and what they are about under them.
 /// While there are none, the one that ends the turn is there.
 fn keys(
     commands: &mut Commands,
@@ -853,19 +853,6 @@ fn keys(
     options: &[(usize, &Shown)],
     pen: &mut Pen,
 ) {
-    if let Some(prompt) = about {
-        let end = first_key(table.layout());
-        commands
-            .spawn(hung(
-                end + Vec3::new(-0.16, 0.0, -0.78),
-                Vec2::splat(-1.0),
-                AlignItems::End,
-            ))
-            .with_children(|over| {
-                over.spawn(backed())
-                    .with_children(|over| pen.heading(over, &prompt.title, &prompt.detail));
-            });
-    }
     let scene = &table.scene;
     let mut ending = None;
     commands
@@ -917,6 +904,18 @@ fn keys(
             }
             if scene.can_undo && scene.prompt.is_some() {
                 pen.key(column, "Undo", &[], Look::Dark, Some(Pick::Undo));
+            }
+            if let Some(prompt) = about {
+                let clear = Node {
+                    margin: UiRect::right(px(14)),
+                    ..default()
+                };
+                column
+                    .spawn((clear, Pickable::IGNORE))
+                    .with_children(|over| {
+                        over.spawn(backed())
+                            .with_children(|over| pen.heading(over, &prompt.title, &prompt.detail));
+                    });
             }
         });
     if let Some(key) = ending {
