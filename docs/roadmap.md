@@ -41,6 +41,13 @@ and not agreed on.
      over 2,474 games. Going out of its way to plant them cost it 2. A habit of
      advancing 3 traps in 4 hardly changed the Corp that thinks ahead, so it was
      left out.
+   - More lessons for the two networks were tried afterwards, and none kept. A
+     judge for each side that sees only what that side may see, and one taught
+     what credits are worth, won no more over 600 deals. The network that
+     suggests moves was taught, from 1,200 games, what the computer picks when
+     it thinks hard, and then how much better each pick was: over 4,000 deals
+     the best of five versions won 1.3 points more as the Corp, give or take
+     1.7. It took in about 3% of what thinking hard adds.
 6. **A small transformer.** Tried as the network that judges games, and left out.
    Both learned from the same 100,000 games. With decks neither had seen it told
    who would win as well as the simple one and no better: 82.3% in the right
