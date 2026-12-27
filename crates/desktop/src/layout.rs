@@ -141,7 +141,8 @@ static RUNNERS: Layout = Layout {
     root_y: 3.10,
     root: 0.77,
     names: 0.28,
-    rig: (-5.45, 5.45),
+    // Below the servers, and clear of what there is to choose from.
+    rig: (-5.45, 3.65),
     rig_y: -1.32,
     rig_widest: (1.08, 0.70),
     rig_rows: (0.42, -0.62),
@@ -668,70 +669,151 @@ fn on_rig(cards: &[CardShown], rig: &[Place]) -> Vec<Place> {
         .collect()
 }
 
-/// Cards by what they are, in the middle, each kind starting where the last ended. With
-/// few cards they are large; they shrink to make room.
-fn rig(cards: &[CardShown], layout: &Layout) -> Vec<Place> {
-    const GAP: f32 = 0.10;
+/// Which of the four kinds a card in the rig is: icebreakers, other programs,
+/// hardware and resources.
+fn kind_of(card: &CardShown) -> usize {
+    match card.kind {
+        "Resource" => 3,
+        "Hardware" => 2,
+        _ if card.strength.is_some() => 0,
+        _ => 1,
+    }
+}
+
+/// Cards of the same name that lie on top of each other, or one card.
+type Copies<'a> = Vec<&'a CardShown>;
+
+/// How much of a card can be seen beside the copy that lies on it, in cards:
+/// more if there are counters to read.
+fn peek(copies: &Copies) -> f32 {
+    let counters = |card: &&CardShown| card.credits + card.virus + card.power > 0;
+    if copies.iter().any(counters) {
+        0.64
+    } else {
+        0.30
+    }
+}
+
+/// How wide copies are, in cards.
+fn copies_wide(copies: &Copies) -> f32 {
+    1.0 + peek(copies) * (copies.len() - 1) as f32
+}
+
+/// The cards in the rig by kind, with copies together. One that something lies on
+/// stays apart.
+fn sorted(cards: &[CardShown]) -> [Vec<Copies<'_>>; 4] {
+    let mut kinds: [Vec<Copies>; 4] = Default::default();
+    let laden = |card: &CardShown| {
+        !card.hosted.is_empty()
+            || cards
+                .iter()
+                .any(|other| other.host.as_ref() == Some(&card.id))
+    };
+    for card in cards.iter().filter(|card| card.host.is_none()) {
+        let kind = &mut kinds[kind_of(card)];
+        let same = kind
+            .iter_mut()
+            .find(|copies| copies[0].name == card.name && !laden(copies[0]) && !laden(card));
+        match same {
+            Some(copies) => copies.push(card),
+            None => kind.push(vec![card]),
+        }
+    }
+    kinds
+}
+
+/// Where the cards of one kind begin, and which kind that is.
+struct Row {
+    kind: usize,
+    left: f32,
+    y: f32,
+}
+
+/// Icebreakers and other programs, nearest to the servers, over hardware and
+/// resources. Few cards lie in one row and are large; many shrink to make room.
+fn rows(kinds: &[Vec<Copies>; 4], layout: &Layout) -> (f32, Vec<Row>) {
     const BETWEEN_KINDS: f32 = 0.34;
     const ONE_ROW: usize = 6;
-    let (resources, tools): (Vec<_>, Vec<_>) = cards
-        .iter()
-        .filter(|card| card.host.is_none())
-        .partition(|card| card.kind == "Resource");
-    let (hardware, programs): (Vec<_>, Vec<_>) =
-        tools.into_iter().partition(|card| card.kind == "Hardware");
-    // Resources have a row to themselves once there are too many for one row.
-    let rows = if programs.len() + hardware.len() + resources.len() <= ONE_ROW {
-        vec![vec![programs, hardware, resources]]
-    } else {
-        vec![vec![programs, hardware], vec![resources]]
-    };
-    let rows: Vec<Vec<Vec<&CardShown>>> = rows
-        .into_iter()
-        .map(|row| row.into_iter().filter(|kind| !kind.is_empty()).collect())
-        .filter(|row: &Vec<_>| !row.is_empty())
-        .collect();
     let (left, right) = layout.rig;
-    let widest = match rows.len() {
-        1 => layout.rig_widest.0,
-        _ => layout.rig_widest.1,
+    let wide = |kind: &Vec<Copies>| {
+        let cards: f32 = kind.iter().map(copies_wide).sum();
+        (cards, GAP * kind.len().saturating_sub(1) as f32)
     };
-    rows.iter()
-        .enumerate()
-        .flat_map(|(r, row)| {
-            let count = row.iter().map(Vec::len).sum::<usize>() as f32;
-            let breaks = BETWEEN_KINDS * (row.len() - 1) as f32;
-            let fits = (right - left - breaks) / count - GAP;
-            let width = fits.min(widest);
+    let one_row = kinds.iter().map(Vec::len).sum::<usize>() <= ONE_ROW;
+    // Those of one column begin at the same place.
+    let columns: Vec<Vec<usize>> = if one_row {
+        (0..4).map(|kind| vec![kind]).collect()
+    } else {
+        vec![vec![0, 2], vec![1, 3]]
+    };
+    let columns: Vec<_> = columns
+        .into_iter()
+        .filter(|column| column.iter().any(|&kind| !kinds[kind].is_empty()))
+        .collect();
+    let breaks = BETWEEN_KINDS * columns.len().saturating_sub(1) as f32;
+    let across = |width: f32, column: &[usize]| {
+        let each = column.iter().map(|&kind| {
+            let (cards, gaps) = wide(&kinds[kind]);
+            cards * width + gaps
+        });
+        each.fold(0.0, f32::max)
+    };
+    let whole = |width| columns.iter().map(|it| across(width, it)).sum::<f32>() + breaks;
+    let widest = if one_row {
+        layout.rig_widest.0
+    } else {
+        layout.rig_widest.1
+    };
+    // Which kind of a column is wider can depend on how wide a card is.
+    let width = (0..=100)
+        .map(|less| widest * (1.0 - 0.008 * less as f32))
+        .find(|width| whole(*width) <= right - left)
+        .unwrap_or(0.2 * widest);
+    let mut x = (left + right - whole(width)) / 2.0;
+    let mut rows = Vec::new();
+    for column in columns {
+        for &kind in column.iter().filter(|&&kind| !kinds[kind].is_empty()) {
             let (upper, lower) = layout.rig_rows;
-            let y = match (rows.len(), r) {
-                (1, _) => layout.rig_y,
-                (_, 0) => layout.rig_y + upper,
-                _ => layout.rig_y + lower,
+            let off = match (one_row, kind) {
+                (true, _) => 0.0,
+                (_, 0 | 1) => upper,
+                _ => lower,
             };
-            let across = (width + GAP) * count - GAP + breaks;
-            let mut x = (left + right - across) / 2.0;
-            let mut places = Vec::new();
-            for kind in row {
-                for card in kind {
-                    places.push(Place {
-                        key: card.id.clone(),
-                        name: Some(card.name),
-                        hidden: false,
-                        side: Side::Runner,
-                        zone: Zone::Rig,
-                        at: Vec2::new(x + width / 2.0, y),
-                        height: 0.0,
-                        width,
-                        turn: 0.0,
-                    });
-                    x += width + GAP;
-                }
-                x += BETWEEN_KINDS;
+            let y = layout.rig_y + off;
+            rows.push(Row { kind, left: x, y });
+        }
+        x += across(width, &column) + BETWEEN_KINDS;
+    }
+    (width, rows)
+}
+
+/// Between two cards of a kind.
+const GAP: f32 = 0.10;
+
+fn rig(cards: &[CardShown], layout: &Layout) -> Vec<Place> {
+    let kinds = sorted(cards);
+    let (width, rows) = rows(&kinds, layout);
+    let mut places = Vec::new();
+    for row in rows {
+        let mut x = row.left + width / 2.0;
+        for copies in &kinds[row.kind] {
+            for (under, card) in copies.iter().enumerate() {
+                places.push(Place {
+                    key: card.id.clone(),
+                    name: Some(card.name),
+                    hidden: false,
+                    side: Side::Runner,
+                    zone: Zone::Rig,
+                    at: Vec2::new(x + peek(copies) * width * under as f32, row.y),
+                    height: 0.02 * (copies.len() - 1 - under) as f32,
+                    width,
+                    turn: 0.0,
+                });
             }
-            places
-        })
-        .collect()
+            x += copies_wide(copies) * width + GAP;
+        }
+    }
+    places
 }
 
 fn hand(cards: &[CardShown], grip: Grip, layout: &Layout) -> Vec<Place> {
@@ -991,7 +1073,10 @@ mod tests {
                 .into_iter()
                 .flat_map(|(kind, count)| std::iter::repeat_n(kind, count))
                 .enumerate()
-                .map(|(id, kind)| card(id, kind))
+                .map(|(id, kind)| CardShown {
+                    name: id.to_string().leak(),
+                    ..card(id, kind)
+                })
                 .collect();
             for layout in BOTH {
                 let places = rig(&cards, layout);
@@ -1010,8 +1095,44 @@ mod tests {
     }
 
     #[test]
+    fn copies_lie_together_and_icebreakers_apart_from_other_programs() {
+        let breaker = |id| CardShown {
+            strength: Some(3),
+            ..card(id, "Program")
+        };
+        let leech = |id| CardShown {
+            name: "leech",
+            ..card(id, "Program")
+        };
+        let cards = [breaker(0), leech(1), breaker(2), leech(3)];
+        for layout in BOTH {
+            let places = rig(&cards, layout);
+            let at = |key: &str| {
+                let found = places.iter().find(|place| place.key == key);
+                found.expect("it is on the table")
+            };
+            for (over, under) in [("0", "2"), ("1", "3")] {
+                assert!(overlap(at(over), at(under), CARD));
+                assert!(at(over).height > at(under).height);
+            }
+            assert!(!overlap(at("2"), at("1"), CARD));
+        }
+        // What lies on a card would be hidden under a copy.
+        let laden = CardShown {
+            hosted: vec![card(5, "Event")],
+            ..breaker(4)
+        };
+        let places = rig(&[breaker(0), laden], BOTH[0]);
+        assert!(!overlap(&places[0], &places[1], CARD));
+    }
+
+    #[test]
     fn a_card_alone_is_larger_than_one_among_many() {
-        let many: Vec<CardShown> = (0..12).map(|i| card(i, "Program")).collect();
+        let named = |i: usize| CardShown {
+            name: i.to_string().leak(),
+            ..card(i, "Program")
+        };
+        let many: Vec<CardShown> = (0..12).map(named).collect();
         for layout in BOTH {
             let few = rig(&many[..1], layout);
             assert!(few[0].width > rig(&many, layout)[0].width);
