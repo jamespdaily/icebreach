@@ -74,6 +74,13 @@ and not agreed on.
 9. **Balance pass** over the decks that come with the game. Begun: over 3,813
    quick games, each Runner deck against each Corp deck, the Corp won 65%. What
    to change is still to be agreed on. `examples/balance.rs` plays them again.
+   - Hiram, Tāo with chips and Ryō with dives could hardly get through barriers.
+     With Cleaver they won 29%, 35% and 41% of 205 quick games, and 11%, 10% and
+     16% before.
+   - It is less the decks than how the Runner is played. Over 320 games with full
+     thinking the Runner won 42% with much-liked published decks and 37% with
+     those of the game. On agenda points alone it was even, 125 to 124, but the
+     Runner was flatlined in 67 more.
    - By quick games from about 13,000 positions, a credit is worth about 1 win
      in 100, whether it is the 5th or the 10th. The network that judges games
      thinks those past the 6th worth less than half that to the Runner.
