@@ -61,8 +61,6 @@ pub struct Layout {
     rig_y: f32,
     rig_widest: (f32, f32),
     rig_rows: (f32, f32),
-    /// It ends here for as long as there is room to its left.
-    rig_ends: f32,
     pub stack: Vec2,
     pub heap: Vec2,
     /// How wide cards in the stack and heap are.
@@ -78,8 +76,6 @@ pub struct Layout {
     stolen: Vec2,
     scored: Vec2,
     lasting: Vec2,
-    /// The right end of the clicks left, under what the player has.
-    pub clicks: Vec2,
     /// What ends the turn or goes on, at the end of the net.
     pub key: Vec2,
     /// Where things to choose between begin that are about nothing on the table.
@@ -92,8 +88,8 @@ pub struct Layout {
     /// The line saying what just happened, in pixels from the top: clear of the
     /// backs of the Runner's cards if those are up there.
     pub saying: f32,
-    /// What a card held up says, in percent from the top: under the clicks and the
-    /// keys.
+    /// What a card held up says, in percent from the top: under the key that
+    /// ends the turn.
     pub words: f32,
     /// Ice that is being faced stands to the right of lanes this far to the left,
     /// and to the left of the others, and this high.
@@ -103,9 +99,6 @@ pub struct Layout {
     /// The lower left corner of hints about servers and cards, on a side with only
     /// one place that nothing else needs.
     pub hints: Option<Vec2>,
-    /// The corner of a hint about the key that ends the turn, and how much of its
-    /// own size it is moved by.
-    pub turn_hint: (Vec2, Vec2),
     /// How a lesson went.
     pub outcome: Vec2,
 }
@@ -160,8 +153,6 @@ static RUNNERS: Layout = Layout {
     rig_y: -1.32,
     rig_widest: (1.08, 0.76),
     rig_rows: (0.58, -0.56),
-    // Only a wide one reaches below what there is to choose from.
-    rig_ends: 5.3,
     stack: Vec2::new(5.2, -3.41),
     heap: Vec2::new(6.15, -3.41),
     pile: 0.74,
@@ -173,7 +164,6 @@ static RUNNERS: Layout = Layout {
     stolen: Vec2::new(5.2, -2.1),
     scored: Vec2::new(-6.6, 1.9),
     lasting: Vec2::new(-5.0, 1.9),
-    clicks: Vec2::new(-4.3, -1.52),
     key: Vec2::new(6.24, RUNNERS_NET - 0.08),
     lines: Vec2::new(-6.9, -1.85),
     edge: -2.5,
@@ -183,7 +173,6 @@ static RUNNERS: Layout = Layout {
     hologram: (-0.8, 1.12),
     goal: 18.0,
     hints: None,
-    turn_hint: (Vec2::new(5.14, RUNNERS_NET - 0.08), Vec2::new(-1.0, -0.5)),
     // Right of the rig.
     outcome: Vec2::new(1.75, -0.5),
 };
@@ -203,7 +192,6 @@ static CORPS: Layout = Layout {
     rig_y: 2.33,
     rig_widest: (0.86, 0.60),
     rig_rows: (0.45, -0.45),
-    rig_ends: 4.25,
     stack: Vec2::new(5.2, 2.70),
     heap: Vec2::new(6.1, 2.70),
     pile: 0.69,
@@ -215,7 +203,6 @@ static CORPS: Layout = Layout {
     stolen: Vec2::new(-6.6, 3.2),
     scored: Vec2::new(5.95, -0.95),
     lasting: Vec2::new(5.1, -0.95),
-    clicks: Vec2::new(-4.3, -0.216),
     key: Vec2::new(6.24, CORPS_NET),
     lines: Vec2::new(-6.9, -0.6),
     edge: -2.95,
@@ -227,7 +214,6 @@ static CORPS: Layout = Layout {
     goal: 336.0,
     // Under what there is to choose from.
     hints: Some(Vec2::new(-6.9, -3.9)),
-    turn_hint: (Vec2::new(5.14, CORPS_NET), Vec2::new(-1.0, -0.5)),
     outcome: Vec2::new(-6.9, -1.55),
 };
 
@@ -286,9 +272,19 @@ pub fn ice_width(lane: Lane) -> f32 {
 }
 
 impl Layout {
+    /// The right end of the clicks left, under what the player has.
+    pub fn clicks(&self) -> Vec2 {
+        Vec2::new(-4.3, self.net - 1.46)
+    }
+
     /// The lower edge of everything the player has.
     pub fn under_clicks(&self) -> f32 {
-        self.clicks.y - 0.16
+        self.clicks().y - 0.16
+    }
+
+    /// The right end of a hint about the key that ends the turn, level with it.
+    pub fn turn_hint(&self) -> Vec2 {
+        self.key - Vec2::X * 1.1
     }
 
     /// The table as this side sees it.
@@ -794,7 +790,7 @@ fn rows(kinds: &[Vec<Copies>; 4], layout: &Layout) -> (f32, Vec<Row>) {
             row.iter().map(|&kind| wide(kind)).sum::<f32>() + breaks(row)
         };
         // In the middle of the screen, if it can be.
-        let begins = (-whole / 2.0).min(layout.rig_ends - whole).max(left);
+        let begins = (-whole / 2.0).min(right - whole).max(left);
         let mut x = begins;
         for (column, &kind) in row.iter().enumerate() {
             if kinds[kind].is_empty() {

@@ -10,7 +10,7 @@ use crate::drag::{Dragging, Raised};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, WARNING, light};
 use crate::layout::{CARD, Layout, Zone, places};
-use crate::menu::{page, spot};
+use crate::menu::{page, spot, spot_right};
 use crate::table::{TEAL, at, seen};
 use crate::theme::Theme;
 
@@ -289,10 +289,10 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
         .with_children(|page| {
             page.spawn((
                 Node {
-                    position_type: PositionType::Absolute,
-                    right: px(layout.goal),
-                    top: px(84),
-                    ..column(AlignItems::Start, 12.0)
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Start,
+                    row_gap: px(12),
+                    ..spot_right(layout.goal, 84.0)
                 },
                 Pickable::IGNORE,
             ))
@@ -325,10 +325,7 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
             page.spawn((
                 Node {
                     column_gap: px(8),
-                    position_type: PositionType::Absolute,
-                    right: px(132),
-                    top: px(20),
-                    ..default()
+                    ..spot_right(132.0, 20.0)
                 },
                 Pickable::IGNORE,
             ))
@@ -411,7 +408,7 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
             let left = layout.corner(layout.you).portrait.x - 0.6;
             (Vec2::new(left, layout.under_clicks() - GAP), Vec2::ZERO)
         }
-        Beside::EndTurn => layout.turn_hint,
+        Beside::EndTurn => (layout.turn_hint(), Vec2::new(-1.0, -0.5)),
     })
 }
 

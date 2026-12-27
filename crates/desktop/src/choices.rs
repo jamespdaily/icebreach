@@ -1,19 +1,21 @@
 //! Everything that can be picked without pointing at the table itself, always in
-//! the same two shapes. Things to choose between are lines of text with a bar of
-//! light at their left, beside whatever they are about. Going on, stopping and
-//! declining are keys, where the key that ends the turn is.
+//! the same two shapes. Several things to choose between are lines of one panel, each
+//! with a bar of light at its left. A single way on is a key, where the key that ends
+//! the turn is.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_engine::{DecisionKind, Side};
-use icebreach_play::show::{Prompt, RunShown, Shown, Standing, title};
+use icebreach_play::show::{IceShown, Prompt, RunShown, Shown, Standing, title};
 
-use crate::cards::{Card, Hovered, left_alone, pointed_at};
+use crate::cards::{Card, CardArt, Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
 use crate::game::{Go, Pick, Playback, Preview, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, RED, Redrawn, SOFT, Size, backed, light, plate};
+use crate::hud::{
+    INK, LIME, Letters, PANEL, Pin, RED, Redrawn, SOFT, Size, backed, light, plate, side_by_side,
+};
 use crate::layout::{Grip, Layout};
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram};
 use crate::table::{TEAL, at, seen};
@@ -338,22 +340,8 @@ impl Pen<'_> {
         pick: Pick,
         inside: impl FnOnce(&mut ChildSpawnerCommands),
     ) {
-        let colour = light(self.theme.clicks());
-        let mut line = parent.spawn((
-            Line {
-                colour,
-                behind: (PANEL, 0.92),
-                lit: false,
-            },
-            Hovered(false),
-            band_node(9.0),
-            BorderColor::all(colour),
-            fading(PANEL, 0.92),
-        ));
-        line.with_children(inside)
-            .observe(pointed_at)
-            .observe(left_alone);
-        picked_by(&mut line, pick);
+        let bar = (light(self.theme.clicks()), false);
+        self.lined(parent, band_node(), bar, (PANEL, 0.92), pick, inside);
     }
 
     /// One of several things of which one is always chosen.
@@ -470,8 +458,8 @@ impl Pen<'_> {
                 over.spawn(panel(answers.len())).with_children(|panel| {
                     let colour = light(self.theme.clicks());
                     panel
-                        .spawn((row_node(), BorderColor::all(colour), Pickable::IGNORE))
-                        .with_children(|words| self.heading(words, title, detail));
+                        .spawn(row(colour))
+                        .with_children(|words| self.heading(words, Size::Title, title, detail));
                     self.answers(panel, answers);
                 });
             });
@@ -526,7 +514,7 @@ impl Pen<'_> {
         let pick = Pick::Option(number);
         self.lined(parent, row_node(), (bar, false), behind, pick, |inside| {
             inside
-                .spawn((across_node(), Pickable::IGNORE))
+                .spawn(side_by_side(11.0, Node::default()))
                 .with_children(|row| {
                     row.spawn(l.text(&option.label, Size::Words, INK));
                     row.spawn(at_the_end()).with_children(|end| {
@@ -589,8 +577,8 @@ impl Pen<'_> {
         });
     }
 
-    fn heading(&self, parent: &mut ChildSpawnerCommands, title: &str, detail: &str) {
-        for (words, size, colour) in [(title, Size::Title, INK), (detail, Size::Small, SOFT)] {
+    fn heading(&self, parent: &mut ChildSpawnerCommands, size: Size, title: &str, detail: &str) {
+        for (words, size, colour) in [(title, size, INK), (detail, Size::Small, SOFT)] {
             if !words.is_empty() {
                 parent.spawn(self.letters.text(words, size, colour));
             }
@@ -622,11 +610,11 @@ pub fn column(across: AlignItems, gap: f32) -> Node {
 }
 
 /// The shape of a line of text, with room for a bar of light at its left.
-fn band_node(above: f32) -> Node {
+fn band_node() -> Node {
     Node {
         min_width: px(400),
         max_width: px(560),
-        padding: UiRect::new(px(15), px(70), px(above), px(above)),
+        padding: UiRect::new(px(15), px(70), px(9), px(9)),
         border: UiRect::left(px(4)),
         ..column(AlignItems::Start, 1.0)
     }
@@ -662,13 +650,9 @@ fn row_node() -> Node {
     }
 }
 
-/// Words side by side.
-fn across_node() -> Node {
-    Node {
-        align_items: AlignItems::Center,
-        column_gap: px(11),
-        ..default()
-    }
+/// The same with a bar of this colour, for words that are not for picking.
+fn row(colour: Color) -> impl Bundle {
+    (row_node(), BorderColor::all(colour), Pickable::IGNORE)
 }
 
 /// What stands at the right end of a line.
@@ -676,10 +660,9 @@ fn at_the_end() -> impl Bundle {
     let node = Node {
         margin: UiRect::left(auto()),
         flex_shrink: 0.0,
-        column_gap: px(6),
-        ..across_node()
+        ..default()
     };
-    (node, Pickable::IGNORE)
+    side_by_side(6.0, node)
 }
 
 /// Dark behind the start of a line, so that it can be read over anything.
@@ -753,13 +736,11 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         keys(commands, table, None, &going_on, pen);
         return;
     }
-    if let Some(run) = faced(table) {
-        // All there is to do about it is with what it does. A single way on is
-        // where it always is.
+    if let Some((run, _)) = faced(table) {
         let answers = about_ice(table, run, prompt);
-        let answers: Vec<_> = answers.iter().map(|(number, it)| (*number, it)).collect();
+        // Several are with what the ice does.
         let alone = if answers.len() > 1 { &[] } else { &answers[..] };
-        keys(commands, table, None, alone, pen);
+        keys(commands, table, None, &borrowed(alone), pen);
     } else if Grip::of(&table.scene) == Grip::Laid {
         // Over the cards it is about.
         across_the_middle(commands, 1.15, prompt, pen);
@@ -778,10 +759,14 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     }
 }
 
-/// The run, while ice is being faced.
-fn faced(table: &Table) -> Option<&RunShown> {
-    let run = table.scene.run.as_ref();
-    run.filter(|run| run.at_ice && run.ice.is_some())
+/// The run and the ice, while some is being faced.
+fn faced(table: &Table) -> Option<(&RunShown, &IceShown)> {
+    let run = table.scene.run.as_ref().filter(|run| run.at_ice)?;
+    Some((run, run.ice.as_ref()?))
+}
+
+fn borrowed(answers: &[(usize, Shown)]) -> Vec<(usize, &Shown)> {
+    answers.iter().map(|(number, it)| (*number, it)).collect()
 }
 
 /// Everything that can be done about the ice being faced, by its number: how to
@@ -841,7 +826,7 @@ fn across_the_middle(commands: &mut Commands, y: f32, prompt: &Prompt, pen: &Pen
             padding: UiRect::axes(px(190), px(8)),
             ..column(AlignItems::Center, 2.0)
         })
-        .with_children(|band| pen.heading(band, &prompt.title, detail.trim()));
+        .with_children(|band| pen.heading(band, Size::Title, &prompt.title, detail.trim()));
 }
 
 /// The keys at the right, one under the other, and what they are about under them.
@@ -913,8 +898,9 @@ fn keys(
                 column
                     .spawn((clear, Pickable::IGNORE))
                     .with_children(|over| {
-                        over.spawn(backed())
-                            .with_children(|over| pen.heading(over, &prompt.title, &prompt.detail));
+                        over.spawn(backed()).with_children(|over| {
+                            pen.heading(over, Size::Title, &prompt.title, &prompt.detail)
+                        });
                     });
             }
         });
@@ -945,17 +931,17 @@ pub struct Subroutine {
 /// The name and strength of the ice being faced, what it does, and what the player
 /// can do about it. Clicking a subroutine that can be broken marks it to be, or no
 /// longer.
-pub fn ice(commands: &mut Commands, table: &Table, busy: bool, colour: LinearRgba, pen: &Pen) {
-    let Some((run, ice)) = faced(table).and_then(|run| Some((run, run.ice.as_ref()?))) else {
+pub fn ice(commands: &mut Commands, table: &Table, busy: bool, art: &CardArt, pen: &Pen) {
+    let Some((run, ice)) = faced(table) else {
         return;
     };
     let l = pen.letters;
     let prompt = table.scene.prompt.as_ref().filter(|_| !busy);
     let asked = prompt.filter(|_| table.menu.is_none() && !table.picked_in_place());
     let answers = asked.map_or_else(Vec::new, |prompt| about_ice(table, run, prompt));
-    let answers: Vec<_> = answers.iter().map(|(number, it)| (*number, it)).collect();
-    let answers = if answers.len() > 1 { &answers[..] } else { &[] };
-    let colour = light(colour);
+    // A single way on is where it always is.
+    let answers = borrowed(if answers.len() > 1 { &answers } else { &[] });
+    let colour = light(art.glow_of(ice.name));
     commands
         .spawn((
             hung(Vec3::ZERO, Vec2::ZERO, AlignItems::Start),
@@ -965,13 +951,11 @@ pub fn ice(commands: &mut Commands, table: &Table, busy: bool, colour: LinearRgb
         .remove::<Pin>()
         .with_children(|beside| {
             beside.spawn(panel(answers.len())).with_children(|panel| {
-                panel
-                    .spawn((row_node(), BorderColor::all(colour), Pickable::IGNORE))
-                    .with_children(|name| {
-                        name.spawn(l.text(ice.title, Size::Title, INK));
-                        let about = format!("{}, strength {}", ice.kind, ice.strength);
-                        name.spawn(l.text(&about, Size::Small, colour));
-                    });
+                panel.spawn(row(colour)).with_children(|name| {
+                    name.spawn(l.text(ice.title, Size::Title, INK));
+                    let about = format!("{}, strength {}", ice.kind, ice.strength);
+                    name.spawn(l.text(&about, Size::Small, colour));
+                });
                 for (number, says) in ice.subroutines.iter().enumerate() {
                     let broken = run.broken.get(number) == Some(&true);
                     let breaking = prompt.map(|prompt| (prompt, table.marked()));
@@ -988,22 +972,12 @@ pub fn ice(commands: &mut Commands, table: &Table, busy: bool, colour: LinearRgb
                     let said = prompt.title.strip_suffix('?') == Some(first);
                     let title = if said { "" } else { &prompt.title };
                     if !(title.is_empty() && prompt.detail.is_empty()) {
-                        let clear = BorderColor::all(Color::NONE);
-                        panel
-                            .spawn((row_node(), clear, Pickable::IGNORE))
-                            .with_children(|words| {
-                                for (says, size, colour) in [
-                                    (title, Size::Strong, INK),
-                                    (&prompt.detail, Size::Small, SOFT),
-                                ] {
-                                    if !says.is_empty() {
-                                        words.spawn(l.text(says, size, colour));
-                                    }
-                                }
-                            });
+                        panel.spawn(row(Color::NONE)).with_children(|words| {
+                            pen.heading(words, Size::Strong, title, &prompt.detail);
+                        });
                     }
                 }
-                pen.answers(panel, answers);
+                pen.answers(panel, &answers);
             });
         });
 }
@@ -1045,7 +1019,7 @@ fn subroutine(
         (INK, SOFT)
     };
     line.with_children(|line| {
-        line.spawn((across_node(), Pickable::IGNORE))
+        line.spawn(side_by_side(11.0, Node::default()))
             .with_children(|row| {
                 row.spawn(l.subroutine());
                 row.spawn(l.text(main, Size::Words, ink));

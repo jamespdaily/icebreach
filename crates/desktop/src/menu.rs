@@ -689,6 +689,15 @@ pub fn spot(left: f32, top: f32) -> Node {
     }
 }
 
+/// The same from the right.
+pub fn spot_right(right: f32, top: f32) -> Node {
+    Node {
+        left: auto(),
+        right: px(right),
+        ..spot(0.0, top)
+    }
+}
+
 /// What there is to learn from.
 const LESSONS: &str = "Seven short lessons";
 

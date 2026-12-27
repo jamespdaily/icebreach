@@ -15,6 +15,7 @@ use crate::game::{Happened, Playback, Screen, Table};
 use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, places};
 use crate::lesson;
 use crate::likes::Stats;
+use crate::menu::spot_right;
 use crate::result;
 use crate::shafts::ServerPad;
 use crate::table::{CAMERA, TEAL, VIEW, at};
@@ -468,9 +469,7 @@ pub fn draw(
         theme,
         faces: &mut faces,
     };
-    if let Some(ice) = scene.run.as_ref().and_then(|run| run.ice.as_ref()) {
-        choices::ice(&mut commands, &table, busy, art.glow_of(ice.name), &pen);
-    }
+    choices::ice(&mut commands, &table, busy, &art, &pen);
     console::draw(&mut commands, &table, busy, &mut pen);
     let over = !busy && (scene.ending.is_some() || table.outcome().is_some());
     if let Some(taking) = table.taking() {
@@ -960,10 +959,7 @@ pub fn corner_key(marker: impl Component, right: f32, back: Color) -> impl Bundl
             justify_content: JustifyContent::Center,
             row_gap: px(5),
             border_radius: BorderRadius::all(px(8)),
-            position_type: PositionType::Absolute,
-            right: px(right),
-            top: px(18),
-            ..default()
+            ..spot_right(right, 18.0)
         },
         BackgroundColor(back),
         GlobalZIndex(12),

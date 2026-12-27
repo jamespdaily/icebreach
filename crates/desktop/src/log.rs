@@ -18,7 +18,7 @@ use crate::grid::turned;
 use crate::hud::{
     HEIGHT, INK, LIME, Letters, More, PANEL, PINK, SOFT, Size, corner_key, key_bar, light, say_card,
 };
-use crate::menu::spot;
+use crate::menu::{spot, spot_right};
 use crate::result::name_of;
 use crate::table::{TEAL, VIEW, ease, seen};
 use crate::theme::Theme;
@@ -171,10 +171,7 @@ fn panel(commands: &mut Commands, l: &Letters) -> Entity {
                 width: px(SIZE.x),
                 height: px(SIZE.y),
                 border: UiRect::left(px(4)),
-                position_type: PositionType::Absolute,
-                right: px(RIGHT),
-                top: px(76),
-                ..default()
+                ..spot_right(RIGHT, 76.0)
             },
             BackgroundColor(PANEL.with_alpha(0.985)),
             BorderColor::all(light(TEAL)),

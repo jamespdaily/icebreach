@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use icebreach_engine::Side;
 use icebreach_play::show::Scene;
 
-use crate::choices::{Cut, Look, Pen, fading};
+use crate::choices::{Cut, Look, Pen, column, fading};
 use crate::counters::{Control, control_with};
 use crate::game::Table;
 use crate::hud::{
@@ -28,21 +28,8 @@ const CORP_CLICKS: u32 = 3;
 
 pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     let you = table.you();
-    let usable = !busy && Control::Credits.option(table).is_some();
-    let look = if usable { Look::Other } else { Look::Dark };
-    console(
-        commands,
-        table,
-        you,
-        look,
-        Some((Control::Credits, usable)),
-        pen,
-    );
-    // The opponent's is only there to be read, and dark enough for white to be read
-    // on any faction's colour.
-    let theirs = you.opponent();
-    let look = Look::Plain(pen.theme.accent_of(theirs) * 0.45);
-    console(commands, table, theirs, look, None, pen);
+    console(commands, table, you, busy, pen);
+    console(commands, table, you.opponent(), busy, pen);
     if table.scene.tags > 0 {
         tagged(commands, table, busy, pen);
     }
@@ -51,26 +38,24 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
     }
 }
 
-/// What a side has. If clicking the credits can gain another, `control` is what does
-/// that, and whether it can now.
-fn console(
-    commands: &mut Commands,
-    table: &Table,
-    side: Side,
-    look: Look,
-    control: Option<(Control, bool)>,
-    pen: &mut Pen,
-) {
+/// What a side has. Clicking the player's credits gains another; the opponent's are
+/// only there to be read.
+fn console(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: &mut Pen) {
+    let yours = side == table.you();
+    let usable = yours && !busy && Control::Credits.option(table).is_some();
+    let look = match (yours, usable) {
+        // Dark enough for white to be read on any faction's colour.
+        (false, _) => Look::Plain(pen.theme.accent_of(side) * 0.45),
+        (true, true) => Look::Other,
+        (true, false) => Look::Dark,
+    };
     let scene = &table.scene;
     commands
-        .spawn(beside(
-            table.layout().corner(side).console,
-            AlignItems::Start,
-        ))
+        .spawn(beside(table.layout().corner(side).console))
         .with_children(|console| {
             pen.shape(
                 console,
-                control.map(|(control, _)| control),
+                yours.then_some(Control::Credits),
                 look,
                 Cut::ToTheRight,
                 CREDITS,
@@ -90,7 +75,7 @@ fn console(
                             blade
                                 .spawn(side_by_side(10.0, Node::default()))
                                 .with_children(|row| purse(row, scene, side, l));
-                            if control.is_some_and(|(_, usable)| usable) {
+                            if usable {
                                 blade.spawn(l.text("+1", Size::Figure, INK));
                             }
                         });
@@ -98,8 +83,14 @@ fn console(
             );
 
             let l = pen.letters;
-            let mut line = console.spawn(side_by_side(20.0, Node::default()));
-            line.insert(line_node(CREDITS.x));
+            let mut line = console.spawn(side_by_side(
+                20.0,
+                Node {
+                    min_width: px(CREDITS.x),
+                    padding: UiRect::axes(px(20), px(4)),
+                    ..default()
+                },
+            ));
             line.insert(fading(PANEL, 0.86));
             line.with_children(|line| {
                 stats(line, table, side, &pen.theme, l);
@@ -214,7 +205,7 @@ fn tagged(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
 /// The clicks of whoever's turn it is.
 fn clicks(commands: &mut Commands, table: &Table, pen: &mut Pen) {
     let scene = &table.scene;
-    let spot = table.layout().clicks;
+    let spot = table.layout().clicks();
     let (left, usual, colour) = if scene.runners_turn {
         (scene.clicks, RUNNER_CLICKS, pen.theme.runner.clicks)
     } else {
@@ -271,28 +262,14 @@ fn stat(
 }
 
 /// What comes out from behind a portrait at this point.
-fn beside(spot: Vec2, side: AlignItems) -> impl Bundle {
+fn beside(spot: Vec2) -> impl Bundle {
     (
         Redrawn,
         Pin(at(spot.x, spot.y, 0.0)),
         Node {
             position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Column,
-            align_items: side,
-            row_gap: px(4),
-            ..default()
+            ..column(AlignItems::Start, 4.0)
         },
         Pickable::IGNORE,
     )
-}
-
-/// A line of numbers under the credits.
-fn line_node(width: f32) -> Node {
-    Node {
-        min_width: px(width),
-        padding: UiRect::axes(px(20), px(4)),
-        column_gap: px(20),
-        align_items: AlignItems::Center,
-        ..default()
-    }
 }

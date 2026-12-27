@@ -87,7 +87,7 @@ pub struct Hologram {
     closing: bool,
 }
 
-/// Where one subroutine stands beside the hologram. Its words are drawn there.
+/// One subroutine that stands, about where its words are beside the hologram.
 #[derive(Component)]
 pub struct Bar {
     pub number: usize,
