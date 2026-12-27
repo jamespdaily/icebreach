@@ -553,6 +553,7 @@ def lose():
 
 ROUND = 16
 BEAT = 60 / 90
+BEATS = round(ROUND / BEAT)
 BASS = 36.7, 36.7, 43.7, 32.7, 36.7, 55
 
 
@@ -591,7 +592,7 @@ def city():
 
     far = fade(filtered(kick(), low_pass(lambda t: 220)), 0.008, 0.03)
     parts = []
-    for k in range(24):
+    for k in range(BEATS):
         if k % 4 == 0 or k % 8 == 5:
             parts.append((k * BEAT + (BEAT / 2 if k % 8 == 5 else 0), 0.55, far))
         edge = lambda t: 230 + 140 * np.sin(k * 0.8) + 60 * np.sin(9 * t)
@@ -607,7 +608,7 @@ def city_run():
     """What a run adds: the bass runs, and the beat comes near."""
     near = fade(filtered(kick(), low_pass(lambda t: 900)), 0.004, 0.03)
     parts = []
-    for k in range(24 * 4):
+    for k in range(BEATS * 4):
         at, note = k * BEAT / 4, 2 * BASS[k // 16]
         if k % 4 == 0:
             parts.append((at, 0.6, near))
@@ -631,7 +632,7 @@ def city_deep():
     whine *= 0.35 + 0.65 * (t / (4 * BEAT) % 1) ** 2
     whine = np.stack([filtered(side, low_pass(lambda t: 2400)) for side in whine])
     parts = []
-    for k in range(24 * 4):
+    for k in range(BEATS * 4):
         loud = (0.25, 0.5, 0.9, 0.5)[k % 4] * dice.uniform(0.7, 1)
         tick = static(0.05, 6500, 0.8, 0.012)
         parts.append((k * BEAT / 4, loud, stereo(tick, dice.uniform(-0.6, 0.6))))

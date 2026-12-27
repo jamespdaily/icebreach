@@ -266,14 +266,15 @@ impl Hum {
 }
 
 /// How much of the ice the run has behind it, from 0 to 1, if there is a run.
-/// Facing a piece of ice is halfway past it.
+/// Facing a piece of ice is halfway past it. A game that ended during a run still
+/// shows it, but it is over.
 fn depth(scene: &Scene) -> Option<f32> {
-    let run = scene.run.as_ref()?;
+    let run = scene.run.as_ref().filter(|_| scene.ending.is_none())?;
     let mut servers = scene.board.servers.iter();
-    let all = servers.find(|server| server.name == run.server);
-    let all = all.map_or(0, |server| server.ice.len());
+    let server = servers.find(|server| server.name == run.server);
+    let ice = server.map_or(0, |server| server.ice.len());
     let left = run.ahead as f32 + if run.at_ice { 0.5 } else { 0.0 };
-    Some((1.0 - left / all.max(1) as f32).clamp(0.0, 1.0))
+    Some((1.0 - left / ice.max(1) as f32).clamp(0.0, 1.0))
 }
 
 pub fn plugin(app: &mut App) {
@@ -379,9 +380,8 @@ fn begin_hum(
     wanted: Res<Wanted>,
     mut mixes: ResMut<Assets<Mix>>,
     mut coming: Local<Option<[Handle<AudioSource>; Hum::ALL.len()]>>,
-    mut begun: Local<bool>,
 ) {
-    if *begun {
+    if !mixes.is_empty() {
         return;
     }
     let coming = coming.get_or_insert_with(|| Hum::ALL.map(|part| assets.load(part.file())));
@@ -394,7 +394,6 @@ fn begin_hum(
         wanted: wanted.clone(),
     });
     commands.spawn(AudioPlayer(mix));
-    *begun = true;
 }
 
 /// Brings the hum in when a game begins, tightens it during a run, and takes it
@@ -463,7 +462,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
-    use icebreach_play::{Matchup, Session};
+    use icebreach_play::{Level, Matchup, Session};
 
     use super::*;
 
@@ -594,5 +593,18 @@ mod tests {
             assert!(part.share(Some(0.2)) < part.share(Some(0.8)));
         }
         assert_eq!(Hum::City.share(None), Hum::City.share(Some(1.0)));
+    }
+
+    #[test]
+    fn a_game_that_ends_during_a_run_lets_the_hum_relax() {
+        let mut during = 0;
+        for (seed, matchup) in Matchup::ALL.into_iter().enumerate() {
+            let mut table = Table::played_out(matchup.players(), Level::Hard, seed as u64);
+            table.look_back();
+            assert!(table.scene.ending.is_some());
+            during += u32::from(table.scene.run.is_some());
+            assert_eq!(depth(&table.scene), None);
+        }
+        assert!(during > 0);
     }
 }
