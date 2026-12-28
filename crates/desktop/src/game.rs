@@ -77,6 +77,8 @@ pub struct Table {
     pub log: Log,
     /// A card held up for everyone to see.
     pub show: Option<Name>,
+    /// The agenda that was just stolen or scored, until something else is done.
+    just_won: Option<Name>,
     /// The line saying what just happened.
     pub caption: String,
     /// The card whose several uses are being listed.
@@ -311,6 +313,7 @@ impl Table {
             chart: Chart::default(),
             log: Log::default(),
             show: None,
+            just_won: None,
             caption: String::new(),
             menu: None,
             way: None,
@@ -547,7 +550,13 @@ impl Table {
     /// Changes the table to show a beat, and returns how many seconds to leave
     /// it before the next.
     fn play(&mut self, beat: &Beat) -> f32 {
+        let known = self.just_won.is_some() && self.just_won == beat.cards.first().copied();
         let takes = self.change(beat);
+        if beat.kind == BeatKind::Used && known {
+            // It was held up for everyone to see a moment ago.
+            self.show = None;
+            return 0.0;
+        }
         takes.max(time_to_read(beat, &self.scene))
     }
 
@@ -621,6 +630,7 @@ impl Table {
                 scene.board.clicks = scene.board.clicks.saturating_sub(beat.amount);
                 // Whatever it did before is over.
                 self.show = None;
+                self.just_won = None;
                 0.0
             }
             (BeatKind::Used, _) => {
@@ -881,6 +891,7 @@ impl Table {
             }
             (BeatKind::Stolen | BeatKind::Scored, _) => {
                 self.show = None;
+                self.just_won = first;
                 moment::LASTS
             }
             (BeatKind::RunMoved, _) => {
@@ -959,6 +970,7 @@ impl Table {
     fn catch_up(&mut self) {
         // Whatever is asked now has other answers.
         self.way = None;
+        self.just_won = None;
         if let Some(session) = &self.session {
             self.scene = session.scene();
             self.log = session.log().clone();
@@ -1254,6 +1266,32 @@ mod tests {
             }
         }
         assert!(clicks > 200, "{clicks} clicks");
+    }
+
+    #[test]
+    fn a_scored_agenda_is_not_held_up_again_for_what_it_does() {
+        let matchup = Matchup::STARTER;
+        for you in [Side::Runner, Side::Corp] {
+            let session = Session::simple(matchup.setup(3), you);
+            let mut table = Table::playing(matchup.players(), Level::Hard, session);
+            let beat = |kind, card| Beat {
+                kind,
+                cards: vec![card],
+                say: "The Corp did it".to_owned(),
+                ..Beat::default()
+            };
+            let (agenda, other) = ("offworld_office", "nico_campaign");
+            assert!(table.play(&beat(BeatKind::Scored, agenda)) >= moment::LASTS);
+            assert_eq!(table.play(&beat(BeatKind::Used, agenda)), 0.0);
+            assert_eq!(table.show, None);
+            // Another card that does something then has not been seen yet.
+            assert!(table.play(&beat(BeatKind::Used, other)) > 1.0);
+            assert_eq!(table.show, Some(other));
+            // Nor is it the same once the Corp goes on to something else.
+            table.play(&beat(BeatKind::ClicksSpent, agenda));
+            assert!(table.play(&beat(BeatKind::Used, agenda)) > 1.0);
+            assert_eq!(table.show, Some(agenda));
+        }
     }
 
     /// What the player sees change one beat at a time has to end up where the
