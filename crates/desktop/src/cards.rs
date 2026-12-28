@@ -15,13 +15,11 @@ use icebreach_play::{Beside, Players};
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
-use crate::layout::{
-    CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, is_sideways, seats,
-};
+use crate::layout::{CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, seats};
 use crate::log::Pointed;
 use crate::mesh::Shape;
 use crate::scene::Layer;
-use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, part, picture, seen};
+use crate::table::{ACID, HALF_TURN, Soft, TEAL, at, flat, glow, part, picture, seen, slowing};
 use crate::theme::Theme;
 use crate::turn::Turn;
 use crate::why_not::Refused;
@@ -468,7 +466,7 @@ pub struct Glide {
     /// Whether it was only lifted off the table, and will be put back gently.
     lifted: bool,
     /// How hard it came down last, and how many seconds ago.
-    landed: (f32, f32),
+    landed: Option<(f32, f32)>,
     /// Where it is being knocked by another card, and for how many seconds. Less
     /// than none, if that has yet to reach it.
     knock: Option<(Vec3, f32)>,
@@ -481,7 +479,7 @@ impl Glide {
             now: from,
             flight: None,
             lifted: false,
-            landed: (0.0, 0.0),
+            landed: None,
             knock: None,
         }
     }
@@ -494,18 +492,20 @@ impl Glide {
     /// Sends it off, if going from one place to the other deserves more than to
     /// slide there.
     fn fly(&mut self, old: &Place, new: &Place) {
-        let unseen = |place: &Place| place.name.is_none() || place.hidden;
-        let turned = unseen(old) && !unseen(new);
+        let turned = old.is_unseen() && !new.is_unseen();
         let (was, is) = (old.zone.is_installed(), new.zone.is_installed());
         let way = if new.zone == Zone::Show {
             self.lifted = was && !turned;
             Way::Rise
         } else if is && (turned || !was) {
-            let force = match new.zone {
-                _ if std::mem::take(&mut self.lifted) => 0.0,
-                _ if unseen(new) => 0.6,
-                Zone::Ice => 1.0,
-                _ => 0.75,
+            let force = if std::mem::take(&mut self.lifted) {
+                0.0
+            } else if new.is_unseen() {
+                0.6
+            } else if new.zone == Zone::Ice {
+                1.0
+            } else {
+                0.75
             };
             let high = if turned { 1.5 } else { 0.9 };
             Way::Drop { high, force }
@@ -533,18 +533,17 @@ impl Glide {
             Way::Drop { force, .. } => force,
         };
         self.flight = None;
-        self.landed = (force, 0.0);
-        Some(force).filter(|&force| force > 0.0)
+        self.landed = (force > 0.0).then_some((force, 0.0));
+        self.landed.map(|(force, _)| force)
     }
 
     /// How it looks for having come down, or for another card that did.
     fn shaken(&mut self, step: f32, mut place: Transform) -> Transform {
-        let (force, since) = &mut self.landed;
-        if *force > 0.0 {
+        if let Some((force, since)) = &mut self.landed {
             *since += step;
             place.scale *= 1.0 - 0.07 * *force * (-*since * 11.0).exp() * (*since * 26.0).cos();
             if *since > 0.5 {
-                *force = 0.0;
+                self.landed = None;
             }
         }
         if let Some((way, since)) = &mut self.knock {
@@ -593,7 +592,6 @@ impl Flight {
     fn pose(&self, to: &Transform) -> Transform {
         let from = &self.from;
         let part = (self.after / self.way.takes()).min(1.0);
-        let slows = |part: f32| 1.0 - (1.0 - part).powi(3);
         match self.way {
             Way::Rise => {
                 // A little too far, and back.
@@ -601,12 +599,12 @@ impl Flight {
                 let far = 1.0 + back * back * (2.4 * back + 1.4);
                 Transform {
                     translation: from.translation.lerp(to.translation, far),
-                    rotation: from.rotation.slerp(to.rotation, slows(part)),
+                    rotation: from.rotation.slerp(to.rotation, slowing(part)),
                     scale: from.scale.lerp(to.scale, far),
                 }
             }
             Way::Drop { high, .. } => {
-                let there = slows((part / Self::FALLS).min(1.0));
+                let there = slowing((part / Self::FALLS).min(1.0));
                 let falling = ((part - Self::FALLS) / (1.0 - Self::FALLS)).max(0.0);
                 let mut place = Transform {
                     translation: from.translation.lerp(to.translation, there),
@@ -655,11 +653,9 @@ fn veiled(place: &Place) -> (Visibility, Transform) {
 fn resting(place: &Place) -> Transform {
     let mut turn = Quat::from_rotation_y(place.turn);
     let mut width = place.width;
-    if place.zone == Zone::Ice || place.zone == Zone::Show && place.name.is_some_and(is_sideways) {
+    if place.zone == Zone::Ice {
         // Sideways, with what is painted on it the right way up.
         turn = Quat::from_rotation_y(-FRAC_PI_2) * turn;
-    }
-    if place.zone == Zone::Ice {
         width *= ICE;
     }
     match place.zone {
@@ -969,7 +965,7 @@ fn use_card(
     }
 }
 
-/// Moves cards towards their hopping over what is between.
+/// Moves cards towards their places, hopping over what is between.
 pub fn glide(
     time: Res<Time>,
     table: Res<Table>,

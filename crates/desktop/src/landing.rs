@@ -4,7 +4,6 @@ use bevy::pbr::MaterialPlugin;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
-use icebreach_engine::Side;
 
 use crate::cards::Landed;
 use crate::layout::CARD;
@@ -99,12 +98,8 @@ fn spread(
         }
     }
     for landed in landed.read() {
-        let accent = match landed.side {
-            Side::Corp => theme.corp.accent,
-            Side::Runner => theme.runner.accent,
-        };
         let numbers = Numbers {
-            colour: accent.to_vec4(),
+            colour: theme.accent_of(landed.side).to_vec4(),
             shape: Vec4::new(
                 0.0,
                 landed.force,

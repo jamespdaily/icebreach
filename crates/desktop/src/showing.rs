@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 use crate::cards::Card;
 use crate::game::{Playback, Screen, Table};
-use crate::table::{at, seen};
+use crate::table::{at, seen, slowing};
 
 /// The words open this many seconds after it began, and take this long.
 const OPENS: f32 = 0.1;
@@ -108,7 +108,7 @@ impl Showing {
     pub fn open(&self) -> f32 {
         let opening = ((self.after - OPENS) / OPENING).clamp(0.0, 1.0);
         let closing = self.leaving.map_or(1.0, |leaving| 1.0 - leaving / CLOSING);
-        1.0 - (1.0 - opening.min(closing.max(0.0))).powi(3)
+        slowing(opening.min(closing.max(0.0)))
     }
 }
 

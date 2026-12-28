@@ -441,8 +441,9 @@ fn sound(
         heard.push((sound, if quiet { THEIRS } else { 1.0 }));
     }
     if let Some(landed) = landed.read().max_by(|a, b| a.force.total_cmp(&b.force)) {
-        let quiet = if landed.side == you { 1.0 } else { THEIRS };
-        heard.push((Sound::Install, quiet));
+        let sound = Sound::Install;
+        let quiet = sound.common() && landed.side != you;
+        heard.push((sound, if quiet { THEIRS } else { 1.0 }));
     }
     for &Finished { won } in finished.read() {
         heard.push((if won { Sound::Win } else { Sound::Lose }, 1.0));

@@ -12,9 +12,7 @@ use crate::console;
 use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
-use crate::layout::{
-    CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, is_sideways, shown_to,
-};
+use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, shown_to};
 use crate::lesson;
 use crate::likes::Stats;
 use crate::menu::spot_right;
@@ -547,15 +545,11 @@ pub fn cover(
     let above = cards.iter().filter(|(card, ..)| {
         card.place.zone == Zone::Show || raised.0.as_ref() == Some(&card.place.key)
     });
-    let above = above.map(|(card, place, _)| {
-        let size = Vec2::new(place.scale.x, place.scale.z * CARD);
-        let shown = card.place.name.filter(|_| card.place.zone == Zone::Show);
-        let size = if shown.is_some_and(is_sideways) {
-            size.yx()
-        } else {
-            size
-        };
-        (place.translation, size)
+    let above = above.map(|(_, place, _)| {
+        // Ice is held up sideways.
+        let across = place.rotation * Vec3::X * place.scale.x;
+        let along = place.rotation * Vec3::Z * place.scale.z * CARD;
+        (place.translation, (across.abs() + along.abs()).xz())
     });
     let above: Vec<_> = above.collect();
     let covers = |spot| {

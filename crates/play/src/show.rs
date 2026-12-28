@@ -518,6 +518,8 @@ pub struct Beat {
     pub index: usize,
     /// The cards it is about.
     pub cards: Vec<Name>,
+    /// Which card on the table did this, if one was used.
+    pub used: Option<String>,
     pub ice: Option<IceShown>,
     pub server: String,
     /// A line to show the player, if it needs saying.
@@ -1053,6 +1055,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             card,
         } => Beat {
             cards: vec![card.def.id],
+            used: Some(id(card.id)),
             say: format!("The Corp used {}", card.def.title),
             ..plain(BeatKind::Used, Side::Corp, 0)
         },

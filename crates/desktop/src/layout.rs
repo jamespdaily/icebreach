@@ -5,11 +5,12 @@
 //! own. The Corp's needs more room below the net, for its servers.
 
 use std::collections::HashMap;
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::math::Vec2;
-use icebreach_engine::{CardDef, DecisionKind, Side, cards};
+use icebreach_engine::{DecisionKind, Side};
 use icebreach_play::Landing;
-use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, Spot};
+use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, Spot, is_ice};
 
 use crate::game::Screen;
 
@@ -270,6 +271,13 @@ pub struct Place {
     pub width: f32,
     /// Turned anticlockwise, in radians.
     pub turn: f32,
+}
+
+impl Place {
+    /// Whether nobody sees the face of what lies here.
+    pub const fn is_unseen(&self) -> bool {
+        self.name.is_none() || self.hidden
+    }
 }
 
 /// One server's strip of the table.
@@ -574,18 +582,13 @@ pub fn shown(scene: &Scene, name: Name, key: Option<&str>) -> Place {
         at: held_up(scene, Layout::of(scene.you)),
         height: 4.4,
         width: SHOWN,
-        turn: 0.0,
+        turn: if is_ice(name) { -FRAC_PI_2 } else { 0.0 },
     }
-}
-
-/// Whether a card is printed to be laid sideways.
-pub fn is_sideways(name: Name) -> bool {
-    cards::find(name).is_some_and(CardDef::is_ice)
 }
 
 /// How far to each side a card that is held up reaches.
 pub fn shown_to(name: Name) -> f32 {
-    let across = if is_sideways(name) { CARD } else { 1.0 };
+    let across = if is_ice(name) { CARD } else { 1.0 };
     SHOWN * across / 2.0
 }
 

@@ -573,7 +573,14 @@ impl Table {
         if lie.any(|place| self.lifted.as_ref() == Some(&place.key)) {
             self.show = None;
         }
-        let takes = self.change_table(beat);
+        self.log.clone_from(&beat.log);
+        let takes = self.change_most(beat);
+        if let Some(held) = &beat.cards_held {
+            self.scene.hand.clone_from(&held.hand);
+            self.scene.grip = held.grip;
+            self.scene.deck = held.deck;
+            self.scene.heap.clone_from(&held.heap);
+        }
         self.lift(beat, before);
         takes
     }
@@ -581,17 +588,18 @@ impl Table {
     /// Has the card that is held up be the one that lies on the table, if it just
     /// got there, was turned over or did something. It is put down there after.
     fn lift(&mut self, beat: &Beat, (last, before): (Option<Name>, Vec<Place>)) {
+        if self.show.is_none() {
+            self.lifted = None;
+            return;
+        }
         let after = places(&self.scene);
-        let mut same = after
-            .iter()
-            .filter(|place| self.show.is_some() && place.name == self.show && !place.hidden);
-        let is_new = |place: &&Place| {
+        let is_it = |place: &&Place| {
             let mut before = before.iter();
-            !before.any(|old| old.key == place.key && old.name.is_some() && !old.hidden)
+            let was_seen = before.any(|old| old.key == place.key && !old.is_unseen());
+            let used = place.zone.is_installed() && beat.used.as_ref() == Some(&place.key);
+            place.name == self.show && !place.hidden && (!was_seen || used)
         };
-        let new = same.clone().find(is_new);
-        let used = || same.find(|place| beat.kind == BeatKind::Used && place.zone.is_installed());
-        let lifted = new.or_else(used).map(|place| place.key.clone());
+        let lifted = after.iter().find(is_it).map(|place| place.key.clone());
         let still = self.lifted.take().filter(|_| last == self.show);
         self.lifted = lifted.or(still);
     }
@@ -605,18 +613,6 @@ impl Table {
             places.push(shown(&self.scene, name, lifted));
         }
         places
-    }
-
-    fn change_table(&mut self, beat: &Beat) -> f32 {
-        self.log.clone_from(&beat.log);
-        let takes = self.change_most(beat);
-        if let Some(held) = &beat.cards_held {
-            self.scene.hand.clone_from(&held.hand);
-            self.scene.grip = held.grip;
-            self.scene.deck = held.deck;
-            self.scene.heap.clone_from(&held.heap);
-        }
-        takes
     }
 
     /// The same, but for the cards nobody can see come and go.
@@ -693,18 +689,14 @@ impl Table {
                 self.show = first;
                 if mine { 0.95 } else { 1.7 }
             }
-            (BeatKind::Installed, true) => {
-                if beat.from_hand {
+            (BeatKind::Installed, false) if first.is_none() => 1.05,
+            (BeatKind::Installed, runner) => {
+                if runner && beat.from_hand {
                     self.leave_hand(first);
                 }
                 self.show = first.filter(|_| !mine);
                 if mine { 0.55 } else { 1.5 }
             }
-            (BeatKind::Installed, false) if first.is_some() => {
-                self.show = first.filter(|_| !mine);
-                if mine { 0.55 } else { 1.5 }
-            }
-            (BeatKind::Installed, false) => 1.05,
             (BeatKind::Advanced, _) if mine => 0.3,
             (BeatKind::Advanced, _) => 0.95,
             (BeatKind::Drew, true) => {
@@ -1156,6 +1148,7 @@ pub fn play(
 #[cfg(test)]
 mod tests {
     use icebreach_play::Matchup;
+    use icebreach_play::show::RootShown;
 
     use super::*;
 
@@ -1336,6 +1329,36 @@ mod tests {
             table.play(&beat(BeatKind::ClicksSpent, agenda));
             assert!(table.play(&beat(BeatKind::Used, agenda)) > 1.0);
             assert_eq!(table.show, Some(agenda));
+        }
+    }
+
+    #[test]
+    fn of_two_copies_the_one_that_was_used_is_held_up() {
+        let matchup = Matchup::STARTER;
+        let session = Session::simple(matchup.setup(3), Side::Runner);
+        let mut table = Table::playing(matchup.players(), Level::Hard, session);
+        let copy = |id: &str| RootShown {
+            id: id.to_owned(),
+            name: Some("nico_campaign"),
+            faceup: true,
+            rez: None,
+            requirement: None,
+            credits: 0,
+            power: 0,
+            virus: 0,
+            advancement: 0,
+            bad_publicity: 0,
+        };
+        table.scene.board.servers[0].root = vec![copy("first"), copy("second")];
+        for used in ["second", "first"] {
+            table.play(&Beat {
+                kind: BeatKind::Used,
+                cards: vec!["nico_campaign"],
+                used: Some(used.to_owned()),
+                ..Beat::default()
+            });
+            assert_eq!(table.lifted.as_deref(), Some(used));
+            table.show = None;
         }
     }
 

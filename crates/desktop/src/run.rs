@@ -11,7 +11,7 @@ use crate::hud::HEIGHT as SCREEN;
 use crate::layout::{CARD, ICE, Lane, Layout, Zone};
 use crate::log::{self, Opened};
 use crate::mesh::Shape;
-use crate::table::{Furniture, HALF_TURN, Soft, VIEW, at, ease, glow, seen, shine};
+use crate::table::{Furniture, HALF_TURN, Soft, VIEW, at, ease, glow, seen, shine, slowing};
 use crate::theme::Theme;
 
 /// How wide the ice is thrown up, and how tall.
@@ -387,8 +387,7 @@ pub fn unfold(
         // First a line of light, then the whole picture.
         let across = (hologram.open * 2.5).min(1.0);
         let down = ((hologram.open - 0.3) / 0.7).clamp(0.01, 1.0);
-        let ease = |t: f32| 1.0 - (1.0 - t).powi(3);
-        place.scale = Vec3::new(ease(across), 1.0, ease(down));
+        place.scale = Vec3::new(slowing(across), 1.0, slowing(down));
         place.translation.x +=
             (hologram.x - place.translation.x) * (time.delta_secs() * 9.0).min(1.0);
         place.translation.y = FLOAT + (time.elapsed_secs() * 1.4).sin() * 0.04;
