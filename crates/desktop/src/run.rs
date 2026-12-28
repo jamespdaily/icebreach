@@ -81,8 +81,8 @@ pub enum Line {
 /// The hologram over a piece of ice.
 #[derive(Component)]
 pub struct Hologram {
-    /// Where it belongs, from left to right.
-    x: f32,
+    /// Where it belongs.
+    spot: Vec2,
     ice: Name,
     /// How far it has opened, from 0 to 1.
     open: f32,
@@ -266,18 +266,17 @@ pub fn project(
     let Some(lane) = layout.lane_of(&table.scene.board, &run.server) else {
         return;
     };
-    let (last, y) = layout.hologram;
     let edge = if log.0 {
         log::free(layout.you)
     } else {
         VIEW.x / 2.0
     };
-    let x = stands(lane, last, edge) / NEARER;
+    let spot = stands(lane, layout, edge) / Vec2::new(NEARER, 1.0);
     let colour = cards.glow_of(ice.name);
     let unbroken = (0..ice.subroutines.len()).filter(|&at| run.broken.get(at) != Some(&true));
     if let Some(hologram) = standing {
         if let Ok((_, mut hologram)) = open.get_mut(hologram) {
-            hologram.x = x;
+            hologram.spot = spot;
         }
         // Ice may gain subroutines while it is being faced.
         let stands = |number| {
@@ -289,7 +288,6 @@ pub fn project(
         }
         return;
     }
-    let spot = Vec2::new(x, y);
     let hologram = raise(&mut commands, &art, &cards, &mut materials, ice.name, spot);
     for number in unbroken {
         commands.spawn(bar(hologram, number, colour));
@@ -298,18 +296,21 @@ pub fn project(
 
 /// Where ice is thrown up, from left to right: beside its lane and clear of it,
 /// with room for its words before this edge. It covers some of its lane if there is
-/// no room beside it.
-fn stands(lane: Lane, last: f32, edge: f32) -> f32 {
+/// no room beside it, and what both sides have never.
+fn stands(lane: Lane, layout: &Layout, edge: f32) -> Vec2 {
+    let (last, y) = layout.hologram;
     let half = WIDTH * NEARER / 2.0;
     let aside = lane.width / 2.0 + 0.1 + half;
     let (right, left) = (lane.x + aside, lane.x - aside - WORDS);
     let least = half + 0.1 - VIEW.x / 2.0;
     let most = edge - 0.1 - half - WORDS;
-    if lane.x < last && right <= most {
+    let x = if lane.x < last && right <= most {
         right
     } else {
         left.min(most).max(least)
-    }
+    };
+    let covers = x - half < layout.clicks().x;
+    Vec2::new(x, if covers { layout.hologram_aside } else { y })
 }
 
 /// Where a subroutine stands beside this hologram.
@@ -338,7 +339,7 @@ fn raise(
     let root = commands
         .spawn((
             Hologram {
-                x: spot.x,
+                spot,
                 ice,
                 open: 0.0,
                 closing: false,
@@ -388,8 +389,8 @@ pub fn unfold(
         let across = (hologram.open * 2.5).min(1.0);
         let down = ((hologram.open - 0.3) / 0.7).clamp(0.01, 1.0);
         place.scale = Vec3::new(slowing(across), 1.0, slowing(down));
-        place.translation.x +=
-            (hologram.x - place.translation.x) * (time.delta_secs() * 9.0).min(1.0);
+        let to = at(hologram.spot.x, hologram.spot.y, 0.0);
+        place.translation = place.translation.lerp(to, ease(&time, 9.0));
         place.translation.y = FLOAT + (time.elapsed_secs() * 1.4).sin() * 0.04;
     }
 }
@@ -491,7 +492,11 @@ mod tests {
             let layout = Layout::of(you);
             for edge in [VIEW.x / 2.0, log::free(you)] {
                 for lane in (3..=12).flat_map(|servers| layout.lanes(servers)) {
-                    let x = stands(lane, layout.hologram.0, edge);
+                    let Vec2 { x, y } = stands(lane, layout, edge);
+                    let up = (y * NEARER - layout.corp.portrait.y).abs();
+                    let up = up.min((y * NEARER - layout.runner.portrait.y).abs());
+                    let beside = x - half >= layout.clicks().x;
+                    assert!(beside || up > 1.4, "{you:?} {lane:?}: {x}, {y}");
                     assert!(x - half > -VIEW.x / 2.0, "{you:?} {lane:?}: {x}");
                     assert!(x + half + WORDS < edge, "{you:?} {lane:?}: {x}");
                 }
