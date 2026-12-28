@@ -7,20 +7,25 @@ the Corp against an opponent that thinks ahead.
 > built, and not released. It is unofficial, free and non-commercial, and is not
 > made or endorsed by Null Signal Games.
 
-![A run on a remote server: the Corp rezzes Pharos, the Runner breaks its subroutines and steals an agenda](docs/pictures/run.webp)
+![The Runner drags the icebreaker Sang Kancil onto the table, runs a remote server, breaks all three subroutines of the ice Sleipnir and steals an agenda](docs/pictures/run.webp)
 
 Everything here is recorded from the game itself.
 
 | | |
 |---|---|
-| ![NBN's side of the table against a Criminal](docs/pictures/corp.webp) | ![A Shaper's side of the table against Haas-Bioroid](docs/pictures/shaper.webp) |
-| Playing the Corp: NBN against a Criminal | Playing the Runner: a Shaper against Haas-Bioroid |
-| ![Choosing the decks and the difficulty](docs/pictures/matchup.webp) | ![The deck shelf](docs/pictures/decks.webp) |
-| Choosing both decks and the difficulty | The deck shelf |
+| ![An Anarch's side of the table against Jinteki](docs/pictures/anarch.webp) | ![NBN's side of the table against a Criminal](docs/pictures/corp.webp) |
+| Playing the Runner: an Anarch against Jinteki | Playing the Corp: NBN against a Criminal |
+| ![A Shaper's side of the table against Haas-Bioroid](docs/pictures/shaper.webp) | ![Choosing the decks and the difficulty](docs/pictures/matchup.webp) |
+| Every faction has a place of its own | Choosing both decks and the difficulty |
+| ![The deck shelf](docs/pictures/decks.webp) | ![The result of a game, with how likely the player was to win after every turn](docs/pictures/result.webp) |
+| The deck shelf | How a game went, and the turn that decided it |
 
 What works today:
 
 - Both sides, with three levels of difficulty. No account or connection needed.
+- Seven short lessons for those who have never played.
+- Cards are dragged to where they go, or clicked. Ice says what each of its
+  subroutines costs to break.
 - An engine that enforces the rules, and says why a card cannot be played.
 - Undo, until something hidden is seen or something random happens.
 - A deck editor that knows the deckbuilding rules, suggests cards that go
@@ -31,6 +36,8 @@ What works today:
   and play, each with its author, its likes and a link to its page.
 - A log of everything both players did, during a game and after it.
 - Saving a game and picking it up again.
+- Settings for the speed of the game, for less flashing, for sound and for full
+  screen, and a way to report a crash or a problem.
 
 What may come next is in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -59,6 +66,8 @@ its artists, who are named in [`CREDITS.md`](CREDITS.md).
 - `tools/self_play.py`: has the network that suggests moves learn from playing
   itself. The top of the file says how.
 - `tools/sounds.py`: makes every sound in the game.
+- `tools/film.py`: makes a film like the one above out of what the game recorded,
+  with the mouse drawn in.
 - `docs/rules`: the rules model, and what each System Gateway card needs from the engine.
 
 Run the checks with `cargo test`, `cargo clippy --all-targets` and `cargo fmt --check`.

@@ -20,7 +20,8 @@
 //! - `~1.5` waits that many seconds
 //! - `@out.png` takes a picture
 //! - `film folder` takes one of every frame from then on, 80 ms apart, until
-//!   `cut`
+//!   `cut`. `mouse.txt` there says where the mouse is in each of them, from 0 to 1
+//!   each way, and whether it is pressed, for `tools/film.py` to draw it
 //! - `pace 30` has frames be that many milliseconds apart
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
 //! - `steal offworld_office` and `score offworld_office` show that agenda going to
@@ -29,7 +30,8 @@
 //! - `show karuna` holds that card up
 //! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
-//! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
+//! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there. In a
+//!   film it moves there as a hand would
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
 //! - `type gamble` types that, and `scroll -3` turns the wheel
 //! - `log` opens or closes the log, and `settings` the settings
@@ -40,6 +42,8 @@
 //! - `hold` presses the button there and `release` lets go, to drag a card
 
 use std::collections::VecDeque;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -85,6 +89,32 @@ pub struct Check {
     wait: f32,
     /// Where every frame is being kept, and how many there are.
     film: Option<(PathBuf, usize)>,
+    mouse: Mouse,
+}
+
+/// Where the script has the mouse.
+#[derive(Default)]
+struct Mouse {
+    at: Vec2,
+    /// Where it is moving from and to, and how much of the way is done.
+    going: Option<(Vec2, Vec2, f32)>,
+    pressed: bool,
+}
+
+impl Mouse {
+    /// Moves on for this long. Returns where it is now if it moved.
+    fn go_on(&mut self, seconds: f32) -> Option<Vec2> {
+        let (from, to, done) = self.going.as_mut()?;
+        // Further takes longer, but not by as much.
+        let takes = 0.25 + (from.distance(*to) / 1800.0).sqrt() * 0.5;
+        *done = (*done + seconds / takes).min(1.0);
+        // Slowly at first, and slower again as it gets there.
+        self.at = from.lerp(*to, done.powi(2) * (3.0 - 2.0 * *done));
+        if *done >= 1.0 {
+            self.going = None;
+        }
+        Some(self.at)
+    }
 }
 
 impl Check {
@@ -105,6 +135,7 @@ impl Check {
             script: None,
             wait: 0.0,
             film: None,
+            mouse: Mouse::default(),
         };
         while let Some(name) = args.next() {
             if name == "--punishing" {
@@ -202,10 +233,26 @@ const fn every(milliseconds: u64) -> TimeUpdateStrategy {
 const LOADING: Duration = Duration::from_secs(14);
 
 /// Takes a picture of this frame, while filming.
-pub fn film(mut commands: Commands, mut check: ResMut<Check>) {
+pub fn film(mut commands: Commands, mut check: ResMut<Check>, window: Single<&Window>) {
+    let check = &mut *check;
     let Some((folder, taken)) = &mut check.film else {
         return;
     };
+    let place = check.mouse.at / window.size();
+    let line = format!(
+        "{} {} {}\n",
+        place.x,
+        place.y,
+        u8::from(check.mouse.pressed)
+    );
+    let mut file = OpenOptions::new();
+    let file = file
+        .create(true)
+        .append(true)
+        .open(folder.join("mouse.txt"));
+    if let Err(error) = file.and_then(|mut file| file.write_all(line.as_bytes())) {
+        warn!("Where the mouse is could not be written down: {error}");
+    }
     let path = folder.join(format!("{taken:04}.png"));
     *taken += 1;
     commands
@@ -229,6 +276,17 @@ pub fn drive(
     mut clipboard: ResMut<Clipboard>,
 ) {
     if check.script.is_none() {
+        return;
+    }
+    let moved = |position| {
+        WindowEvent::CursorMoved(CursorMoved {
+            window: *window,
+            position,
+            delta: None,
+        })
+    };
+    if let Some(position) = check.mouse.go_on(time.delta_secs()) {
+        mouse.write(moved(position));
         return;
     }
     let started = started.get_or_insert_with(std::time::Instant::now);
@@ -269,11 +327,12 @@ pub fn drive(
         let spot: Vec<f32> = spot.split(',').filter_map(|n| n.parse().ok()).collect();
         let [x, y, height] = spot[..] else { return };
         if let Ok(position) = camera.0.world_to_viewport(camera.1, at(x, y, height)) {
-            mouse.write(WindowEvent::CursorMoved(CursorMoved {
-                window: *window,
-                position,
-                delta: None,
-            }));
+            if check.film.is_some() {
+                check.mouse.going = Some((check.mouse.at, position, 0.0));
+            } else {
+                check.mouse.at = position;
+                mouse.write(moved(position));
+            }
         }
         check.wait = 0.2;
     } else if let Some(amount) = step.strip_prefix("core ") {
@@ -391,7 +450,8 @@ pub fn drive(
         });
         check.wait = 0.2;
     } else if step == "!" || step == "hold" || step == "release" {
-        let state = if step != "release" {
+        check.mouse.pressed = step != "release";
+        let state = if check.mouse.pressed {
             ButtonState::Pressed
         } else {
             ButtonState::Released
