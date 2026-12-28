@@ -21,6 +21,7 @@
 //! - `@out.png` takes a picture
 //! - `film folder` takes one of every frame from then on, 80 ms apart, until
 //!   `cut`
+//! - `pace 30` has frames be that many milliseconds apart
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
 //! - `steal offworld_office` and `score offworld_office` show that agenda going to
 //!   a score area
@@ -184,10 +185,15 @@ impl Check {
     /// slowly it draws.
     pub fn clock(&self) -> TimeUpdateStrategy {
         match self.script {
-            Some(_) => TimeUpdateStrategy::ManualDuration(Duration::from_millis(80)),
+            Some(_) => every(80),
             None => TimeUpdateStrategy::Automatic,
         }
     }
+}
+
+/// Frames this many milliseconds apart.
+const fn every(milliseconds: u64) -> TimeUpdateStrategy {
+    TimeUpdateStrategy::ManualDuration(Duration::from_millis(milliseconds))
 }
 
 /// How long pictures and shaders may take to load.
@@ -245,6 +251,8 @@ pub fn drive(
     };
     if let Some(folder) = step.strip_prefix("film ") {
         check.film = Some((PathBuf::from(folder), 0));
+    } else if let Some(pace) = step.strip_prefix("pace ") {
+        commands.insert_resource(every(pace.parse().unwrap_or(80)));
     } else if step == "cut" {
         check.film = None;
     } else if let Some(path) = step.strip_prefix('@') {

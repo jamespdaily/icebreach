@@ -245,6 +245,13 @@ pub enum Zone {
     Show,
 }
 
+impl Zone {
+    /// Whether cards are installed here.
+    pub fn is_installed(self) -> bool {
+        matches!(self, Self::Rig | Self::Hosted | Self::Ice | Self::Root)
+    }
+}
+
 /// One card's place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
@@ -498,8 +505,8 @@ pub fn seats(
     }
 }
 
-/// Where everything goes. `show` is a card being held up.
-pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
+/// Where everything on the table goes.
+pub fn places(scene: &Scene) -> Vec<Place> {
     let layout = Layout::of(scene.you);
     let mut places = corp(&scene.board, layout);
     let on_ice = hosted(&scene.rig, &places);
@@ -552,18 +559,23 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
                 turn: ((i * 37 % 11) as f32 - 5.0) * 0.018,
             }),
     );
-    places.extend(show.map(|name| Place {
-        key: format!("show {name}"),
+    places
+}
+
+/// The place of a card that is held up, by the key it has on the table if it
+/// lies there otherwise.
+pub fn shown(scene: &Scene, name: Name, key: Option<&str>) -> Place {
+    Place {
+        key: key.map_or_else(|| format!("show {name}"), str::to_owned),
         name: Some(name),
         hidden: false,
         side: side_of(name),
         zone: Zone::Show,
-        at: held_up(scene, layout),
+        at: held_up(scene, Layout::of(scene.you)),
         height: 4.4,
         width: SHOWN,
         turn: 0.0,
-    }));
-    places
+    }
 }
 
 /// Whether a card is printed to be laid sideways.
@@ -1432,7 +1444,7 @@ mod tests {
             let mut session = Session::simple(Matchup::STARTER.setup(3), you);
             for turn in 0..400 {
                 let scene = session.scene();
-                let places = places(&scene, None);
+                let places = places(&scene);
                 let mut keys: Vec<String> = places.into_iter().map(|p| p.key).collect();
                 let count = keys.len();
                 keys.sort();

@@ -524,8 +524,7 @@ pub struct Beat {
     pub say: String,
     /// How the Corp's side stood just after, when this changed it.
     pub board: Option<Board>,
-    /// How the Runner's rig stood just after, when something other than
-    /// installing changed it.
+    /// How the Runner's rig stood just after, when this changed it.
     pub rig: Option<Vec<CardShown>>,
     /// The Runner's score area just after, when this changed it.
     pub score_area: Option<ScoreArea>,
@@ -919,8 +918,7 @@ fn in_order(servers: &[ServerView]) -> Vec<&ServerView> {
     servers
 }
 
-/// Whether this changes the Runner's rig in a way worth seeing at once. A card
-/// being installed is held up first, so it takes its place at the end.
+/// Whether this changes the Runner's rig in a way worth seeing at once.
 pub const fn changes_rig(event: &Event) -> bool {
     matches!(
         event,
@@ -931,6 +929,7 @@ pub const fn changes_rig(event: &Event) -> bool {
             counter: Counter::Virus | Counter::Power,
             ..
         } | Event::Purged { .. }
+            | Event::Installed { .. }
             | Event::Hosted { .. }
             | Event::Attached { .. }
             | Event::ServerChosen { .. }

@@ -1,7 +1,7 @@
 //! Cards on the table: which picture each shows, and how they move.
 
 use std::collections::HashMap;
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -16,7 +16,7 @@ use icebreach_play::{Beside, Players};
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
 use crate::layout::{
-    CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, is_sideways, places, seats,
+    CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, is_sideways, seats,
 };
 use crate::log::Pointed;
 use crate::mesh::Shape;
@@ -464,6 +464,173 @@ pub fn left_alone(out: On<PointerOut>, mut things: Query<&mut Hovered>) {
 pub struct Glide {
     to: Transform,
     now: Transform,
+    flight: Option<Flight>,
+    /// Whether it was only lifted off the table, and will be put back gently.
+    lifted: bool,
+    /// How hard it came down last, and how many seconds ago.
+    landed: (f32, f32),
+    /// Where it is being knocked by another card, and for how many seconds. Less
+    /// than none, if that has yet to reach it.
+    knock: Option<(Vec3, f32)>,
+}
+
+impl Glide {
+    fn new(from: Transform, to: Transform) -> Self {
+        Self {
+            to,
+            now: from,
+            flight: None,
+            lifted: false,
+            landed: (0.0, 0.0),
+            knock: None,
+        }
+    }
+
+    /// Whether it has yet to come down where it goes.
+    pub fn is_flying(&self) -> bool {
+        self.flight.is_some()
+    }
+
+    /// Sends it off, if going from one place to the other deserves more than to
+    /// slide there.
+    fn fly(&mut self, old: &Place, new: &Place) {
+        let unseen = |place: &Place| place.name.is_none() || place.hidden;
+        let turned = unseen(old) && !unseen(new);
+        let (was, is) = (old.zone.is_installed(), new.zone.is_installed());
+        let way = if new.zone == Zone::Show {
+            self.lifted = was && !turned;
+            Way::Rise
+        } else if is && (turned || !was) {
+            let force = match new.zone {
+                _ if std::mem::take(&mut self.lifted) => 0.0,
+                _ if unseen(new) => 0.6,
+                Zone::Ice => 1.0,
+                _ => 0.75,
+            };
+            let high = if turned { 1.5 } else { 0.9 };
+            Way::Drop { high, force }
+        } else {
+            return;
+        };
+        self.flight = Some(Flight {
+            from: self.now,
+            way,
+            after: 0.0,
+        });
+    }
+
+    /// Moves it on by some seconds along its flight, if it is on one. Returns how
+    /// hard it came down, if it just did.
+    fn go_on(&mut self, step: f32) -> Option<f32> {
+        let flight = self.flight.as_mut()?;
+        flight.after += step;
+        self.now = flight.pose(&self.to);
+        if flight.after < flight.way.takes() {
+            return None;
+        }
+        let force = match flight.way {
+            Way::Rise => 0.0,
+            Way::Drop { force, .. } => force,
+        };
+        self.flight = None;
+        self.landed = (force, 0.0);
+        Some(force).filter(|&force| force > 0.0)
+    }
+
+    /// How it looks for having come down, or for another card that did.
+    fn shaken(&mut self, step: f32, mut place: Transform) -> Transform {
+        let (force, since) = &mut self.landed;
+        if *force > 0.0 {
+            *since += step;
+            place.scale *= 1.0 - 0.07 * *force * (-*since * 11.0).exp() * (*since * 26.0).cos();
+            if *since > 0.5 {
+                *force = 0.0;
+            }
+        }
+        if let Some((way, since)) = &mut self.knock {
+            *since += step;
+            let part = (*since / KNOCKED).clamp(0.0, 1.0);
+            place.translation += *way * (part * PI).sin();
+            if part >= 1.0 {
+                self.knock = None;
+            }
+        }
+        place
+    }
+}
+
+/// How many seconds a card is out of its place when another comes down near it.
+const KNOCKED: f32 = 0.24;
+
+/// A card's way through the air.
+struct Flight {
+    from: Transform,
+    way: Way,
+    after: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Way {
+    /// Up to the player, to be looked at.
+    Rise,
+    /// Over its place and then down onto it: from how high, and how hard.
+    Drop { high: f32, force: f32 },
+}
+
+impl Way {
+    fn takes(self) -> f32 {
+        match self {
+            Self::Rise => 0.28,
+            Self::Drop { high, .. } => 0.26 + 0.1 * high,
+        }
+    }
+}
+
+impl Flight {
+    /// The part of a drop that is over once it falls.
+    const FALLS: f32 = 0.64;
+
+    fn pose(&self, to: &Transform) -> Transform {
+        let from = &self.from;
+        let part = (self.after / self.way.takes()).min(1.0);
+        let slows = |part: f32| 1.0 - (1.0 - part).powi(3);
+        match self.way {
+            Way::Rise => {
+                // A little too far, and back.
+                let back = part - 1.0;
+                let far = 1.0 + back * back * (2.4 * back + 1.4);
+                Transform {
+                    translation: from.translation.lerp(to.translation, far),
+                    rotation: from.rotation.slerp(to.rotation, slows(part)),
+                    scale: from.scale.lerp(to.scale, far),
+                }
+            }
+            Way::Drop { high, .. } => {
+                let there = slows((part / Self::FALLS).min(1.0));
+                let falling = ((part - Self::FALLS) / (1.0 - Self::FALLS)).max(0.0);
+                let mut place = Transform {
+                    translation: from.translation.lerp(to.translation, there),
+                    rotation: from.rotation.slerp(to.rotation, there),
+                    scale: from.scale.lerp(to.scale, there),
+                };
+                let up = there * (1.0 - falling.powi(3));
+                place.translation.y += high * up;
+                // Seen from above, height alone hardly shows.
+                place.scale *= 1.0 + 0.22 * high * up;
+                place
+            }
+        }
+    }
+}
+
+/// A card has just come down on the table.
+#[derive(Message, Clone, Copy)]
+pub struct Landed {
+    /// Where it lies, with its face or its back up.
+    pub at: Transform,
+    pub side: Side,
+    /// How hard, up to 1.
+    pub force: f32,
 }
 
 /// The parts of a card that change.
@@ -565,7 +732,7 @@ pub fn deal(
         return;
     }
     let mut wanted = if table.on == Screen::Game {
-        places(&table.scene, table.show)
+        table.places()
     } else {
         let who = |side| Some(table.identity(side)).filter(|name| !name.is_empty());
         seats(table.on, table.you(), who, table.won())
@@ -601,6 +768,7 @@ pub fn deal(
             continue;
         }
         glide.to = resting(&place);
+        glide.fly(&card.place, &place);
         // A card keeps showing its face while it is being turned face down.
         if place.name.is_some()
             && let Ok(mut face) = materials.get_mut(parts.face)
@@ -615,6 +783,8 @@ pub fn deal(
         }
         card.place = place;
     }
+    // All at once, as when a game is taken up again, they only slide there.
+    let few = wanted.len() <= 3;
     for place in wanted {
         let meshes = &art.meshes;
         let from = origin(&place, &table);
@@ -695,12 +865,17 @@ pub fn deal(
             ));
             parts.push(frame.id());
         }
+        let mut glide = Glide::new(from, resting(&place));
+        if few && table.on == Screen::Game {
+            let away = Place {
+                zone: Zone::Hq,
+                ..place.clone()
+            };
+            glide.fly(&away, &place);
+        }
         commands
             .spawn((
-                Glide {
-                    to: resting(&place),
-                    now: from,
-                },
+                glide,
                 Card { place },
                 Parts {
                     face,
@@ -794,7 +969,7 @@ fn use_card(
     }
 }
 
-/// Moves cards towards their places, hopping over what is between.
+/// Moves cards towards their hopping over what is between.
 pub fn glide(
     time: Res<Time>,
     table: Res<Table>,
@@ -803,6 +978,7 @@ pub fn glide(
     dragging: Res<Dragging>,
     refused: Res<Refused>,
     mut cards: Query<(&Card, &Hovered, &mut Glide, &mut Transform)>,
+    mut landed: MessageWriter<Landed>,
 ) {
     // A slow frame must not make a card jump.
     let step = time.delta_secs().min(0.05);
@@ -822,6 +998,7 @@ pub fn glide(
             // Smaller over what it would go on, so as not to hide it, just as it
             // will lie where there is a place for it, and leaning the way it is
             // being moved.
+            glide.flight = None;
             let on = held.landing().is_some_and(|landing| landing.on.is_some());
             let (size, turn) = match held.slot() {
                 Some(slot) if slot.size.x > slot.size.y => (slot.size.x * ICE, -FRAC_PI_2),
@@ -862,6 +1039,21 @@ pub fn glide(
             to.translation.x += aside;
             speed = 34.0;
         }
+        if glide.flight.is_some() {
+            if let Some(force) = glide.go_on(step) {
+                let mut at = glide.to;
+                if card.place.name.is_none() {
+                    at.rotation *= Quat::from_rotation_z(-HALF_TURN);
+                }
+                landed.write(Landed {
+                    at,
+                    side: card.place.side,
+                    force,
+                });
+            }
+            *shown = glide.now;
+            continue;
+        }
         let ease = part(step, speed);
         glide.now.translation = glide.now.translation.lerp(to.translation, ease);
         glide.now.rotation = glide.now.rotation.slerp(to.rotation, ease);
@@ -872,11 +1064,30 @@ pub fn glide(
         if speed < 10.0 {
             next.translation.y += (across * 0.35).min(1.3);
         }
+        next = glide.shaken(step, next);
         if next.translation.distance_squared(shown.translation) > 1e-9
             || next.rotation.angle_between(shown.rotation) > 1e-4
             || next.scale.distance_squared(shown.scale) > 1e-9
         {
             *shown = next;
+        }
+    }
+}
+
+/// Has the cards around one that comes down hop.
+pub fn knock(mut landed: MessageReader<Landed>, mut cards: Query<(&Card, &mut Glide)>) {
+    const REACH: f32 = 2.8;
+    for landed in landed.read() {
+        for (card, mut glide) in &mut cards {
+            let away = (glide.to.translation - landed.at.translation).with_y(0.0);
+            let far = away.length();
+            let lies = card.place.zone.is_installed() || card.place.zone == Zone::Scored;
+            if !lies || glide.flight.is_some() || !(0.05..REACH).contains(&far) {
+                continue;
+            }
+            let hard = landed.force * (1.0 - far / REACH);
+            let way = (away / far * 0.10 + Vec3::Y * 0.25) * hard;
+            glide.knock = Some((way, -far / 12.0));
         }
     }
 }
@@ -1021,6 +1232,47 @@ mod tests {
     use icebreach_play::Matchup;
 
     use super::*;
+
+    #[test]
+    fn a_card_comes_down_once_and_right_on_its_place() {
+        let lies = |zone, name| Place {
+            key: "card".to_owned(),
+            name,
+            hidden: false,
+            side: Side::Corp,
+            zone,
+            at: Vec2::new(1.0, 2.0),
+            height: 0.0,
+            width: 1.0,
+            turn: 0.0,
+        };
+        let known = Some("palisade");
+        let shown = lies(Zone::Show, known);
+        // From where, to where, and whether it hits the table there.
+        for (from, to, hits) in [
+            (lies(Zone::Hand, known), lies(Zone::Ice, known), true),
+            (lies(Zone::Ice, None), lies(Zone::Ice, known), true),
+            (lies(Zone::Ice, None), shown.clone(), false),
+        ] {
+            let mut glide = Glide::new(resting(&from), resting(&to));
+            glide.fly(&from, &to);
+            let landed = (0..100).filter_map(|_| glide.go_on(0.01)).count();
+            assert_eq!(landed, usize::from(hits));
+            assert!(!glide.is_flying());
+            assert!(glide.now.translation.distance(glide.to.translation) < 1e-3);
+            assert!(glide.now.scale.distance(glide.to.scale) < 1e-3);
+        }
+        // Only lifted to be looked at, it is put back gently.
+        let on_table = lies(Zone::Rig, known);
+        let mut glide = Glide::new(resting(&on_table), resting(&shown));
+        glide.fly(&on_table, &shown);
+        while glide.is_flying() {
+            assert_eq!(glide.go_on(0.01), None);
+        }
+        glide.fly(&shown, &on_table);
+        assert!(glide.is_flying());
+        assert!((0..100).all(|_| glide.go_on(0.01).is_none()));
+    }
 
     #[test]
     fn every_card_in_a_deck_has_its_pictures() {

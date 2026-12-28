@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use icebreach_engine::{DamageKind, Side};
 use icebreach_play::show::{Beat, BeatKind, Scene};
 
+use crate::cards::Landed;
 use crate::game::{Finished, Happened, Screen, Table};
 
 /// How loud something is, as the player chose.
@@ -166,7 +167,8 @@ impl Sound {
         Some(match beat.kind {
             BeatKind::Drew => Self::Draw,
             BeatKind::Played => Self::Play,
-            BeatKind::Installed => Self::Install,
+            // It is heard again as it lands.
+            BeatKind::Installed if !beat.cards.is_empty() && !beat.is_by(you) => Self::Play,
             BeatKind::CreditsGained if some => Self::Credit,
             BeatKind::Advanced => Self::Advance,
             BeatKind::Trashed | BeatKind::TrashedFromDeck | BeatKind::Discarded => Self::Trash,
@@ -418,6 +420,7 @@ fn sound(
     volumes: Res<Volumes>,
     sounds: Res<Sounds>,
     mut happened: MessageReader<Happened>,
+    mut landed: MessageReader<Landed>,
     mut finished: MessageReader<Finished>,
     mut last: Local<Option<(Sound, f32)>>,
     mut chosen: Local<Option<Loudness>>,
@@ -436,6 +439,10 @@ fn sound(
         }
         let quiet = sound.common() && !beat.is_by(you);
         heard.push((sound, if quiet { THEIRS } else { 1.0 }));
+    }
+    if let Some(landed) = landed.read().max_by(|a, b| a.force.total_cmp(&b.force)) {
+        let quiet = if landed.side == you { 1.0 } else { THEIRS };
+        heard.push((Sound::Install, quiet));
     }
     for &Finished { won } in finished.read() {
         heard.push((if won { Sound::Win } else { Sound::Lose }, 1.0));
@@ -536,7 +543,8 @@ mod tests {
                     server: server.to_owned(),
                     ..Beat::default()
                 };
-                assert_eq!(Sound::of(&beat, Side::Runner), Some(Sound::Install));
+                // All there is to hear is that it lands, which says no more.
+                assert_eq!(Sound::of(&beat, Side::Runner), None);
             }
         }
     }
