@@ -68,8 +68,9 @@ KEYS
        it is, report a problem, or go home.
 
 IF SOMETHING GOES WRONG
-  If Icebreach crashes, it offers to report that the next time you start it. In
-  Settings, Report a problem does the same for anything that looks wrong.
+  If Icebreach crashes, it offers to report that the next time you start it. It
+  also asks if it was cut off, as when the computer is shut down: Dismiss that.
+  In Settings, Report a problem does the same for anything that looks wrong.
   Either one writes a file with what happened and the game you were playing,
   shows you where that file is, and opens a page on GitHub that is partly filled
   in. You need to be signed in there. Say what happened, drag the file onto the

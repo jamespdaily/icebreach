@@ -8,6 +8,7 @@ use std::io::{Read, Seek, Write};
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
@@ -25,6 +26,8 @@ const LONGEST: usize = 1900;
 const MOST: usize = 5;
 /// What went wrong last time, until the player has seen to it.
 const CRASH: &str = "crash.txt";
+/// What it says if nobody knows what went wrong.
+const CUT_OFF: &str = "It ended without saying why.";
 /// Has something in it for as long as Icebreach runs.
 const RUNNING: &str = "running.txt";
 /// What comes before the game in a report. That is on a line of its own, so that
@@ -74,9 +77,37 @@ fn notes() -> MutexGuard<'static, Notes> {
     NOTES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether something went wrong last time that the player has not seen to.
-#[derive(Resource)]
-pub struct Trouble(pub bool);
+/// The notes, unless somebody keeps them: that may be this very thread.
+fn notes_soon() -> Option<MutexGuard<'static, Notes>> {
+    for _ in 0..100 {
+        match NOTES.try_lock() {
+            Ok(notes) => return Some(notes),
+            Err(TryLockError::Poisoned(notes)) => return Some(notes.into_inner()),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    None
+}
+
+/// What went wrong last time, if the player has not seen to that.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub enum Trouble {
+    None,
+    Crashed,
+    /// It ended without a word. The computer may only have been shut down.
+    CutOff,
+}
+
+impl Trouble {
+    /// What was written down in this folder.
+    fn left_in(folder: &Path) -> Self {
+        match std::fs::read_to_string(folder.join(CRASH)) {
+            Ok(text) if text.contains(CUT_OFF) => Self::CutOff,
+            Ok(_) => Self::Crashed,
+            Err(_) => Self::None,
+        }
+    }
+}
 
 /// Which version this is.
 fn version() -> String {
@@ -141,10 +172,10 @@ impl Notes {
     }
 
     /// Takes down what the player is doing.
-    fn see(&mut self, table: &Table) {
+    fn see(&mut self, table: &Table, game: Option<String>) {
         // There is none to see while a choice is being carried out.
-        if let Some(game) = written_down(table) {
-            self.game = Some(game);
+        if game.is_some() {
+            self.game = game;
         }
         let mut doing = format!("{:?}", table.on);
         let playing = table.on == Screen::Game;
@@ -191,14 +222,14 @@ pub fn begin(folder: Option<PathBuf>) -> Trouble {
         wrong(info);
     }));
     let Some(folder) = folder else {
-        return Trouble(false);
+        return Trouble::None;
     };
     let mut notes = notes();
     match hold(&folder) {
         Ok(running) => notes.running = running,
         Err(error) => eprintln!("A crash could go unnoticed: {error}"),
     }
-    let trouble = Trouble(folder.join(CRASH).exists());
+    let trouble = Trouble::left_in(&folder);
     notes.folder = Some(folder);
     trouble
 }
@@ -221,7 +252,7 @@ fn hold(folder: &Path) -> std::io::Result<Option<File>> {
             Some(about) => (about, std::fs::read_to_string(folder.join(GAME)).ok()),
             None => (&*last, None),
         };
-        let text = format!("{about}\n\nIt ended without saying why.\n");
+        let text = format!("{about}\n\n{CUT_OFF}\n");
         write_whole(&crash, &with_game(text, game.as_deref()))?;
     }
     say_running(&mut file, &version())?;
@@ -246,11 +277,9 @@ pub fn end() {
 
 /// Something panicked. Others may do so as well because of that.
 fn wrong(info: &PanicHookInfo<'_>) {
-    let mut notes = match NOTES.try_lock() {
-        Ok(notes) => notes,
-        Err(TryLockError::Poisoned(notes)) => notes.into_inner(),
-        // Whoever has them may be this very thread.
-        Err(TryLockError::WouldBlock) => return,
+    let Some(mut notes) = notes_soon() else {
+        eprintln!("The crash could not be written down: its notes are in use");
+        return;
     };
     let what = info.payload_as_str().unwrap_or("It panicked");
     let place = info.location().map(ToString::to_string).unwrap_or_default();
@@ -283,13 +312,16 @@ pub fn note_graphics(graphics: Option<Res<RenderAdapterInfo>>) {
 
 /// Notes what the player is doing.
 pub fn note_doing(table: Res<Table>, playback: Res<Playback>) {
+    let changed = table.is_changed();
+    // This takes a while, and a crash has to wait for the notes.
+    let game = changed.then(|| written_down(&table)).flatten();
     let mut notes = notes();
     // The game a choice was for may have been left since.
     if notes.choice.as_ref() != playback.carried() {
         notes.choice = playback.carried().cloned();
     }
-    if table.is_changed() {
-        notes.see(&table);
+    if changed {
+        notes.see(&table, game);
     }
 }
 
@@ -311,7 +343,7 @@ pub fn act(mut picks: MessageReader<Pick>, mut trouble: ResMut<Trouble>, check: 
             None
         });
         if kind == Kind::Crash {
-            trouble.0 = false;
+            *trouble = Trouble::None;
         }
         if shown {
             show(kind, file.as_deref(), check.scripted());
@@ -427,7 +459,16 @@ mod tests {
         drop(hold(&folder.0).expect("a folder").expect("nobody has it"));
         assert!(!crash.exists(), "the first was closed as it should be");
         drop(hold(&folder.0));
-        assert!(crash.exists());
+        assert_eq!(Trouble::left_in(&folder.0), Trouble::CutOff);
+    }
+
+    #[test]
+    fn a_crash_waits_for_the_notes() {
+        let kept = notes();
+        let soon = std::thread::spawn(|| notes_soon().is_some());
+        std::thread::sleep(Duration::from_millis(50));
+        drop(kept);
+        assert!(soon.join().expect("it only waits"));
     }
 
     #[test]
@@ -438,10 +479,10 @@ mod tests {
         session.choose(0);
         let table = Table::playing(matchup.players(), Level::Easy, session);
         let mut notes = Notes::new();
-        notes.see(&table);
+        notes.see(&table, written_down(&table));
         // A table without one, as while a choice is carried out, changes nothing.
         let home = Table::empty(Screen::Home, Side::Corp, matchup.players(), false);
-        notes.see(&home);
+        notes.see(&home, written_down(&home));
         let file = problem(&folder.0, &notes).expect("a folder");
         let again = open_game(&file).expect("there is a game in it");
         assert_eq!(again.you(), Side::Corp);
@@ -462,7 +503,7 @@ mod tests {
             let mut notes = Notes::new();
             notes.running = hold(&folder.0).expect("a folder");
             write_whole(&folder.0.join(GAME), "{}").expect("a folder");
-            notes.see(&table);
+            notes.see(&table, written_down(&table));
             drop(notes);
             drop(hold(&folder.0));
             let text = std::fs::read_to_string(folder.0.join(CRASH)).expect("it ended");

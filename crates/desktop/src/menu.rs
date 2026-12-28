@@ -571,7 +571,7 @@ pub fn draw(
         faces: &mut faces,
     };
     if table.on == Screen::Home {
-        home(&mut commands, &table, &left, *learned, &trouble, &mut pen);
+        home(&mut commands, &table, &left, *learned, *trouble, &mut pen);
         return;
     }
     for side in [Side::Corp, Side::Runner] {
@@ -709,7 +709,7 @@ fn home(
     table: &Table,
     left: &Left,
     learned: Learned,
-    trouble: &Trouble,
+    trouble: Trouble,
     pen: &mut Pen,
 ) {
     let l = pen.letters;
@@ -793,7 +793,16 @@ fn home(
                 pen.row(rows, "Settings", "", Go::Settings);
                 pen.row(rows, "Quit", "", Go::Quit);
             });
-            if trouble.0 {
+            // What there is to say about it, and why it may be nothing.
+            let sorry = match trouble {
+                Trouble::None => None,
+                Trouble::Crashed => Some(("Icebreach crashed last time.", "")),
+                Trouble::CutOff => Some((
+                    "Icebreach was cut off last time.",
+                    "If the computer was shut down",
+                )),
+            };
+            if let Some((sorry, unless)) = sorry {
                 page.spawn((
                     Node {
                         flex_direction: FlexDirection::Column,
@@ -808,11 +817,10 @@ fn home(
                     Pickable::IGNORE,
                 ))
                 .with_children(|rows| {
-                    let sorry = "Icebreach didn\u{2019}t close properly last time.";
                     rows.spawn(l.text(sorry, Size::Words, INK));
                     let about = "Opens a page on GitHub to fill in";
                     pen.row(rows, "Report it", about, Go::ReportCrash);
-                    pen.row(rows, "Dismiss", "", Go::ForgetCrash);
+                    pen.row(rows, "Dismiss", unless, Go::ForgetCrash);
                 });
             }
             page.spawn((spot(112.0, 1026.0), Pickable::IGNORE))

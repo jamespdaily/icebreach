@@ -291,7 +291,10 @@ fn main() -> AppExit {
             .before(VisibilitySystems::VisibilityPropagate),
     );
     let exit = app.run();
-    report::end();
+    // It also ends like this once the graphics card gives up.
+    if exit.is_success() {
+        report::end();
+    }
     exit
 }
 
