@@ -198,8 +198,7 @@ impl Thinker {
         };
         let view = game.view(self.side);
         let about_to_begin = view.active == self.side && view.turn > self.memory.turn();
-        let mut root = view.servers.iter().flat_map(|server| &server.root);
-        let card = root.find(|card| card.card.id == id);
+        let card = view.in_servers().find(|card| card.card.id == id);
         let def = card.and_then(|card| card.card.known).map(|card| card.def);
         !about_to_begin && def.is_some_and(reading::waits_for_a_turn)
     }
