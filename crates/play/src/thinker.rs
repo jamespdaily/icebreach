@@ -133,7 +133,12 @@ impl Player for Thinker {
             return Some(usual);
         }
         let mut choices = different(game, decision);
-        let mut usual = usual;
+        choices.retain(|choice| !self.is_too_soon(game, *choice));
+        let mut usual = if self.is_too_soon(game, usual) {
+            Choice::Pass
+        } else {
+            usual
+        };
         let adviser = self.adviser.as_ref().filter(|_| self.effort.narrows);
         if let Some(advice) = adviser.and_then(|it| it.shares(game)) {
             let share = |choice: &Choice| {
@@ -184,6 +189,21 @@ fn is_worth_thinking_about(game: &Game, decision: &Decision) -> bool {
 }
 
 impl Thinker {
+    /// Whether this rezzes an asset that does nothing yet. The Corp's turn has a
+    /// window before it formally begins [5.6.1b], and until then such a card only
+    /// shows the Runner what to trash. The games it imagines are too few to tell.
+    fn is_too_soon(&self, game: &Game, choice: Choice) -> bool {
+        let (Choice::Rez(id) | Choice::RezWith { card: id, .. }) = choice else {
+            return false;
+        };
+        let view = game.view(self.side);
+        let about_to_begin = view.active == self.side && view.turn > self.memory.turn();
+        let mut root = view.servers.iter().flat_map(|server| &server.root);
+        let card = root.find(|card| card.card.id == id);
+        let def = card.and_then(|card| card.card.known).map(|card| card.def);
+        !about_to_begin && def.is_some_and(reading::waits_for_a_turn)
+    }
+
     /// The opponent that comes with the game, on this side: it goes by all the
     /// networks there are.
     #[must_use]
@@ -566,12 +586,16 @@ mod tests {
     };
 
     /// Plays a game and asks this player about each of its choices.
-    fn ask_about(
+    fn ask_about(seed: u64, thinker: Thinker, check: impl FnMut(&mut Thinker, &Game, Choice)) {
+        ask_about_in(Matchup::ANARCH_AGAINST_WEYLAND, seed, thinker, check);
+    }
+
+    fn ask_about_in(
+        matchup: Matchup,
         seed: u64,
         mut thinker: Thinker,
         mut check: impl FnMut(&mut Thinker, &Game, Choice),
     ) {
-        let matchup = Matchup::ANARCH_AGAINST_WEYLAND;
         let (mut game, _) = Game::new(matchup.setup(seed)).expect("the decks can be played");
         let mut runner = Runner::default();
         while let Some(decision) = game.decision() {
@@ -590,6 +614,54 @@ mod tests {
                 thinker.saw(&event.seen_by(thinker.side));
                 runner.saw(&event.seen_by(Side::Runner));
             }
+        }
+    }
+
+    /// What an asset gives as a turn begins cannot come any sooner, so there is no
+    /// reason to show it to the Runner before.
+    #[test]
+    fn it_keeps_assets_hidden_until_they_do_something() {
+        let quick = Effort {
+            games: 1,
+            rounds: 1,
+            turns: 1,
+            ..EFFORT
+        };
+        let (mut early, mut in_time) = (0, 0);
+        for seed in 1..=4 {
+            let corp = Thinker::corp(quick);
+            ask_about_in(Matchup::STARTER, seed, corp, |corp, game, choice| {
+                let view = game.view(Side::Corp);
+                let root = view.servers.iter().flat_map(|server| &server.root);
+                let cards = root.filter_map(|card| card.card.known);
+                let options = &game.decision().expect("it was asked something").options;
+                for card in cards.filter(|card| card.def.id == "nico_campaign") {
+                    let rez = Choice::Rez(card.id);
+                    if !options.contains(&rez) {
+                        continue;
+                    }
+                    if view.active == Side::Corp && view.turn > corp.memory.turn() {
+                        in_time += 1;
+                        assert!(!corp.is_too_soon(game, rez));
+                    } else {
+                        early += 1;
+                        assert_ne!(choice, rez);
+                    }
+                }
+            });
+        }
+        assert!(early > 0 && in_time > 0, "{early} and {in_time}");
+    }
+
+    #[test]
+    fn only_some_assets_do_nothing_until_a_turn_begins() {
+        let waits = |id| reading::waits_for_a_turn(cards::find(id).expect("there is such a card"));
+        for id in ["nico_campaign", "otto_campaign", "clearinghouse"] {
+            assert!(waits(id), "{id}");
+        }
+        // One tags whoever trashes it, and one is used with clicks.
+        for id in ["public_access_plaza", "regolith_mining_license"] {
+            assert!(!waits(id), "{id}");
         }
     }
 

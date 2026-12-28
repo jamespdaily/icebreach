@@ -461,6 +461,24 @@ pub fn triggers(def: &CardDef) -> impl Iterator<Item = &Trigger> {
     abilities.flatten()
 }
 
+/// Whether an asset does nothing face up until a turn of its player begins.
+pub fn waits_for_a_turn(def: &CardDef) -> bool {
+    let waits = |ability: &Ability| match ability {
+        Ability::When { triggers, .. } => triggers.iter().all(|trigger| {
+            matches!(
+                trigger,
+                Trigger::TurnBegan | Trigger::Rezzed | Trigger::Emptied
+            )
+        }),
+        // It is advanced face down as well.
+        Ability::Always(Constant::Advanceable) => true,
+        _ => false,
+    };
+    matches!(def.card_type, CardType::Asset { .. })
+        && def.abilities.iter().all(waits)
+        && set_off_by(def, &Trigger::TurnBegan).next().is_some()
+}
+
 /// What the card does when this happens.
 pub fn set_off_by<'a>(def: &'a CardDef, by: &'a Trigger) -> impl Iterator<Item = &'a Effect> {
     let abilities = def
