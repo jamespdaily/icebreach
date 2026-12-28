@@ -14,19 +14,20 @@ const OPENING: f32 = 0.2;
 const CLOSING: f32 = 0.16;
 
 pub fn plugin(app: &mut App) {
-    app.configure_sets(
-        Update,
-        (Shows::Begin, Shows::Draw)
-            .chain()
-            .after(crate::cards::deal),
-    )
-    .add_systems(
-        Update,
-        (
-            go_on.after(Shows::Begin).before(Shows::Draw),
-            (slide, stand_in).after(Shows::Draw),
-        ),
-    );
+    app.add_observer(alone)
+        .configure_sets(
+            Update,
+            (Shows::Begin, Shows::Draw)
+                .chain()
+                .after(crate::cards::deal),
+        )
+        .add_systems(
+            Update,
+            (
+                go_on.after(Shows::Begin).before(Shows::Draw),
+                (slide, stand_in).after(Shows::Draw),
+            ),
+        );
 }
 
 /// When the systems of everything that is held up run.
@@ -106,11 +107,39 @@ impl Showing {
     /// How far the band behind the words is open, from 0 to 1.
     pub fn open(&self) -> f32 {
         let opening = ((self.after - OPENS) / OPENING).clamp(0.0, 1.0);
-        let closing = self
-            .leaving
-            .map_or(1.0, |leaving| 1.0 - leaving / CLOSING.min(self.leaves));
+        let closing = self.leaving.map_or(1.0, |leaving| 1.0 - leaving / CLOSING);
         1.0 - (1.0 - opening.min(closing.max(0.0))).powi(3)
     }
+}
+
+/// Whatever was held up until now makes way for something new.
+fn alone(new: On<Add<Showing>>, mut commands: Commands, all: Query<Entity, With<Showing>>) {
+    for old in all.iter().filter(|&old| old != new.entity) {
+        commands.entity(old).despawn();
+    }
+}
+
+/// What lies over the whole table to hold something up.
+pub fn sheet() -> impl Bundle {
+    let node = Node {
+        position_type: PositionType::Absolute,
+        width: percent(100),
+        height: percent(100),
+        ..default()
+    };
+    (node, GlobalZIndex(11), Pickable::IGNORE)
+}
+
+/// A pixel of nothing. Drawing one with a shader has it made ready, or the first
+/// thing that is held up would begin without it.
+pub fn pixel() -> impl Bundle {
+    let node = Node {
+        position_type: PositionType::Absolute,
+        width: px(1),
+        height: px(1),
+        ..default()
+    };
+    (node, Pickable::IGNORE)
 }
 
 /// Words that slide in from this side.

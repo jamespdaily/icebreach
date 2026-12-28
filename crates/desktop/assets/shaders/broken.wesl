@@ -1,7 +1,7 @@
 // A card that damage trashes: it crumbles into pixels, breaks like glass, or
 // burns out from its middle.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
-import package::shaders::common::{over, random};
+import package::shaders::common::{TALL, TURN, beyond_card, over, random};
 
 struct Broken {
     first: vec4<f32>,
@@ -17,8 +17,6 @@ struct Broken {
 @group(1) @binding(1) var picture: texture_2d<f32>;
 @group(1) @binding(2) var pictured: sampler;
 
-const TALL: f32 = 1.4;
-const TURN: f32 = 6.2831853;
 const LANDS: f32 = 0.12;
 // How many pixels a card crumbles into from side to side, and from top to bottom.
 const ACROSS: f32 = 20.0;
@@ -41,16 +39,18 @@ fn printed(on: vec2<f32>) -> vec3<f32> {
 
 // How far this is outside of the card's rounded edge.
 fn outside(p: vec2<f32>) -> f32 {
-    let wide = broken.time.z;
-    let round = wide * 0.045;
-    let corner = abs(p) - vec2(wide, wide * TALL) * 0.5 + round;
-    return length(max(corner, vec2(0.0))) + min(max(corner.x, corner.y), 0.0) - round;
+    return beyond_card(p, broken.time.z);
 }
 
 fn glow(under: vec4<f32>, p: vec2<f32>, strength: f32) -> vec4<f32> {
     let away = max(outside(p), 0.0) / broken.time.z;
     let shine = 0.5 * exp(-away * 34.0) + 0.45 * exp(-away * 8.0);
     return over(under, broken.first.rgb, shine * strength);
+}
+
+// When a pixel this far down the card comes loose. They do from the bottom up.
+fn comes_loose(down: f32, pixel: vec2<f32>) -> f32 {
+    return LANDS + (1.0 - down) * 0.95 + (random(pixel) - 0.5) * 0.2;
 }
 
 fn crumble(p: vec2<f32>, after: f32) -> vec4<f32> {
@@ -62,7 +62,7 @@ fn crumble(p: vec2<f32>, after: f32) -> vec4<f32> {
     }
     let column = floor(on.x * ACROSS);
     let line = on.y * DOWN;
-    let loose = LANDS + (1.0 - on.y) * 0.95 + (random(vec2(column, floor(line))) - 0.5) * 0.2;
+    let loose = comes_loose(on.y, vec2(column, floor(line)));
     if on.y < 1.0 && after < loose {
         // Still in place, but for rows of it that slip aside.
         let tick = floor(after * 15.0);
@@ -94,8 +94,7 @@ fn crumble(p: vec2<f32>, after: f32) -> vec4<f32> {
             continue;
         }
         let up = (row + 0.5) / DOWN;
-        let own = random(vec2(column, row));
-        let fell = after - LANDS - (1.0 - up) * 0.95 - (own - 0.5) * 0.2;
+        let fell = after - comes_loose(up, vec2(column, row));
         if fell < 0.0 || fell > 0.5 {
             continue;
         }
@@ -142,15 +141,20 @@ fn shatter(p: vec2<f32>, since: f32) -> vec4<f32> {
         let spin = (chance(k, 5.0) - 0.5) * (0.22 * burst + 0.5 * since * own);
         let middle = hit + ring * select(0.5, 1.5, outer) * vec2(cos(way), sin(way));
         let q = p - moved - middle;
+        if !outer && length(q) > ring {
+            continue;
+        }
         let back = vec2(cos(spin) * q.x + sin(spin) * q.y, cos(spin) * q.y - sin(spin) * q.x) + middle;
         // Where that was before it broke, and whether it was part of this piece.
         let whence = back - hit;
         let far = length(whence);
+        let across = min(select(ring - far, far - ring, outer), -outside(back));
+        if across < -0.5 {
+            continue;
+        }
         let turned = (atan2(whence.y, whence.x) - start + 2.0 * TURN) % TURN;
-        let edge_out = outside(back);
-        let across = select(ring - far, far - ring, outer);
         let sides = min(turned, end - start - turned) * far;
-        let within = min(min(across, sides), -edge_out);
+        let within = min(across, sides);
         if turned > end - start || within < -0.5 {
             continue;
         }
@@ -178,22 +182,24 @@ fn burn(p: vec2<f32>, after: f32) -> vec4<f32> {
     var all = glow(vec4(0.0), p, 1.0 + 0.8 * beat);
     all = over(all, broken.first.rgb, clamp(3.5 - outside(p), 0.0, 1.0));
     let grown = smoothstep(LANDS, 1.5, after);
-    // It eats its way out unevenly.
-    let own = broken.kind.y * 9.0;
-    let at = p / wide;
-    let uneven = 0.30 * (cloud(at * 4.0 + own) - 0.5) + 0.12 * (cloud(at * 11.0 + own) - 0.5)
-        + 0.05 * (cloud(at * 31.0 + own) - 0.5);
-    let round = length((at - vec2(0.03, -0.06)) / vec2(1.0, 1.3));
-    let away = wide * (round + uneven * smoothstep(0.0, 0.3, grown) - 0.40 * grown);
-    let print = printed(p / vec2(wide, wide * TALL) + 0.5);
-    let burnt = clamp(1.0 - away / (wide * 0.16), 0.0, 1.0) * step(0.01, grown);
-    var colour = mix(print * vec3(0.95, 0.62, 0.66), broken.first.rgb * 0.12, burnt * 0.85);
-    let ember = exp(-abs(away) / (wide * 0.012));
-    if away < 0.0 {
-        colour = vec3(0.012, 0.002, 0.006) + broken.first.rgb * 0.5 * exp(away / (wide * 0.05));
+    if outside(p) < 0.5 {
+        // It eats its way out unevenly.
+        let own = broken.kind.y * 9.0;
+        let at = p / wide;
+        let uneven = 0.30 * (cloud(at * 4.0 + own) - 0.5) + 0.12 * (cloud(at * 11.0 + own) - 0.5)
+            + 0.05 * (cloud(at * 31.0 + own) - 0.5);
+        let round = length((at - vec2(0.03, -0.06)) / vec2(1.0, 1.3));
+        let away = wide * (round + uneven * smoothstep(0.0, 0.3, grown) - 0.40 * grown);
+        let print = printed(p / vec2(wide, wide * TALL) + 0.5);
+        let burnt = clamp(1.0 - away / (wide * 0.16), 0.0, 1.0) * step(0.01, grown);
+        var colour = mix(print * vec3(0.95, 0.62, 0.66), broken.first.rgb * 0.12, burnt * 0.85);
+        let ember = exp(-abs(away) / (wide * 0.012));
+        if away < 0.0 {
+            colour = vec3(0.012, 0.002, 0.006) + broken.first.rgb * 0.5 * exp(away / (wide * 0.05));
+        }
+        colour = mix(colour, mix(broken.first.rgb, broken.third.rgb, ember), ember * step(0.02, grown));
+        all = over(all, colour, clamp(0.5 - outside(p), 0.0, 1.0));
     }
-    colour = mix(colour, mix(broken.first.rgb, broken.third.rgb, ember), ember * step(0.02, grown));
-    all = over(all, colour, clamp(0.5 - outside(p), 0.0, 1.0));
     // What is burnt drifts up.
     let lane = floor(p.x / 13.0);
     for (var k = 0.0; k < 3.0; k += 1.0) {

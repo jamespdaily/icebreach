@@ -11,7 +11,7 @@ use crate::cards::Card;
 use crate::game::{Happened, Table};
 use crate::hud::{INK, Letters, SOFT, Size};
 use crate::layout::{CARD, agenda_key};
-use crate::showing::{Showing, Shows, beside, haunted, spot};
+use crate::showing::{Showing, Shows, beside, haunted, pixel, sheet, spot};
 use crate::theme::Theme;
 
 /// How many seconds the agenda is held up.
@@ -61,8 +61,7 @@ impl UiMaterial for Burst {
     }
 }
 
-/// Has the shader made ready by drawing a pixel of nothing with it. Otherwise the
-/// first moment would begin with only its words.
+/// Has the shader made ready.
 fn get_ready(mut commands: Commands, mut bursts: ResMut<Assets<Burst>>) {
     let nothing = Burst {
         numbers: Numbers {
@@ -71,16 +70,7 @@ fn get_ready(mut commands: Commands, mut bursts: ResMut<Assets<Burst>>) {
         },
         front: Handle::default(),
     };
-    commands.spawn((
-        MaterialNode(bursts.add(nothing)),
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(1),
-            height: px(1),
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
+    commands.spawn((MaterialNode(bursts.add(nothing)), pixel()));
 }
 
 /// An agenda being held up, and who got it.
@@ -139,7 +129,6 @@ fn hold_up(
     letters: Res<Letters>,
     assets: Res<AssetServer>,
     mut bursts: ResMut<Assets<Burst>>,
-    old: Query<Entity, With<Showing>>,
 ) {
     let scene = &table.scene;
     for Happened(beat) in happened.read() {
@@ -151,9 +140,6 @@ fn hold_up(
         let Some(agenda) = beat.cards.first() else {
             continue;
         };
-        for entity in &old {
-            commands.entity(entity).despawn();
-        }
         let (shown, has, needs, agendas) = match side {
             Side::Runner => (shown.0, scene.points, scene.points_to_win, &scene.stolen),
             Side::Corp => {
@@ -186,14 +172,7 @@ fn hold_up(
                 Moment(side),
                 show(key),
                 MaterialNode(bursts.add(burst)),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    ..default()
-                },
-                GlobalZIndex(11),
-                Pickable::IGNORE,
+                sheet(),
             ))
             .with_children(|all| {
                 let ghosts = (side == Side::Runner).then_some([colours[0], colours[1]]);

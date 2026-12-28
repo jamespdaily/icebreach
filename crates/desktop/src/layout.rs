@@ -132,6 +132,8 @@ impl Corner {
 
 /// How wide a card in the player's hand is.
 pub const HAND_WIDTH: f32 = 1.05;
+/// How many core damage can be told apart where it leaves its marks.
+pub const MOST_MARKS: usize = 5;
 /// How large a portrait is.
 pub const PORTRAIT: f32 = 1.14;
 
@@ -537,7 +539,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
             .enumerate()
             .skip(fresh)
             .map(|(i, &name)| Place {
-                key: format!("heap {i}"),
+                key: heap_key(i),
                 name: Some(name),
                 hidden: false,
                 side: Side::Runner,
@@ -838,11 +840,10 @@ fn rig(cards: &[CardShown], layout: &Layout) -> Vec<Place> {
     places
 }
 
-/// How many places in the player's hand core damage has burnt out, for as many as
-/// can be told apart.
+/// How many places in the player's hand core damage has burnt out.
 fn burnt_out(scene: &Scene) -> usize {
     if scene.you == Side::Runner && Grip::of(scene) != Grip::Laid {
-        (scene.core_damage as usize).min(5)
+        (scene.core_damage as usize).min(MOST_MARKS)
     } else {
         0
     }
@@ -861,6 +862,9 @@ fn held(scene: &Scene, layout: &Layout) -> Vec<Place> {
 /// The places in the Runner's hand that no card can have any more. They lie under
 /// those that can.
 pub fn burnt(scene: &Scene) -> Vec<Place> {
+    if burnt_out(scene) == 0 {
+        return Vec::new();
+    }
     let layout = Layout::of(scene.you);
     let places = held(scene, layout).into_iter().skip(scene.hand.len());
     places
@@ -939,6 +943,11 @@ impl Layout {
             })
             .collect()
     }
+}
+
+/// What a card in the heap goes by.
+pub fn heap_key(number: usize) -> String {
+    format!("heap {number}")
 }
 
 /// What the card of an agenda in this side's score area goes by.

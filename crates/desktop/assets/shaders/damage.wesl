@@ -1,7 +1,7 @@
 // What is around the cards that damage trashes: the table goes dark, and what
 // hits the Runner comes down on it.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
-import package::shaders::common::{over, random};
+import package::shaders::common::{MIDDLE, TURN, band, beyond_hexagon, over, random};
 
 struct Hit {
     first: vec4<f32>,
@@ -20,12 +20,8 @@ struct Hit {
 
 @group(1) @binding(0) var<uniform> hit: Hit;
 
-const TURN: f32 = 6.2831853;
 // When it lands.
 const LANDS: f32 = 0.12;
-// How high the band is, and half its height.
-const MIDDLE: f32 = -40.0;
-const BAND: f32 = 125.0;
 
 // How far this is from a bolt of lightning between two points, one above the other.
 fn bolt(p: vec2<f32>, top: vec2<f32>, bottom: vec2<f32>, number: f32, tick: f32) -> f32 {
@@ -55,7 +51,7 @@ fn net(under: vec4<f32>, p: vec2<f32>, after: f32) -> vec4<f32> {
     for (var k = 0; k < 7; k++) {
         let number = f32(k);
         let now = tick + number * 5.0;
-        if random(vec2(number, now)) > 0.68 {
+        if fading <= 0.0 || random(vec2(number, now)) > 0.68 {
             continue;
         }
         let here = hit.cards.x + (random(vec2(number, 3.0)) - 0.5) * 1.7 * hit.cards.y;
@@ -65,6 +61,9 @@ fn net(under: vec4<f32>, p: vec2<f32>, after: f32) -> vec4<f32> {
             away = bolt(p, vec2(far * 0.6, -540.0), vec2(here, -190.0), number, now);
         } else {
             away = bolt(p, vec2(here, 110.0), vec2(far, 540.0), number, now);
+        }
+        if away > 200.0 {
+            continue;
         }
         let colour = select(hit.first.rgb, hit.second.rgb, k % 3 == 1);
         all = over(all, colour, (exp(-away / 26.0) * 0.4 + exp(-away / 5.0)) * fading);
@@ -135,9 +134,7 @@ fn core(under: vec4<f32>, p: vec2<f32>, after: f32) -> vec4<f32> {
             all = over(all, hit.first.rgb, exp(-ring / 40.0) * 0.5 * exp(-since * 3.4));
         }
     }
-    let q = abs(p - hit.portrait.xy);
-    let reach = hit.portrait.z;
-    let outside = max(q.x, q.x * 0.5 + q.y * 0.8660254) - reach * 0.8660254;
+    let outside = beyond_hexagon(p - hit.portrait.xy, hit.portrait.z);
     let open = smoothstep(0.0, 0.2, after);
     all = mix(all, over(vec4(0.0), hit.first.rgb, 0.16), clamp(0.5 - outside, 0.0, 1.0) * open);
     let glow = exp(-abs(outside) / 16.0) * 0.55 + clamp(3.5 - abs(outside), 0.0, 1.0);
@@ -165,13 +162,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     }
 
     // The band behind the words lies under all but the darkness.
-    let y = abs(p.y - MIDDLE) - BAND * open;
-    let ends = clamp((960.0 - abs(p.x)) / 420.0, 0.0, 1.0);
-    if open > 0.0 {
-        let within = clamp(0.5 - y, 0.0, 1.0);
-        all = over(all, hit.first.rgb * 0.012 + vec3(0.002), within * ends * 0.96);
-        all = over(all, hit.first.rgb, clamp(2.0 - abs(y), 0.0, 1.0) * ends);
-    }
+    all = band(all, p, open, vec4(hit.first.rgb * 0.012 + vec3(0.002), 0.96), hit.first.rgb);
     if kind < 0.5 {
         all = net(all, p, after);
     } else if kind < 1.5 {

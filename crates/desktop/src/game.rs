@@ -550,7 +550,7 @@ impl Table {
 
     /// Changes the table to show a beat, and returns how many seconds to leave
     /// it before the next.
-    fn play(&mut self, beat: &Beat) -> f32 {
+    pub fn play(&mut self, beat: &Beat) -> f32 {
         let known = self.just_won.is_some() && self.just_won == beat.cards.first().copied();
         let takes = self.change(beat);
         if beat.kind == BeatKind::Used && known {

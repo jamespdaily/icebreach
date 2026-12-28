@@ -279,20 +279,19 @@ pub fn drive(
             _ => DamageKind::Core,
         };
         let amount: u32 = amount.parse().unwrap_or(1);
-        let scene = &mut table.scene;
-        let hit = scene.hand.len().min(amount as usize);
-        let cards: Vec<_> = scene.hand.drain(..hit).map(|card| card.name).collect();
-        scene.heap.extend(&cards);
-        if kind == DamageKind::Core {
-            scene.core_damage += amount;
-        }
-        commands.write_message(Happened(Beat {
+        let scene = &table.scene;
+        let hit = scene.hand.iter().take(amount as usize);
+        let beat = Beat {
             kind: BeatKind::Damage(kind),
             runner: true,
             amount,
-            cards,
+            cards: hit.map(|card| card.name).collect(),
+            maximum_hand_size: scene.maximum_hand_size,
+            log: table.log.clone(),
             ..Beat::default()
-        }));
+        };
+        table.play(&beat);
+        commands.write_message(Happened(beat));
     } else if let Some((how, agenda)) = step.split_once(' ')
         && matches!(how, "steal" | "score")
         && let Some(agenda) = cards::find(agenda)

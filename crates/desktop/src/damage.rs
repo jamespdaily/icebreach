@@ -6,12 +6,13 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_engine::DamageKind;
 use icebreach_play::show::{Beat, BeatKind};
+use icebreach_play::text::kind_of_damage;
 
 use crate::game::{Happened, Screen, Table};
 use crate::hud::{INK, Letters, Size};
-use crate::layout::{CARD, HAND_WIDTH, PORTRAIT, Place, burnt};
+use crate::layout::{CARD, HAND_WIDTH, MOST_MARKS, PORTRAIT, Place, burnt, heap_key};
 use crate::mesh::Shape;
-use crate::showing::{Showing, Shows, beside, haunted, spot};
+use crate::showing::{Showing, Shows, beside, haunted, pixel, sheet, spot};
 use crate::table::{at, ease, flat, glow, overhead};
 
 /// How many seconds net and meat damage are shown, and core damage, and how long
@@ -32,6 +33,8 @@ const LOW: f32 = 130.0;
 const FROM: f32 = -45.0;
 const TO: f32 = 875.0;
 const APART: f32 = 34.0;
+/// Where the middle of one or two of them is, nearer than that of their part.
+const NEAR: f32 = 247.0;
 /// How wide a card is if there is room for that.
 const WIDE: f32 = 290.0;
 /// No more cards than this are shown breaking.
@@ -41,7 +44,7 @@ const ROOM: Vec2 = Vec2::new(2.4, 2.0);
 
 /// Cracks in the Runner's picture, one for each core damage, measured from its
 /// middle by how far it reaches. Any more than these can't be told apart.
-const SCARS: [&[(f32, f32)]; 5] = [
+const SCARS: [&[(f32, f32)]; MOST_MARKS] = [
     &[
         (-0.75, -0.45),
         (-0.47, -0.26),
@@ -170,22 +173,12 @@ impl UiMaterial for Broken {
 #[derive(Component)]
 struct Struck(DamageKind);
 
-/// Has the shaders made ready by drawing a pixel of nothing with each, or the
-/// first damage would begin without them.
+/// Has the shaders made ready.
 fn get_ready(
     mut commands: Commands,
     mut hits: ResMut<Assets<Hit>>,
     mut cards: ResMut<Assets<Broken>>,
 ) {
-    let pixel = || {
-        let node = Node {
-            position_type: PositionType::Absolute,
-            width: px(1),
-            height: px(1),
-            ..default()
-        };
-        (node, Pickable::IGNORE)
-    };
     let numbers = HitNumbers::default();
     commands.spawn((MaterialNode(hits.add(Hit { numbers })), pixel()));
     let nothing = Broken {
@@ -201,8 +194,7 @@ fn row(count: usize) -> (Vec<f32>, f32) {
     let gaps = APART * (count as f32 - 1.0);
     let wide = ((TO - FROM - gaps) / count.max(1) as f32).min(WIDE);
     let all = wide * count as f32 + gaps;
-    // One or two are nearer to the middle than the end of their part.
-    let first = FROM.max(247.0 - all / 2.0) + wide / 2.0;
+    let first = FROM.max(NEAR - all / 2.0) + wide / 2.0;
     let middles = (0..count).map(|i| first + (wide + APART) * i as f32);
     (middles.collect(), wide)
 }
@@ -216,7 +208,6 @@ fn strike(
     assets: Res<AssetServer>,
     mut hits: ResMut<Assets<Hit>>,
     mut broken: ResMut<Assets<Broken>>,
-    old: Query<Entity, With<Showing>>,
 ) {
     for Happened(beat) in happened.read() {
         let BeatKind::Damage(kind) = beat.kind else {
@@ -224,9 +215,6 @@ fn strike(
         };
         if beat.amount == 0 {
             continue;
-        }
-        for entity in &old {
-            commands.entity(entity).despawn();
         }
         let brief = is_brief(beat);
         let [first, second, third] = colours(kind);
@@ -237,23 +225,16 @@ fn strike(
         }
         // They lie on top of the heap by now.
         let heap = table.scene.heap.len();
-        let hidden = (heap.saturating_sub(beat.cards.len())..heap).map(|i| format!("heap {i}"));
+        let hidden = (heap.saturating_sub(beat.cards.len())..heap).map(heap_key);
         let stays = lasts(beat) - LEAVES;
         let mut all = commands.spawn((
             Struck(kind),
             Showing::new(stays, LEAVES, hidden.collect()),
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            GlobalZIndex(11),
-            Pickable::IGNORE,
+            sheet(),
         ));
         if !brief {
             let ends = middles.first().zip(middles.last());
-            let (from, to) = ends.map_or((247.0, 247.0), |(from, to)| (*from, *to));
+            let (from, to) = ends.map_or((NEAR, NEAR), |(from, to)| (*from, *to));
             let numbers = HitNumbers {
                 first: first.to_vec4(),
                 second: second.to_vec4(),
@@ -317,11 +298,7 @@ fn number(kind: DamageKind) -> f32 {
 
 /// How much damage it is, and of what kind, to the left of the cards.
 fn say(all: &mut ChildSpawnerCommands, letters: &Letters, kind: DamageKind, amount: u32) {
-    let what = match kind {
-        DamageKind::Net => "NET",
-        DamageKind::Meat => "MEAT",
-        DamageKind::Core => "CORE",
-    };
+    let what = kind_of_damage(kind).to_uppercase();
     let [first, _, third] = colours(kind).map(Color::from);
     let ghosts = (kind == DamageKind::Net).then_some([third, first]);
     let place = || beside(-1.0, 135.0, MIDDLE - 114.0);
@@ -338,7 +315,7 @@ fn say(all: &mut ChildSpawnerCommands, letters: &Letters, kind: DamageKind, amou
                 ..default()
             };
             words.spawn(lines).with_children(|lines| {
-                lines.spawn(letters.text(what, Size::Headline, colour));
+                lines.spawn(letters.text(&what, Size::Headline, colour));
                 lines.spawn(letters.text("DAMAGE", Size::Headline, colour));
             });
         });
@@ -459,7 +436,7 @@ fn scar(
     mut made: Local<(usize, Vec2)>,
 ) {
     let count = if table.on == Screen::Game {
-        SCARS.len().min(table.scene.core_damage as usize)
+        MOST_MARKS.min(table.scene.core_damage as usize)
     } else {
         0
     };
@@ -516,8 +493,16 @@ fn burn(
         match places.get(slot.0) {
             Some(place) => {
                 let to = lies(place);
-                now.translation = now.translation.lerp(to.translation, part);
-                now.rotation = now.rotation.slerp(to.rotation, part);
+                let near = now.translation.distance(to.translation) < 0.001;
+                now.set_if_neq(if near {
+                    to
+                } else {
+                    Transform {
+                        translation: now.translation.lerp(to.translation, part),
+                        rotation: now.rotation.slerp(to.rotation, part),
+                        ..*now
+                    }
+                });
             }
             None => commands.entity(entity).despawn(),
         }

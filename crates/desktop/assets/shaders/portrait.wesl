@@ -1,6 +1,7 @@
 // A picture in a hexagon that stands on its point, like the identities on the
 // table.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
+import package::shaders::common::beyond_hexagon;
 
 struct Frame {
     colour: vec4<f32>,
@@ -18,8 +19,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     // Its node is twice as wide as the hexagon, to leave room for the glow.
     let reach = in.size.x * 0.25;
     let p = (in.uv - 0.5) * in.size;
-    let q = abs(p);
-    let outside = max(q.x, q.x * 0.5 + q.y * 0.8660254) - reach * 0.8660254;
+    let outside = beyond_hexagon(p, reach);
     let thick = max(reach * frame.shape.y, 1.5);
 
     let inside = clamp(0.5 - outside, 0.0, 1.0);
