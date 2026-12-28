@@ -10,6 +10,7 @@ use crate::drag::{Dragging, Raised};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, WARNING, light};
 use crate::layout::{CARD, Layout, Zone, places};
+use crate::log::Opened;
 use crate::menu::{page, spot, spot_right};
 use crate::table::{TEAL, at, seen};
 use crate::theme::Theme;
@@ -261,14 +262,23 @@ pub struct Hints {
     by_hand: bool,
 }
 
+/// What lies where the log opens, and makes room for it.
+#[derive(Component)]
+pub struct UnderLog;
+
 /// Hides hints that are in the way.
 pub fn make_room(
     dragging: Res<Dragging>,
     raised: Res<Raised>,
-    mut hints: Query<(&Hints, &mut Visibility)>,
+    log: Res<Opened>,
+    mut hints: Query<
+        (Option<&Hints>, Has<UnderLog>, &mut Visibility),
+        Or<(With<Hints>, With<UnderLog>)>,
+    >,
 ) {
-    for (hints, mut visible) in &mut hints {
-        let covers = dragging.0.is_some() || hints.by_hand && raised.0.is_some();
+    for (hints, under_log, mut visible) in &mut hints {
+        let for_card = |hints: &Hints| dragging.0.is_some() || hints.by_hand && raised.0.is_some();
+        let covers = under_log && log.0 || hints.is_some_and(for_card);
         visible.set_if_neq(seen(!covers));
     }
 }
@@ -294,6 +304,7 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
                     row_gap: px(12),
                     ..spot_right(layout.goal, 84.0)
                 },
+                UnderLog,
                 Pickable::IGNORE,
             ))
             .with_children(|over| {
@@ -354,17 +365,19 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
     let Some((spot, by)) = beside(table, &step.beside) else {
         return;
     };
-    commands
-        .spawn(hung(at(spot.x, spot.y, 0.0), by, AlignItems::Start))
-        .insert(Hints {
-            by_hand: matches!(step.beside, Beside::Card(_)),
-        })
-        .with_children(|list| {
-            for hint in &step.hints {
-                let mut band = list.spawn(told(378.0, light(TEAL)));
-                band.with_children(|band| say(band, hint, Size::Strong, l));
-            }
-        });
+    let mut stands = commands.spawn(hung(at(spot.x, spot.y, 0.0), by, AlignItems::Start));
+    stands.insert(Hints {
+        by_hand: matches!(step.beside, Beside::Card(_)),
+    });
+    if layout.hints.is_none() && matches!(step.beside, Beside::Server(_)) {
+        stands.insert(UnderLog);
+    }
+    stands.with_children(|list| {
+        for hint in &step.hints {
+            let mut band = list.spawn(told(378.0, light(TEAL)));
+            band.with_children(|band| say(band, hint, Size::Strong, l));
+        }
+    });
 }
 
 /// Where hints about something stand, and how much of their own size they are

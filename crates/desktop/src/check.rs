@@ -25,6 +25,7 @@
 //! - `steal offworld_office` and `score offworld_office` show that agenda going to
 //!   a score area
 //! - `damage net 2` does that to the cards in the grip, without the rules
+//! - `show karuna` holds that card up
 //! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
@@ -267,6 +268,8 @@ pub fn drive(
         check.wait = 0.2;
     } else if let Some(amount) = step.strip_prefix("core ") {
         table.scene.core_damage = amount.parse().unwrap_or(0);
+    } else if let Some(card) = step.strip_prefix("show ") {
+        table.show = cards::find(card).map(|def| def.id);
     } else if let Some(amount) = step.strip_prefix("tags ") {
         table.scene.tags = amount.parse().unwrap_or(0);
     } else if let Some((kind, amount)) = step
@@ -342,7 +345,9 @@ pub fn drive(
         check.wait = 0.2;
     } else if step == "log" {
         let letter = Key::Character("l".into());
-        commands.write_message(key(KeyCode::KeyL, letter, ButtonState::Pressed));
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            commands.write_message(key(KeyCode::KeyL, letter.clone(), state));
+        }
         check.wait = 0.2;
     } else if step == "ctrl" || step == "ctrl up" {
         let state = if step == "ctrl" {

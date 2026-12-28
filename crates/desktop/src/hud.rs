@@ -12,7 +12,7 @@ use crate::console;
 use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
-use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, places};
+use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, places, shown_to};
 use crate::lesson;
 use crate::likes::Stats;
 use crate::menu::spot_right;
@@ -473,8 +473,8 @@ fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<
     let strips = layout.lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(&strips) {
         let here = pointed == Some(server.name.as_str());
-        let covered =
-            Grip::of(&table.scene) == Grip::Laid || table.show.is_some() && lane.x.abs() < 1.7;
+        let behind = |name| lane.x.abs() < shown_to(name) + 0.725;
+        let covered = Grip::of(&table.scene) == Grip::Laid || table.show.is_some_and(behind);
         // Whether to run on it is written there instead.
         let runs = table.you() == Side::Runner && table.about_server(&server.name).is_some();
         let asked = here && runs;

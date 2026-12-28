@@ -15,7 +15,9 @@ use icebreach_play::{Beside, Players};
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
-use crate::layout::{CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, places, seats};
+use crate::layout::{
+    CARD, GRIP_Y, ICE, Place, SEAT, THEIR_SEAT, YOUR_SEAT, Zone, is_sideways, places, seats,
+};
 use crate::log::Pointed;
 use crate::mesh::Shape;
 use crate::scene::Layer;
@@ -486,9 +488,11 @@ fn veiled(place: &Place) -> (Visibility, Transform) {
 fn resting(place: &Place) -> Transform {
     let mut turn = Quat::from_rotation_y(place.turn);
     let mut width = place.width;
-    if place.zone == Zone::Ice {
+    if place.zone == Zone::Ice || place.zone == Zone::Show && place.name.is_some_and(is_sideways) {
         // Sideways, with what is painted on it the right way up.
         turn = Quat::from_rotation_y(-FRAC_PI_2) * turn;
+    }
+    if place.zone == Zone::Ice {
         width *= ICE;
     }
     match place.zone {

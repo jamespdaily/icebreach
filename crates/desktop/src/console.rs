@@ -83,11 +83,14 @@ fn console(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: 
             );
 
             let l = pen.letters;
+            // It fades out to the right, and what is counted there stays readable.
+            let hurt = side == Side::Runner && scene.core_damage > 0;
+            let end = if hurt { 110.0 } else { 20.0 };
             let mut line = console.spawn(side_by_side(
                 20.0,
                 Node {
                     min_width: px(CREDITS.x),
-                    padding: UiRect::axes(px(20), px(4)),
+                    padding: UiRect::new(px(20), px(end), px(4), px(4)),
                     ..default()
                 },
             ));
@@ -137,7 +140,7 @@ fn stats(line: &mut ChildSpawnerCommands, table: &Table, side: Side, theme: &The
     let memory = stat(line, &l.memory, used, Some(limit), light(TEAL), l);
     control_with(line.commands_mut(), memory, Control::Memory);
     if scene.core_damage > 0 {
-        let core = stat(line, &l.core, scene.core_damage, None, RED, l);
+        let core = stat(line, &l.core, scene.core_damage, None, light(RED.into()), l);
         line.commands_mut().entity(core).insert(CoreDamage);
         control_with(line.commands_mut(), core, Control::CoreDamage);
     }
