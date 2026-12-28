@@ -43,9 +43,10 @@ pub struct Effort {
     /// about one that wins or loses for certain. 0 is as good as it gets. Only for
     /// a player with a network, since only that tells odds.
     pub misjudges: f32,
-    /// Whether it only tries out what its adviser finds worth trying. Good advice
-    /// leaves nothing bad to misjudge. Either way both sides take advice in the
-    /// games it imagines.
+    /// Whether the Corp only tries out what its adviser finds worth trying. Good
+    /// advice leaves nothing bad to misjudge. Either way both sides take advice in
+    /// the games it imagines. The Runner always tries out everything: over 596 deals
+    /// that won it 36 in 100 rather than 31, since the advice overlooks good runs.
     pub narrows: bool,
 }
 
@@ -132,14 +133,11 @@ impl Player for Thinker {
         if !is_worth_thinking_about(game, decision) {
             return Some(usual);
         }
-        let mut choices = different(game, decision);
-        choices.retain(|choice| !self.is_too_soon(game, *choice));
-        let mut usual = if self.is_too_soon(game, usual) {
-            Choice::Pass
-        } else {
-            usual
-        };
-        let adviser = self.adviser.as_ref().filter(|_| self.effort.narrows);
+        let (mut choices, mut usual) = sensible(different(game, decision), usual, |choice| {
+            self.is_too_soon(game, choice) || self.is_a_spare(game, choice)
+        });
+        let narrows = self.effort.narrows && self.side == Side::Corp;
+        let adviser = self.adviser.as_ref().filter(|_| narrows);
         if let Some(advice) = adviser.and_then(|it| it.shares(game)) {
             let share = |choice: &Choice| {
                 let at = decision.options.iter().position(|it| it == choice);
@@ -201,6 +199,24 @@ impl Thinker {
         let card = view.in_servers().find(|card| card.card.id == id);
         let def = card.and_then(|card| card.card.known).map(|card| card.def);
         !about_to_begin && def.is_some_and(reading::waits_for_a_turn)
+    }
+
+    /// Whether this installs an icebreaker that the Runner already has. The few turns
+    /// it looks ahead do not show what a waste that is: played to the end from about
+    /// 170 such positions, it won 6 games more in 100 without.
+    fn is_a_spare(&self, game: &Game, choice: Choice) -> bool {
+        let Choice::Install { card, .. } = choice else {
+            return false;
+        };
+        if self.side == Side::Corp {
+            return false;
+        }
+        let view = game.view(self.side);
+        let own = view.own.hand.iter().find(|own| own.id == card);
+        own.is_some_and(|own| {
+            let mut rig = view.rig.iter().filter_map(|card| card.card.known);
+            reading::is_enough_alone(own.def) && rig.any(|card| card.def.id == own.def.id)
+        })
     }
 
     /// The opponent that comes with the game, on this side: it goes by all the
@@ -459,6 +475,27 @@ const fn last_turn(turn: u32) -> u32 {
     turn | 1
 }
 
+/// Leaves out what is wasted, unless a card leaves nothing else to do. What the
+/// simple player would do makes way for something else if it is.
+fn sensible(
+    mut choices: Vec<Choice>,
+    usual: Choice,
+    is_wasted: impl Fn(Choice) -> bool,
+) -> (Vec<Choice>, Choice) {
+    if choices.iter().all(|choice| is_wasted(*choice)) {
+        return (choices, usual);
+    }
+    choices.retain(|choice| !is_wasted(*choice));
+    let usual = if !is_wasted(usual) {
+        usual
+    } else if choices.contains(&Choice::Pass) {
+        Choice::Pass
+    } else {
+        choices[0]
+    };
+    (choices, usual)
+}
+
 /// Leaves out choices that come to the same: another copy of the same card in
 /// the same place.
 fn different(game: &Game, decision: &Decision) -> Vec<Choice> {
@@ -650,6 +687,54 @@ mod tests {
             });
         }
         assert!(early > 0 && in_time > 0, "{early} and {in_time}");
+    }
+
+    #[test]
+    fn it_never_installs_an_icebreaker_that_it_has() {
+        let quick = Effort {
+            games: 1,
+            rounds: 1,
+            turns: 1,
+            ..EFFORT
+        };
+        let mut offered = 0;
+        for seed in 1..=4 {
+            ask_about(seed, Thinker::runner(quick), |runner, game, choice| {
+                let options = &game.decision().expect("it was asked something").options;
+                let spare = |choice: &&Choice| runner.is_a_spare(game, **choice);
+                offered += options.iter().filter(spare).count();
+                assert!(!runner.is_a_spare(game, choice), "{choice:?}");
+            });
+        }
+        assert!(offered > 0);
+    }
+
+    /// Rigging Up has the Runner install something, even if all they have is a
+    /// second copy of an icebreaker.
+    #[test]
+    fn what_is_wasted_is_only_left_out_for_something_else() {
+        use Choice::{Draw, GainCredit, Pass};
+        let sensible =
+            |choices: &[Choice], usual| sensible(choices.to_vec(), usual, |choice| choice == Draw);
+        assert_eq!(sensible(&[Draw], Draw), (vec![Draw], Draw));
+        assert_eq!(sensible(&[Draw, Pass], Draw), (vec![Pass], Pass));
+        assert_eq!(
+            sensible(&[Draw, GainCredit], Draw),
+            (vec![GainCredit], GainCredit)
+        );
+        let kept = (vec![GainCredit, Pass], GainCredit);
+        assert_eq!(sensible(&[GainCredit, Draw, Pass], GainCredit), kept);
+    }
+
+    #[test]
+    fn a_second_icebreaker_only_helps_if_the_first_is_used_up() {
+        let enough = |id| reading::is_enough_alone(cards::find(id).expect("there is such a card"));
+        for id in ["cleaver", "buzzsaw", "hyperbaric"] {
+            assert!(enough(id), "{id}");
+        }
+        for id in ["propeller", "hantu", "mayfly", "slap_vandal", "leech"] {
+            assert!(!enough(id), "{id}");
+        }
     }
 
     #[test]
