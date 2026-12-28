@@ -49,6 +49,11 @@ struct LeftAlone {
 }
 
 impl Memory {
+    /// The last turn that has formally begun.
+    pub const fn turn(&self) -> u32 {
+        self.turn
+    }
+
     /// Takes in something that happened, as the Runner sees it.
     pub fn saw(&mut self, event: &Event) {
         match event {
