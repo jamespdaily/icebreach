@@ -229,7 +229,7 @@ pub fn begins_word(text: &str, word: &str) -> bool {
 }
 
 /// As it has to be written in an address.
-fn encoded(words: &str) -> String {
+pub fn encoded(words: &str) -> String {
     let bytes = words.bytes().map(|byte| match byte {
         b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => char::from(byte).into(),
         _ => format!("%{byte:02X}"),

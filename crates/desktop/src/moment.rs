@@ -11,6 +11,7 @@ use crate::cards::Card;
 use crate::game::{Happened, Table};
 use crate::hud::{INK, Letters, SOFT, Size};
 use crate::layout::{CARD, agenda_key};
+use crate::settings::Flashing;
 use crate::showing::{Showing, Shows, beside, haunted, pixel, sheet, spot};
 use crate::theme::Theme;
 
@@ -194,6 +195,7 @@ fn play_out(
     camera: Single<(&Camera, &GlobalTransform)>,
     window: Single<&Window>,
     scale: Res<UiScale>,
+    flashing: Res<Flashing>,
     mut moments: Query<(&Moment, &mut Showing, &MaterialNode<Burst>)>,
     mut bursts: ResMut<Assets<Burst>>,
     cards: Query<&Card>,
@@ -211,7 +213,10 @@ fn play_out(
             Some(middle.extend(middle.distance(edge) * 2.0 / CARD))
         });
         let card = card(&showing, to.unwrap_or(HELD * Vec3::new(1.0, 1.0, 0.0)));
-        showing.torn = torn(*side, &showing);
+        showing.torn = match *flashing {
+            Flashing::Full => torn(*side, &showing),
+            Flashing::Less => 0.0,
+        };
         let left = 1.0 - gone(&showing);
         let pixels = scale.0 * window.scale_factor();
         if let Some(mut burst) = bursts.get_mut(&burst.0) {

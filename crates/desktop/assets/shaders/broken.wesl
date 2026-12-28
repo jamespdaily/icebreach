@@ -9,7 +9,7 @@ struct Broken {
     // How many seconds ago it began, how much of it is left while it ends, how wide
     // the card is, and how many pixels there are to one of a screen of 1920.
     time: vec4<f32>,
-    // What kind of damage it is, and a number of its own.
+    // What kind of damage it is, a number of its own, and 1 to flash less.
     kind: vec4<f32>,
 }
 
@@ -65,7 +65,7 @@ fn crumble(p: vec2<f32>, after: f32) -> vec4<f32> {
     let loose = comes_loose(on.y, vec2(column, floor(line)));
     if on.y < 1.0 && after < loose {
         // Still in place, but for rows of it that slip aside.
-        let tick = floor(after * 15.0);
+        let tick = floor(after * mix(15.0, 2.0, broken.kind.z));
         let row = floor(on.y * 24.0);
         var slip = 0.0;
         if chance(row, tick + 20.0) < 0.3 {

@@ -21,6 +21,7 @@ use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed};
 use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
 use crate::lesson::Learned;
 use crate::library::{DeckId, Library, Shelved, side_of};
+use crate::report::Trouble;
 use crate::settings::Open;
 use crate::table::{VIEW, at};
 use crate::theme::{Theme, accent};
@@ -299,8 +300,9 @@ pub fn go(
                     (*table, *playback) = (game, shown);
                 }
             }
-            // The shelf sees to it.
-            Go::KeepGame | Go::Settings => {}
+            // The shelf and the reports see to it.
+            Go::KeepGame | Go::Settings | Go::ReportCrash | Go::ForgetCrash | Go::ReportProblem => {
+            }
             Go::Quit => {
                 exit.write(AppExit::Success);
             }
@@ -555,6 +557,7 @@ pub fn draw(
     learned: Res<Learned>,
     letters: Res<Letters>,
     theme: Res<Theme>,
+    trouble: Res<Trouble>,
     mut faces: ResMut<Assets<Face>>,
     mut hexagons: ResMut<Assets<Hexagon>>,
 ) {
@@ -568,7 +571,7 @@ pub fn draw(
         faces: &mut faces,
     };
     if table.on == Screen::Home {
-        home(&mut commands, &table, &left, *learned, &mut pen);
+        home(&mut commands, &table, &left, *learned, &trouble, &mut pen);
         return;
     }
     for side in [Side::Corp, Side::Runner] {
@@ -701,7 +704,14 @@ pub fn spot_right(right: f32, top: f32) -> Node {
 /// What there is to learn from.
 const LESSONS: &str = "Seven short lessons";
 
-fn home(commands: &mut Commands, table: &Table, left: &Left, learned: Learned, pen: &mut Pen) {
+fn home(
+    commands: &mut Commands,
+    table: &Table,
+    left: &Left,
+    learned: Learned,
+    trouble: &Trouble,
+    pen: &mut Pen,
+) {
     let l = pen.letters;
     commands.spawn((
         Redrawn,
@@ -783,6 +793,28 @@ fn home(commands: &mut Commands, table: &Table, left: &Left, learned: Learned, p
                 pen.row(rows, "Settings", "", Go::Settings);
                 pen.row(rows, "Quit", "", Go::Quit);
             });
+            if trouble.0 {
+                page.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(14),
+                        width: px(450),
+                        padding: UiRect::axes(px(22), px(18)),
+                        border: UiRect::left(px(4)),
+                        ..spot(640.0, 490.0)
+                    },
+                    BackgroundColor(PANEL.with_alpha(0.9)),
+                    BorderColor::all(LIME),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|rows| {
+                    let sorry = "Icebreach didn\u{2019}t close properly last time.";
+                    rows.spawn(l.text(sorry, Size::Words, INK));
+                    let about = "Opens a page on GitHub to fill in";
+                    pen.row(rows, "Report it", about, Go::ReportCrash);
+                    pen.row(rows, "Dismiss", "", Go::ForgetCrash);
+                });
+            }
             page.spawn((spot(112.0, 1026.0), Pickable::IGNORE))
                 .with_child(l.text(
                     "Unofficial and free. Cards and art by Null Signal Games and its artists.",

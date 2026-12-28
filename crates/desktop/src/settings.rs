@@ -2,13 +2,16 @@
 
 use std::path::PathBuf;
 
+use bevy::ecs::component::Mutable;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::window::{MonitorSelection, WindowMode};
 use icebreach_engine::Side;
 use icebreach_play::{Lesson, Level};
 
 use crate::check::Check;
 use crate::choices::picked_by;
-use crate::game::{Go, Pick, Screen, Table};
+use crate::game::{Go, Pick, Playback, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light, side_by_side};
 use crate::lesson::Learned;
 use crate::menu::Picked;
@@ -16,7 +19,24 @@ use crate::saves::write_whole;
 use crate::sound::{Loudness, Volumes};
 use crate::table::TEAL;
 
-/// Which pictures lie behind the cards.
+/// Something the player can have one way or another.
+pub trait Choice: Copy + PartialEq + Send + Sync + 'static {
+    /// Every way, in the order they are shown.
+    const ALL: &'static [Self];
+
+    /// What it is called in the file and on the command line.
+    fn word(self) -> &'static str;
+
+    /// What the player reads.
+    fn says(self) -> &'static str;
+
+    fn named(word: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|way| way.word() == word)
+    }
+}
+
+/// Which pictures lie behind the cards: a place of its own for every faction, or
+/// the same skyline and rooftops for everyone.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub enum Backgrounds {
     #[default]
@@ -24,25 +44,20 @@ pub enum Backgrounds {
     City,
 }
 
-impl Backgrounds {
-    const ALL: [Self; 2] = [Self::Factions, Self::City];
+impl Choice for Backgrounds {
+    const ALL: &'static [Self] = &[Self::Factions, Self::City];
 
-    /// What it is called in the file and on the command line.
-    const fn word(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
             Self::Factions => "factions",
             Self::City => "city",
         }
     }
 
-    pub fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|set| set.word() == word)
-    }
-
-    const fn says(self) -> (&'static str, &'static str) {
+    fn says(self) -> &'static str {
         match self {
-            Self::Factions => ("Factions", "Every faction has a place of its own"),
-            Self::City => ("City", "The same skyline and rooftops for everyone"),
+            Self::Factions => "Factions",
+            Self::City => "City",
         }
     }
 }
@@ -55,24 +70,142 @@ pub enum Stops {
     Every,
 }
 
-impl Stops {
-    const ALL: [Self; 2] = [Self::Useful, Self::Every];
+impl Choice for Stops {
+    const ALL: &'static [Self] = &[Self::Useful, Self::Every];
 
-    const fn word(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
             Self::Useful => "useful",
             Self::Every => "every",
         }
     }
 
-    const fn says(self) -> (&'static str, &'static str) {
+    fn says(self) -> &'static str {
         match self {
-            Self::Useful => (
-                "Stop when it matters",
-                "Where you may well want to do something",
-            ),
-            Self::Every => ("Stop every time", "Wherever you could do anything at all"),
+            Self::Useful => "When it matters",
+            Self::Every => "Every time",
         }
+    }
+}
+
+/// How fast everything that happens is shown.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Speed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl Speed {
+    const fn factor(self) -> f32 {
+        match self {
+            Self::Slow => 0.65,
+            Self::Normal => 1.0,
+            Self::Fast => 1.7,
+        }
+    }
+}
+
+impl Choice for Speed {
+    const ALL: &'static [Self] = &[Self::Slow, Self::Normal, Self::Fast];
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Slow => "slow",
+            Self::Normal => "normal",
+            Self::Fast => "fast",
+        }
+    }
+
+    fn says(self) -> &'static str {
+        match self {
+            Self::Slow => "Slow",
+            Self::Normal => "Normal",
+            Self::Fast => "Fast",
+        }
+    }
+}
+
+/// How much big moments flicker and shake.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Flashing {
+    #[default]
+    Full,
+    Less,
+}
+
+impl Choice for Flashing {
+    const ALL: &'static [Self] = &[Self::Full, Self::Less];
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Less => "less",
+        }
+    }
+
+    fn says(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Less => "Less",
+        }
+    }
+}
+
+/// Whether the game has the whole screen.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub enum View {
+    #[default]
+    Window,
+    Full,
+}
+
+impl View {
+    pub const fn mode(self) -> WindowMode {
+        match self {
+            Self::Window => WindowMode::Windowed,
+            Self::Full => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        }
+    }
+
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Window => Self::Full,
+            Self::Full => Self::Window,
+        }
+    }
+}
+
+impl Choice for View {
+    const ALL: &'static [Self] = &[Self::Window, Self::Full];
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::Full => "full",
+        }
+    }
+
+    fn says(self) -> &'static str {
+        match self {
+            Self::Window => "Window",
+            Self::Full => "Full screen",
+        }
+    }
+}
+
+/// Lets time pass as fast as the player likes while something is played out.
+pub fn pace(speed: Res<Speed>, playback: Res<Playback>, mut time: ResMut<Time<Virtual>>) {
+    let factor = if playback.busy() { speed.factor() } else { 1.0 };
+    if time.relative_speed() != factor {
+        time.set_relative_speed(factor);
+    }
+}
+
+pub fn fill_screen(view: Res<View>, mut window: Single<&mut Window>) {
+    if view.is_changed() && window.mode != view.mode() {
+        window.mode = view.mode();
     }
 }
 
@@ -88,6 +221,9 @@ pub fn heed(stops: Res<Stops>, mut table: ResMut<Table>) {
 pub struct Remembered {
     pub backgrounds: Backgrounds,
     pub stops: Stops,
+    pub speed: Speed,
+    pub flashing: Flashing,
+    pub view: View,
     pub volumes: Volumes,
     pub picked: Picked,
     pub learned: Learned,
@@ -106,18 +242,19 @@ impl Remembered {
             let value = values.find(|(name, _)| name.trim() == wanted);
             value.map(|(_, value)| value.trim())
         };
-        let usual = Self::default();
-        let backgrounds = value("backgrounds").and_then(Backgrounds::named);
-        let mut stops = Stops::ALL.into_iter();
-        let stops = stops.find(|stops| value("stops") == Some(stops.word()));
-        let loudness = |name| value(name).and_then(Loudness::named).unwrap_or_default();
+        fn choice<T: Choice + Default>(word: Option<&str>) -> T {
+            word.and_then(T::named).unwrap_or_default()
+        }
         let decks = value("decks").and_then(Picked::named);
         Self {
-            backgrounds: backgrounds.unwrap_or(usual.backgrounds),
-            stops: stops.unwrap_or(usual.stops),
+            backgrounds: choice(value("backgrounds")),
+            stops: choice(value("stops")),
+            speed: choice(value("speed")),
+            flashing: choice(value("flashing")),
+            view: choice(value("view")),
             volumes: Volumes {
-                effects: loudness("effects"),
-                background: loudness("background"),
+                effects: choice(value("effects")),
+                background: choice(value("background")),
             },
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
@@ -126,7 +263,7 @@ impl Remembered {
                     Some("corp") => Side::Corp,
                     _ => Side::Runner,
                 },
-                ..decks.unwrap_or(usual.picked)
+                ..decks.unwrap_or_default()
             },
             learned: Learned::new(
                 value("lessons").map_or_else(Vec::new, |words| {
@@ -140,9 +277,12 @@ impl Remembered {
 
     fn written(self) -> String {
         format!(
-            "backgrounds = {}\nstops = {}\neffects = {}\nbackground = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
+            "backgrounds = {}\nstops = {}\nspeed = {}\nflashing = {}\nview = {}\neffects = {}\nbackground = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
             self.backgrounds.word(),
             self.stops.word(),
+            self.speed.word(),
+            self.flashing.word(),
+            self.view.word(),
             self.volumes.effects.word(),
             self.volumes.background.word(),
             self.picked,
@@ -178,6 +318,28 @@ pub fn folder() -> Option<PathBuf> {
     Some(base.join("icebreach"))
 }
 
+/// Everything the player can change in the list of settings.
+#[derive(SystemParam)]
+pub struct Chosen<'w> {
+    backgrounds: Res<'w, Backgrounds>,
+    stops: Res<'w, Stops>,
+    speed: Res<'w, Speed>,
+    flashing: Res<'w, Flashing>,
+    view: Res<'w, View>,
+    volumes: Res<'w, Volumes>,
+}
+
+impl Chosen<'_> {
+    fn is_changed(&self) -> bool {
+        self.backgrounds.is_changed()
+            || self.stops.is_changed()
+            || self.speed.is_changed()
+            || self.flashing.is_changed()
+            || self.view.is_changed()
+            || self.volumes.is_changed()
+    }
+}
+
 /// Whether the list of settings is open.
 #[derive(Resource, Default)]
 pub struct Open(pub bool);
@@ -189,17 +351,14 @@ pub struct Drawn;
 pub fn draw(
     mut commands: Commands,
     open: Res<Open>,
-    backgrounds: Res<Backgrounds>,
-    stops: Res<Stops>,
-    volumes: Res<Volumes>,
+    chosen: Chosen,
     table: Res<Table>,
     letters: Res<Letters>,
     old: Query<Entity, With<Drawn>>,
     mut drawn_on: Local<Option<Screen>>,
 ) {
     let moved = drawn_on.replace(table.on) != Some(table.on);
-    let chosen = backgrounds.is_changed() || stops.is_changed() || volumes.is_changed();
-    if !open.is_changed() && !chosen && !moved {
+    if !open.is_changed() && !chosen.is_changed() && !moved {
         return;
     }
     for entity in &old {
@@ -227,78 +386,52 @@ pub fn draw(
                 left,
                 right,
                 top: px(top),
-                width: px(440),
+                width: px(560),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(22), px(18)),
                 row_gap: px(8),
                 border: UiRect::left(px(4)),
                 ..default()
             },
-            BackgroundColor(PANEL.with_alpha(0.97)),
+            BackgroundColor(PANEL.with_alpha(1.0)),
             BorderColor::all(light(TEAL)),
             GlobalZIndex(12),
         ))
         .with_children(|panel| {
-            panel.spawn(l.text("Backgrounds", Size::Figure, INK));
-            for set in Backgrounds::ALL {
-                choice(panel, l, set.says(), set == *backgrounds).observe(
-                    move |_: On<PointerClick>, mut now: ResMut<Backgrounds>| {
-                        now.set_if_neq(set);
-                    },
-                );
-            }
-            panel.spawn(l.text("On the other side\u{2019}s turn", Size::Figure, INK));
-            for set in Stops::ALL {
-                choice(panel, l, set.says(), set == *stops).observe(
-                    move |_: On<PointerClick>, mut now: ResMut<Stops>| {
-                        now.set_if_neq(set);
-                    },
-                );
-            }
-            panel.spawn(l.text("Sound", Size::Figure, INK));
-            loudness(panel, l, "Effects", volumes.effects, |now| &mut now.effects);
-            loudness(panel, l, "Background", volumes.background, |now| {
+            one_of(panel, l, "Backgrounds", *chosen.backgrounds);
+            one_of(panel, l, "Stop on their turn", *chosen.stops);
+            one_of(panel, l, "Game speed", *chosen.speed);
+            one_of(panel, l, "Flashing", *chosen.flashing);
+            one_of(panel, l, "View", *chosen.view);
+            let volumes = *chosen.volumes;
+            loudness(panel, l, "Sound effects", volumes.effects, |now| {
+                &mut now.effects
+            });
+            loudness(panel, l, "Background sound", volumes.background, |now| {
                 &mut now.background
             });
+            panel.spawn((
+                Node {
+                    height: px(8),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            let about = "Opens a page on GitHub to fill in";
+            leads_to(panel, l, "Report a problem", about, Go::ReportProblem);
             if playing {
-                panel.spawn((
-                    Node {
-                        height: px(8),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-                let mut home = panel.spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::axes(px(14), px(9)),
-                        border: UiRect::left(px(4)),
-                        ..default()
-                    },
-                    BorderColor::all(light(TEAL)),
-                ));
-                home.with_children(|line| {
-                    line.spawn(l.text("Home", Size::Words, INK));
-                    let about = if table.lesson.is_some() {
-                        "You can take this lesson again"
-                    } else {
-                        "This game waits for you there"
-                    };
-                    line.spawn(l.text(about, Size::Small, SOFT));
-                });
-                picked_by(&mut home, Pick::Go(Go::Home));
+                let about = if table.lesson.is_some() {
+                    "You can take this lesson again"
+                } else {
+                    "This game waits for you there"
+                };
+                leads_to(panel, l, "Home", about, Go::Home);
             }
         });
 }
 
-/// One of several things of which one is chosen.
-fn choice<'a>(
-    panel: &'a mut ChildSpawnerCommands,
-    l: &Letters,
-    (name, detail): (&str, &str),
-    chosen: bool,
-) -> EntityCommands<'a> {
-    let colour = if chosen { LIME } else { SOFT };
+/// A line that does something else than to change a setting.
+fn leads_to(panel: &mut ChildSpawnerCommands, l: &Letters, name: &str, about: &str, to: Go) {
     let mut line = panel.spawn((
         Node {
             flex_direction: FlexDirection::Column,
@@ -306,17 +439,30 @@ fn choice<'a>(
             border: UiRect::left(px(4)),
             ..default()
         },
-        BorderColor::all(colour.with_alpha(if chosen { 1.0 } else { 0.25 })),
-        BackgroundColor(Color::WHITE.with_alpha(if chosen { 0.08 } else { 0.0 })),
+        BorderColor::all(light(TEAL)),
     ));
     line.with_children(|line| {
-        line.spawn(l.text(name, Size::Words, if chosen { LIME } else { INK }));
-        line.spawn(l.text(detail, Size::Small, SOFT));
+        line.spawn(l.text(name, Size::Words, INK));
+        line.spawn(l.text(about, Size::Small, SOFT));
     });
-    line
+    picked_by(&mut line, Pick::Go(to));
 }
 
-/// How loud one of the two is, on a line of its own.
+/// A setting on a line of its own, with every way it can be.
+fn one_of<T: Choice + Resource<Mutability = Mutable>>(
+    panel: &mut ChildSpawnerCommands,
+    l: &Letters,
+    name: &str,
+    chosen: T,
+) {
+    ways(panel, l, name, chosen, |key, way| {
+        key.observe(move |_: On<PointerClick>, mut now: ResMut<T>| {
+            now.set_if_neq(way);
+        });
+    });
+}
+
+/// How loud one of the two is.
 fn loudness(
     panel: &mut ChildSpawnerCommands,
     l: &Letters,
@@ -324,36 +470,46 @@ fn loudness(
     chosen: Loudness,
     which: fn(&mut Volumes) -> &mut Loudness,
 ) {
-    let node = Node {
-        padding: UiRect::left(px(18)),
-        ..default()
-    };
-    panel.spawn(side_by_side(0.0, node)).with_children(|line| {
-        line.spawn((
-            Node {
-                flex_grow: 1.0,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_child(l.text(name, Size::Words, INK));
-        for loud in Loudness::ALL {
-            let on = loud == chosen;
+    ways(panel, l, name, chosen, |key, loud| {
+        key.observe(move |_: On<PointerClick>, now: ResMut<Volumes>| {
+            now.map_unchanged(which).set_if_neq(loud);
+        });
+    });
+}
+
+fn ways<T: Choice>(
+    panel: &mut ChildSpawnerCommands,
+    l: &Letters,
+    name: &str,
+    chosen: T,
+    pick: impl Fn(&mut EntityCommands, T),
+) {
+    panel
+        .spawn(side_by_side(0.0, Node::default()))
+        .with_children(|line| {
             line.spawn((
                 Node {
-                    padding: UiRect::axes(px(9), px(7)),
-                    border: UiRect::bottom(px(3)),
+                    flex_grow: 1.0,
                     ..default()
                 },
-                BorderColor::all(if on { LIME } else { SOFT.with_alpha(0.25) }),
-                BackgroundColor(Color::WHITE.with_alpha(if on { 0.08 } else { 0.0 })),
+                Pickable::IGNORE,
             ))
-            .with_child(l.text(loud.says(), Size::Small, if on { LIME } else { SOFT }))
-            .observe(move |_: On<PointerClick>, now: ResMut<Volumes>| {
-                now.map_unchanged(which).set_if_neq(loud);
-            });
-        }
-    });
+            .with_child(l.text(name, Size::Words, INK));
+            for &way in T::ALL {
+                let on = way == chosen;
+                let mut key = line.spawn((
+                    Node {
+                        padding: UiRect::axes(px(9), px(7)),
+                        border: UiRect::bottom(px(3)),
+                        ..default()
+                    },
+                    BorderColor::all(if on { LIME } else { SOFT.with_alpha(0.25) }),
+                    BackgroundColor(Color::WHITE.with_alpha(if on { 0.08 } else { 0.0 })),
+                ));
+                key.with_child(l.text(way.says(), Size::Small, if on { LIME } else { SOFT }));
+                pick(&mut key, way);
+            }
+        });
 }
 
 /// Opens and closes the settings during a game.
@@ -369,23 +525,18 @@ fn button(commands: &mut Commands, colour: Color) {
 }
 
 /// Writes down what the player chose. A script leaves their own choices alone.
-pub fn keep(
-    backgrounds: Res<Backgrounds>,
-    stops: Res<Stops>,
-    volumes: Res<Volumes>,
-    picked: Res<Picked>,
-    learned: Res<Learned>,
-    check: Res<Check>,
-) {
-    let new = backgrounds.is_changed() || stops.is_changed() || volumes.is_changed();
-    let new = new || picked.is_changed() || learned.is_changed();
-    if !new || backgrounds.is_added() || check.scripted() {
+pub fn keep(chosen: Chosen, picked: Res<Picked>, learned: Res<Learned>, check: Res<Check>) {
+    let new = chosen.is_changed() || picked.is_changed() || learned.is_changed();
+    if !new || chosen.view.is_added() || check.scripted() {
         return;
     }
     let chosen = Remembered {
-        backgrounds: *backgrounds,
-        stops: *stops,
-        volumes: *volumes,
+        backgrounds: *chosen.backgrounds,
+        stops: *chosen.stops,
+        speed: *chosen.speed,
+        flashing: *chosen.flashing,
+        view: *chosen.view,
+        volumes: *chosen.volumes,
         picked: *picked,
         learned: *learned,
     };
@@ -401,9 +552,13 @@ mod tests {
     use super::*;
     use crate::library::DeckId;
 
+    fn way<T: Choice>(number: usize) -> T {
+        T::ALL[number % T::ALL.len()]
+    }
+
     #[test]
     fn choices_are_read_back_as_they_were_written() {
-        for (backgrounds, stops) in Backgrounds::ALL.into_iter().zip(Stops::ALL) {
+        for number in 0..Speed::ALL.len() {
             let own = Picked {
                 corp: DeckId::Own(12),
                 runner: DeckId::Own(3),
@@ -413,8 +568,11 @@ mod tests {
             };
             for picked in [Matchup::STARTER.into(), Matchup::ALL[5].into(), own] {
                 let chosen = Remembered {
-                    backgrounds,
-                    stops,
+                    backgrounds: way(number),
+                    stops: way(number),
+                    speed: way(number),
+                    flashing: way(number),
+                    view: way(number),
                     volumes: Volumes {
                         effects: Loudness::Off,
                         background: Loudness::High,
@@ -435,6 +593,7 @@ mod tests {
             "backgrounds = beach",
             "decks = loup",
             "sound = city",
+            "speed = full",
         ] {
             assert_eq!(Remembered::read(text), Remembered::default(), "{text:?}");
         }

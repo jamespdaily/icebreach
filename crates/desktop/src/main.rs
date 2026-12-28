@@ -35,6 +35,7 @@ mod moment;
 mod netrunnerdb;
 mod older;
 mod places;
+mod report;
 mod result;
 mod run;
 mod saves;
@@ -57,7 +58,6 @@ use bevy::picking::mesh_picking::{MeshPickingCamera, MeshPickingSettings};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::render::camera::MipBias;
-use bevy::window::{MonitorSelection, WindowMode};
 
 use check::Check;
 use game::{Go, Happened, Pick, Playback, Preview, Screen, Table};
@@ -65,10 +65,14 @@ use icebreach_play::Session;
 
 fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
+    let trouble = report::begin(check.folder());
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
     let settings::Remembered {
         backgrounds,
         stops,
+        speed,
+        flashing,
+        view,
         volumes,
         picked,
         learned,
@@ -117,6 +121,7 @@ fn main() -> AppExit {
                 primary_window: Some(Window {
                     title: "Icebreach".to_owned(),
                     resolution: check.size.into(),
+                    mode: view.mode(),
                     ..default()
                 }),
                 ..default()
@@ -148,6 +153,10 @@ fn main() -> AppExit {
     .insert_resource(theme::Theme::new(&table, backgrounds))
     .insert_resource(backgrounds)
     .insert_resource(stops)
+    .insert_resource(speed)
+    .insert_resource(flashing)
+    .insert_resource(view)
+    .insert_resource(trouble)
     .insert_resource(volumes)
     .insert_resource(picked)
     .insert_resource(learned)
@@ -181,7 +190,7 @@ fn main() -> AppExit {
     .add_message::<Pick>()
     .add_message::<cards::Landed>()
     .add_message::<drag::Dropped>()
-    .add_systems(Startup, look)
+    .add_systems(Startup, (look, report::note_graphics))
     .add_systems(
         Update,
         (
@@ -195,7 +204,7 @@ fn main() -> AppExit {
             (
                 game::land,
                 game::pick,
-                (menu::go, trial::act, decks::act, trial::go_on).chain(),
+                (menu::go, trial::act, decks::act, trial::go_on, report::act).chain(),
                 game::play,
                 lesson::note,
                 drag::forget,
@@ -207,6 +216,9 @@ fn main() -> AppExit {
                 settings::keep,
                 settings::heed,
                 settings::draw,
+                settings::pace,
+                settings::fill_screen,
+                report::note_doing,
                 saves::keep,
                 saves::keep_game,
             ),
@@ -291,7 +303,9 @@ fn main() -> AppExit {
             // Or words that were just written stay hidden for a frame.
             .before(VisibilitySystems::VisibilityPropagate),
     );
-    app.run()
+    let exit = app.run();
+    report::end();
+    exit
 }
 
 /// The assets lie beside the game once it is packed up, and in the project
@@ -352,7 +366,7 @@ fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut playback: ResMut<Playback>,
     table: Res<Table>,
-    mut window: Single<&mut Window>,
+    mut view: ResMut<settings::View>,
     mut picks: MessageWriter<Pick>,
     mut settings: ResMut<settings::Open>,
     mut log: ResMut<log::Opened>,
@@ -362,10 +376,7 @@ fn keys(
     // Letters are for typing where decks are looked for and changed.
     let decks = table.on.is_among_decks();
     if keys.just_pressed(KeyCode::F11) {
-        window.mode = match window.mode {
-            WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
-            _ => WindowMode::Windowed,
-        };
+        *view = view.other();
     }
     if keys.just_pressed(KeyCode::Space) {
         playback.hurry();

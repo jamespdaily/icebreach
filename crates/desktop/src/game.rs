@@ -22,6 +22,7 @@ use crate::drag::Dropped;
 use crate::layout::{Layout, Place, places, shown};
 use crate::library::DeckId;
 use crate::moment;
+use crate::report;
 
 /// What the player is doing at the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +182,11 @@ pub enum Go {
     Chart(Chart),
     /// Writes the game that is over to a file of its own.
     KeepGame,
+    /// Shows an issue to send about the last crash, or puts that away.
+    ReportCrash,
+    ForgetCrash,
+    /// Shows an issue to send about what is on the table.
+    ReportProblem,
     /// On with the game that was left.
     Continue,
     Settings,
@@ -206,6 +212,7 @@ impl Playback {
     /// about its next move while the last one is still being shown.
     fn start(&mut self, mut session: Session, number: usize, on: Option<String>) {
         let (tell, told) = channel();
+        report::carrying_out(Some((number, on.clone())));
         thread::spawn(move || {
             // Nobody is listening once a new game has begun.
             let mut say = |beats| drop(tell.send(Told::Beats(beats)));
@@ -228,6 +235,7 @@ impl Playback {
                 Ok(Told::Beats(beats)) => self.beats.extend(beats),
                 Ok(Told::Done(session)) => {
                     self.coming = None;
+                    report::carrying_out(None);
                     return Some(*session);
                 }
                 Err(TryRecvError::Empty) => return None,

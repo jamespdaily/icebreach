@@ -8,7 +8,7 @@ struct Hit {
     second: vec4<f32>,
     third: vec4<f32>,
     // How far from the middle of a screen of 1920 by 1080 the cards are, how far
-    // they reach to each side, and what kind of damage it is.
+    // they reach to each side, what kind of damage it is, and 1 to flash less.
     cards: vec4<f32>,
     // How many seconds ago it began, how much of it is left while it ends, how far
     // the band is open, and how many pixels there are to one of that screen.
@@ -39,7 +39,7 @@ fn bolt(p: vec2<f32>, top: vec2<f32>, bottom: vec2<f32>, number: f32, tick: f32)
 
 fn net(under: vec4<f32>, p: vec2<f32>, after: f32) -> vec4<f32> {
     var all = under;
-    let tick = floor(after * 13.0);
+    let tick = floor(after * mix(13.0, 2.0, hit.cards.w));
     // The whole picture slips and flickers.
     let row = floor(p.y / 23.0);
     let bad = exp(-after * 1.6);
@@ -80,7 +80,7 @@ fn meat(under: vec4<f32>, p: vec2<f32>, since: f32) -> vec4<f32> {
     let away = length(out);
     let turned = atan2(out.y, out.x) / TURN + 0.5;
     // A flash that is gone at once, and leaves everything around it hot.
-    var all = over(under, vec3(1.0, 0.85, 0.6), exp(-away / 260.0) * exp(-since * 13.0));
+    var all = over(under, vec3(1.0, 0.85, 0.6), exp(-away / 260.0) * exp(-since * 13.0) * (1.0 - 0.8 * hit.cards.w));
     let shot = 1.0 - exp(-since * 9.0);
 
     // Sparks, and bits of what broke.
@@ -131,7 +131,7 @@ fn core(under: vec4<f32>, p: vec2<f32>, after: f32) -> vec4<f32> {
         if since > 0.0 {
             let away = length(p - vec2(hit.cards.x, MIDDLE));
             let ring = abs(away - 1300.0 * (1.0 - exp(-since * 2.2)));
-            all = over(all, hit.first.rgb, exp(-ring / 40.0) * 0.5 * exp(-since * 3.4));
+            all = over(all, hit.first.rgb, exp(-ring / 40.0) * mix(0.5, 0.2, hit.cards.w) * exp(-since * 3.4));
         }
     }
     let outside = beyond_hexagon(p - hit.portrait.xy, hit.portrait.z);
@@ -157,7 +157,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
 
     if kind > 0.5 && kind < 1.5 && after > LANDS {
         let away = length(p - vec2(hit.cards.x, MIDDLE));
-        let hot = 0.16 + 0.8 * exp(-(after - LANDS) * 5.0);
+        let hot = 0.16 + mix(0.8, 0.2, hit.cards.w) * exp(-(after - LANDS) * 5.0);
         all = over(all, hit.first.rgb, exp(-away / 380.0) * hot);
     }
 

@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 target=x86_64-pc-windows-gnu
+# Crash reports say which build they are from.
+ICEBREACH_BUILD="${TAG:-by hand} $(git rev-parse --short HEAD)"
+export ICEBREACH_BUILD
 cargo build -p icebreach-desktop --profile play --target "$target" --locked
 out=target/pack
 rm -rf "$out"

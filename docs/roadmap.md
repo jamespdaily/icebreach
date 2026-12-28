@@ -18,9 +18,11 @@ shows for big moments.
 
 Still to do, in this order:
 
-1. **Crash reports and settings.** A crash leaves a file that says what happened.
-   Settings for the speed of the game, for less flashing and for full screen,
-   which is only on F11 now.
+1. **Crash reports and settings.** Built. A crash leaves a file that says what
+   happened, with the game in it, and the next start offers to report it as an
+   issue on GitHub, which the player sends. "Report a problem" in the settings
+   does the same at any time. There are settings for the speed of the game, for
+   less flashing and for full screen.
 2. **Played through on Windows**, as both sides and at every difficulty, with what
    turns up put right.
 3. **Balance pass** over the decks that come with the game, and Easy, Normal and

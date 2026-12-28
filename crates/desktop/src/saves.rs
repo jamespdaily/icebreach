@@ -15,6 +15,9 @@ use crate::game::{Go, Pick, Table};
 use crate::hud::{Letters, Redrawn, SOFT, Size};
 use crate::menu::{page, spot};
 
+/// The file with the game that is being played.
+pub const GAME: &str = "game.json";
+
 /// Where the game is kept, if it is.
 #[derive(Resource)]
 pub struct Shelf(Option<PathBuf>);
@@ -22,7 +25,7 @@ pub struct Shelf(Option<PathBuf>);
 impl Shelf {
     /// A game is kept in this folder.
     pub fn new(folder: Option<PathBuf>) -> Self {
-        Self(folder.map(|folder| folder.join("game.json")))
+        Self(folder.map(|folder| folder.join(GAME)))
     }
 
     /// The game that was left there, if there is one.
@@ -83,15 +86,15 @@ pub fn keep_game(
     {
         return;
     }
-    let (Some(session), Some(folder)) =
-        (table.session(), shelf.0.as_ref().and_then(|it| it.parent()))
-    else {
+    let (Some(text), Some(folder)) = (
+        written_down(&table),
+        shelf.0.as_ref().and_then(|it| it.parent()),
+    ) else {
         return;
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let name = format!("game-{}.json", now.map_or(0, |now| now.as_secs()));
     let file = folder.join("games").join(name);
-    let text = written(&table.players, table.level, &session.save());
     let said = match write_whole(&file, &text) {
         Ok(()) => format!("Saved to {}", file.display()),
         Err(error) => format!("It could not be saved: {error}"),
@@ -107,9 +110,17 @@ pub fn keep_game(
         });
 }
 
-/// The game in such a file.
+/// The game in such a file, or in a report, which ends with one.
 pub fn open_game(file: &Path) -> Result<Table> {
-    read(&std::fs::read_to_string(file)?)
+    let text = std::fs::read_to_string(file)?;
+    let mut lines = text.lines().rev();
+    read(lines.find(|line| line.starts_with('{')).unwrap_or(&text))
+}
+
+/// The game on this table, as it is kept.
+pub fn written_down(table: &Table) -> Option<String> {
+    let session = table.session()?;
+    Some(written(&table.players, table.level, &session.save()))
 }
 
 fn written(players: &Players, level: Level, saved: &Saved) -> String {

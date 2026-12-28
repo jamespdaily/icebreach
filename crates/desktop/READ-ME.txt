@@ -60,11 +60,22 @@ DECKS FROM NETRUNNERDB
   is kept, so that it is still there without a connection.
 
 KEYS
-  F11  Full screen
+  F11  Full screen, which is remembered
   U    Take back the last choice, if nothing was revealed since. Ctrl+Z takes back
        a change to a deck.
-  Esc  Settings, where you can change the backgrounds and how loud the game is,
-       or go home. So does the button in the top right corner.
+  Esc  Settings, or the button in the top right corner. There you can change the
+       backgrounds, how fast the game plays out, how much it flashes and how loud
+       it is, report a problem, or go home.
+
+IF SOMETHING GOES WRONG
+  If Icebreach crashes, it offers to report that the next time you start it. In
+  Settings, Report a problem does the same for anything that looks wrong.
+  Either one writes a file with what happened and the game you were playing,
+  shows you where that file is, and opens a page on GitHub that is partly filled
+  in. You need to be signed in there. Say what happened, drag the file onto the
+  page and send it. Nothing is sent unless you do that.
+  The files are in the folder icebreach\reports under %APPDATA%. They leave out
+  your Windows name, but have the names of the decks in that game.
 
 This is an unofficial, non-commercial fan project. It is not made or endorsed
 by Null Signal Games. CREDITS.md lists the artists whose work it uses.

@@ -32,9 +32,11 @@
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
 //! - `turn corp` and `turn runner` show whose turn it is, without playing it
 //! - `type gamble` types that, and `scroll -3` turns the wheel
-//! - `log` opens or closes the log
+//! - `log` opens or closes the log, and `settings` the settings
+//! - `speed fast` shows everything that much faster, and `flashing less` flashes less
 //! - `ctrl` holds that key down until `ctrl up`, so `ctrl;type v;ctrl up` pastes
 //! - `copy deck.txt` puts what is in that file on the clipboard
+//! - `crash` crashes, to see what becomes of that with `--folder`
 //! - `hold` presses the button there and `release` lets go, to drag a card
 
 use std::collections::VecDeque;
@@ -55,9 +57,9 @@ use icebreach_engine::{DamageKind, Side, cards};
 use icebreach_play::show::{Beat, BeatKind};
 use icebreach_play::{Lesson, Matchup};
 
-use crate::game::{Happened, Pick, Playback, Screen, Table};
+use crate::game::{Go, Happened, Pick, Playback, Screen, Table};
 use crate::menu::Picked;
-use crate::settings::{self, Backgrounds};
+use crate::settings::{self, Backgrounds, Choice, Flashing, Speed};
 use crate::table::at;
 
 #[derive(Resource)]
@@ -357,6 +359,15 @@ pub fn drive(
             commands.write_message(key(KeyCode::KeyL, letter.clone(), state));
         }
         check.wait = 0.2;
+    } else if step == "crash" {
+        panic!("a script asked for this");
+    } else if step == "settings" {
+        picks.write(Pick::Go(Go::Settings));
+        check.wait = 0.2;
+    } else if let Some(speed) = step.strip_prefix("speed ").and_then(Speed::named) {
+        commands.insert_resource(speed);
+    } else if let Some(flashing) = step.strip_prefix("flashing ").and_then(Flashing::named) {
+        commands.insert_resource(flashing);
     } else if step == "ctrl" || step == "ctrl up" {
         let state = if step == "ctrl" {
             ButtonState::Pressed

@@ -30,4 +30,5 @@ opt-level = 2
 [profile.play]
 inherits = "release"
 lto = "thin"
-strip = true
+# A crash report says where it was, by name.
+strip = "debuginfo"

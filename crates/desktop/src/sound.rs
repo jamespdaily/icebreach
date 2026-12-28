@@ -11,6 +11,7 @@ use icebreach_play::show::{Beat, BeatKind, Scene};
 
 use crate::cards::Landed;
 use crate::game::{Finished, Happened, Screen, Table};
+use crate::settings::Choice;
 
 /// How loud something is, as the player chose.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,11 +23,10 @@ pub enum Loudness {
     High,
 }
 
-impl Loudness {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Low, Self::Medium, Self::High];
+impl Choice for Loudness {
+    const ALL: &'static [Self] = &[Self::Off, Self::Low, Self::Medium, Self::High];
 
-    /// What it is called in the file with the settings.
-    pub const fn word(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Low => "low",
@@ -35,11 +35,7 @@ impl Loudness {
         }
     }
 
-    pub fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|loud| loud.word() == word)
-    }
-
-    pub const fn says(self) -> &'static str {
+    fn says(self) -> &'static str {
         match self {
             Self::Off => "Off",
             Self::Low => "Low",
@@ -47,7 +43,9 @@ impl Loudness {
             Self::High => "High",
         }
     }
+}
 
+impl Loudness {
     const fn factor(self) -> f32 {
         match self {
             Self::Off => 0.0,
