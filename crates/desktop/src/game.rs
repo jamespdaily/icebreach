@@ -16,6 +16,7 @@ use icebreach_play::{
     Beside, Landing, Lesson, Level, Log, Outcome, Players, Runner, Scripted, Session, Step, Story,
 };
 
+use crate::damage;
 use crate::decks::Act;
 use crate::drag::Dropped;
 use crate::layout::Layout;
@@ -549,7 +550,7 @@ impl Table {
 
     /// Changes the table to show a beat, and returns how many seconds to leave
     /// it before the next.
-    fn play(&mut self, beat: &Beat) -> f32 {
+    pub fn play(&mut self, beat: &Beat) -> f32 {
         let known = self.just_won.is_some() && self.just_won == beat.cards.first().copied();
         let takes = self.change(beat);
         if beat.kind == BeatKind::Used && known {
@@ -679,7 +680,7 @@ impl Table {
                 if beat.kind == BeatKind::Discarded {
                     0.5
                 } else {
-                    1.5
+                    damage::lasts(beat)
                 }
             }
             (BeatKind::TagsTaken, _) => {

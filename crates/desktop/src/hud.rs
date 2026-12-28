@@ -45,6 +45,8 @@ pub const PANEL: Color = Color::srgba(0.015, 0.02, 0.045, 0.90);
 pub enum Size {
     /// What the game is called.
     Name,
+    /// How much damage is done.
+    Blow,
     /// Across the whole screen.
     Headline,
     /// The credits someone has.
@@ -63,6 +65,7 @@ impl Size {
     pub fn px(self) -> f32 {
         match self {
             Self::Name => 112.0,
+            Self::Blow => 190.0,
             Self::Headline => 72.0,
             Self::Purse => 42.0,
             Self::Title => 32.0,
@@ -325,25 +328,6 @@ pub struct Closer;
 /// What a server would cost to run on, while it is pointed at.
 #[derive(Component)]
 pub struct Forecast;
-
-/// Red at the edges of the screen when damage is done.
-#[derive(Component)]
-pub struct Hurt;
-
-pub fn set_up(mut commands: Commands) {
-    commands.spawn((
-        Hurt,
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            border: UiRect::all(px(46)),
-            ..default()
-        },
-        BorderColor::all(Color::NONE),
-        Pickable::IGNORE,
-    ));
-}
 
 /// Sizes everything to the window.
 pub fn fit(window: Single<&Window>, mut scale: ResMut<UiScale>) {
@@ -1517,25 +1501,6 @@ pub fn explain(
                 tip.spawn(l.text(&note, Size::Small, SOFT));
             }
         });
-}
-
-/// Flashes the edges of the screen when damage is done.
-pub fn hurt(
-    time: Res<Time>,
-    mut happened: MessageReader<Happened>,
-    mut edge: Single<&mut BorderColor, With<Hurt>>,
-    mut left: Local<f32>,
-) {
-    if happened
-        .read()
-        .any(|Happened(beat)| matches!(beat.kind, BeatKind::Damage(_)) && beat.amount > 0)
-    {
-        *left = 1.0;
-    }
-    if *left > 0.0 {
-        *left = (*left - time.delta_secs() * 1.1).max(0.0);
-        **edge = BorderColor::all(Color::srgba(1.0, 0.03, 0.12, *left * 0.55));
-    }
 }
 
 #[cfg(test)]

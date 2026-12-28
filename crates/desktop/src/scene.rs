@@ -8,6 +8,7 @@ use bevy::shader::ShaderRef;
 use icebreach_engine::Side;
 use icebreach_play::show::BeatKind;
 
+use crate::damage;
 use crate::game::{Happened, Table};
 use crate::layout::Layout;
 use crate::mesh::Shape;
@@ -361,7 +362,7 @@ pub fn stir(
         });
         let (colour, power) = match beat.kind {
             BeatKind::Turn => (mine, 1.5),
-            BeatKind::Damage(_) => (LinearRgba::rgb(1.0, 0.03, 0.05), 1.6),
+            BeatKind::Damage(kind) => (damage::colours(kind)[0], 1.6),
             BeatKind::RunBegan | BeatKind::RunSucceeded | BeatKind::RunEnded => {
                 (runner.accent, 1.2)
             }
