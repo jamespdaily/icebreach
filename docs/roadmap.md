@@ -120,6 +120,11 @@ Macs and the web come later.
    - By quick games from about 13,000 positions, a credit is worth about 1 win
      in 100, whether it is the 5th or the 10th. The network that judges games
      thinks those past the 6th worth less than half that to the Runner.
+   - The Runner that thinks ahead looked only at what its advice suggested, which
+     left out good runs. Looking at everything, it won 36% of 596 games instead
+     of 31%, plus or minus 5, and was flatlined in 115 instead of 129. It takes
+     about a third longer to think. It also no longer installs an icebreaker it
+     has already.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.
