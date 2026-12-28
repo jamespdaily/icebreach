@@ -39,6 +39,11 @@ pub const fn at(x: f32, y: f32, height: f32) -> Vec3 {
     Vec3::new(x, height, -y)
 }
 
+/// Where the camera is.
+pub fn overhead() -> Transform {
+    Transform::from_translation(at(0.0, 0.0, CAMERA)).looking_at(Vec3::ZERO, Vec3::NEG_Z)
+}
+
 /// Behind the table, but looking the same size and in the same place as if it
 /// were on it. Cards that turn over need room there.
 pub fn behind(x: f32, y: f32, depth: f32) -> Transform {

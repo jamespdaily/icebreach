@@ -1,6 +1,7 @@
 // An agenda changing hands: the table goes dark, light bursts out from behind the
 // card, and the points it was worth light up beside it.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
+import package::shaders::common::{over, random};
 
 struct Burst {
     // The three colours of whoever got it. New points light up in the last.
@@ -36,18 +37,6 @@ const BAND: f32 = 125.0;
 const FIRST: vec2<f32> = vec2(305.0, -68.0);
 const APART: f32 = 58.0;
 const REACH: f32 = 27.0;
-
-fn random(seed: vec2<f32>) -> f32 {
-    let p = fract(seed * vec2(0.1031, 0.1130) + 0.071);
-    let q = p + dot(p, p.yx + 33.33);
-    return fract((q.x + q.y) * q.x * 7.13);
-}
-
-// Puts a colour over what is there already.
-fn over(under: vec4<f32>, colour: vec3<f32>, alpha: f32) -> vec4<f32> {
-    let a = clamp(alpha, 0.0, 1.0);
-    return under * (1.0 - a) + vec4(colour * a, a);
-}
 
 fn shards(under: vec4<f32>, p: vec2<f32>, since: f32) -> vec4<f32> {
     let out = (p - MIDDLE) / vec2(1.15, 1.0);

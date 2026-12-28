@@ -8,10 +8,10 @@ use icebreach_engine::Side;
 use icebreach_play::show::BeatKind;
 
 use crate::cards::Card;
-use crate::game::{Happened, Playback, Screen, Table};
+use crate::game::{Happened, Table};
 use crate::hud::{INK, Letters, SOFT, Size};
 use crate::layout::{CARD, agenda_key};
-use crate::table::{at, seen};
+use crate::showing::{Showing, Shows, beside, haunted, spot};
 use crate::theme::Theme;
 
 /// How many seconds the agenda is held up.
@@ -31,7 +31,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, get_ready)
         .add_systems(
             Update,
-            (hold_up, play_out).chain().after(crate::cards::deal),
+            (hold_up.in_set(Shows::Begin), play_out.in_set(Shows::Draw)),
         );
 }
 
@@ -83,97 +83,43 @@ fn get_ready(mut commands: Commands, mut bursts: ResMut<Assets<Burst>>) {
     ));
 }
 
-/// An agenda being held up.
+/// An agenda being held up, and who got it.
 #[derive(Component)]
-struct Moment {
-    /// Who got it.
-    side: Side,
-    /// What its card on the table goes by.
-    key: String,
-    after: f32,
-    /// Whether the mouse was pressed while it was held up, and not yet let go.
-    pressed: bool,
-    /// For how long it has been on its way to the score area.
-    leaving: Option<f32>,
+struct Moment(Side);
+
+fn show(key: String) -> Showing {
+    Showing::new(STAYS, LEAVES, vec![key])
 }
 
-impl Moment {
-    fn new(side: Side, key: String) -> Self {
-        Self {
-            side,
-            key,
-            after: 0.0,
-            pressed: false,
-            leaving: None,
-        }
-    }
-
-    /// Whether the player just clicked to send the card on its way. That is when
-    /// they let go: any sooner, and the rest of the click could use a card.
-    fn clicked(&mut self, down: bool, up: bool) -> bool {
-        // Whatever was pressed as it began was meant for something else.
-        self.pressed |= down && self.after > 0.0;
-        up && std::mem::take(&mut self.pressed) && self.leaving.is_none()
-    }
-
-    /// Lets it go on for some seconds, or sends the card on its way.
-    fn go_on(&mut self, seconds: f32, send: bool) {
-        let sent = send && self.after > 0.0;
-        self.after += seconds;
-        self.leaving = match self.leaving {
-            Some(leaving) => Some(leaving + seconds),
-            None => (sent || self.after >= STAYS).then_some(0.0),
-        };
-    }
-
-    fn over(&self) -> bool {
-        self.leaving.is_some_and(|leaving| leaving >= LEAVES)
-    }
-
-    /// How far it is on its way, from 0 to 1. It starts slowly.
-    fn gone(&self) -> f32 {
-        let part = self.leaving.map_or(0.0, |leaving| leaving / LEAVES);
-        part.min(1.0).powf(2.2)
-    }
-
-    /// How far the band behind the words is open, from 0 to 1.
-    fn open(&self) -> f32 {
-        let opening = ((self.after - 0.1) / 0.2).clamp(0.0, 1.0);
-        let closing = self.leaving.map_or(1.0, |leaving| 1.0 - leaving / 0.16);
-        1.0 - (1.0 - opening.min(closing.max(0.0))).powi(3)
-    }
-
-    /// Where the card is and how wide, on its way to this place. It comes down
-    /// onto the table hard.
-    fn card(&self, to: Vec3) -> Vec3 {
-        let thrown = 1.0 + 0.5 * (1.0 - self.after / 0.13).max(0.0).powi(2);
-        let settling = 1.0 + 0.02 * (-(self.after - 0.13).abs() * 3.0).exp();
-        let held = HELD * Vec3::new(1.0, 1.0, thrown * settling);
-        held.lerp(to, self.gone())
-    }
-
-    /// How badly its picture is torn, from 0 to 1. A Runner breaks something to
-    /// get it, and a Corp does not.
-    fn torn(&self) -> f32 {
-        if self.side == Side::Corp {
-            return 0.0;
-        }
-        let hit = (-(self.after - 0.08).max(0.0) * 2.6).exp();
-        // It comes back for a moment, once the card can be read.
-        let again = 0.55 * (1.0 - (self.after - 1.35).abs() / 0.14).max(0.0);
-        let going = self.leaving.map_or(0.0, |_| 0.7);
-        let torn = hit.max(again).max(going);
-        if torn < 0.12 { 0.0 } else { torn }
-    }
+/// How far the card is on its way, from 0 to 1. It starts slowly.
+fn gone(showing: &Showing) -> f32 {
+    showing.gone().powf(2.2)
 }
 
-/// The words beside the card, and which way they slide in from.
-#[derive(Component)]
-struct Beside(f32);
+/// Where the card is and how wide, on its way to this place. It comes down onto
+/// the table hard.
+fn card(showing: &Showing, to: Vec3) -> Vec3 {
+    let after = showing.after();
+    let thrown = 1.0 + 0.5 * (1.0 - after / 0.13).max(0.0).powi(2);
+    let settling = 1.0 + 0.02 * (-(after - 0.13).abs() * 3.0).exp();
+    let held = HELD * Vec3::new(1.0, 1.0, thrown * settling);
+    held.lerp(to, gone(showing))
+}
 
-/// A copy of the words that shakes behind them, and to which side.
-#[derive(Component)]
-struct Ghost(f32);
+/// How badly its picture is torn, from 0 to 1. A Runner breaks something to get
+/// it, and a Corp does not.
+fn torn(side: Side, showing: &Showing) -> f32 {
+    if side == Side::Corp {
+        return 0.0;
+    }
+    let after = showing.after();
+    let hit = (-(after - 0.08).max(0.0) * 2.6).exp();
+    // It comes back for a moment, once the card can be read.
+    let again = 0.55 * (1.0 - (after - 1.35).abs() / 0.14).max(0.0);
+    let going = if showing.is_leaving() { 0.7 } else { 0.0 };
+    let torn = hit.max(again).max(going);
+    if torn < 0.12 { 0.0 } else { torn }
+}
 
 /// How many points a side had before an agenda of this worth. What the agenda
 /// did at once can have changed the points too, so what the table last showed
@@ -193,7 +139,7 @@ fn hold_up(
     letters: Res<Letters>,
     assets: Res<AssetServer>,
     mut bursts: ResMut<Assets<Burst>>,
-    old: Query<Entity, With<Moment>>,
+    old: Query<Entity, With<Showing>>,
 ) {
     let scene = &table.scene;
     for Happened(beat) in happened.read() {
@@ -237,7 +183,8 @@ fn hold_up(
         let count = format!("{whose} {has} of {needs} points");
         commands
             .spawn((
-                Moment::new(side, key),
+                Moment(side),
+                show(key),
                 MaterialNode(bursts.add(burst)),
                 Node {
                     position_type: PositionType::Absolute,
@@ -249,116 +196,49 @@ fn hold_up(
                 Pickable::IGNORE,
             ))
             .with_children(|all| {
+                let ghosts = (side == Side::Runner).then_some([colours[0], colours[1]]);
                 for (words, top) in [("AGENDA", -121.0), (what, -43.0)] {
-                    if side == Side::Runner {
-                        for (way, colour) in [(-1.0, colours[0]), (1.0, colours[1])] {
-                            all.spawn(beside(-1.0, top)).with_children(|line| {
-                                line.spawn((
-                                    Ghost(way),
-                                    letters.text(words, Size::Headline, colour),
-                                    UiTransform::default(),
-                                ));
-                            });
-                        }
-                    }
-                    all.spawn(beside(-1.0, top)).with_child(letters.text(
-                        words,
-                        Size::Headline,
-                        INK,
-                    ));
+                    let place = || beside(-1.0, BESIDE, top);
+                    haunted(all, place, INK, ghosts, |line, colour| {
+                        line.spawn(letters.text(words, Size::Headline, colour));
+                    });
                 }
-                all.spawn(beside(1.0, -22.0))
+                all.spawn(beside(1.0, BESIDE, -22.0))
                     .with_child(letters.text(&count, Size::Figure, SOFT));
             });
     }
     *shown = (scene.points, scene.board.points);
 }
 
-/// A line that begins beside the card, to its left or its right, this far from
-/// the middle of the screen.
-fn beside(way: f32, top: f32) -> impl Bundle {
-    let mut node = Node {
-        position_type: PositionType::Absolute,
-        top: percent(50),
-        margin: UiRect::top(px(top)),
-        ..default()
-    };
-    if way < 0.0 {
-        node.right = percent(50);
-        node.margin.right = px(BESIDE);
-    } else {
-        node.left = percent(50);
-        node.margin.left = px(BESIDE);
-    }
-    (Beside(way), node, UiTransform::default(), Pickable::IGNORE)
-}
-
-/// Lets a moment go on, and has the card fly to its score area. A click or the
-/// space bar sends it there at once.
+/// Has the card fly to its score area once it was seen.
 fn play_out(
-    mut commands: Commands,
-    time: Res<Time>,
-    table: Res<Table>,
-    mut playback: ResMut<Playback>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     window: Single<&Window>,
     scale: Res<UiScale>,
-    mut moments: Query<(Entity, &mut Moment, &MaterialNode<Burst>)>,
+    mut moments: Query<(&Moment, &mut Showing, &MaterialNode<Burst>)>,
     mut bursts: ResMut<Assets<Burst>>,
-    mut cards: Query<(&Card, &mut Visibility)>,
-    mut lines: Query<(&Beside, &mut UiTransform), Without<Ghost>>,
-    mut ghosts: Query<(&Ghost, &mut UiTransform), Without<Beside>>,
+    cards: Query<&Card>,
 ) {
-    let mut coming = None;
-    for (entity, mut moment, burst) in &mut moments {
-        let left = MouseButton::Left;
-        let clicked = moment.clicked(mouse.just_pressed(left), mouse.just_released(left));
-        // The space bar hurries everything on by itself.
-        if clicked {
-            playback.hurry();
-        }
-        let send = clicked || keys.just_pressed(KeyCode::Space);
-        moment.go_on(time.delta_secs().min(0.1), send);
-        if moment.over() || table.on != Screen::Game {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        let place = cards.iter().find(|(card, _)| card.place.key == moment.key);
-        let place = place.map(|(card, _)| &card.place);
-        let spot = |x, y| {
-            let spot = camera.0.world_to_viewport(camera.1, at(x, y, 0.0)).ok()?;
-            Some((spot - window.size() / 2.0) / scale.0)
-        };
+    for (Moment(side), mut showing, burst) in &mut moments {
+        let place = cards
+            .iter()
+            .map(|card| &card.place)
+            .find(|place| showing.cards.contains(&place.key));
         // Without a place to go to, it goes away where it is.
         let to = place.and_then(|place| {
-            let middle = spot(place.at.x, place.at.y)?;
-            let edge = spot(place.at.x, place.at.y + place.width * CARD / 2.0)?;
+            let up = Vec2::Y * place.width * CARD / 2.0;
+            let middle = spot(*camera, &window, &scale, place.at)?;
+            let edge = spot(*camera, &window, &scale, place.at + up)?;
             Some(middle.extend(middle.distance(edge) * 2.0 / CARD))
         });
-        let card = moment.card(to.unwrap_or(HELD * Vec3::new(1.0, 1.0, 0.0)));
-        let open = moment.open();
+        let card = card(&showing, to.unwrap_or(HELD * Vec3::new(1.0, 1.0, 0.0)));
+        showing.torn = torn(*side, &showing);
+        let left = 1.0 - gone(&showing);
         let pixels = scale.0 * window.scale_factor();
         if let Some(mut burst) = bursts.get_mut(&burst.0) {
-            burst.numbers.card = card.extend(moment.torn());
-            burst.numbers.time = Vec4::new(moment.after, 1.0 - moment.gone(), open, pixels);
+            burst.numbers.card = card.extend(showing.torn);
+            burst.numbers.time = Vec4::new(showing.after(), left, showing.open(), pixels);
         }
-        for (Beside(way), mut line) in &mut lines {
-            line.scale.y = open;
-            line.translation.x = px(way * 300.0 * (-moment.after * 9.0).exp());
-        }
-        let tick = (moment.after * 15.0).floor();
-        for (Ghost(way), mut ghost) in &mut ghosts {
-            let shake = (tick * 2.3 + way).sin() * 13.0 * moment.torn();
-            ghost.translation = Val2::px(way * 5.0 + shake, way * -3.0);
-        }
-        coming = Some(moment.key.clone());
-    }
-    // It must not lie there already while it is still being held up. Any card is
-    // seen again after that, as this one may have gone elsewhere since.
-    for (card, mut visible) in &mut cards {
-        visible.set_if_neq(seen(coming.as_ref() != Some(&card.place.key)));
     }
 }
 
@@ -370,43 +250,17 @@ mod tests {
 
     #[test]
     fn an_agenda_is_held_up_and_then_ends_in_its_score_area() {
-        let mut moment = Moment::new(Side::Corp, String::new());
+        let mut showing = show(String::new());
         let mut seconds = 0.0;
-        while !moment.over() {
-            moment.go_on(0.05, false);
+        while !showing.over() {
+            showing.go_on(0.05, false);
             seconds += 0.05;
-            if moment.leaving.is_none() && moment.after > 0.5 {
-                assert!(moment.card(AREA).distance(HELD) < 10.0);
-                assert_eq!(moment.open(), 1.0);
+            if !showing.is_leaving() && showing.after() > 0.5 {
+                assert!(card(&showing, AREA).distance(HELD) < 10.0);
             }
         }
         assert!((seconds - LASTS).abs() < 0.11, "{seconds}");
-        assert!(moment.card(AREA).distance(AREA) < 0.1);
-        assert_eq!(moment.open(), 0.0);
-    }
-
-    #[test]
-    fn it_can_be_sent_on_at_once() {
-        let mut moment = Moment::new(Side::Runner, String::new());
-        // The key that hurried on to it is not meant for it.
-        moment.go_on(0.1, true);
-        assert_eq!(moment.leaving, None);
-        moment.go_on(0.1, true);
-        moment.go_on(LEAVES, false);
-        assert!(moment.over());
-    }
-
-    #[test]
-    fn a_click_sends_it_on_when_the_button_is_let_go() {
-        let mut moment = Moment::new(Side::Corp, String::new());
-        // This one began before the agenda was held up.
-        assert!(!moment.clicked(true, false));
-        moment.go_on(0.1, false);
-        assert!(!moment.clicked(false, true));
-        assert!(!moment.clicked(true, false));
-        assert!(moment.clicked(false, true));
-        moment.go_on(0.1, true);
-        assert!(!moment.clicked(true, true), "it is on its way already");
+        assert!(card(&showing, AREA).distance(AREA) < 0.1);
     }
 
     #[test]
@@ -421,9 +275,9 @@ mod tests {
     #[test]
     fn only_a_stolen_agenda_is_torn_and_it_can_be_read_in_between() {
         let torn = |side, after| {
-            let mut moment = Moment::new(side, String::new());
-            moment.go_on(after, false);
-            moment.torn()
+            let mut showing = show(String::new());
+            showing.go_on(after, false);
+            super::torn(side, &showing)
         };
         assert!(torn(Side::Runner, 0.1) > 0.8);
         assert_eq!(torn(Side::Runner, 1.1), 0.0);

@@ -16,6 +16,7 @@ use icebreach_play::{
     Beside, Landing, Lesson, Level, Log, Outcome, Players, Runner, Scripted, Session, Step, Story,
 };
 
+use crate::damage;
 use crate::decks::Act;
 use crate::drag::Dropped;
 use crate::layout::Layout;
@@ -679,7 +680,7 @@ impl Table {
                 if beat.kind == BeatKind::Discarded {
                     0.5
                 } else {
-                    1.5
+                    damage::lasts(beat)
                 }
             }
             (BeatKind::TagsTaken, _) => {

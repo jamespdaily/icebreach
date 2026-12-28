@@ -24,6 +24,7 @@
 //! - `core 2` shows that much core damage, and `tags 1` that many tags
 //! - `steal offworld_office` and `score offworld_office` show that agenda going to
 //!   a score area
+//! - `damage net 2` does that to the cards in the grip, without the rules
 //! - `publicity 1` shows that much bad publicity
 //! - `grip 9` shows that many cards in the grip
 //! - `>-5,1,0` points the mouse at a place on the table, and `!` clicks there
@@ -48,7 +49,7 @@ use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorMoved, WindowEvent};
 
-use icebreach_engine::{Side, cards};
+use icebreach_engine::{DamageKind, Side, cards};
 use icebreach_play::show::{Beat, BeatKind};
 use icebreach_play::{Lesson, Matchup};
 
@@ -268,6 +269,30 @@ pub fn drive(
         table.scene.core_damage = amount.parse().unwrap_or(0);
     } else if let Some(amount) = step.strip_prefix("tags ") {
         table.scene.tags = amount.parse().unwrap_or(0);
+    } else if let Some((kind, amount)) = step
+        .strip_prefix("damage ")
+        .and_then(|it| it.split_once(' '))
+    {
+        let kind = match kind {
+            "net" => DamageKind::Net,
+            "meat" => DamageKind::Meat,
+            _ => DamageKind::Core,
+        };
+        let amount: u32 = amount.parse().unwrap_or(1);
+        let scene = &mut table.scene;
+        let hit = scene.hand.len().min(amount as usize);
+        let cards: Vec<_> = scene.hand.drain(..hit).map(|card| card.name).collect();
+        scene.heap.extend(&cards);
+        if kind == DamageKind::Core {
+            scene.core_damage += amount;
+        }
+        commands.write_message(Happened(Beat {
+            kind: BeatKind::Damage(kind),
+            runner: true,
+            amount,
+            cards,
+            ..Beat::default()
+        }));
     } else if let Some((how, agenda)) = step.split_once(' ')
         && matches!(how, "steal" | "score")
         && let Some(agenda) = cards::find(agenda)

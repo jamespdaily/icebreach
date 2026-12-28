@@ -130,8 +130,10 @@ impl Corner {
     }
 }
 
+/// How wide a card in the player's hand is.
+pub const HAND_WIDTH: f32 = 1.05;
 /// How large a portrait is.
-const PORTRAIT: f32 = 1.14;
+pub const PORTRAIT: f32 = 1.14;
 
 /// Where the Runner's cards, the Corp's and the net between them meet.
 const RUNNERS_NET: f32 = -0.06;
@@ -501,7 +503,7 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
     let rig = rig(&scene.rig, layout);
     places.extend(on_rig(&scene.rig, &rig));
     places.extend(rig);
-    places.extend(hand(&scene.hand, Grip::of(scene), layout));
+    places.extend(hand(scene, layout));
     if scene.you == Side::Corp {
         places.extend(grip(scene.grip));
     }
@@ -836,15 +838,45 @@ fn rig(cards: &[CardShown], layout: &Layout) -> Vec<Place> {
     places
 }
 
-fn hand(cards: &[CardShown], grip: Grip, layout: &Layout) -> Vec<Place> {
-    let places = match grip {
-        Grip::Laid => laid(cards.len(), layout.you),
-        Grip::Fan => layout.fan(cards.len(), layout.hand_y),
-        Grip::Low => layout.fan(cards.len(), layout.hand_y - layout.lower),
-    };
-    cards
+/// How many places in the player's hand core damage has burnt out, for as many as
+/// can be told apart.
+fn burnt_out(scene: &Scene) -> usize {
+    if scene.you == Side::Runner && Grip::of(scene) != Grip::Laid {
+        (scene.core_damage as usize).min(5)
+    } else {
+        0
+    }
+}
+
+/// Every place in the player's hand, with those that are burnt out at its end.
+fn held(scene: &Scene, layout: &Layout) -> Vec<Place> {
+    let count = scene.hand.len() + burnt_out(scene);
+    match Grip::of(scene) {
+        Grip::Laid => laid(count, layout.you),
+        Grip::Fan => layout.fan(count, layout.hand_y),
+        Grip::Low => layout.fan(count, layout.hand_y - layout.lower),
+    }
+}
+
+/// The places in the Runner's hand that no card can have any more. They lie under
+/// those that can.
+pub fn burnt(scene: &Scene) -> Vec<Place> {
+    let layout = Layout::of(scene.you);
+    let places = held(scene, layout).into_iter().skip(scene.hand.len());
+    places
+        .enumerate()
+        .map(|(i, place)| Place {
+            height: HELD - 0.02 * (i + 1) as f32,
+            ..place
+        })
+        .collect()
+}
+
+fn hand(scene: &Scene, layout: &Layout) -> Vec<Place> {
+    scene
+        .hand
         .iter()
-        .zip(places)
+        .zip(held(scene, layout))
         .map(|(card, place)| Place {
             key: card.id.clone(),
             name: Some(card.name),
@@ -878,7 +910,7 @@ impl Layout {
     /// A fan bends as much however many cards are in it, so that a large one does
     /// not curl up. Each card lies clear above the one to its left.
     pub fn fan(&self, count: usize, y: f32) -> Vec<Place> {
-        const WIDTH: f32 = 1.05;
+        const WIDTH: f32 = HAND_WIDTH;
         const ABOVE: f32 = 0.02;
         let (left, right) = self.hand;
         let gaps = (count as f32 - 1.0).max(1.0);
@@ -1217,6 +1249,25 @@ mod tests {
         }
         let runner = Layout::of(Side::Runner);
         assert!(runner.hand.1 < runner.stack.x - runner.pile / 2.0);
+    }
+
+    #[test]
+    fn core_damage_burns_places_out_of_the_hand() {
+        let mut scene = Scene::empty(Side::Runner, None, None);
+        scene.hand = (0..3).map(|i| named(i, "Program")).collect();
+        let whole = hand(&scene, Layout::of(Side::Runner));
+        assert!(burnt(&scene).is_empty());
+        scene.core_damage = 2;
+        let left = hand(&scene, Layout::of(Side::Runner));
+        let gone = burnt(&scene);
+        assert_eq!((left.len(), gone.len()), (3, 2));
+        assert!(left[0].at.x < whole[0].at.x);
+        for slot in &gone {
+            assert!(slot.at.x > left[2].at.x && slot.height < left[2].height);
+        }
+        // The Corp's own hand is not the one that was hurt.
+        scene.you = Side::Corp;
+        assert!(burnt(&scene).is_empty());
     }
 
     #[test]

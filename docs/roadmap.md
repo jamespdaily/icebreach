@@ -107,9 +107,10 @@ need no graphics card or connection for it.
 6. **Why not?** Built: trying something the rules do not allow says why, next
    to the card or the server.
 7. **Sound, and bigger moments for steals and scores.** Built: sounds for what
-   happens on the table, a hum behind it that tightens during a run, and a
-   show in the colours of whoever steals or scores an agenda. Idea: sounds that
-   suit each faction.
+   happens on the table, a hum behind it that tightens during a run, a
+   show in the colours of whoever steals or scores an agenda, and one for each
+   kind of damage, where core damage leaves a scar on the Runner and burns a
+   place out of the grip. Idea: sounds that suit each faction.
 8. **Boards for the other factions, a web version.** *Ideas.*
 
 ## Features to come

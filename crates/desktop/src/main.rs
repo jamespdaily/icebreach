@@ -15,6 +15,7 @@ mod check;
 mod choices;
 mod console;
 mod counters;
+mod damage;
 mod decklist;
 mod decks;
 mod drag;
@@ -39,6 +40,7 @@ mod saves;
 mod scene;
 mod settings;
 mod shafts;
+mod showing;
 mod sound;
 mod table;
 mod theme;
@@ -130,6 +132,8 @@ fn main() -> AppExit {
         choices::plugin,
         menu::plugin,
         moment::plugin,
+        showing::plugin,
+        damage::plugin,
         result::plugin,
         sound::plugin,
     ))
@@ -174,7 +178,7 @@ fn main() -> AppExit {
     .add_message::<game::Finished>()
     .add_message::<Pick>()
     .add_message::<drag::Dropped>()
-    .add_systems(Startup, (look, hud::set_up))
+    .add_systems(Startup, look)
     .add_systems(
         Update,
         (
@@ -267,7 +271,6 @@ fn main() -> AppExit {
                 hud::say_landing,
                 hud::cover,
                 why_not::tell,
-                hud::hurt,
                 banner::announce,
                 banner::unfold,
                 hud::pop,
@@ -299,14 +302,13 @@ fn asset_folder() -> String {
     beside.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/assets").to_owned())
 }
 
-/// The camera hangs straight above the middle and never moves.
+/// The camera hangs straight above the middle.
 fn look(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
         Hdr,
         Projection::from(PerspectiveProjection::default()),
-        Transform::from_translation(table::at(0.0, 0.0, table::CAMERA))
-            .looking_at(Vec3::ZERO, Vec3::NEG_Z),
+        table::overhead(),
         // Colours come out as they were painted.
         Tonemapping::None,
         // Only what is brighter than white glows, or everything would be hazy.

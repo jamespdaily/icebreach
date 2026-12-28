@@ -139,6 +139,27 @@ impl Shape {
         self
     }
 
+    /// A crack through these points, this wide in its middle and with sharp ends.
+    pub fn crack(mut self, points: &[(f32, f32)], width: f32) -> Self {
+        let points: Vec<Vec2> = points.iter().map(|&at| at.into()).collect();
+        let last = points.len() - 1;
+        let mut row = |side: f32| -> Vec<u32> {
+            points
+                .iter()
+                .enumerate()
+                .map(|(i, &at)| {
+                    let along = points[(i + 1).min(last)] - points[i.saturating_sub(1)];
+                    let sharp = if i == 0 || i == last { 0.0 } else { 0.5 };
+                    let at = at + along.normalize_or_zero().perp() * side * width * sharp;
+                    self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, Vec2::splat(0.5))
+                })
+                .collect()
+        };
+        let (left, right) = (row(-1.0), row(1.0));
+        self.join(&right, &left);
+        self
+    }
+
     /// A hexagon standing on a corner, 1 from its middle to each. It shows the
     /// part of a picture around `middle`, `reach` to each corner.
     pub fn hexagon(mut self, middle: Vec2, reach: Vec2) -> Self {
