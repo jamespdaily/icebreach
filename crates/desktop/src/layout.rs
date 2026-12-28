@@ -97,6 +97,8 @@ pub struct Layout {
     /// Ice that is being faced stands to the right of lanes this far to the left,
     /// and to the left of the others, and this high.
     pub hologram: (f32, f32),
+    /// How high it stands where it would cover what both sides have.
+    pub hologram_aside: f32,
     /// The goal of a lesson, in pixels from the right.
     pub goal: f32,
     /// The lower left corner of hints about servers and cards, on a side with only
@@ -178,6 +180,7 @@ static RUNNERS: Layout = Layout {
     saying: 8.0,
     words: 57.0,
     hologram: (-0.8, 1.12),
+    hologram_aside: 1.96,
     goal: 18.0,
     hints: None,
     // Right of the rig.
@@ -217,6 +220,7 @@ static CORPS: Layout = Layout {
     saying: 92.0,
     words: 41.0,
     hologram: (-0.9, -0.32),
+    hologram_aside: -1.18,
     // Past the stack and the heap.
     goal: 336.0,
     // Under what there is to choose from.

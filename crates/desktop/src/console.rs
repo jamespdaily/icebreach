@@ -84,8 +84,11 @@ fn console(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen: 
 
             let l = pen.letters;
             // It fades out to the right, and what is counted there stays readable.
-            let hurt = side == Side::Runner && scene.core_damage > 0;
-            let end = if hurt { 110.0 } else { 20.0 };
+            let longer = match side {
+                Side::Runner => scene.core_damage > 0,
+                Side::Corp => scene.board.bad_publicity > 0,
+            };
+            let end = if longer { 110.0 } else { 20.0 };
             let mut line = console.spawn(side_by_side(
                 20.0,
                 Node {
