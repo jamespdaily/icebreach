@@ -4,6 +4,36 @@ What is planned, in rough order. Two tracks take turns, so that there is
 regularly something new to play. Anything marked *idea* has been talked about
 and not agreed on.
 
+## 1.0
+
+The version that can be called complete: both sides are good to play from the
+first lesson to the last card, nothing in it is half done, and everything later
+is added on top. It is not a public release, which has conditions of its own
+under "Fixed points".
+
+In the game already: both sides, the nine current sets, the rules with undo and
+"Why not?", three difficulty levels, seven lessons, the deck editor with its
+helper and tests, published decks, saving, the log, the result, sound and the
+shows for big moments.
+
+Still to do, in this order:
+
+1. **Crash reports and settings.** A crash leaves a file that says what happened.
+   Settings for the speed of the game, for less flashing and for full screen,
+   which is only on F11 now.
+2. **Played through on Windows**, as both sides and at every difficulty, with what
+   turns up put right.
+3. **Balance pass** over the decks that come with the game, and Easy, Normal and
+   Hard checked by how they feel to a person.
+4. **Ante Up**, once its data is out, with the opponent trained again.
+5. **Last pass**: a version number and the credits in the game, a saved game from
+   an older version either goes on or says why it cannot, and only fixes from
+   then on.
+
+Not in 1.0: puzzles, which come first after it, then game review and advice. The
+rest of "Features to come", signing in to NetrunnerDB, and versions for phones,
+Macs and the web come later.
+
 ## The opponent
 
 1. **A Corp that judges with the network.** In the game. On 509 deals with decks
