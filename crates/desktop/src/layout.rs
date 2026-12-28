@@ -19,7 +19,11 @@ pub const CARD: f32 = 1.397;
 /// Height of a piece of ice, which lies sideways, for a width of 1.
 pub const ICE: f32 = 1.0 / CARD;
 /// How wide a server is while there is room.
-pub const WIDEST: f32 = 1.6;
+pub const WIDEST: f32 = 2.0;
+/// The most room the Corp's own ice takes, as a line that says what it is.
+pub const STRIP: Vec2 = Vec2::new(1.78, 0.407);
+/// How much of that is its picture.
+pub const STRIP_ART: f32 = 0.415;
 /// How high the player's cards are held above the table.
 pub const HELD: f32 = 0.4;
 /// Where a card is held up for everyone to see.
@@ -36,6 +40,8 @@ pub struct Corner {
     /// Where the credits come out from behind it, and the middle of the number.
     pub console: Vec2,
     pub credits: Vec2,
+    /// The first agenda this side has.
+    agendas: Vec2,
 }
 
 /// The table as one side sees it.
@@ -75,9 +81,7 @@ pub struct Layout {
     lower: f32,
     pub runner: Corner,
     pub corp: Corner,
-    /// The first agenda each side has, and the first operation that stays in play.
-    stolen: Vec2,
-    scored: Vec2,
+    /// The first operation that stays in play.
     lasting: Vec2,
     /// What ends the turn or goes on, at the end of the net.
     pub key: Vec2,
@@ -131,6 +135,7 @@ impl Corner {
             portrait: Vec2::new(-6.4, y),
             console: Vec2::new(-5.88, y + 0.30),
             credits: Vec2::new(-5.59, y + 0.08),
+            agendas: Vec2::new(-3.95, y + 0.10),
         }
     }
 }
@@ -152,13 +157,13 @@ static RUNNERS: Layout = Layout {
     inwards: 1.0,
     runner_place: (-2.178, 4.237),
     corp_place: (2.044, 4.504),
-    servers: (-4.3, 6.85),
+    servers: (-3.34, 6.85),
     ice: (2.09, 0.84),
     root_y: 3.10,
     root: 0.77,
     names: 0.28,
-    // Right of what both sides have, and left of the stolen agendas.
-    rig: (-3.72, 4.85),
+    // Right of what both sides have, and left of the keys.
+    rig: (-3.3, 5.7),
     rig_y: -1.32,
     rig_widest: (1.08, 0.76),
     rig_rows: (0.58, -0.56),
@@ -170,11 +175,9 @@ static RUNNERS: Layout = Layout {
     lower: 0.5,
     runner: Corner::near(RUNNERS_NET),
     corp: Corner::far(RUNNERS_NET),
-    stolen: Vec2::new(5.2, -2.1),
-    scored: Vec2::new(-6.6, 1.9),
-    lasting: Vec2::new(-5.0, 1.9),
+    lasting: Vec2::new(-5.0, 1.95),
     key: Vec2::new(6.24, RUNNERS_NET - 0.08),
-    lines: Vec2::new(-6.9, -1.85),
+    lines: Vec2::new(-6.9, -2.2),
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
     saying: 8.0,
@@ -193,12 +196,12 @@ static CORPS: Layout = Layout {
     inwards: -1.0,
     runner_place: (2.044, 4.237),
     corp_place: (-1.375, 5.25),
-    servers: (-3.75, 4.4),
-    ice: (-1.02, 0.40),
+    servers: (-3.34, 5.9),
+    ice: (-1.163, 0.615),
     root_y: -2.044,
     root: 0.785,
     names: 0.96,
-    rig: (-4.1, 4.25),
+    rig: (-3.3, 4.7),
     rig_y: 2.33,
     rig_widest: (0.86, 0.60),
     rig_rows: (0.45, -0.45),
@@ -210,11 +213,10 @@ static CORPS: Layout = Layout {
     lower: 0.25,
     runner: Corner::far(CORPS_NET),
     corp: Corner::near(CORPS_NET),
-    stolen: Vec2::new(-6.6, 3.2),
-    scored: Vec2::new(5.95, -0.95),
-    lasting: Vec2::new(5.1, -0.95),
+    // Right of the player's hand.
+    lasting: Vec2::new(6.4, -2.6),
     key: Vec2::new(6.24, CORPS_NET),
-    lines: Vec2::new(-6.9, -0.6),
+    lines: Vec2::new(-6.9, -0.9),
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
     saying: 92.0,
@@ -239,6 +241,8 @@ pub enum Zone {
     Stolen,
     Heap,
     Ice,
+    /// The Corp's own ice, as a line that says what it is.
+    Strip,
     Root,
     /// One of the cards in HQ or the grip, from behind, or what stands for HQ on
     /// the Corp's own side.
@@ -253,7 +257,11 @@ pub enum Zone {
 impl Zone {
     /// Whether cards are installed here.
     pub fn is_installed(self) -> bool {
-        matches!(self, Self::Rig | Self::Hosted | Self::Ice | Self::Root)
+        matches!(self, Self::Rig | Self::Hosted | Self::Root) || self.is_ice()
+    }
+
+    pub fn is_ice(self) -> bool {
+        matches!(self, Self::Ice | Self::Strip)
     }
 }
 
@@ -282,6 +290,15 @@ impl Place {
     pub const fn is_unseen(&self) -> bool {
         self.name.is_none() || self.hidden
     }
+
+    /// How much of the table it covers while it lies straight.
+    pub fn size(&self) -> Vec2 {
+        match self.zone {
+            Zone::Ice => Vec2::new(self.width, self.width * ICE),
+            Zone::Strip => Vec2::new(self.width, STRIP.y),
+            _ => Vec2::new(self.width, self.width * CARD),
+        }
+    }
 }
 
 /// One server's strip of the table.
@@ -291,20 +308,60 @@ pub struct Lane {
     pub width: f32,
 }
 
-/// How wide ice is in a lane this wide.
-pub fn ice_width(lane: Lane) -> f32 {
-    (lane.width - 0.2).min(1.04)
-}
-
 impl Layout {
-    /// The right end of the clicks left, under what the player has.
+    /// The left end of the clicks left, under what the player has.
     pub fn clicks(&self) -> Vec2 {
-        Vec2::new(-4.3, self.net - 1.46)
+        Vec2::new(-5.77, self.net - 1.46)
+    }
+
+    /// The right edge of what both sides have, with any agendas.
+    pub fn beside_numbers(&self) -> f32 {
+        self.runner.agendas.x + MOST_BESIDE + AGENDA / 2.0
+    }
+
+    /// The height of the names of servers, under their cards while the player's own
+    /// lie over the middle of the table.
+    pub fn names_for(&self, grip: Grip) -> f32 {
+        match grip {
+            Grip::Laid => self.root_y - self.root * CARD / 2.0 - 0.18,
+            _ => self.names,
+        }
+    }
+
+    /// The right end of the label that counts the player's hand, by its left end.
+    pub fn hand_label(&self, scene: &Scene) -> Vec2 {
+        let held = held(scene, self);
+        let left = held.first().map_or(0.0, |card| card.at.x);
+        let low = match Grip::of(scene) {
+            Grip::Low => self.lower,
+            _ => 0.0,
+        };
+        let top = self.hand_y - low + HAND_WIDTH * CARD / 2.0;
+        Vec2::new(left - HAND_WIDTH / 2.0 - 0.12, top - 0.25)
+    }
+
+    /// How large ice is in a lane this wide.
+    pub fn ice_size(&self, lane: Lane) -> Vec2 {
+        let room = lane.width - 0.2;
+        match self.you {
+            Side::Runner => Vec2::new(1.0, ICE) * room.min(1.04),
+            Side::Corp => STRIP.with_x(room.min(STRIP.x)),
+        }
+    }
+
+    /// The left end of the line saying what is wrong with the player: tags, core
+    /// damage or bad publicity.
+    pub fn troubles(&self) -> Vec2 {
+        Vec2::new(-6.9, self.clicks().y - 0.38)
     }
 
     /// The lower edge of everything the player has.
-    pub fn under_clicks(&self) -> f32 {
-        self.clicks().y - 0.16
+    pub fn under_numbers(&self, scene: &Scene) -> f32 {
+        if is_troubled(scene, self.you) {
+            self.troubles().y - 0.16
+        } else {
+            self.clicks().y - 0.16
+        }
     }
 
     /// The right end of a hint about the key that ends the turn, level with it.
@@ -328,20 +385,28 @@ impl Layout {
         match self.you {
             Side::Runner => {
                 /// The middle of them, while there is room.
-                const MIDDLE: f32 = -0.4;
+                const MIDDLE: f32 = 0.2;
                 let shown = of.max(4) as f32;
                 let width = ((right - left) / shown).min(WIDEST);
                 let across = width * shown;
-                let first = (MIDDLE - across / 2.0).min(right - across).max(left);
+                // Where there is room beside the ice, only that has to stay clear.
+                let blank = (width - self.ice_size(Lane { x: 0.0, width }).x) / 2.0;
+                let first = (MIDDLE - across / 2.0).min(right - across);
+                let first = first.max(left - blank);
                 Lane {
                     x: first + width * (number as f32 + 0.5),
                     width,
                 }
             }
             Side::Corp => {
-                let width = ((right - left) / (of + 1) as f32).min(WIDEST);
+                /// The same, with the room for one more.
+                const MIDDLE: f32 = 1.02;
+                let shown = (of + 1) as f32;
+                let width = ((right - left) / shown).min(WIDEST);
+                let across = width * shown;
+                let last = (MIDDLE + across / 2.0).max(left + across).min(right);
                 Lane {
-                    x: right - width * (number as f32 + 0.5),
+                    x: last - width * (number as f32 + 0.5),
                     width,
                 }
             }
@@ -364,14 +429,17 @@ impl Layout {
     /// Where a piece of ice lies. The innermost is number 0.
     pub fn ice_y(&self, lane: Lane, number: usize, of: usize) -> f32 {
         let (first, last) = self.ice;
-        let height = ice_width(lane) * ICE;
+        let gap = match self.you {
+            Side::Runner => 0.09,
+            Side::Corp => 0.037,
+        };
         let room = (last - first).abs() / (of as f32 - 1.0).max(1.0);
-        first - self.inwards * (height + 0.09).min(room) * number as f32
+        first - self.inwards * (self.ice_size(lane).y + gap).min(room) * number as f32
     }
 
     /// The edge of a piece of ice that a run comes up against.
     pub fn ice_front(&self, lane: Lane, number: usize, of: usize) -> f32 {
-        self.ice_y(lane, number, of) - self.inwards * ice_width(lane) * ICE / 2.0
+        self.ice_y(lane, number, of) - self.inwards * self.ice_size(lane).y / 2.0
     }
 
     /// Where a run ends in a server.
@@ -420,11 +488,10 @@ impl Layout {
         let server = number.map(|number| &servers[number]);
         if spot.ice {
             let count = server.map_or(0, |server| server.ice.len());
-            let width = ice_width(lane);
             return Slot {
                 lane,
                 at: Vec2::new(lane.x, self.ice_y(lane, count, count + 1)),
-                size: Vec2::new(width, width * ICE),
+                size: self.ice_size(lane),
             };
         }
         Slot {
@@ -541,17 +608,7 @@ pub fn places(scene: &Scene) -> Vec<Place> {
         width: PORTRAIT,
         turn: 0.0,
     });
-    places.extend(scene.stolen.iter().enumerate().map(|(i, &name)| Place {
-        key: agenda_key(Side::Runner, i),
-        name: Some(name),
-        hidden: false,
-        side: Side::Corp,
-        zone: Zone::Stolen,
-        at: layout.stolen + Vec2::X * (beside(scene.stolen.len()) * i as f32),
-        height: 0.03 * i as f32,
-        width: 0.56,
-        turn: 0.0,
-    }));
+    places.extend(agendas(Side::Runner, &scene.stolen, layout));
     let fresh = scene.heap.len().saturating_sub(3);
     places.extend(
         scene
@@ -633,9 +690,43 @@ fn grip(count: usize) -> Vec<Place> {
         .collect()
 }
 
-/// How far apart agendas lie, so that any number of them fit by a portrait.
+/// How wide the agendas of each side are.
+const AGENDA: f32 = 0.55;
+/// How far the last can be from the first.
+const MOST_BESIDE: f32 = 0.33;
+
+/// How far apart agendas lie, so that any number of them fit between the numbers
+/// of a side and the servers.
 fn beside(count: usize) -> f32 {
-    (0.6 / (count as f32 - 1.0).max(1.0)).min(0.24)
+    (MOST_BESIDE / (count as f32 - 1.0).max(1.0)).min(0.2)
+}
+
+/// The agendas of a side, fanned out by its points.
+fn agendas(side: Side, names: &[Name], layout: &Layout) -> Vec<Place> {
+    let middle = (names.len() as f32 - 1.0) / 2.0;
+    let place = |(i, &name)| Place {
+        key: agenda_key(side, i),
+        name: Some(name),
+        hidden: false,
+        side: Side::Corp,
+        zone: match side {
+            Side::Runner => Zone::Stolen,
+            Side::Corp => Zone::Scored,
+        },
+        at: layout.corner(side).agendas + Vec2::X * (beside(names.len()) * i as f32),
+        height: 0.03 * i as f32,
+        width: AGENDA,
+        turn: 0.05 * (middle - i as f32).clamp(-1.0, 1.0),
+    };
+    names.iter().enumerate().map(place).collect()
+}
+
+/// Whether there is something wrong with a side that is told beside its numbers.
+pub fn is_troubled(scene: &Scene, side: Side) -> bool {
+    match side {
+        Side::Runner => scene.tags + scene.core_damage > 0,
+        Side::Corp => scene.board.bad_publicity > 0,
+    }
 }
 
 /// How the player holds their cards.
@@ -665,20 +756,25 @@ impl Grip {
 /// its name, which runs down the right side.
 fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
     on.iter()
-        .filter(|place| place.zone == Zone::Ice)
+        .filter(|place| place.zone.is_ice())
         .flat_map(|ice| {
             let here = cards
                 .iter()
                 .filter(|card| card.host.as_ref() == Some(&ice.key));
             here.enumerate().map(|(i, card)| {
-                let width = ice.width * 0.34;
+                let (width, first) = match ice.zone {
+                    // Over the picture, clear of the words.
+                    Zone::Strip => (STRIP.y / CARD * 0.94, (STRIP_ART - ice.width) / 2.0),
+                    _ => (ice.width * 0.34, 0.21 * ice.width),
+                };
+                let step = if ice.zone == Zone::Strip { 0.09 } else { -0.26 };
                 Place {
                     key: card.id.clone(),
                     name: Some(card.name),
                     hidden: false,
                     side: side_of(card.name),
                     zone: Zone::Hosted,
-                    at: ice.at + Vec2::new(0.38 * ice.width - width / 2.0 - 0.26 * i as f32, 0.0),
+                    at: ice.at + Vec2::X * (first + step * i as f32),
                     height: ice.height + 0.05 + 0.02 * i as f32,
                     width,
                     turn: 0.0,
@@ -921,11 +1017,12 @@ fn hand(scene: &Scene, layout: &Layout) -> Vec<Place> {
         .collect()
 }
 
-/// Side by side and large enough to read, over the middle of the table and clear
-/// of the scores.
+/// Side by side and large enough to read, between the portraits and what there is
+/// to choose from.
 fn laid(count: usize, side: Side) -> Vec<Place> {
     const GAP: f32 = 0.12;
-    let step = (8.0 / count.max(1) as f32).min(1.48 + GAP);
+    const MIDDLE: f32 = -0.75;
+    let step = (6.7 / count.max(1) as f32).min(1.22 + GAP);
     let middle = (count as f32 - 1.0) / 2.0;
     (0..count)
         .map(|i| Place {
@@ -934,7 +1031,7 @@ fn laid(count: usize, side: Side) -> Vec<Place> {
             hidden: false,
             side,
             zone: Zone::Hand,
-            at: Vec2::new((i as f32 - middle) * step, -0.5),
+            at: Vec2::new(MIDDLE + (i as f32 - middle) * step, -0.35),
             height: 2.6,
             width: step - GAP,
             turn: 0.0,
@@ -1014,17 +1111,7 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
         width: 0.5,
         turn: 0.0,
     }));
-    places.extend(board.scored.iter().enumerate().map(|(i, &name)| Place {
-        key: agenda_key(Side::Corp, i),
-        name: Some(name),
-        hidden: false,
-        side: Side::Corp,
-        zone: Zone::Scored,
-        at: layout.scored + Vec2::X * (beside(board.scored.len()) * i as f32),
-        height: 0.03 * i as f32,
-        width: 0.56,
-        turn: 0.0,
-    }));
+    places.extend(agendas(Side::Corp, &board.scored, layout));
     let (root, root_y) = (layout.root, layout.root_y);
     let lanes = layout.lanes(board.servers.len());
     for (server, lane) in board.servers.iter().zip(lanes) {
@@ -1033,10 +1120,13 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
             name: piece.ice.as_ref().map(|ice| ice.name),
             hidden: piece.ice.is_some() && !piece.faceup,
             side: Side::Corp,
-            zone: Zone::Ice,
+            zone: match layout.you {
+                Side::Runner => Zone::Ice,
+                Side::Corp => Zone::Strip,
+            },
             at: Vec2::new(lane.x, layout.ice_y(lane, i, server.ice.len())),
             height: 0.012 * i as f32,
-            width: ice_width(lane),
+            width: layout.ice_size(lane).x,
             turn: 0.0,
         }));
         let middle = (server.root.len() as f32 - 1.0) / 2.0;
@@ -1327,16 +1417,23 @@ mod tests {
         // The edge of the picture.
         let edge = 960.0 / 135.0;
         for count in 1..=7 {
-            let reach = beside(count) * (count as f32 - 1.0) + 0.28;
-            assert!(corps.scored.x + reach < edge, "scored: {count}");
-            assert!(runners.scored.x + reach < runners.lasting.x - 0.28);
-            assert!(runners.stolen.x + reach < edge, "stolen: {count}");
-            assert!(corps.stolen.x + reach < corps.rig.0, "stolen: {count}");
+            let reach = beside(count) * (count as f32 - 1.0) + AGENDA / 2.0;
+            for layout in [runners, corps] {
+                for corner in [&layout.runner, &layout.corp] {
+                    // Right of the credits, and left of cards that are played.
+                    assert!(corner.agendas.x - AGENDA / 2.0 > corner.console.x + 1.59);
+                    assert!(corner.agendas.x + reach < layout.rig.0, "{count}");
+                    let ice = |of| layout.lane(if layout.inwards > 0.0 { 0 } else { of }, of);
+                    for lane in (3..=8).map(ice) {
+                        let left = lane.x - layout.ice_size(lane).x / 2.0;
+                        assert!(corner.agendas.x + reach < left, "{count} at {left}");
+                    }
+                }
+            }
         }
-        assert!(runners.rig.1 < runners.stolen.x - 0.28);
-        assert!(corps.servers.1 < corps.lasting.x - 0.28);
-        assert!(corps.lasting.x + 0.28 < corps.scored.x - 0.28);
-        assert!(runners.lasting.x + 0.28 < runners.servers.0);
+        assert!(corps.hand.1 < corps.lasting.x - 0.25);
+        assert!(corps.lasting.x + 0.25 < edge);
+        assert!(runners.lasting.x + 0.25 < runners.servers.0);
     }
 
     #[test]
@@ -1364,6 +1461,14 @@ mod tests {
             assert!(place.width * CARD <= ice.width * ICE);
         }
         assert_eq!(rig(&cards, BOTH[0]).len(), 1);
+        let strip = Place {
+            zone: Zone::Strip,
+            ..ice
+        };
+        for place in hosted(&cards, std::slice::from_ref(&strip)) {
+            assert!((place.at.x - strip.at.x).abs() + place.width / 2.0 <= strip.width / 2.0);
+            assert!(place.width * CARD <= STRIP.y);
+        }
     }
 
     #[test]
@@ -1413,9 +1518,10 @@ mod tests {
             for count in 3..12 {
                 for number in 0..count + more {
                     let lane = layout.lane(number, count);
+                    // Ice is the widest thing in one.
+                    let half = layout.ice_size(lane).x / 2.0;
                     assert!(
-                        lane.x + lane.width / 2.0 <= right + 0.001
-                            && lane.x - lane.width / 2.0 >= left - 0.001,
+                        lane.x + half <= right + 0.001 && lane.x - half >= left - 0.001,
                         "{number} of {count}"
                     );
                     let outside = |of| {
@@ -1439,7 +1545,7 @@ mod tests {
                     assert!(name > 0.12, "{:?}: {of} pieces reach {name}", layout.you);
                 }
                 let root = layout.root_y - layout.inwards * layout.root * CARD / 2.0;
-                let innermost = layout.ice.0 + layout.inwards * ice_width(lane) * ICE / 2.0;
+                let innermost = layout.ice.0 + layout.inwards * layout.ice_size(lane).y / 2.0;
                 assert!((root - innermost) * layout.inwards > 0.0);
             }
         }

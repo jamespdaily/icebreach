@@ -2,6 +2,7 @@
 //! made on the table itself.
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use icebreach_engine::{DamageKind, DecisionKind, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::{count, numbers_line, type_line};
@@ -12,7 +13,9 @@ use crate::console;
 use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
-use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, shown_to};
+use crate::layout::{
+    CARD, GRIP_COUNT_Y, Grip, Place, STRIP, STRIP_ART, Zone, agenda_key, is_troubled, shown_to,
+};
 use crate::lesson;
 use crate::likes::Stats;
 use crate::menu::spot_right;
@@ -57,6 +60,8 @@ pub enum Size {
     /// On keys, and what is happening.
     Strong,
     Words,
+    /// The names of small things.
+    Label,
     /// Labels and details.
     Small,
 }
@@ -72,6 +77,7 @@ impl Size {
             Self::Figure => 26.0,
             Self::Strong => 22.0,
             Self::Words => 20.0,
+            Self::Label => 17.0,
             Self::Small => 16.0,
         }
     }
@@ -91,7 +97,6 @@ pub struct Letters {
     pub agenda: Handle<Image>,
     advancement: Handle<Image>,
     virus: Handle<Image>,
-    pub core: Handle<Image>,
     hq: Handle<Image>,
     rd: Handle<Image>,
     archives: Handle<Image>,
@@ -118,7 +123,6 @@ impl FromWorld for Letters {
             agenda: symbol("agenda"),
             advancement: symbol("advancement"),
             virus: symbol("virus"),
-            core: symbol("core"),
             hq: symbol("hq"),
             rd: symbol("rd"),
             archives: symbol("archives"),
@@ -412,6 +416,9 @@ pub fn draw(
     servers(&mut commands, &table, l, pointed.as_deref());
     piles(&mut commands, &table, l);
     on_cards(&mut commands, &table, l);
+    if scene.you == Side::Corp {
+        own_ice(&mut commands, &table, l);
+    }
     if !table.caption.is_empty() && (busy || scene.run.is_none()) {
         commands.spawn((
             Redrawn,
@@ -471,10 +478,11 @@ fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<
     let board = &table.scene.board;
     let layout = table.layout();
     let strips = layout.lanes(board.servers.len());
+    let names = layout.names_for(Grip::of(&table.scene));
     for (server, lane) in board.servers.iter().zip(&strips) {
         let here = pointed == Some(server.name.as_str());
         let behind = |name| lane.x.abs() < shown_to(name) + 0.725;
-        let covered = Grip::of(&table.scene) == Grip::Laid || table.show.is_some_and(behind);
+        let covered = table.show.is_some_and(behind);
         // Whether to run on it is written there instead.
         let runs = table.you() == Side::Runner && table.about_server(&server.name).is_some();
         let asked = here && runs;
@@ -489,14 +497,26 @@ fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<
         };
         let cards = cards_in(board, &server.name);
         commands
-            .spawn((pinned(at(lane.x, layout.names, 0.0)), plate()))
+            .spawn((pinned(at(lane.x, names, 0.0)), plate()))
             .with_children(|row| {
                 l.pile(row, central, &server.name, cards);
+                if table.you() == Side::Corp && server.name == "HQ" {
+                    hand_limit(row, board.hand, table.scene.maximum_hand_size, l);
+                }
                 if board.mark.as_ref() == Some(&server.name) {
                     row.spawn(l.text("your mark", Size::Small, LIME));
                 }
             });
     }
+}
+
+/// How many cards the player may keep at the end of their turn, standing out while
+/// they hold more.
+fn hand_limit(row: &mut ChildSpawnerCommands, held: usize, limit: i32, l: &Letters) {
+    let over = i32::try_from(held).is_ok_and(|held| held > limit);
+    let colour = if over { WARNING } else { SOFT };
+    let limit = format!("max {limit}");
+    row.spawn(l.text(&limit, Size::Small, colour));
 }
 
 /// How many cards are in a central server, not counting its root.
@@ -537,7 +557,7 @@ pub struct OnCard(String);
 pub fn cover(
     raised: Res<Raised>,
     cards: Query<(&Card, &Transform, &Glide)>,
-    mut chips: Query<(&Pin, &OnCard, &mut Visibility)>,
+    mut chips: Query<(&mut Pin, &OnCard, Has<OnIce>, &mut Visibility)>,
 ) {
     let up = |card: &Card, glide: &Glide| card.place.zone == Zone::Show || glide.is_flying();
     let flying = cards.iter().filter(|(card, _, glide)| up(card, glide));
@@ -552,13 +572,21 @@ pub fn cover(
         (place.translation, (across.abs() + along.abs()).xz())
     });
     let above: Vec<_> = above.collect();
-    let covers = |spot| {
-        above
-            .iter()
-            .any(|(middle, size)| hides(*middle, *size, spot))
+    let covers = |spot, wide| {
+        let mut above = above.iter();
+        above.any(|(middle, size)| hides(*middle, *size + wide, spot))
     };
-    for (pin, on, mut seen) in &mut chips {
-        seen.set_if_neq(if covers(pin.0) || flying.contains(&on.0.as_str()) {
+    for (mut pin, on, on_ice, mut seen) in &mut chips {
+        if on_ice {
+            let mut cards = cards.iter();
+            let Some((_, ice, _)) = cards.find(|(card, ..)| card.place.key == on.0) else {
+                continue;
+            };
+            pin.0 = ice.translation;
+        }
+        // Not half of a line of words.
+        let wide = if on_ice { STRIP - 0.2 } else { Vec2::ZERO };
+        seen.set_if_neq(if covers(pin.0, wide) || flying.contains(&on.0.as_str()) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -588,6 +616,13 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         table.show.is_none() && facing.is_none_or(|run| run.server == server.name)
     };
     let servers = || scene.board.servers.iter().filter(in_sight);
+    // Everything about the Corp's own ice is written on it.
+    let ice = || {
+        let theirs = scene.you == Side::Runner;
+        servers()
+            .flat_map(|server| &server.ice)
+            .filter(move |_| theirs)
+    };
     let roots = servers().flat_map(|server| &server.root);
     let roots = roots.map(|card| {
         (
@@ -606,8 +641,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
             },
         )
     });
-    let ice = servers().flat_map(|server| &server.ice);
-    let ice = ice.map(|piece| {
+    let on_ice = ice().map(|piece| {
         let note = piece.note.clone();
         let advancement = counted(piece.advancement);
         (&piece.id, 0, advancement, piece.virus, 0, note)
@@ -633,7 +667,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
             note,
         )
     });
-    let counts = roots.chain(ice).chain(rig);
+    let counts = roots.chain(on_ice).chain(rig);
     let counts = counts.map(|(id, credits, advancement, virus, power, note)| {
         let on = [
             (counted(credits), Some(&l.credit), INK),
@@ -668,9 +702,8 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         place.zone == Zone::Root && others.any(after)
     };
     // What it costs to rez whatever is not, at the lower right if that can be seen.
-    let ice = servers().flat_map(|server| &server.ice);
     let roots = servers().flat_map(|server| &server.root);
-    let costs = ice.map(|ice| (&ice.id, ice.rez));
+    let costs = ice().map(|ice| (&ice.id, ice.rez));
     let costs = costs.chain(roots.map(|card| (&card.id, card.rez)));
     for (id, cost) in costs.filter_map(|(id, cost)| Some((id, cost?))) {
         let Some(place) = place_of(id) else { continue };
@@ -722,6 +755,118 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     }
 }
 
+/// The words on the Corp's own ice, which go wherever that goes.
+#[derive(Component)]
+pub struct OnIce;
+
+/// Writes on each piece of the Corp's own ice what it is, how strong, and what it
+/// costs to rez unless it is.
+fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
+    const PIXELS: f32 = HEIGHT / VIEW.y;
+    /// Too narrow for a kind, which the edge tells as well.
+    const NARROW: f32 = 1.4;
+    let scene = &table.scene;
+    let servers = &scene.board.servers;
+    for (server, lane) in servers.iter().zip(table.layout().lanes(servers.len())) {
+        let run = scene.run.as_ref();
+        let elsewhere = run.is_some_and(|run| run.server != server.name);
+        // The picture of the ice being faced stands there, or a card held up.
+        if table.show.is_some() || elsewhere && run.is_some_and(|run| run.at_ice) {
+            continue;
+        }
+        // As dark as the ice of servers that have no part in a run.
+        let ink = |colour: Color| colour.with_alpha(if elsewhere { 0.4 } else { 1.0 });
+        let wide = table.layout().ice_size(lane).x;
+        let ice_y = |number| table.layout().ice_y(lane, number, server.ice.len());
+        // How much of each still shows where the next one lies over it.
+        let seen = (ice_y(0) - ice_y(1)).abs().min(STRIP.y);
+        let crowded = seen < STRIP.y;
+        let (between, tall) = if crowded { (0.0, 1.0) } else { (1.0, 1.2) };
+        for piece in &server.ice {
+            let Some(ice) = &piece.ice else { continue };
+            let art = STRIP_ART * wide / STRIP.x;
+            let about = if !piece.note.is_empty() {
+                piece.note.clone()
+            } else if wide < NARROW {
+                format!("Strength {}", ice.strength)
+            } else {
+                format!("{} \u{b7} {}", ice.kind, ice.strength)
+            };
+            let line = || Node {
+                width: percent(100),
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            };
+            commands
+                .spawn((
+                    pinned(Vec3::ZERO),
+                    OnCard(piece.id.clone()),
+                    OnIce,
+                    Visibility::Hidden,
+                ))
+                .insert(Node {
+                    position_type: PositionType::Absolute,
+                    width: px(wide * PIXELS),
+                    height: px(STRIP.y * PIXELS),
+                    padding: UiRect {
+                        left: px(art * PIXELS + 13.0),
+                        right: px(9),
+                        bottom: px((STRIP.y - seen) * PIXELS),
+                        ..default()
+                    },
+                    border: UiRect::top(px(if crowded { 1.0 } else { 0.0 })),
+                    justify_content: JustifyContent::Center,
+                    overflow: Overflow::clip(),
+                    ..column(AlignItems::Stretch, between)
+                })
+                .insert(BorderColor::all(ink(SOFT).with_alpha(0.35)))
+                .with_children(|lines| {
+                    lines.spawn(side_by_side(4.0, line())).with_children(|row| {
+                        let name = l.text(ice.title, Size::Label, ink(INK));
+                        row.spawn((
+                            name,
+                            TextLayout::no_wrap(),
+                            LineHeight::RelativeToFont(tall),
+                        ));
+                        row.spawn(side_by_side(3.0, Node::default()))
+                            .with_children(|counters| {
+                                for (count, symbol, colour) in [
+                                    (piece.advancement, &l.advancement, WARNING),
+                                    (piece.virus, &l.virus, VIRUS),
+                                ] {
+                                    if count > 0 {
+                                        let count = count.to_string();
+                                        counters.spawn(l.symbol(symbol, 16.0, ink(colour)));
+                                        counters.spawn(l.text(&count, Size::Label, ink(colour)));
+                                    }
+                                }
+                            });
+                    });
+                    lines.spawn(side_by_side(4.0, line())).with_children(|row| {
+                        row.spawn((
+                            l.text(&about, Size::Small, ink(SOFT)),
+                            TextLayout::no_wrap(),
+                            LineHeight::RelativeToFont(tall),
+                        ));
+                        row.spawn(side_by_side(3.0, Node::default()))
+                            .with_children(|end| match piece.rez {
+                                Some(cost) => {
+                                    let cost = l.text(&cost.to_string(), Size::Label, ink(INK));
+                                    end.spawn((cost, LineHeight::RelativeToFont(tall)));
+                                    end.spawn(l.symbol(&l.credit, 15.0, ink(INK)));
+                                }
+                                None if piece.faceup => {
+                                    let rezzed = ink(light(TEAL));
+                                    end.spawn(l.text("Rezzed", Size::Small, rezzed));
+                                }
+                                None => {}
+                            });
+                    });
+                });
+        }
+    }
+}
+
 /// A number of counters, if there are any.
 fn counted(count: u32) -> String {
     match count {
@@ -748,6 +893,15 @@ fn piles(commands: &mut Commands, table: &Table, l: &Letters) {
         commands
             .spawn((pinned(at(0.0, GRIP_COUNT_Y, 0.0)), plate()))
             .with_children(|row| l.pile(row, None, "Grip", Some(scene.grip)));
+    } else if Grip::of(scene) != Grip::Laid {
+        let spot = layout.hand_label(scene);
+        commands
+            .spawn((pinned(at(spot.x, spot.y, 0.0)), plate()))
+            .insert(UiTransform::from_translation(Val2::percent(-100.0, -50.0)))
+            .with_children(|row| {
+                l.pile(row, None, "Grip", Some(scene.hand.len()));
+                hand_limit(row, scene.hand.len(), scene.maximum_hand_size, l);
+            });
     }
 }
 
@@ -842,8 +996,7 @@ pub fn look_closer(
     let Some((name, place, now, more)) = reading else {
         return;
     };
-    let tall = if place.zone == Zone::Ice { ICE } else { CARD };
-    let half = Vec2::new(place.width, place.width * tall) / 2.0;
+    let half = place.size() / 2.0;
     let corner = |way: Vec2| {
         let spot = place.at + half * way;
         let spot = camera
@@ -1002,7 +1155,7 @@ pub fn say_card(
                 } else {
                     auto()
                 },
-                width: px(480),
+                width: px(440),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(24), px(18)),
                 row_gap: px(12),
@@ -1011,7 +1164,8 @@ pub fn say_card(
             },
             BackgroundColor(PANEL.with_alpha(0.97)),
             BorderColor::all(light(TEAL)),
-            GlobalZIndex(9),
+            // Over a pile that is being looked through.
+            GlobalZIndex(10),
             Pickable::IGNORE,
         ))
         .with_children(|panel| {
@@ -1289,11 +1443,6 @@ fn explained(control: Control, table: &Table) -> Explained {
         ),
         Control::Credits => plain(credits, String::new()),
         Control::Clicks => {
-            let left = if corp {
-                scene.board.clicks
-            } else {
-                scene.clicks
-            };
             let deck = if corp { scene.board.deck } else { scene.deck };
             if can {
                 plain(
@@ -1302,7 +1451,7 @@ fn explained(control: Control, table: &Table) -> Explained {
                 )
             } else {
                 plain(
-                    format!("{} left", count(left as usize, "click")),
+                    format!("{} left", count(scene.clicks_left() as usize, "click")),
                     String::new(),
                 )
             }
@@ -1387,7 +1536,7 @@ fn ending_note(scene: &Scene, can: bool) -> String {
         return String::new();
     }
     if !can {
-        return match scene.clicks {
+        return match scene.clicks_left() {
             0 => String::new(),
             clicks => format!(
                 "You still have {} to spend",
@@ -1409,12 +1558,16 @@ fn ending_note(scene: &Scene, can: bool) -> String {
 
 /// Clear of every number that belongs to a side.
 fn by_console(table: &Table, side: Side) -> Vec3 {
-    let console = table.layout().corner(side).console;
-    if side == table.you() {
-        at(console.x + 1.0, table.layout().under_clicks() - 0.36, 0.0)
+    let (layout, scene) = (table.layout(), &table.scene);
+    let console = layout.corner(side).console;
+    let y = if side == table.you() {
+        layout.under_numbers(scene) - 0.36
+    } else if is_troubled(scene, side) {
+        console.y + 0.72
     } else {
-        at(console.x + 1.0, console.y + 0.36, 0.0)
-    }
+        console.y + 0.36
+    };
+    at(console.x + 1.0, y, 0.0)
 }
 
 /// Explains the number being pointed at.

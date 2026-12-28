@@ -22,8 +22,12 @@ fn over(under: vec4<f32>, colour: vec3<f32>, alpha: f32) -> vec4<f32> {
 
 // How far this is outside of the rounded edge of a card this wide.
 fn beyond_card(p: vec2<f32>, wide: f32) -> f32 {
-    let round = wide * 0.045;
-    let corner = abs(p) - vec2(wide, wide * TALL) * 0.5 + round;
+    return beyond_box(p, vec2(wide, wide * TALL), wide * 0.045);
+}
+
+// The same for anything of this size with corners this round.
+fn beyond_box(p: vec2<f32>, size: vec2<f32>, round: f32) -> f32 {
+    let corner = abs(p) - size * 0.5 + round;
     return length(max(corner, vec2(0.0))) + min(max(corner.x, corner.y), 0.0) - round;
 }
 

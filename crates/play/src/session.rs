@@ -1383,7 +1383,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         ..Shown::default()
     };
     match choice {
-        Choice::Keep => plain("Keep hand", ""),
+        Choice::Keep => plain("Keep hand", "Start the game"),
         Choice::Mulligan => plain(
             "Mulligan",
             "Shuffle your grip into your stack and draw 5 new cards. You must keep them.",

@@ -173,6 +173,18 @@ impl Shape {
         self
     }
 
+    /// A flat picture of which only the part around `middle` is there.
+    pub fn window(mut self, size: Vec2, middle: Vec2, reach: Vec2) -> Self {
+        let [a, b, c, d] = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
+            .map(Vec2::from)
+            .map(|way| {
+                let at = way * size / 2.0;
+                self.point(Vec3::new(at.x, 0.0, at.y), Vec3::Y, middle + way * reach)
+            });
+        self.indices.extend([a, b, c, c, b, d]);
+        self
+    }
+
     /// A flat band around that hexagon.
     pub fn hexagon_band(mut self, width: f32) -> Self {
         let mut row = |far: f32| -> Vec<u32> {

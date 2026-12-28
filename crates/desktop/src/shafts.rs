@@ -13,7 +13,7 @@ use icebreach_play::Beside;
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
 use crate::drag::Dragging;
 use crate::game::{Pick, Playback, Table};
-use crate::layout::{ICE, Layout, ice_width};
+use crate::layout::{ICE, Layout};
 use crate::mesh::Shape;
 use crate::run::Head;
 use crate::scene::SHAFTS;
@@ -284,9 +284,12 @@ pub fn glow_around(
         let run = table.scene.run.as_ref();
         let run = run.filter(|run| run.server == server.name);
         for (number, ice) in server.ice.iter().enumerate() {
-            let y = layout.ice_y(lane, number, count);
-            let place = Transform::from_translation(at(lane.x, y, -0.03))
-                .with_scale(Vec3::splat(ice_width(lane)));
+            let (y, size) = (layout.ice_y(lane, number, count), layout.ice_size(lane));
+            let place = Transform::from_translation(at(lane.x, y, -0.03)).with_scale(Vec3::new(
+                size.x,
+                1.0,
+                size.y / ICE,
+            ));
             let facing = run.is_some_and(|run| run.at_ice && run.ahead == number);
             // Nothing stops a run at ice with every subroutine broken.
             let open = run.is_some_and(|run| {

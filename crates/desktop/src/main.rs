@@ -34,6 +34,7 @@ mod mesh;
 mod moment;
 mod netrunnerdb;
 mod older;
+mod piles;
 mod places;
 mod report;
 mod result;
@@ -155,6 +156,7 @@ fn main() -> AppExit {
     .init_resource::<grid::Carried>()
     .init_resource::<settings::Open>()
     .init_resource::<log::Opened>()
+    .init_resource::<piles::Looking>()
     .init_resource::<log::Pointed>()
     .insert_resource(left)
     .insert_resource(shelf)
@@ -265,6 +267,7 @@ fn main() -> AppExit {
                 )
                     .chain(),
                 (log::draw, log::scroll, log::tell).chain(),
+                (piles::draw, piles::say).chain(),
                 choices::aim,
                 choices::light_up,
                 choices::light_subroutines,
@@ -360,6 +363,7 @@ fn keys(
     mut picks: MessageWriter<Pick>,
     mut settings: ResMut<settings::Open>,
     mut log: ResMut<log::Opened>,
+    mut looking: ResMut<piles::Looking>,
     dragging: Res<drag::Dragging>,
     mut bench: ResMut<decks::Bench>,
 ) {
@@ -379,6 +383,10 @@ fn keys(
     }
     if keys.just_pressed(KeyCode::Escape) {
         // It closes what is open, or opens the settings if nothing is.
+        if looking.0.is_some() && !settings.0 {
+            looking.0 = None;
+            return;
+        }
         if log.0 && table.on == Screen::Game && !settings.0 {
             log.0 = false;
             return;

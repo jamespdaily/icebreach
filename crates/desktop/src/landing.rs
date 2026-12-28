@@ -6,7 +6,7 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
 use crate::cards::Landed;
-use crate::layout::CARD;
+use crate::layout::{CARD, STRIP};
 use crate::mesh::Shape;
 use crate::theme::Theme;
 
@@ -14,6 +14,8 @@ use crate::theme::Theme;
 const LASTS: f32 = 0.6;
 /// How far it can get to each side of a card, by how wide that is.
 const REACH: f32 = 1.3;
+/// The same for the Corp's own ice, which is too low for so much light.
+const STRIP_REACH: f32 = 0.8;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<Wave>::default())
@@ -24,9 +26,11 @@ pub fn plugin(app: &mut App) {
 #[derive(Clone, Copy, Default, PartialEq, ShaderType)]
 struct Numbers {
     colour: Vec4,
-    /// How much of its time is over, how hard the card came down, how wide the
-    /// sheet is by the width of the card, and a number of its own.
+    /// How much of its time is over, how hard the card came down, how far it can
+    /// get, and a number of its own.
     shape: Vec4,
+    /// How wide and how tall the card is.
+    size: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Clone, TypePath)]
@@ -53,9 +57,13 @@ impl Material for Wave {
     }
 }
 
-/// How big the sheet is that a wave is drawn on, for a card that is 1 wide.
+/// What a wave is drawn on, by what it comes out from under: with as much room on
+/// every side as it can reach.
 #[derive(Resource)]
-struct Sheet(Handle<Mesh>);
+struct Sheets {
+    card: Handle<Mesh>,
+    strip: Handle<Mesh>,
+}
 
 /// A wave that began this many seconds ago.
 #[derive(Component)]
@@ -67,16 +75,25 @@ fn get_ready(
     mut meshes: ResMut<Assets<Mesh>>,
     mut waves: ResMut<Assets<Wave>>,
 ) {
-    let size = Vec2::new(1.0 + 2.0 * REACH, CARD + 2.0 * REACH);
-    let sheet = meshes.add(Shape::default().sheet(size, 0.0001, 0.0).build());
+    let mut sheet = |size: Vec2, reach: f32| {
+        meshes.add(
+            Shape::default()
+                .sheet(size + 2.0 * reach, 0.0001, 0.0)
+                .build(),
+        )
+    };
+    let sheets = Sheets {
+        card: sheet(Vec2::new(1.0, CARD), REACH),
+        strip: sheet(STRIP, STRIP_REACH),
+    };
     commands.spawn((
-        Mesh3d(sheet.clone()),
+        Mesh3d(sheets.card.clone()),
         MeshMaterial3d(waves.add(Wave {
             numbers: Numbers::default(),
         })),
         Transform::from_scale(Vec3::splat(0.001)),
     ));
-    commands.insert_resource(Sheet(sheet));
+    commands.insert_resource(sheets);
 }
 
 /// Begins a wave under every card that comes down, and has the others run on.
@@ -84,7 +101,7 @@ fn spread(
     mut commands: Commands,
     time: Res<Time>,
     theme: Res<Theme>,
-    sheet: Res<Sheet>,
+    sheets: Res<Sheets>,
     mut landed: MessageReader<Landed>,
     mut waves: ResMut<Assets<Wave>>,
     mut spreading: Query<(Entity, &mut Spreading, &MeshMaterial3d<Wave>)>,
@@ -98,12 +115,18 @@ fn spread(
         }
     }
     for landed in landed.read() {
+        let (sheet, size, reach) = if landed.is_strip {
+            (&sheets.strip, STRIP, STRIP_REACH)
+        } else {
+            (&sheets.card, Vec2::new(1.0, CARD), REACH)
+        };
         let numbers = Numbers {
+            size: size.extend(0.0).extend(0.0),
             colour: theme.accent_of(landed.side).to_vec4(),
             shape: Vec4::new(
                 0.0,
                 landed.force,
-                1.0 + 2.0 * REACH,
+                reach,
                 landed.at.translation.x + landed.at.translation.z,
             ),
         };
@@ -112,7 +135,7 @@ fn spread(
         at.translation.y = -0.01;
         commands.spawn((
             Spreading(0.0),
-            Mesh3d(sheet.0.clone()),
+            Mesh3d(sheet.clone()),
             MeshMaterial3d(waves.add(Wave { numbers })),
             at,
         ));

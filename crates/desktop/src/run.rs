@@ -309,7 +309,7 @@ fn stands(lane: Lane, layout: &Layout, edge: f32) -> Vec2 {
     } else {
         left.min(most).max(least)
     };
-    let covers = x - half < layout.clicks().x;
+    let covers = x - half < layout.beside_numbers();
     Vec2::new(x, if covers { layout.hologram_aside } else { y })
 }
 
@@ -495,7 +495,7 @@ mod tests {
                     let Vec2 { x, y } = stands(lane, layout, edge);
                     let up = (y * NEARER - layout.corp.portrait.y).abs();
                     let up = up.min((y * NEARER - layout.runner.portrait.y).abs());
-                    let beside = x - half >= layout.clicks().x;
+                    let beside = x - half >= layout.beside_numbers();
                     assert!(beside || up > 1.4, "{you:?} {lane:?}: {x}, {y}");
                     assert!(x - half > -VIEW.x / 2.0, "{you:?} {lane:?}: {x}");
                     assert!(x + half + WORDS < edge, "{you:?} {lane:?}: {x}");

@@ -32,7 +32,7 @@ def save(picture, name, quality):
 for path in glob.glob("tex/*.png"):
     name = os.path.basename(path)[:-4]
     save(flat(Image.open(path), (6, 8, 14)), f"backs/{name}.jpg", 90)
-for name in ("hq", "rd", "archives", "core", "trash_ability", "recurring"):
+for name in ("hq", "rd", "archives", "trash_ability", "recurring"):
     Image.open(f"symbols/{name}.png").save(os.path.join(ASSETS, f"symbols/{name}.png"))
 # The virus counter is drawn small within its margins, so those are cut off.
 virus = Image.open("symbols/virus.png")

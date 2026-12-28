@@ -14,7 +14,7 @@ use icebreach_play::Landing;
 use crate::cards::Card;
 use crate::game::{Pick, Playback, Table};
 use crate::hud::{INK, LIME, Letters, Size, pinned_at, plate};
-use crate::layout::{CARD, Grip, HELD, ICE, Place, Slot, Zone};
+use crate::layout::{CARD, Grip, HELD, Place, Slot, Zone};
 use crate::mesh::Shape;
 use crate::table::{ACID, HALF_WAY_UP, TEAL, at, ease, fade, glow, shine};
 use crate::why_not::Refused;
@@ -241,8 +241,7 @@ fn is_anywhere(landing: &Landing) -> bool {
 
 /// How far a point is from the edge of a card, or 0 if it is on it.
 fn beside(place: &Place, spot: Vec2) -> f32 {
-    let tall = if place.zone == Zone::Ice { ICE } else { CARD };
-    let half = Vec2::new(place.width, place.width * tall) / 2.0;
+    let half = place.size() / 2.0;
     ((spot - place.at).abs() - half).max(Vec2::ZERO).length()
 }
 

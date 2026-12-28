@@ -9,6 +9,7 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_engine::{DecisionKind, Side};
 use icebreach_play::show::{IceShown, Prompt, RunShown, Shown, Standing, title};
+use icebreach_play::text::count;
 
 use crate::cards::{Card, CardArt, Hovered, left_alone, pointed_at};
 use crate::counters::{Control, control_with};
@@ -26,6 +27,8 @@ use crate::theme::Theme;
 const MOST_ANSWERS: usize = 4;
 /// How wide a panel is, for each column.
 pub const PANEL_WIDE: f32 = 420.0;
+/// Where it is asked whether to keep the cards laid out beside it.
+const OPENING: Vec2 = Vec2::new(3.75, 0.6);
 /// How low on the table one may end.
 const FOOT: f32 = -3.92;
 /// How much of its node's height a key fills. The rest is for its glow.
@@ -65,7 +68,6 @@ pub enum Cut {
     Pointed,
     /// Straight where it comes out from a portrait, and slanting at its other end.
     ToTheRight,
-    Straight,
 }
 
 impl Cut {
@@ -73,7 +75,6 @@ impl Cut {
         match self {
             Self::Pointed => 0.0,
             Self::ToTheRight => 1.0,
-            Self::Straight => 2.0,
         }
     }
 }
@@ -84,10 +85,6 @@ pub enum Look {
     Main,
     /// Something else they could do.
     Other,
-    /// Being rid of something bad.
-    Warning,
-    /// A warning that nothing can be done about now.
-    Warned,
     /// Something of this colour that is not for pressing.
     Plain(LinearRgba),
     /// It can't be pressed now.
@@ -95,27 +92,25 @@ pub enum Look {
 }
 
 impl Look {
+    /// How far the node of a key this tall reaches past it, for its glow.
+    pub fn glow_beside(tall: f32) -> f32 {
+        tall * (1.0 / FILLED - 1.0) / 2.0
+    }
+
     fn colours(self, theme: &Theme, lit: bool, cut: Cut) -> Colours {
         let (colour, glow) = match self {
             Self::Main => (theme.accent(), 0.5),
             Self::Other => (LinearRgba::rgb(0.075, 0.06, 0.62), 0.22),
-            Self::Warning => (LinearRgba::rgb(1.0, 0.42, 0.02), 0.3),
-            Self::Warned => (LinearRgba::rgb(0.78, 0.30, 0.01), 0.0),
             Self::Plain(colour) => (colour, 0.0),
             Self::Dark => (LinearRgba::rgb(0.012, 0.008, 0.03), 0.0),
         };
         let (up, glow) = match (self, lit) {
-            (Self::Dark | Self::Warned | Self::Plain(_), _) => (0.0, glow),
+            (Self::Dark | Self::Plain(_), _) => (0.0, glow),
             (_, true) => (0.16, glow + 0.35),
             (_, false) => (0.035, glow),
         };
         let top = colour.mix(&LinearRgba::WHITE, up);
-        let bottom = colour
-            * if lit || matches!(self, Self::Warning | Self::Warned) {
-                0.62
-            } else {
-                0.36
-            };
+        let bottom = colour * if lit { 0.62 } else { 0.36 };
         let edge = match self {
             Self::Dark => LinearRgba::new(0.5, 0.6, 0.8, 0.35),
             _ => LinearRgba::rgb(1.0, 0.86, 0.82),
@@ -151,6 +146,16 @@ pub struct Line {
     lit: bool,
 }
 
+impl Line {
+    pub fn new(colour: Color, behind: (Color, f32)) -> Self {
+        Self {
+            colour,
+            behind,
+            lit: false,
+        }
+    }
+}
+
 /// The number of the option something picks.
 #[derive(Component)]
 pub struct Picks(usize);
@@ -176,6 +181,19 @@ impl Pen<'_> {
         &mut self,
         parent: &mut ChildSpawnerCommands,
         words: &str,
+        costs: &[(u32, &str)],
+        look: Look,
+        pick: Option<Pick>,
+    ) -> Entity {
+        self.key_about(parent, words, "", costs, look, pick)
+    }
+
+    /// The same with a small line under its name, if there is anything to say.
+    fn key_about(
+        &mut self,
+        parent: &mut ChildSpawnerCommands,
+        words: &str,
+        about: &str,
         costs: &[(u32, &str)],
         look: Look,
         pick: Option<Pick>,
@@ -213,9 +231,19 @@ impl Pen<'_> {
             (Look::Dark, None) => SOFT.with_alpha(0.7),
             _ => Color::WHITE,
         };
+        let l = self.letters;
         key.with_children(|inside| {
-            inside.spawn(self.letters.text(words, size, colour));
-            self.letters.costs(inside, costs, size, colour);
+            if about.is_empty() {
+                inside.spawn(l.text(words, size, colour));
+            } else {
+                inside
+                    .spawn((column(AlignItems::Center, 0.0), Pickable::IGNORE))
+                    .with_children(|lines| {
+                        lines.spawn(l.text(words, size, colour));
+                        lines.spawn(l.text(about, Size::Small, SOFT));
+                    });
+            }
+            l.costs(inside, costs, size, colour);
         })
         .observe(pointed_at)
         .observe(left_alone);
@@ -303,7 +331,7 @@ impl Pen<'_> {
         let face = Face {
             colours: look.colours(&self.theme, false, cut),
         };
-        let glow = size.y * (1.0 / FILLED - 1.0) / 2.0;
+        let glow = Look::glow_beside(size.y);
         let mut key = parent.spawn((
             Key {
                 look,
@@ -426,11 +454,7 @@ impl Pen<'_> {
         inside: impl FnOnce(&mut ChildSpawnerCommands),
     ) -> Entity {
         let mut line = parent.spawn((
-            Line {
-                colour,
-                behind,
-                lit: false,
-            },
+            Line::new(colour, behind),
             Hovered(false),
             Node {
                 border: UiRect::left(px(if thick { 6 } else { 4 })),
@@ -760,9 +784,18 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         let alone = if answers.len() > 1 { &[] } else { &answers[..] };
         keys(commands, table, None, &borrowed(alone), pen);
     } else if Grip::of(&table.scene) == Grip::Laid {
-        // Over the cards it is about.
-        across_the_middle(commands, 1.15, prompt, pen);
-        keys(commands, table, None, &going_on, pen);
+        // Beside the cards it is about.
+        lines.append(&mut going_on);
+        lines.sort_by_key(|(number, _)| *number);
+        pen.question(
+            commands,
+            OPENING,
+            &prompt.title,
+            &prompt.detail,
+            &lines,
+            true,
+        );
+        keys(commands, table, None, &[], pen);
     } else if lines.is_empty() && table.show.is_none() && going_on.len() < 2 {
         keys(commands, table, Some(prompt), &going_on, pen);
     } else {
@@ -919,7 +952,15 @@ fn keys(
                     (false, Side::Runner, None) => ("Corp\u{2019}s turn", Look::Dark),
                     (false, Side::Corp, None) => ("Runner\u{2019}s turn", Look::Dark),
                 };
-                ending = Some(pen.key(column, words, &[], look, number.map(Pick::Option)));
+                // Why it is dark.
+                let left = scene.clicks_left();
+                let left = if scene.yours() && number.is_none() && left > 0 {
+                    format!("{} left", count(left as usize, "click"))
+                } else {
+                    String::new()
+                };
+                let pick = number.map(Pick::Option);
+                ending = Some(pen.key_about(column, words, &left, &[], look, pick));
                 if let Some(number) = table.standing(Standing::Purge) {
                     let costs = &table.options()[number].costs;
                     let pick = Some(Pick::Option(number));

@@ -85,6 +85,16 @@ impl Scene {
         self.runners_turn == (self.you == Side::Runner)
     }
 
+    /// How many clicks whoever's turn it is has left.
+    #[must_use]
+    pub fn clicks_left(&self) -> u32 {
+        if self.runners_turn {
+            self.clicks
+        } else {
+            self.board.clicks
+        }
+    }
+
     /// A table with nothing on it but the two identities. Either can be one that
     /// nobody knows yet.
     #[must_use]

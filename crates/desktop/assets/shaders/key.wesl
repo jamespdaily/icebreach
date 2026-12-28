@@ -7,7 +7,7 @@ struct Face {
     edge: vec4<f32>,
     // How strongly it glows, how much of its node's height is the key, and how
     // much its upper half shines. Then how it is cut: 0 to a point at both ends,
-    // 1 straight at its left and slanting at its right, and 2 straight at both.
+    // and 1 straight at its left and slanting at its right.
     shape: vec4<f32>,
 }
 
@@ -25,10 +25,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let spare = half.y - tall;
     let wide = half.x - spare;
     var ends = (q.x + q.y * SLOPE - wide) / length(vec2(1.0, SLOPE));
-    let cut = face.shape.w;
-    if cut > 1.5 {
-        ends = q.x - wide;
-    } else if cut != 0.0 {
+    if face.shape.w != 0.0 {
         let slant = (p.x + (p.y + tall) * SLOPE - wide) / length(vec2(1.0, SLOPE));
         ends = max(slant, -p.x - wide);
     }

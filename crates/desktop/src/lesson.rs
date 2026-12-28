@@ -403,7 +403,7 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
         Beside::Card(card) => {
             let places = places(scene);
             let place = places.iter().find(|place| place.key == *card)?;
-            let top = place.at.y + place.width * CARD / 2.0 + GAP;
+            let top = place.at.y + place.size().y / 2.0 + GAP;
             // Above it, but to the left of what is installed there.
             let rig = places.iter().filter(|place| place.zone == Zone::Rig);
             let clear = rig.map(|place| place.at.x - place.width / 2.0 - HALF - GAP);
@@ -419,7 +419,10 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
         Beside::Credits if table.menu.is_some() => return None,
         Beside::Credits => {
             let left = layout.corner(layout.you).portrait.x - 0.6;
-            (Vec2::new(left, layout.under_clicks() - GAP), Vec2::ZERO)
+            (
+                Vec2::new(left, layout.under_numbers(scene) - GAP),
+                Vec2::ZERO,
+            )
         }
         Beside::EndTurn => (layout.turn_hint(), Vec2::new(-1.0, -0.5)),
     })
