@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use bevy::math::Vec2;
-use icebreach_engine::{DecisionKind, Side};
+use icebreach_engine::{CardDef, DecisionKind, Side, cards};
 use icebreach_play::Landing;
 use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, Spot};
 
@@ -23,6 +23,8 @@ pub const WIDEST: f32 = 1.6;
 pub const HELD: f32 = 0.4;
 /// Where a card is held up for everyone to see.
 const SHOW: Vec2 = Vec2::new(0.0, -0.1);
+/// How wide it is there.
+const SHOWN: f32 = 1.95;
 /// How far from the middle that is while the words of a piece of ice are there.
 const CLEAR_OF_ICE: f32 = 1.3;
 
@@ -558,10 +560,21 @@ pub fn places(scene: &Scene, show: Option<Name>) -> Vec<Place> {
         zone: Zone::Show,
         at: held_up(scene, layout),
         height: 4.4,
-        width: 1.95,
+        width: SHOWN,
         turn: 0.0,
     }));
     places
+}
+
+/// Whether a card is printed to be laid sideways.
+pub fn is_sideways(name: Name) -> bool {
+    cards::find(name).is_some_and(CardDef::is_ice)
+}
+
+/// How far to each side a card that is held up reaches.
+pub fn shown_to(name: Name) -> f32 {
+    let across = if is_sideways(name) { CARD } else { 1.0 };
+    SHOWN * across / 2.0
 }
 
 /// Where a card is held up: in the middle, or over the Runner's half while the
