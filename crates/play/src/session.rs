@@ -817,7 +817,9 @@ impl<'a> Step<'a> {
                 beat.maximum_hand_size = view.own.maximum_hand_size;
                 beat.log = log.log().clone();
                 // Nothing says where every card of the Corp's comes from or goes.
-                if self.you == Side::Corp {
+                // What something costs is paid while the card is still in hand.
+                let pays = matches!(beat.kind, BeatKind::ClicksSpent | BeatKind::CreditsSpent);
+                if self.you == Side::Corp && !pays {
                     beat.cards_held = Some(show::cards_held(&view));
                 }
                 if show::changes_board(event) {

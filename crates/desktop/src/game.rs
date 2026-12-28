@@ -19,7 +19,7 @@ use icebreach_play::{
 use crate::damage;
 use crate::decks::Act;
 use crate::drag::Dropped;
-use crate::layout::Layout;
+use crate::layout::{Layout, Place, places, shown};
 use crate::library::DeckId;
 use crate::moment;
 
@@ -78,6 +78,8 @@ pub struct Table {
     pub log: Log,
     /// A card held up for everyone to see.
     pub show: Option<Name>,
+    /// What that card is called on the table, if it lies there otherwise.
+    lifted: Option<String>,
     /// The agenda that was just stolen or scored, until something else is done.
     just_won: Option<Name>,
     /// The line saying what just happened.
@@ -314,6 +316,7 @@ impl Table {
             chart: Chart::default(),
             log: Log::default(),
             show: None,
+            lifted: None,
             just_won: None,
             caption: String::new(),
             menu: None,
@@ -564,6 +567,12 @@ impl Table {
     /// Changes the table to show a beat, and returns how many seconds that
     /// takes to look right.
     fn change(&mut self, beat: &Beat) -> f32 {
+        let before = (self.show, places(&self.scene));
+        // What was held up as it was installed has been seen, and comes down.
+        let mut lie = before.1.iter().filter(|place| place.zone.is_installed());
+        if lie.any(|place| self.lifted.as_ref() == Some(&place.key)) {
+            self.show = None;
+        }
         self.log.clone_from(&beat.log);
         let takes = self.change_most(beat);
         if let Some(held) = &beat.cards_held {
@@ -572,7 +581,38 @@ impl Table {
             self.scene.deck = held.deck;
             self.scene.heap.clone_from(&held.heap);
         }
+        self.lift(beat, before);
         takes
+    }
+
+    /// Has the card that is held up be the one that lies on the table, if it just
+    /// got there, was turned over or did something. It is put down there after.
+    fn lift(&mut self, beat: &Beat, (last, before): (Option<Name>, Vec<Place>)) {
+        if self.show.is_none() {
+            self.lifted = None;
+            return;
+        }
+        let after = places(&self.scene);
+        let is_it = |place: &&Place| {
+            let mut before = before.iter();
+            let was_seen = before.any(|old| old.key == place.key && !old.is_unseen());
+            let used = place.zone.is_installed() && beat.used.as_ref() == Some(&place.key);
+            place.name == self.show && !place.hidden && (!was_seen || used)
+        };
+        let lifted = after.iter().find(is_it).map(|place| place.key.clone());
+        let still = self.lifted.take().filter(|_| last == self.show);
+        self.lifted = lifted.or(still);
+    }
+
+    /// Where every card goes, with one held up if there is one.
+    pub fn places(&self) -> Vec<Place> {
+        let mut places = places(&self.scene);
+        if let Some(name) = self.show {
+            let lifted = self.lifted.as_deref();
+            places.retain(|place| Some(place.key.as_str()) != lifted);
+            places.push(shown(&self.scene, name, lifted));
+        }
+        places
     }
 
     /// The same, but for the cards nobody can see come and go.
@@ -649,18 +689,14 @@ impl Table {
                 self.show = first;
                 if mine { 0.95 } else { 1.7 }
             }
-            (BeatKind::Installed, true) => {
-                if beat.from_hand {
+            (BeatKind::Installed, false) if first.is_none() => 1.05,
+            (BeatKind::Installed, runner) => {
+                if runner && beat.from_hand {
                     self.leave_hand(first);
                 }
-                self.show = first;
-                if mine { 0.75 } else { 1.5 }
+                self.show = first.filter(|_| !mine);
+                if mine { 0.55 } else { 1.5 }
             }
-            (BeatKind::Installed, false) if first.is_some() => {
-                self.show = first;
-                if mine { 0.75 } else { 1.5 }
-            }
-            (BeatKind::Installed, false) => 1.05,
             (BeatKind::Advanced, _) if mine => 0.3,
             (BeatKind::Advanced, _) => 0.95,
             (BeatKind::Drew, true) => {
@@ -732,8 +768,8 @@ impl Table {
                     1.5
                 }
                 _ => {
-                    self.show = first;
-                    1.6
+                    self.show = first.filter(|_| !mine);
+                    if mine { 0.7 } else { 1.6 }
                 }
             },
             (BeatKind::IceEncountered, _) => {
@@ -1112,6 +1148,7 @@ pub fn play(
 #[cfg(test)]
 mod tests {
     use icebreach_play::Matchup;
+    use icebreach_play::show::RootShown;
 
     use super::*;
 
@@ -1295,6 +1332,72 @@ mod tests {
         }
     }
 
+    #[test]
+    fn of_two_copies_the_one_that_was_used_is_held_up() {
+        let matchup = Matchup::STARTER;
+        let session = Session::simple(matchup.setup(3), Side::Runner);
+        let mut table = Table::playing(matchup.players(), Level::Hard, session);
+        let copy = |id: &str| RootShown {
+            id: id.to_owned(),
+            name: Some("nico_campaign"),
+            faceup: true,
+            rez: None,
+            requirement: None,
+            credits: 0,
+            power: 0,
+            virus: 0,
+            advancement: 0,
+            bad_publicity: 0,
+        };
+        table.scene.board.servers[0].root = vec![copy("first"), copy("second")];
+        for used in ["second", "first"] {
+            table.play(&Beat {
+                kind: BeatKind::Used,
+                cards: vec!["nico_campaign"],
+                used: Some(used.to_owned()),
+                ..Beat::default()
+            });
+            assert_eq!(table.lifted.as_deref(), Some(used));
+            table.show = None;
+        }
+    }
+
+    /// It must be one card that is held up and then put down, not two.
+    #[test]
+    fn what_is_held_up_is_missing_from_the_table() {
+        let matchup = Matchup::STARTER;
+        let mut lifted = [0, 0];
+        for (i, you) in [Side::Runner, Side::Corp].into_iter().enumerate() {
+            let mut session = Session::simple(matchup.setup(3), you);
+            let mut table = Table::playing(matchup.players(), Level::Hard, session.clone());
+            for choice in 0..200 {
+                if session.scene().ending.is_some() {
+                    break;
+                }
+                let options = session
+                    .scene()
+                    .prompt
+                    .map_or(1, |prompt| prompt.options.len());
+                for beat in session.choose(choice * 7 % options) {
+                    table.play(&beat);
+                    let places = table.places();
+                    let mut keys: Vec<_> = places.iter().map(|place| &place.key).collect();
+                    keys.sort();
+                    keys.dedup();
+                    assert_eq!(keys.len(), places.len(), "a card is there twice");
+                    let installs = matches!(beat.kind, BeatKind::Installed | BeatKind::Rezzed);
+                    if installs && table.show.is_some() {
+                        assert!(table.lifted.is_some(), "{:?}", beat.cards);
+                        lifted[i] += 1;
+                    }
+                    let theirs = !beat.is_by(you);
+                    assert!(theirs || !installs || table.show.is_none());
+                }
+            }
+        }
+        assert!(lifted.iter().all(|&times| times > 0), "{lifted:?}");
+    }
+
     /// What the player sees change one beat at a time has to end up where the
     /// rules engine already is, or numbers would jump at the end.
     #[test]
@@ -1352,19 +1455,13 @@ mod tests {
                     assert_eq!(names(shown), names(&real), "grip, {about}");
                 }
                 assert_eq!(shown.identity, real.identity, "identity, {about}");
-                // A card held up as it is installed joins the rig at the end.
-                if !beats
-                    .iter()
-                    .any(|beat| beat.runner && beat.kind == BeatKind::Installed)
-                {
-                    let rig = |scene: &Scene| -> Vec<_> {
-                        let cards = scene.rig.iter();
-                        cards
-                            .map(|card| (card.id.clone(), card.virus, card.power))
-                            .collect()
-                    };
-                    assert_eq!(rig(shown), rig(&real), "rig, {about}");
-                }
+                let rig = |scene: &Scene| -> Vec<_> {
+                    let cards = scene.rig.iter();
+                    cards
+                        .map(|card| (card.id.clone(), card.virus, card.power))
+                        .collect()
+                };
+                assert_eq!(rig(shown), rig(&real), "rig, {about}");
                 table.catch_up();
             }
         }

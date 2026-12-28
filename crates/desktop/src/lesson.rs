@@ -401,7 +401,7 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
             (Vec2::new(edge, HIGH), Vec2::ZERO)
         }
         Beside::Card(card) => {
-            let places = places(scene, None);
+            let places = places(scene);
             let place = places.iter().find(|place| place.key == *card)?;
             let top = place.at.y + place.width * CARD / 2.0 + GAP;
             // Above it, but to the left of what is installed there.

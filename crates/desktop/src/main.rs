@@ -23,6 +23,7 @@ mod game;
 mod grid;
 mod helper;
 mod hud;
+mod landing;
 mod layout;
 mod lesson;
 mod library;
@@ -134,6 +135,7 @@ fn main() -> AppExit {
         moment::plugin,
         showing::plugin,
         damage::plugin,
+        landing::plugin,
         result::plugin,
         sound::plugin,
     ))
@@ -177,6 +179,7 @@ fn main() -> AppExit {
     .add_message::<Happened>()
     .add_message::<game::Finished>()
     .add_message::<Pick>()
+    .add_message::<cards::Landed>()
     .add_message::<drag::Dropped>()
     .add_systems(Startup, look)
     .add_systems(
@@ -229,6 +232,7 @@ fn main() -> AppExit {
             (
                 cards::deal,
                 cards::glide,
+                cards::knock,
                 cards::cast,
                 cards::dim,
                 cards::outline,

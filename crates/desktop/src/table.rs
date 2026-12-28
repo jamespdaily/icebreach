@@ -167,6 +167,12 @@ pub fn part(step: f32, speed: f32) -> f32 {
     1.0 - (-step * speed).exp()
 }
 
+/// How far something is that starts fast and slows down, by the part of its time
+/// that is over.
+pub fn slowing(part: f32) -> f32 {
+    1.0 - (1.0 - part).powi(3)
+}
+
 pub fn seen(yes: bool) -> Visibility {
     if yes {
         Visibility::Inherited

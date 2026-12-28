@@ -518,14 +518,15 @@ pub struct Beat {
     pub index: usize,
     /// The cards it is about.
     pub cards: Vec<Name>,
+    /// Which card on the table did this, if one was used.
+    pub used: Option<String>,
     pub ice: Option<IceShown>,
     pub server: String,
     /// A line to show the player, if it needs saying.
     pub say: String,
     /// How the Corp's side stood just after, when this changed it.
     pub board: Option<Board>,
-    /// How the Runner's rig stood just after, when something other than
-    /// installing changed it.
+    /// How the Runner's rig stood just after, when this changed it.
     pub rig: Option<Vec<CardShown>>,
     /// The Runner's score area just after, when this changed it.
     pub score_area: Option<ScoreArea>,
@@ -919,8 +920,7 @@ fn in_order(servers: &[ServerView]) -> Vec<&ServerView> {
     servers
 }
 
-/// Whether this changes the Runner's rig in a way worth seeing at once. A card
-/// being installed is held up first, so it takes its place at the end.
+/// Whether this changes the Runner's rig in a way worth seeing at once.
 pub const fn changes_rig(event: &Event) -> bool {
     matches!(
         event,
@@ -931,6 +931,7 @@ pub const fn changes_rig(event: &Event) -> bool {
             counter: Counter::Virus | Counter::Power,
             ..
         } | Event::Purged { .. }
+            | Event::Installed { .. }
             | Event::Hosted { .. }
             | Event::Attached { .. }
             | Event::ServerChosen { .. }
@@ -1054,6 +1055,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             card,
         } => Beat {
             cards: vec![card.def.id],
+            used: Some(id(card.id)),
             say: format!("The Corp used {}", card.def.title),
             ..plain(BeatKind::Used, Side::Corp, 0)
         },

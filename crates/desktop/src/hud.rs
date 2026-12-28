@@ -6,13 +6,13 @@ use icebreach_engine::{DamageKind, DecisionKind, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
 use icebreach_play::text::{count, numbers_line, type_line};
 
-use crate::cards::{Card, CardArt, Hovered};
+use crate::cards::{Card, CardArt, Glide, Hovered};
 use crate::choices::{self, Face, Pen, column};
 use crate::console;
 use crate::counters::Control;
 use crate::drag::{Dragging, Raised};
 use crate::game::{Happened, Playback, Screen, Table};
-use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, places, shown_to};
+use crate::layout::{CARD, GRIP_COUNT_Y, Grip, ICE, Place, Zone, agenda_key, shown_to};
 use crate::lesson;
 use crate::likes::Stats;
 use crate::menu::spot_right;
@@ -528,23 +528,28 @@ pub fn backed() -> impl Bundle {
     )
 }
 
-/// What lies on an installed card.
+/// What lies on an installed card, by the key of that.
 #[derive(Component)]
-pub struct OnCard;
+pub struct OnCard(String);
 
 /// Hides what lies on installed cards where a card raised from the hand, or held
-/// up for everyone to see, covers them.
+/// up for everyone to see, covers them, and until the card itself has come down.
 pub fn cover(
     raised: Res<Raised>,
-    cards: Query<(&Card, &Transform)>,
-    mut chips: Query<(&Pin, &mut Visibility), With<OnCard>>,
+    cards: Query<(&Card, &Transform, &Glide)>,
+    mut chips: Query<(&Pin, &OnCard, &mut Visibility)>,
 ) {
-    let above = cards.iter().filter(|(card, _)| {
+    let up = |card: &Card, glide: &Glide| card.place.zone == Zone::Show || glide.is_flying();
+    let flying = cards.iter().filter(|(card, _, glide)| up(card, glide));
+    let flying: Vec<_> = flying.map(|(card, ..)| card.place.key.as_str()).collect();
+    let above = cards.iter().filter(|(card, ..)| {
         card.place.zone == Zone::Show || raised.0.as_ref() == Some(&card.place.key)
     });
-    let above = above.map(|(_, place)| {
-        let size = Vec2::new(place.scale.x, place.scale.z * CARD);
-        (place.translation, size)
+    let above = above.map(|(_, place, _)| {
+        // Ice is held up sideways.
+        let across = place.rotation * Vec3::X * place.scale.x;
+        let along = place.rotation * Vec3::Z * place.scale.z * CARD;
+        (place.translation, (across.abs() + along.abs()).xz())
     });
     let above: Vec<_> = above.collect();
     let covers = |spot| {
@@ -552,8 +557,8 @@ pub fn cover(
             .iter()
             .any(|(middle, size)| hides(*middle, *size, spot))
     };
-    for (pin, mut seen) in &mut chips {
-        seen.set_if_neq(if covers(pin.0) {
+    for (pin, on, mut seen) in &mut chips {
+        seen.set_if_neq(if covers(pin.0) || flying.contains(&on.0.as_str()) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -654,7 +659,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         .chain([("corp".to_owned(), identity, String::new())])
         .filter(|(_, on, note)| !note.is_empty() || on.iter().any(|(count, ..)| !count.is_empty()))
         .collect();
-    let places = places(scene, None);
+    let places = table.places();
     let place_of = |id: &str| places.iter().find(|place| place.key == id);
     // Whether another card in the same server leaves only its left side to see.
     let covered = |place: &Place| {
@@ -674,7 +679,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         let corner = place.at + place.width * Vec2::new(across, -down);
         commands
             .spawn(pinned(at(corner.x, corner.y, place.height + 0.05)))
-            .insert((plate(), OnCard))
+            .insert((plate(), OnCard(id.clone())))
             .with_children(|row| {
                 row.spawn(l.text(&cost.to_string(), Size::Words, INK));
                 row.spawn(l.symbol(&l.credit, 17.0, INK));
@@ -697,7 +702,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
         );
         commands
             .spawn(pinned(art))
-            .insert((plate(), OnCard))
+            .insert((plate(), OnCard(id)))
             .with_children(|row| {
                 for (count, symbol, colour) in on {
                     if !count.is_empty() {

@@ -6,6 +6,7 @@ use icebreach_play::show::{BeatKind, title};
 
 use crate::game::{Happened, Table};
 use crate::hud::{Letters, PANEL, SOFT, Size};
+use crate::table::slowing;
 use crate::theme::Theme;
 
 /// How many seconds a banner stays.
@@ -130,7 +131,7 @@ pub fn unfold(
 fn open(after: f32) -> f32 {
     let opening = (after / 0.22).clamp(0.0, 1.0);
     let closing = ((STAYS - after) / 0.25).clamp(0.0, 1.0);
-    1.0 - (1.0 - opening.min(closing)).powi(3)
+    slowing(opening.min(closing))
 }
 
 /// How far from the middle its words are: they rush in, and then hardly move.
