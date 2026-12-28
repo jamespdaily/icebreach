@@ -18,6 +18,8 @@ use crate::game::Screen;
 pub const CARD: f32 = 1.397;
 /// Height of a piece of ice, which lies sideways, for a width of 1.
 pub const ICE: f32 = 1.0 / CARD;
+/// How wide ice is that lies there as a card, while there is room.
+pub const ICE_WIDEST: f32 = 1.04;
 /// How wide a server is while there is room.
 pub const WIDEST: f32 = 2.0;
 /// The most room the Corp's own ice takes, as a line that says what it is.
@@ -332,19 +334,23 @@ impl Layout {
     pub fn hand_label(&self, scene: &Scene) -> Vec2 {
         let held = held(scene, self);
         let left = held.first().map_or(0.0, |card| card.at.x);
-        let low = match Grip::of(scene) {
-            Grip::Low => self.lower,
-            _ => 0.0,
-        };
-        let top = self.hand_y - low + HAND_WIDTH * CARD / 2.0;
+        let top = self.hand_at(Grip::of(scene)) + HAND_WIDTH * CARD / 2.0;
         Vec2::new(left - HAND_WIDTH / 2.0 - 0.12, top - 0.25)
+    }
+
+    /// How high the middle of the player's hand is.
+    fn hand_at(&self, grip: Grip) -> f32 {
+        match grip {
+            Grip::Low => self.hand_y - self.lower,
+            _ => self.hand_y,
+        }
     }
 
     /// How large ice is in a lane this wide.
     pub fn ice_size(&self, lane: Lane) -> Vec2 {
         let room = lane.width - 0.2;
         match self.you {
-            Side::Runner => Vec2::new(1.0, ICE) * room.min(1.04),
+            Side::Runner => Vec2::new(1.0, ICE) * room.min(ICE_WIDEST),
             Side::Corp => STRIP.with_x(room.min(STRIP.x)),
         }
     }
@@ -761,24 +767,24 @@ fn hosted(cards: &[CardShown], on: &[Place]) -> Vec<Place> {
             let here = cards
                 .iter()
                 .filter(|card| card.host.as_ref() == Some(&ice.key));
-            here.enumerate().map(|(i, card)| {
-                let (width, first) = match ice.zone {
-                    // Over the picture, clear of the words.
-                    Zone::Strip => (STRIP.y / CARD * 0.94, (STRIP_ART - ice.width) / 2.0),
-                    _ => (ice.width * 0.34, 0.21 * ice.width),
-                };
-                let step = if ice.zone == Zone::Strip { 0.09 } else { -0.26 };
-                Place {
-                    key: card.id.clone(),
-                    name: Some(card.name),
-                    hidden: false,
-                    side: side_of(card.name),
-                    zone: Zone::Hosted,
-                    at: ice.at + Vec2::X * (first + step * i as f32),
-                    height: ice.height + 0.05 + 0.02 * i as f32,
-                    width,
-                    turn: 0.0,
+            let (width, first, step) = match ice.zone {
+                // Over the picture, clear of the words.
+                Zone::Strip => {
+                    let first = (STRIP_ART - ice.width) / 2.0;
+                    (STRIP.y / CARD * 0.94, first, 0.09)
                 }
+                _ => (ice.width * 0.34, 0.21 * ice.width, -0.26),
+            };
+            here.enumerate().map(move |(i, card)| Place {
+                key: card.id.clone(),
+                name: Some(card.name),
+                hidden: false,
+                side: side_of(card.name),
+                zone: Zone::Hosted,
+                at: ice.at + Vec2::X * (first + step * i as f32),
+                height: ice.height + 0.05 + 0.02 * i as f32,
+                width,
+                turn: 0.0,
             })
         })
         .collect()
@@ -982,8 +988,7 @@ fn held(scene: &Scene, layout: &Layout) -> Vec<Place> {
     let count = scene.hand.len() + burnt_out(scene);
     match Grip::of(scene) {
         Grip::Laid => laid(count, layout.you),
-        Grip::Fan => layout.fan(count, layout.hand_y),
-        Grip::Low => layout.fan(count, layout.hand_y - layout.lower),
+        grip => layout.fan(count, layout.hand_at(grip)),
     }
 }
 

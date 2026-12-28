@@ -16,7 +16,7 @@ use crate::decks::{Act, PANEL_LEFT};
 use crate::drag::under;
 use crate::game::{Pick, Screen, Table};
 use crate::hud::{
-    INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING, light, say_card, side_by_side,
+    INK, LIME, Letters, PANEL, Pin, SCREEN, SOFT, Size, WARNING, light, say_card, side_by_side,
 };
 use crate::layout::CARD;
 use crate::library::DeckId;
@@ -104,7 +104,6 @@ pub struct Shape {
     pub under: f32,
 }
 
-const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
 const LEFT: f32 = 44.0;
 /// Room above the first row, so that its outline is not cut off.
 const ABOVE: f32 = 26.0;

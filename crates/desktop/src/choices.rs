@@ -773,7 +773,7 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         .partition(|(_, option)| option.goes_on);
     if table.picked_in_place() {
         if !matches!(prompt.kind, DecisionKind::Action | DecisionKind::EndTurn) {
-            across_the_middle(commands, layout.net, prompt, pen);
+            across_the_middle(commands, layout, prompt, pen);
         }
         keys(commands, table, None, &going_on, pen);
         return;
@@ -783,31 +783,22 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
         // Several are with what the ice does.
         let alone = if answers.len() > 1 { &[] } else { &answers[..] };
         keys(commands, table, None, &borrowed(alone), pen);
-    } else if Grip::of(&table.scene) == Grip::Laid {
-        // Beside the cards it is about.
-        lines.append(&mut going_on);
-        lines.sort_by_key(|(number, _)| *number);
-        pen.question(
-            commands,
-            OPENING,
-            &prompt.title,
-            &prompt.detail,
-            &lines,
-            true,
-        );
-        keys(commands, table, None, &[], pen);
-    } else if lines.is_empty() && table.show.is_none() && going_on.len() < 2 {
+        return;
+    }
+    let laid = Grip::of(&table.scene) == Grip::Laid;
+    if !laid && lines.is_empty() && table.show.is_none() && going_on.len() < 2 {
         keys(commands, table, Some(prompt), &going_on, pen);
     } else {
         // One question is asked in one place. A single way on keeps its key, so that
         // it is always where it was.
-        if going_on.len() > 1 {
+        if laid || going_on.len() > 1 {
             lines.append(&mut going_on);
             lines.sort_by_key(|(number, _)| *number);
         }
         pen.question(
             commands,
-            layout.lines,
+            // Beside the cards it is about.
+            if laid { OPENING } else { layout.lines },
             &prompt.title,
             &prompt.detail,
             &lines,
@@ -822,7 +813,8 @@ pub fn draw(commands: &mut Commands, table: &Table, busy: bool, pen: &mut Pen) {
 fn one_is_usual(kind: DecisionKind) -> bool {
     matches!(
         kind,
-        DecisionKind::Window
+        DecisionKind::Mulligan
+            | DecisionKind::Window
             | DecisionKind::JackOut
             | DecisionKind::Pay
             | DecisionKind::TrashAccessed
@@ -879,7 +871,7 @@ fn short(option: &Shown, broken: &[bool]) -> Shown {
 }
 
 /// Asks about the cards on the table.
-fn across_the_middle(commands: &mut Commands, y: f32, prompt: &Prompt, pen: &Pen) {
+fn across_the_middle(commands: &mut Commands, layout: &Layout, prompt: &Prompt, pen: &Pen) {
     let detail = match prompt.kind {
         DecisionKind::Server | DecisionKind::NameServer => {
             format!("{} Pick one that is lit up.", prompt.detail)
@@ -890,7 +882,11 @@ fn across_the_middle(commands: &mut Commands, y: f32, prompt: &Prompt, pen: &Pen
     let stops = stops.map(|(dark, along)| ColorStop::percent(PANEL.with_alpha(dark), along));
     commands
         .spawn((
-            hung(at(0.0, y, 0.0), Vec2::splat(-0.5), AlignItems::Center),
+            hung(
+                at(0.0, layout.net, 0.0),
+                Vec2::splat(-0.5),
+                AlignItems::Center,
+            ),
             BackgroundGradient::from(LinearGradient::to_right(stops.into())),
         ))
         .insert(Node {

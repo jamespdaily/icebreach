@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use icebreach_engine::{DamageKind, DecisionKind, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
-use icebreach_play::text::{count, numbers_line, type_line};
+use icebreach_play::text::{count, damage, numbers_line, type_line};
 
 use crate::cards::{Card, CardArt, Glide, Hovered};
 use crate::choices::{self, Face, Pen, column};
@@ -28,6 +28,8 @@ use crate::words::{Look, Piece, text_of};
 
 /// The screen height everything is sized for.
 pub const HEIGHT: f32 = 1080.0;
+/// All of it, where the window is not wider or taller than the table.
+pub const SCREEN: Vec2 = Vec2::new(1920.0, HEIGHT);
 pub const INK: Color = Color::srgb(0.93, 0.96, 1.0);
 pub const SOFT: Color = Color::srgb(0.72, 0.86, 0.95);
 pub const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
@@ -605,17 +607,21 @@ fn hides(middle: Vec3, size: Vec2, spot: Vec3) -> bool {
     away.abs().cmplt(reach).all()
 }
 
+/// Whether nothing is held up in front of this server: a card for everyone to see,
+/// or the picture of the ice being faced.
+fn in_sight(table: &Table, server: &ServerShown) -> bool {
+    let facing = table.scene.run.as_ref().filter(|run| run.at_ice);
+    table.show.is_none() && facing.is_none_or(|run| run.server == server.name)
+}
+
 /// What is lying on installed cards, over their art so that no printed number
 /// is covered.
 fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     let scene = &table.scene;
-    // The picture of the ice being faced stands in front of the other servers.
-    let facing = scene.run.as_ref().filter(|run| run.at_ice);
-    let in_sight = |server: &&ServerShown| {
-        // So does a card held up for everyone to see.
-        table.show.is_none() && facing.is_none_or(|run| run.server == server.name)
+    let servers = || {
+        let servers = scene.board.servers.iter();
+        servers.filter(|server| in_sight(table, server))
     };
-    let servers = || scene.board.servers.iter().filter(in_sight);
     // Everything about the Corp's own ice is written on it.
     let ice = || {
         let theirs = scene.you == Side::Runner;
@@ -652,7 +658,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
             ice.any(|piece| card.host.as_ref() == Some(&piece.id))
         };
         let mut servers = scene.board.servers.iter();
-        !servers.any(|server| protected(server) && !in_sight(&server))
+        !servers.any(|server| protected(server) && !in_sight(table, server))
     };
     let rig = scene.rig.iter().filter(in_reach);
     let rig = rig.flat_map(|card| std::iter::once(card).chain(&card.hosted));
@@ -768,12 +774,11 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
     let scene = &table.scene;
     let servers = &scene.board.servers;
     for (server, lane) in servers.iter().zip(table.layout().lanes(servers.len())) {
-        let run = scene.run.as_ref();
-        let elsewhere = run.is_some_and(|run| run.server != server.name);
-        // The picture of the ice being faced stands there, or a card held up.
-        if table.show.is_some() || elsewhere && run.is_some_and(|run| run.at_ice) {
+        if !in_sight(table, server) {
             continue;
         }
+        let run = scene.run.as_ref();
+        let elsewhere = run.is_some_and(|run| run.server != server.name);
         // As dark as the ice of servers that have no part in a run.
         let ink = |colour: Color| colour.with_alpha(if elsewhere { 0.4 } else { 1.0 });
         let wide = table.layout().ice_size(lane).x;
@@ -791,6 +796,13 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
                 format!("Strength {}", ice.strength)
             } else {
                 format!("{} \u{b7} {}", ice.kind, ice.strength)
+            };
+            let words = |words: &str, size, colour| {
+                (
+                    l.text(words, size, ink(colour)),
+                    TextLayout::no_wrap(),
+                    LineHeight::RelativeToFont(tall),
+                )
             };
             let line = || Node {
                 width: percent(100),
@@ -822,12 +834,7 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
                 .insert(BorderColor::all(ink(SOFT).with_alpha(0.35)))
                 .with_children(|lines| {
                     lines.spawn(side_by_side(4.0, line())).with_children(|row| {
-                        let name = l.text(ice.title, Size::Label, ink(INK));
-                        row.spawn((
-                            name,
-                            TextLayout::no_wrap(),
-                            LineHeight::RelativeToFont(tall),
-                        ));
+                        row.spawn(words(ice.title, Size::Label, INK));
                         row.spawn(side_by_side(3.0, Node::default()))
                             .with_children(|counters| {
                                 for (count, symbol, colour) in [
@@ -843,16 +850,11 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
                             });
                     });
                     lines.spawn(side_by_side(4.0, line())).with_children(|row| {
-                        row.spawn((
-                            l.text(&about, Size::Small, ink(SOFT)),
-                            TextLayout::no_wrap(),
-                            LineHeight::RelativeToFont(tall),
-                        ));
+                        row.spawn(words(&about, Size::Small, SOFT));
                         row.spawn(side_by_side(3.0, Node::default()))
                             .with_children(|end| match piece.rez {
                                 Some(cost) => {
-                                    let cost = l.text(&cost.to_string(), Size::Label, ink(INK));
-                                    end.spawn((cost, LineHeight::RelativeToFont(tall)));
+                                    end.spawn(words(&cost.to_string(), Size::Label, INK));
                                     end.spawn(l.symbol(&l.credit, 15.0, ink(INK)));
                                 }
                                 None if piece.faceup => {
@@ -1520,7 +1522,7 @@ fn explained(control: Control, table: &Table) -> Explained {
             ),
         ),
         Control::CoreDamage => plain(
-            format!("{} core damage", scene.core_damage),
+            damage(DamageKind::Core, scene.core_damage),
             if corp {
                 "Each lowers the Runner's max hand size by 1".to_owned()
             } else {

@@ -7,7 +7,6 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
-use icebreach_engine::DecisionKind;
 use icebreach_play::Beside;
 
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
@@ -160,10 +159,7 @@ pub fn light(
     let choosing = !playback.busy() && dragging.0.is_none();
     let open = |name: &str| choosing && table.about_server(name).is_some();
     // A card that makes a run has just been played, so nothing else can be done.
-    let asked = matches!(
-        table.asking(),
-        Some(DecisionKind::Server | DecisionKind::NameServer)
-    );
+    let asked = table.asks_for_a_server();
     // The server a hint is about. Then no other draws the eye.
     let told = if choosing { table.told() } else { None };
     let meant = match &told {

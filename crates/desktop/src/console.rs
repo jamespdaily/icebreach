@@ -4,9 +4,9 @@
 //! damage and bad publicity stand apart from the numbers, each in words.
 
 use bevy::prelude::*;
-use icebreach_engine::Side;
+use icebreach_engine::{DamageKind, Side};
 use icebreach_play::show::Scene;
-use icebreach_play::text::count;
+use icebreach_play::text::{count, damage};
 
 use crate::choices::{Cut, Line, Look, Pen, column, fading};
 use crate::counters::{Control, control_with};
@@ -222,7 +222,7 @@ fn troubles(commands: &mut Commands, table: &Table, side: Side, busy: bool, pen:
                 }
             }
             if scene.core_damage > 0 {
-                let core = format!("{} core damage", scene.core_damage);
+                let core = damage(DamageKind::Core, scene.core_damage);
                 let core = trouble(plates, &core, RED, l);
                 plates.commands_mut().entity(core).insert(CoreDamage);
                 control_with(plates.commands_mut(), core, Control::CoreDamage);
@@ -244,7 +244,6 @@ fn trouble(plates: &mut ChildSpawnerCommands, says: &str, colour: Color, l: &Let
             side_by_side(6.0, node),
             BorderColor::all(colour),
             BackgroundColor(PANEL),
-            UiTransform::default(),
         ))
         .with_children(|plate| {
             plate.spawn((l.text(says, Size::Words, INK), TextLayout::no_wrap()));
@@ -298,7 +297,7 @@ fn stat(
     colour: Color,
     l: &Letters,
 ) -> Entity {
-    line.spawn((side_by_side(6.0, Node::default()), UiTransform::default()))
+    line.spawn(side_by_side(6.0, Node::default()))
         .with_children(|stat| {
             stat.spawn(l.symbol(symbol, 26.0, colour));
             stat.spawn(side_by_side(1.0, Node::default()))

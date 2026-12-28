@@ -8,9 +8,9 @@ use icebreach_play::text::count;
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::choices::column;
 use crate::game::{Screen, Table};
-use crate::hud::{HEIGHT, INK, Letters, PANEL, SOFT, Size, plate, say_card, side_by_side};
+use crate::hud::{INK, Letters, PANEL, SCREEN, SOFT, Size, plate, say_card, side_by_side};
 use crate::layout::{CARD, Zone};
-use crate::table::VIEW;
+use crate::menu::{page, spot};
 
 /// The most width a card gets.
 const WIDE: f32 = 220.0;
@@ -19,7 +19,6 @@ const GAP: f32 = 18.0;
 const LEFT: f32 = 110.0;
 const TOP: f32 = 210.0;
 const BOTTOM: f32 = 960.0;
-const SCREEN: Vec2 = Vec2::new(HEIGHT * VIEW.x / VIEW.y, HEIGHT);
 
 /// Cards that both players can look through at any time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +69,7 @@ impl Pile {
 
 /// One card in a pile, and which it is if the player may know.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Lying {
+pub struct Lying {
     name: Option<Name>,
     facedown: bool,
 }
@@ -82,12 +81,9 @@ pub struct Looking(pub Option<Pile>);
 #[derive(Component)]
 pub struct Drawn;
 
-/// A card in the pile, and where its upper left corner and its lower right are.
+/// A card in the pile that the player may know.
 #[derive(Component)]
-pub struct Laid {
-    name: Name,
-    corners: (Vec2, Vec2),
-}
+pub struct Laid(Name);
 
 /// What the card being pointed at says.
 #[derive(Component)]
@@ -126,19 +122,25 @@ pub fn draw(
     assets: Res<AssetServer>,
     letters: Res<Letters>,
     old: Query<Entity, With<Drawn>>,
+    mut drawn: Local<Option<(Pile, Vec<Lying>)>>,
 ) {
     if !looking.is_changed() && !(looking.0.is_some() && table.is_changed()) {
+        return;
+    }
+    let pile = looking.0.filter(|_| table.on == Screen::Game);
+    let now = pile.map(|pile| (pile, pile.cards(&table.scene)));
+    let now = now.filter(|(_, cards)| !cards.is_empty());
+    if now.is_none() && looking.0.is_some() {
+        looking.0 = None;
+    }
+    if *drawn == now {
         return;
     }
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let Some(pile) = looking.0 else { return };
-    let cards = pile.cards(&table.scene);
-    if table.on != Screen::Game || cards.is_empty() {
-        looking.0 = None;
-        return;
-    }
+    *drawn = now;
+    let Some((pile, cards)) = &*drawn else { return };
     let l = &*letters;
     let (wide, spots) = lay(cards.len());
     let line = |top: f32| Node {
@@ -151,10 +153,9 @@ pub fn draw(
         .spawn((
             Drawn,
             Node {
-                position_type: PositionType::Absolute,
                 width: percent(100),
                 height: percent(100),
-                ..default()
+                ..spot(0.0, 0.0)
             },
             BackgroundColor(PANEL.with_alpha(0.95)),
             GlobalZIndex(9),
@@ -162,56 +163,53 @@ pub fn draw(
         ))
         .observe(|_: On<PointerClick>, mut looking: ResMut<Looking>| looking.0 = None)
         .with_children(|over| {
-            over.spawn((line(TOP - 110.0), Pickable::IGNORE))
-                .with_children(|top| {
-                    top.spawn(l.text(pile.title(table.you()), Size::Title, INK));
-                    let order = format!("{}, newest first", count(cards.len(), "card"));
-                    top.spawn(l.text(&order, Size::Words, SOFT));
-                });
-            for (card, spot) in cards.iter().zip(spots) {
-                let file = match (card.name, pile) {
-                    (Some(name), _) => format!("fronts/{name}.jpg"),
-                    (None, Pile::Heap) => "backs/runner.jpg".to_owned(),
-                    (None, Pile::Archives) => "backs/corp.jpg".to_owned(),
-                };
-                let size = Vec2::new(wide, wide * CARD);
-                let mut shown = over.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(spot.x),
-                        top: px(spot.y),
-                        width: px(size.x),
-                        height: px(size.y),
-                        border_radius: BorderRadius::all(px(wide * 0.045)),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::End,
-                        padding: UiRect::bottom(px(8)),
-                        ..default()
-                    },
-                    ImageNode::new(assets.load(file)),
-                ));
-                // The Corp knows what these are, and the Runner does not.
-                if card.facedown && card.name.is_some() {
-                    shown.with_children(|card| {
-                        let node = Node {
-                            padding: UiRect::axes(px(9), px(3)),
-                            border_radius: BorderRadius::all(px(7)),
-                            ..default()
-                        };
-                        card.spawn((side_by_side(0.0, node), plate()))
-                            .with_child(l.text("Facedown", Size::Small, INK));
+            over.spawn(page(SCREEN, 9)).with_children(|over| {
+                over.spawn((line(TOP - 110.0), Pickable::IGNORE))
+                    .with_children(|top| {
+                        top.spawn(l.text(pile.title(table.you()), Size::Title, INK));
+                        let order = format!("{}, newest first", count(cards.len(), "card"));
+                        top.spawn(l.text(&order, Size::Words, SOFT));
                     });
+                for (card, at) in cards.iter().zip(spots) {
+                    let file = match (card.name, *pile) {
+                        (Some(name), _) => format!("fronts/{name}.jpg"),
+                        (None, Pile::Heap) => "backs/runner.jpg".to_owned(),
+                        (None, Pile::Archives) => "backs/corp.jpg".to_owned(),
+                    };
+                    let mut shown = over.spawn((
+                        Node {
+                            width: px(wide),
+                            height: px(wide * CARD),
+                            border_radius: BorderRadius::all(px(wide * 0.045)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::End,
+                            padding: UiRect::bottom(px(8)),
+                            ..spot(at.x, at.y)
+                        },
+                        ImageNode::new(assets.load(file)),
+                    ));
+                    // The Corp knows what these are, and the Runner does not.
+                    if card.facedown && card.name.is_some() {
+                        shown.with_children(|card| {
+                            let node = Node {
+                                padding: UiRect::axes(px(9), px(3)),
+                                border_radius: BorderRadius::all(px(7)),
+                                ..default()
+                            };
+                            card.spawn((side_by_side(0.0, node), plate()))
+                                .with_child(l.text("Facedown", Size::Small, INK));
+                        });
+                    }
+                    if let Some(name) = card.name {
+                        shown
+                            .insert((Laid(name), Hovered(false)))
+                            .observe(pointed_at)
+                            .observe(left_alone);
+                    }
                 }
-                if let Some(name) = card.name {
-                    let corners = (spot, spot + size);
-                    shown
-                        .insert((Laid { name, corners }, Hovered(false)))
-                        .observe(pointed_at)
-                        .observe(left_alone);
-                }
-            }
-            over.spawn((line(BOTTOM + 44.0), Pickable::IGNORE))
-                .with_child(l.text("Click anywhere to close", Size::Words, SOFT));
+                over.spawn((line(BOTTOM + 44.0), Pickable::IGNORE))
+                    .with_child(l.text("Click anywhere to close", Size::Words, SOFT));
+            });
         });
 }
 
@@ -219,30 +217,35 @@ pub fn draw(
 pub fn say(
     mut commands: Commands,
     letters: Res<Letters>,
-    cards: Query<(&Laid, &Hovered)>,
+    window: Single<&Window>,
+    scale: Res<UiScale>,
+    cards: Query<(Entity, &Laid, &Hovered, &ComputedNode, &UiGlobalTransform)>,
     old: Query<Entity, With<Says>>,
-    mut shown: Local<Option<Vec2>>,
+    mut shown: Local<Option<Entity>>,
 ) {
-    let pointed = cards.iter().find(|(_, hovered)| hovered.0);
-    let spot = pointed.map(|(card, _)| card.corners.0);
-    if spot == *shown {
+    let pointed = cards.iter().find(|(_, _, hovered, ..)| hovered.0);
+    let now = pointed.map(|(entity, ..)| entity);
+    if now == *shown {
         return;
     }
-    *shown = spot;
+    *shown = now;
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let Some((card, _)) = pointed else { return };
-    let (from, to) = card.corners;
-    let on_left = from.x + to.x > SCREEN.x;
+    let Some((_, card, _, node, place)) = pointed else {
+        return;
+    };
+    let half = node.size() / 2.0 * node.inverse_scale_factor();
+    let middle = place.translation * node.inverse_scale_factor();
+    let screen = window.size() / scale.0;
     say_card(
         &mut commands,
         Says,
-        card.name,
+        card.0,
         None,
-        card.corners,
-        SCREEN,
-        on_left,
+        (middle - half, middle + half),
+        screen,
+        middle.x > screen.x / 2.0,
         &[],
         &letters,
     );

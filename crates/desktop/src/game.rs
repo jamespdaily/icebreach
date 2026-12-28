@@ -531,6 +531,12 @@ impl Table {
         self.session.as_ref()?.why_no_run(server)
     }
 
+    /// Whether the player has to pick a server before anything else.
+    pub fn asks_for_a_server(&self) -> bool {
+        let kinds = [DecisionKind::Server, DecisionKind::NameServer];
+        self.asking().is_some_and(|kind| kinds.contains(&kind))
+    }
+
     /// The number of the option to pick a server.
     pub fn about_server(&self, name: &str) -> Option<usize> {
         self.options()

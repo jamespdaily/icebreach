@@ -15,8 +15,10 @@ use icebreach_play::{Beside, Players};
 
 use crate::drag::{Dragging, Raised, let_go, pick_up};
 use crate::game::{Pick, Playback, Screen, Table};
+use crate::hud::SOFT;
 use crate::layout::{
-    CARD, GRIP_Y, ICE, Place, SEAT, STRIP, STRIP_ART, THEIR_SEAT, YOUR_SEAT, Zone, seats,
+    CARD, GRIP_Y, ICE, ICE_WIDEST, Place, SEAT, STRIP, STRIP_ART, THEIR_SEAT, YOUR_SEAT, Zone,
+    seats,
 };
 use crate::log::Pointed;
 use crate::mesh::Shape;
@@ -36,7 +38,7 @@ const BARRIER: Color = Color::srgb(0.36, 0.68, 1.0);
 const CODE_GATE: Color = Color::srgb(0.68, 0.50, 1.0);
 const SENTRY: Color = Color::srgb(1.0, 0.42, 0.33);
 /// That has none of those kinds, or several.
-const OTHER_ICE: Color = Color::srgb(0.72, 0.86, 0.95);
+const OTHER_ICE: Color = SOFT;
 
 /// Every picture and mesh the cards need.
 #[derive(Resource)]
@@ -104,10 +106,10 @@ impl FromWorld for CardArt {
             paintings: HashMap::new(),
             glows: HashMap::new(),
             pictures: HashMap::new(),
-            strip: Handle::default(),
-            edges: Default::default(),
             corp_back: printed(picture("corp".into())),
             runner_back: printed(picture("runner".into())),
+            strip: materials.add(flat(STRIP_COLOUR, None)),
+            edges: [BARRIER, CODE_GATE, SENTRY, OTHER_ICE].map(|it| materials.add(flat(it, None))),
             meshes: CardMeshes::default(),
             pile: Handle::default(),
             ready: Handle::default(),
@@ -123,8 +125,6 @@ impl FromWorld for CardArt {
             runner_frame: materials.add(glow(LinearRgba::WHITE, 1.0)),
             corp_frame: materials.add(glow(LinearRgba::WHITE, 1.0)),
         };
-        art.strip = materials.add(flat(STRIP_COLOUR, None));
-        art.edges = [BARRIER, CODE_GATE, SENTRY, OTHER_ICE].map(|it| materials.add(flat(it, None)));
         // Seen from behind around a card that is face down.
         let mut around = |colour, power| {
             materials.add(StandardMaterial {
@@ -138,7 +138,7 @@ impl FromWorld for CardArt {
         art.meshes = CardMeshes::new(&mut meshes);
         let pile = Shape::default().sheet(Vec2::new(1.0, CARD), 0.045, 1.0);
         art.pile = meshes.add(pile.build());
-        let shadow = Shape::default().sheet(Vec2::new(1.26, CARD + 0.26), 0.0001, 0.0);
+        let shadow = Shape::default().sheet(Cut::Whole.size() + SHADOW, 0.0001, 0.0);
         art.shadow_mesh = meshes.add(shadow.build());
         art
     }
@@ -304,6 +304,8 @@ impl CardMeshes {
 
 /// How much of a painting is beside the name of ice, to each side of its middle.
 const PICTURE: Vec2 = Vec2::new(0.44, 0.40);
+/// How much larger than a card its shadow is, which is soft at its edge.
+const SHADOW: f32 = 0.26;
 /// How wide the edge beside it is.
 const EDGE: f32 = 0.032;
 
@@ -332,10 +334,15 @@ impl CardArt {
         face.cloned().unwrap_or_else(|| self.back(place))
     }
 
-    /// What is painted on the Corp's own ice, and the edge that tells its kind.
-    fn picture(&self, place: &Place) -> [Handle<StandardMaterial>; 2] {
+    /// What is painted on the Corp's own ice.
+    fn picture(&self, place: &Place) -> Handle<StandardMaterial> {
         let shades = place.name.and_then(|name| self.pictures.get(name));
         let picture = shades.map_or(&self.strip, |shades| &shades[usize::from(!place.hidden)]);
+        picture.clone()
+    }
+
+    /// The edge beside that, which tells the kind of ice.
+    fn edge(&self, place: &Place) -> Handle<StandardMaterial> {
         let def = place.name.and_then(cards::find);
         let kinds = [IceKind::Barrier, IceKind::CodeGate, IceKind::Sentry];
         let mut of = (0..kinds.len()).filter(|&i| def.is_some_and(|def| def.is_kind(kinds[i])));
@@ -343,7 +350,7 @@ impl CardArt {
             (Some(kind), None) => kind,
             _ => kinds.len(),
         };
-        [picture.clone(), self.edges[kind].clone()]
+        self.edges[kind].clone()
     }
 
     fn back(&self, place: &Place) -> Handle<StandardMaterial> {
@@ -689,8 +696,8 @@ impl Flight {
 pub struct Landed {
     /// Where it lies, with its face or its back up.
     pub at: Transform,
-    /// Whether it is the Corp's own ice, which is much wider than tall.
-    pub is_strip: bool,
+    /// How large it is before that is applied.
+    pub size: Vec2,
     pub side: Side,
     /// How hard, up to 1.
     pub force: f32,
@@ -723,6 +730,14 @@ impl Cut {
             Zone::Identity => Self::Portrait,
             Zone::Strip => Self::Strip,
             _ => Self::Whole,
+        }
+    }
+
+    /// How large it is, at a scale of 1.
+    const fn size(self) -> Vec2 {
+        match self {
+            Self::Strip => STRIP,
+            Self::Whole | Self::Portrait => Vec2::new(1.0, CARD),
         }
     }
 }
@@ -867,7 +882,7 @@ pub fn deal(
             back.0 = art.back(&place);
         }
         if let Some(Ok(mut picture)) = parts.picture.map(|it| materials.get_mut(it)) {
-            [picture.0, _] = art.picture(&place);
+            picture.0 = art.picture(&place);
         }
         if let Ok((mut visible, mut lies)) = veils.get_mut(parts.veil) {
             (*visible, *lies) = veiled(&place);
@@ -966,19 +981,16 @@ pub fn deal(
         let mut picture = None;
         if cut == Cut::Strip {
             let left = -STRIP.x / 2.0;
-            let [painting, edge] = art.picture(&place);
-            for (mesh, material, x) in [
-                (&meshes.picture, painting, left + STRIP_ART / 2.0),
-                (&meshes.edge, edge, left + STRIP_ART + EDGE / 2.0),
-            ] {
-                let part = commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material),
-                    Transform::from_xyz(x, 0.0015, 0.0),
-                ));
-                picture.get_or_insert(part.id());
+            let mut part = |mesh: &Handle<Mesh>, material, x| {
+                let lies = Transform::from_xyz(x, 0.0015, 0.0);
+                let part = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), lies));
                 parts.push(part.id());
-            }
+                part.id()
+            };
+            let painting = art.picture(&place);
+            picture = Some(part(&meshes.picture, painting, left + STRIP_ART / 2.0));
+            let beside = left + STRIP_ART + EDGE / 2.0;
+            part(&meshes.edge, art.edge(&place), beside);
         }
         let mut glide = Glide::new(from, resting(&place));
         if few && table.on == Screen::Game {
@@ -1074,7 +1086,14 @@ fn use_card(
             if let Some(number) = table.breaks_with(&card.place.key) {
                 picks.write(Pick::Option(number));
             } else if let Some(pile) = Pile::at(card.place.zone) {
-                looking.0 = Some(pile);
+                // The pile covers the middle of its server.
+                let asked = pile == Pile::Archives && table.asks_for_a_server();
+                match table.about_server("Archives").filter(|_| asked) {
+                    Some(number) => {
+                        picks.write(Pick::Option(number));
+                    }
+                    None => looking.0 = Some(pile),
+                }
             } else if !playback.busy() {
                 refused.card(&table, &card.place.key);
             }
@@ -1122,7 +1141,7 @@ pub fn glide(
             let (size, turn) = match held.slot() {
                 // No larger than ice is where it is a card.
                 Some(slot) if slot.size.x > slot.size.y => {
-                    (slot.size.x.min(1.04) * ICE, -FRAC_PI_2)
+                    (slot.size.x.min(ICE_WIDEST) * ICE, -FRAC_PI_2)
                 }
                 Some(slot) => (slot.size.x, 0.0),
                 None if on => (0.5, 0.0),
@@ -1169,7 +1188,7 @@ pub fn glide(
                 }
                 landed.write(Landed {
                     at,
-                    is_strip: card.place.zone == Zone::Strip,
+                    size: Cut::of(&card.place).size(),
                     side: card.place.side,
                     force,
                 });
@@ -1237,7 +1256,10 @@ pub fn cast(
         let turned = place.compute_affine().inverse();
         let size = match card.place.zone {
             Zone::Identity => Vec3::new(1.95, 1.0, 1.5),
-            Zone::Strip => Vec3::new(1.65, 1.0, 0.36),
+            Zone::Strip => {
+                let size = (Cut::Strip.size() + SHADOW) / (Cut::Whole.size() + SHADOW);
+                Vec3::new(size.x, 1.0, size.y)
+            }
             _ => Vec3::new(flat.abs().max(0.05), 1.0, 1.0),
         };
         *shadow = Transform {
