@@ -133,8 +133,9 @@ impl Player for Thinker {
             return Some(usual);
         }
         let mut choices = different(game, decision);
-        choices.retain(|choice| !self.is_too_soon(game, *choice));
-        let mut usual = if self.is_too_soon(game, usual) {
+        let is_wasted = |choice| self.is_too_soon(game, choice) || self.is_a_spare(game, choice);
+        choices.retain(|choice| !is_wasted(*choice));
+        let mut usual = if is_wasted(usual) {
             Choice::Pass
         } else {
             usual
@@ -201,6 +202,24 @@ impl Thinker {
         let card = view.in_servers().find(|card| card.card.id == id);
         let def = card.and_then(|card| card.card.known).map(|card| card.def);
         !about_to_begin && def.is_some_and(reading::waits_for_a_turn)
+    }
+
+    /// Whether this installs an icebreaker that the Runner already has. The few turns
+    /// it looks ahead do not show what a waste that is: played to the end from about
+    /// 170 such positions, it won 6 games more in 100 without.
+    fn is_a_spare(&self, game: &Game, choice: Choice) -> bool {
+        let Choice::Install { card, .. } = choice else {
+            return false;
+        };
+        if self.side == Side::Corp {
+            return false;
+        }
+        let view = game.view(self.side);
+        let own = view.own.hand.iter().find(|own| own.id == card);
+        own.is_some_and(|own| {
+            let mut rig = view.rig.iter().filter_map(|card| card.card.known);
+            reading::is_enough_alone(own.def) && rig.any(|card| card.def.id == own.def.id)
+        })
     }
 
     /// The opponent that comes with the game, on this side: it goes by all the
@@ -650,6 +669,37 @@ mod tests {
             });
         }
         assert!(early > 0 && in_time > 0, "{early} and {in_time}");
+    }
+
+    #[test]
+    fn it_never_installs_an_icebreaker_that_it_has() {
+        let quick = Effort {
+            games: 1,
+            rounds: 1,
+            turns: 1,
+            ..EFFORT
+        };
+        let mut offered = 0;
+        for seed in 1..=4 {
+            ask_about(seed, Thinker::runner(quick), |runner, game, choice| {
+                let options = &game.decision().expect("it was asked something").options;
+                let spare = |choice: &&Choice| runner.is_a_spare(game, **choice);
+                offered += options.iter().filter(spare).count();
+                assert!(!runner.is_a_spare(game, choice), "{choice:?}");
+            });
+        }
+        assert!(offered > 0);
+    }
+
+    #[test]
+    fn a_second_icebreaker_only_helps_if_the_first_is_used_up() {
+        let enough = |id| reading::is_enough_alone(cards::find(id).expect("there is such a card"));
+        for id in ["cleaver", "buzzsaw", "hyperbaric"] {
+            assert!(enough(id), "{id}");
+        }
+        for id in ["propeller", "hantu", "mayfly", "slap_vandal", "leech"] {
+            assert!(!enough(id), "{id}");
+        }
     }
 
     #[test]

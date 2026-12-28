@@ -461,6 +461,24 @@ pub fn triggers(def: &CardDef) -> impl Iterator<Item = &Trigger> {
     abilities.flatten()
 }
 
+/// Whether a second copy of this icebreaker does nothing that the first does not.
+/// One that uses up its counters comes with more of them, one that is trashed
+/// after use leaves another, and a trojan goes on other ice.
+pub fn is_enough_alone(def: &CardDef) -> bool {
+    let is_used_up = def.abilities.iter().any(|ability| match ability {
+        Ability::Paid { costs, effects, .. } => {
+            costs
+                .iter()
+                .any(|cost| matches!(cost, Cost::Counters(..) | Cost::TrashThis))
+                || effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::AfterRun(_)))
+        }
+        _ => false,
+    });
+    def.is_icebreaker() && !def.is(Subtype::Trojan) && !is_used_up
+}
+
 /// Whether an asset does nothing face up until a turn of its player begins.
 pub fn waits_for_a_turn(def: &CardDef) -> bool {
     let waits = |ability: &Ability| match ability {
