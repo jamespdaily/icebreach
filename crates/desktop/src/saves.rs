@@ -92,9 +92,7 @@ pub fn keep_game(
     ) else {
         return;
     };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let name = format!("game-{}.json", now.map_or(0, |now| now.as_secs()));
-    let file = folder.join("games").join(name);
+    let file = dated(&folder.join("games"), "game", "json");
     let said = match write_whole(&file, &text) {
         Ok(()) => format!("Saved to {}", file.display()),
         Err(error) => format!("It could not be saved: {error}"),
@@ -108,6 +106,13 @@ pub fn keep_game(
             page.spawn((spot(112.0, 966.0), Pickable::IGNORE))
                 .with_child(letters.text(&said, Size::Small, SOFT));
         });
+}
+
+/// A file of its own in this folder, named after what it is and when it was.
+pub fn dated(folder: &Path, what: &str, ending: &str) -> PathBuf {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.map_or(0, |now| now.as_secs());
+    folder.join(format!("{what}-{now}.{ending}"))
 }
 
 /// The game in such a file, or in a report, which ends with one.

@@ -67,23 +67,17 @@ fn main() -> AppExit {
     let check = Check::from_args(std::env::args().skip(1));
     let trouble = report::begin(check.folder());
     let seed = check.seed.unwrap_or_else(game::seed_from_clock);
-    let settings::Remembered {
-        backgrounds,
-        stops,
-        speed,
-        flashing,
-        view,
-        volumes,
-        picked,
-        learned,
-    } = if check.scripted() {
+    let mut chosen = if check.scripted() {
         settings::Remembered::default()
     } else {
         settings::Remembered::last()
     };
-    let backgrounds = check.backgrounds.unwrap_or(backgrounds);
+    if let Some(backgrounds) = check.backgrounds {
+        chosen.backgrounds = backgrounds;
+    }
     let library = library::Library::new(check.folder());
-    let picked = check.asked(picked).settled(&library);
+    chosen.picked = check.asked(chosen.picked).settled(&library);
+    let picked = chosen.picked;
     let mut bench = decks::Bench::default();
     bench.look_through(Screen::Home, picked);
     let players = picked.players(&library);
@@ -104,7 +98,7 @@ fn main() -> AppExit {
         }
         Screen::Game => Table::new(picked.you, players, picked.level, seed),
         Screen::Result => Table::played_out(players, picked.level, seed),
-        Screen::Learn => Table::learning(learned.next()),
+        Screen::Learn => Table::learning(chosen.learned.next()),
         lobby => Table::empty(lobby, picked.you, players, picked.surprise),
     };
     table.skip(check.played);
@@ -121,7 +115,7 @@ fn main() -> AppExit {
                 primary_window: Some(Window {
                     title: "Icebreach".to_owned(),
                     resolution: check.size.into(),
-                    mode: view.mode(),
+                    mode: chosen.view.mode(),
                     ..default()
                 }),
                 ..default()
@@ -143,6 +137,7 @@ fn main() -> AppExit {
         landing::plugin,
         result::plugin,
         sound::plugin,
+        chosen,
     ))
     .insert_resource(MeshPickingSettings {
         require_markers: true,
@@ -150,16 +145,8 @@ fn main() -> AppExit {
     })
     .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
     .insert_resource(GlobalAmbientLight::NONE)
-    .insert_resource(theme::Theme::new(&table, backgrounds))
-    .insert_resource(backgrounds)
-    .insert_resource(stops)
-    .insert_resource(speed)
-    .insert_resource(flashing)
-    .insert_resource(view)
+    .insert_resource(theme::Theme::new(&table, chosen.backgrounds))
     .insert_resource(trouble)
-    .insert_resource(volumes)
-    .insert_resource(picked)
-    .insert_resource(learned)
     .insert_resource(library)
     .insert_resource(bench)
     .insert_resource(netrunnerdb::Site::new(check.folder()))

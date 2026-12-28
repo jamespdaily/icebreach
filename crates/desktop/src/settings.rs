@@ -305,6 +305,19 @@ impl Remembered {
     }
 }
 
+impl Plugin for Remembered {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(self.backgrounds)
+            .insert_resource(self.stops)
+            .insert_resource(self.speed)
+            .insert_resource(self.flashing)
+            .insert_resource(self.view)
+            .insert_resource(self.volumes)
+            .insert_resource(self.picked)
+            .insert_resource(self.learned);
+    }
+}
+
 /// The file with the settings.
 const FILE: &str = "settings.txt";
 

@@ -106,7 +106,12 @@ pub struct Playback {
     behind: bool,
     /// What the rules engine and the Corp are still working out.
     coming: Option<Mutex<Receiver<Told>>>,
+    /// The choice that they are working on.
+    carried: Option<Carried>,
 }
+
+/// The number of an option, and the card it was used on.
+pub type Carried = (usize, Option<String>);
 
 /// Word from the thread that plays on after a choice.
 enum Told {
@@ -203,6 +208,11 @@ impl Playback {
         self.behind
     }
 
+    /// The choice that is still being carried out.
+    pub fn carried(&self) -> Option<&Carried> {
+        self.carried.as_ref()
+    }
+
     /// Goes on to the next beat at once.
     pub fn hurry(&mut self) {
         self.wait = 0.0;
@@ -212,7 +222,9 @@ impl Playback {
     /// about its next move while the last one is still being shown.
     fn start(&mut self, mut session: Session, number: usize, on: Option<String>) {
         let (tell, told) = channel();
-        report::carrying_out(Some((number, on.clone())));
+        let carried = (number, on.clone());
+        // It may go wrong before the next frame.
+        report::carrying_out(carried.clone());
         thread::spawn(move || {
             // Nobody is listening once a new game has begun.
             let mut say = |beats| drop(tell.send(Told::Beats(beats)));
@@ -222,6 +234,7 @@ impl Playback {
         *self = Self {
             behind: true,
             coming: Some(Mutex::new(told)),
+            carried: Some(carried),
             ..Self::default()
         };
     }
@@ -235,7 +248,7 @@ impl Playback {
                 Ok(Told::Beats(beats)) => self.beats.extend(beats),
                 Ok(Told::Done(session)) => {
                     self.coming = None;
-                    report::carrying_out(None);
+                    self.carried = None;
                     return Some(*session);
                 }
                 Err(TryRecvError::Empty) => return None,

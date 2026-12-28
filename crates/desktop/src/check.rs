@@ -42,7 +42,7 @@
 //! - `hold` presses the button there and `release` lets go, to drag a card
 
 use std::collections::VecDeque;
-use std::fs::OpenOptions;
+use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -87,9 +87,29 @@ pub struct Check {
     pub game: Option<PathBuf>,
     script: Option<VecDeque<String>>,
     wait: f32,
-    /// Where every frame is being kept, and how many there are.
-    film: Option<(PathBuf, usize)>,
+    film: Option<Film>,
     mouse: Mouse,
+}
+
+/// Every frame that is being kept.
+struct Film {
+    folder: PathBuf,
+    taken: usize,
+    /// Where the mouse was in each.
+    mouse: File,
+}
+
+impl Film {
+    fn new(folder: &str) -> std::io::Result<Self> {
+        let folder = PathBuf::from(folder);
+        std::fs::create_dir_all(&folder)?;
+        let mouse = File::create(folder.join("mouse.txt"))?;
+        Ok(Self {
+            folder,
+            taken: 0,
+            mouse,
+        })
+    }
 }
 
 /// Where the script has the mouse.
@@ -109,7 +129,7 @@ impl Mouse {
         let takes = 0.25 + (from.distance(*to) / 1800.0).sqrt() * 0.5;
         *done = (*done + seconds / takes).min(1.0);
         // Slowly at first, and slower again as it gets there.
-        self.at = from.lerp(*to, done.powi(2) * (3.0 - 2.0 * *done));
+        self.at = from.lerp(*to, done.smoothstep(0.0, 1.0));
         if *done >= 1.0 {
             self.going = None;
         }
@@ -235,26 +255,16 @@ const LOADING: Duration = Duration::from_secs(14);
 /// Takes a picture of this frame, while filming.
 pub fn film(mut commands: Commands, mut check: ResMut<Check>, window: Single<&Window>) {
     let check = &mut *check;
-    let Some((folder, taken)) = &mut check.film else {
+    let Some(film) = &mut check.film else {
         return;
     };
     let place = check.mouse.at / window.size();
-    let line = format!(
-        "{} {} {}\n",
-        place.x,
-        place.y,
-        u8::from(check.mouse.pressed)
-    );
-    let mut file = OpenOptions::new();
-    let file = file
-        .create(true)
-        .append(true)
-        .open(folder.join("mouse.txt"));
-    if let Err(error) = file.and_then(|mut file| file.write_all(line.as_bytes())) {
+    let pressed = u8::from(check.mouse.pressed);
+    if let Err(error) = writeln!(film.mouse, "{} {} {pressed}", place.x, place.y) {
         warn!("Where the mouse is could not be written down: {error}");
     }
-    let path = folder.join(format!("{taken:04}.png"));
-    *taken += 1;
+    let path = film.folder.join(format!("{:04}.png", film.taken));
+    film.taken += 1;
     commands
         .spawn(Screenshot::primary_window())
         .observe(save_to_disk(path));
@@ -262,7 +272,8 @@ pub fn film(mut commands: Commands, mut check: ResMut<Check>, window: Single<&Wi
 
 pub fn drive(
     mut commands: Commands,
-    time: Res<Time>,
+    // However fast the game is shown.
+    time: Res<Time<Real>>,
     mut started: Local<Option<std::time::Instant>>,
     mut check: ResMut<Check>,
     mut table: ResMut<Table>,
@@ -310,7 +321,10 @@ pub fn drive(
         window: *window,
     };
     if let Some(folder) = step.strip_prefix("film ") {
-        check.film = Some((PathBuf::from(folder), 0));
+        match Film::new(folder) {
+            Ok(film) => check.film = Some(film),
+            Err(error) => warn!("It could not be filmed: {error}"),
+        }
     } else if let Some(pace) = step.strip_prefix("pace ") {
         commands.insert_resource(every(pace.parse().unwrap_or(80)));
     } else if step == "cut" {

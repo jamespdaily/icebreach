@@ -546,7 +546,7 @@ fn short_name((id, list): &Shelved) -> String {
     first.chain(letters).collect()
 }
 
-/// Draws home or the decks, whenever the table or its colours change.
+/// Draws home or the decks, whenever anything about them changes.
 pub fn draw(
     mut commands: Commands,
     table: Res<Table>,
@@ -561,7 +561,7 @@ pub fn draw(
     mut faces: ResMut<Assets<Face>>,
     mut hexagons: ResMut<Assets<Hexagon>>,
 ) {
-    let changed = table.is_changed() || theme.is_changed();
+    let changed = table.is_changed() || theme.is_changed() || trouble.is_changed();
     if !changed || !matches!(table.on, Screen::Home | Screen::Matchup) {
         return;
     }
