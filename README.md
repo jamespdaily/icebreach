@@ -79,7 +79,7 @@ Nvidia card on Windows, pytorch.org gives the right line). The top of each file
 says what else it can do, such as testing with decks it never saw. The `versus`
 example has the result play against the hand-written score.
 
-To learn from decks people published on NetrunnerDB, which agreed to this, fetch
+To learn from decks people published on NetrunnerDB fetch
 them once, sort them, and name the file after any command that plays:
 
 ```
