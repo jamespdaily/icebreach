@@ -14,7 +14,7 @@ use icebreach_play::text::count;
 use icebreach_play::{Decklist, Level, Matchup, Players};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
-use crate::choices::{BESIDE_BACK, Cut, Face, Look, Pen, column, picked_by};
+use crate::choices::{BESIDE_BACK, Cut, Face, Look, Pen, column, first_row, picked_by};
 use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
 use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
@@ -604,22 +604,15 @@ pub fn draw(
         .spawn((Redrawn, page(Vec2::new(620.0, 104.0), 8)))
         .with_children(|page| {
             pen.way_back(page, Pick::Go(Go::Home));
-            let beside = Node {
-                align_items: AlignItems::Center,
-                height: px(62),
-                column_gap: px(14),
-                ..spot(BESIDE_BACK, 21.0)
-            };
-            page.spawn((beside, Pickable::IGNORE))
-                .with_children(|keys| {
-                    pen.key(keys, "Decks", &[], Look::Dark, Some(Pick::Go(Go::Decks)));
-                    let words = match picked.you {
-                        Side::Runner => "Play the Corp",
-                        Side::Corp => "Play the Runner",
-                    };
-                    let switch = Some(Pick::Go(Go::SwitchSides));
-                    pen.key(keys, words, &[], Look::Dark, switch);
-                });
+            page.spawn(first_row(BESIDE_BACK)).with_children(|keys| {
+                pen.key(keys, "Decks", &[], Look::Dark, Some(Pick::Go(Go::Decks)));
+                let words = match picked.you {
+                    Side::Runner => "Play the Corp",
+                    Side::Corp => "Play the Runner",
+                };
+                let switch = Some(Pick::Go(Go::SwitchSides));
+                pen.key(keys, words, &[], Look::Dark, switch);
+            });
         });
 }
 

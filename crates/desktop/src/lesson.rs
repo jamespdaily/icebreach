@@ -152,7 +152,7 @@ fn row(list: &mut ChildSpawnerCommands, lesson: Lesson, picked: bool, done: bool
         ..default()
     };
     let pick = Pick::Go(Go::Lesson(lesson));
-    pen.entry(list, node, (bar, picked), behind, pick, |inside| {
+    pen.entry(list, node, bar, behind, pick, |inside| {
         let number = lesson.number().to_string();
         inside.spawn(l.text(&number, Size::Figure, if picked { INK } else { colour }));
         inside

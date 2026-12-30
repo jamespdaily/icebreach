@@ -132,7 +132,15 @@ const NOTCH: f32 = 150.0;
 /// Rows beyond the edge that are there already.
 const AHEAD: f32 = 1.0;
 
+/// How far a name reaches past its card at each side.
+const WIDER: f32 = 24.0;
+
 impl Shape {
+    /// The room for a name, just short of its edges.
+    fn for_name(self) -> f32 {
+        self.wide + 2.0 * WIDER - 4.0
+    }
+
     fn column(self) -> f32 {
         let free = PANEL_LEFT - 2.0 * LEFT - self.wide * self.columns as f32;
         self.wide + free / (self.columns.max(2) - 1) as f32
@@ -480,8 +488,6 @@ fn caption(
             about,
             warning,
         } => {
-            // A little wider than the card, for long names.
-            const WIDER: f32 = 24.0;
             let lines = Node {
                 left: px(-WIDER),
                 right: px(-WIDER),
@@ -496,7 +502,7 @@ fn caption(
             };
             card.spawn((below(lines), crate::hud::plate()))
                 .with_children(|lines| {
-                    let name = fitted(name, Size::Label, shape.wide + 2.0 * WIDER - 4.0);
+                    let name = fitted(name, Size::Label, shape.for_name());
                     lines.spawn((l.text(&name, Size::Label, INK), TextLayout::no_wrap()));
                     let colour = if *warning { WARNING } else { SOFT };
                     let line = side_by_side(5.0, Node::default());
@@ -866,7 +872,7 @@ mod tests {
 
     #[test]
     fn a_long_name_is_cut_where_the_room_ends() {
-        let fits = |words: &str| fitted(words, Size::Label, 252.0) == words;
+        let fits = |words: &str| fitted(words, Size::Label, SHELF.for_name()) == words;
         let library = Library::new(None);
         for side in [Side::Runner, Side::Corp] {
             for (id, list) in library.built_in(side) {

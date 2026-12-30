@@ -38,6 +38,15 @@ const FILLED: f32 = 0.70;
 /// Where there is room at the right of the way back.
 pub const BESIDE_BACK: f32 = 212.0;
 
+/// Keys at the top of a menu, from this far to the right.
+pub fn first_row(left: f32) -> impl Bundle {
+    let node = Node {
+        height: px(62),
+        ..spot(left, 21.0)
+    };
+    side_by_side(14.0, node)
+}
+
 pub fn plugin(app: &mut App) {
     app.add_plugins(UiMaterialPlugin::<Face>::default());
 }
@@ -259,12 +268,7 @@ impl Pen<'_> {
 
     /// The way back from a menu, always in the same corner.
     pub fn way_back(&mut self, page: &mut ChildSpawnerCommands, pick: Pick) {
-        let corner = Node {
-            align_items: AlignItems::Center,
-            height: px(62),
-            ..spot(36.0, 21.0)
-        };
-        page.spawn((corner, Pickable::IGNORE)).with_children(|key| {
+        page.spawn(first_row(36.0)).with_children(|key| {
             self.key(key, "Back", &[], Look::Dark, Some(pick));
         });
     }
@@ -387,7 +391,7 @@ impl Pen<'_> {
         pick: Pick,
     ) -> Entity {
         let (bar, behind, words) = chosen_or(chosen, light(self.theme.clicks()));
-        self.label(parent, name, (bar, chosen), (behind, words), wide, pick)
+        self.label(parent, name, bar, (behind, words), wide, pick)
     }
 
     /// Something that is there or left out, with a bar of its own colour.
@@ -437,7 +441,14 @@ impl Pen<'_> {
         pick: Pick,
         inside: impl FnOnce(&mut ChildSpawnerCommands),
     ) -> Entity {
-        self.lined(parent, node, (colour, thick), (behind, 0.92), pick, inside)
+        self.lined(
+            parent,
+            node,
+            (colour, thick),
+            (behind, BEHIND),
+            pick,
+            inside,
+        )
     }
 
     /// The same with something behind it that is this strong.
@@ -450,9 +461,8 @@ impl Pen<'_> {
         pick: Pick,
         inside: impl FnOnce(&mut ChildSpawnerCommands),
     ) -> Entity {
-        let mut line = parent.spawn(barred(node, (colour, thick), behind));
+        let mut line = barred(parent, node, (colour, thick), behind);
         line.with_children(inside);
-        lights_up(&mut line);
         picked_by(&mut line, pick);
         line.id()
     }
@@ -587,11 +597,7 @@ impl Pen<'_> {
                 } else {
                     names.join(" + ")
                 };
-                let (bar, words) = if number == chosen {
-                    ((LIME, true), INK)
-                } else {
-                    ((SOFT.with_alpha(0.45), false), SOFT)
-                };
+                let (bar, _, words) = chosen_or(number == chosen, SOFT);
                 let node = Node {
                     padding: UiRect::new(px(12), px(26), px(7), px(7)),
                     align_items: AlignItems::Center,
@@ -705,23 +711,31 @@ pub fn fading(colour: Color, dark: f32) -> BackgroundGradient {
     BackgroundGradient::from(LinearGradient::to_right(stops))
 }
 
+/// How dark it usually is behind a line.
+pub const BEHIND: f32 = 0.92;
 /// Behind whatever is chosen, a little lighter than the rest.
 const CHOSEN: Color = Color::srgb(0.13, 0.16, 0.25);
 
-/// The colours of the bar, of what is behind and of the words, for one of several
-/// things of which one is chosen. White is for what is chosen, wherever that is,
+/// The bar and whether it is thick, what is behind it and the colour of the words,
+/// for one of several things of which one is chosen. White is for what is chosen, wherever that is,
 /// and lime only for what is pointed at.
-pub fn chosen_or(chosen: bool, colour: Color) -> (Color, Color, Color) {
+pub fn chosen_or(chosen: bool, colour: Color) -> ((Color, bool), Color, Color) {
     if chosen {
-        (Color::WHITE, CHOSEN, INK)
+        ((Color::WHITE, true), CHOSEN, INK)
     } else {
-        (colour.with_alpha(0.45), PANEL, SOFT)
+        ((colour.with_alpha(0.45), false), PANEL, SOFT)
     }
 }
 
-/// A line with a bar of this colour at its left.
-pub fn barred(node: Node, (colour, thick): (Color, bool), behind: (Color, f32)) -> impl Bundle {
-    (
+/// A line with a bar of this colour at its left, which lights up while it is
+/// pointed at.
+pub fn barred<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    node: Node,
+    (colour, thick): (Color, bool),
+    behind: (Color, f32),
+) -> EntityCommands<'a> {
+    let mut line = parent.spawn((
         Line::new(colour, behind),
         Hovered(false),
         Node {
@@ -730,12 +744,9 @@ pub fn barred(node: Node, (colour, thick): (Color, bool), behind: (Color, f32)) 
         },
         BorderColor::all(colour),
         fading(behind.0, behind.1),
-    )
-}
-
-/// Has a line light up while it is pointed at.
-pub fn lights_up(line: &mut EntityCommands) {
+    ));
     line.observe(pointed_at).observe(left_alone);
+    line
 }
 
 /// The point of the first key at the right.

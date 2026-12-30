@@ -17,7 +17,7 @@ use icebreach_play::show::{self, Name, title};
 use icebreach_play::text::{count, subtype};
 use icebreach_play::{Decklist, KINDS, kind_of, simplified};
 
-use crate::cards::Hovered;
+use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::choices::{BESIDE_BACK, Face, Look, Pen, picked_by};
 use crate::decklist::{Beside, can_be_read, columns};
 use crate::game::{Go, Pick, Screen, Table};
@@ -1569,54 +1569,37 @@ fn who(
                 field.insert(Pickable::IGNORE);
             }
             words.spawn(l.text(&cut(title(name), 52), Size::Small, SOFT));
-            let copy = |line: &mut ChildSpawnerCommands| {
-                link(line, "Copy as text", Act::CopyText, (INK, light(TEAL)), l);
-            };
             if naming.is_some() {
                 words.spawn(l.text("Enter keeps the name", Size::Small, SOFT));
-            } else if failed {
-                words
-                    .spawn(side_by_side(18.0, Node::default()))
-                    .with_children(|line| {
+                return;
+            }
+            let published = published.filter(|_| !failed && editing.is_none());
+            words
+                .spawn(side_by_side(18.0, Node::default()))
+                .with_children(|line| {
+                    if failed {
                         line.spawn(l.text("This could not be saved", Size::Small, WARNING));
-                        copy(line);
-                    });
-            } else if editing.is_some() {
-                words
-                    .spawn(side_by_side(18.0, Node::default()))
-                    .with_children(|line| {
+                    } else if editing.is_some() {
                         line.spawn(l.text("Kept as you go", Size::Small, SOFT));
                         link(line, "Decks like this", Act::Alike, (INK, light(TEAL)), l);
-                        copy(line);
-                    });
-            } else if let Some(deck) = published {
-                let by = match (deck.by(), deck.day()) {
-                    (None, _) => "Pasted just now".to_owned(),
-                    (Some(by), day) if day.is_empty() => format!("By {}", cut(by, 18)),
-                    (Some(by), day) => format!("By {}, {day}", cut(by, 18)),
-                };
-                words
-                    .spawn(side_by_side(18.0, Node::default()))
-                    .with_children(|line| {
+                    } else if let Some(deck) = published {
+                        let by = match (deck.by(), deck.day()) {
+                            (None, _) => "Pasted just now".to_owned(),
+                            (Some(by), day) if day.is_empty() => format!("By {}", cut(by, 18)),
+                            (Some(by), day) => format!("By {}, {day}", cut(by, 18)),
+                        };
                         line.spawn(l.text(&by, Size::Small, SOFT));
-                        copy(line);
-                    });
-                if deck.by().is_some() {
-                    words
-                        .spawn(side_by_side(6.0, Node::default()))
-                        .with_children(|line| l.made_of(line, deck.stats));
-                }
-            } else {
+                    } else if let Some(source) = &list.source {
+                        // It may have been changed a lot since.
+                        let from = format!("From a deck by {}", cut(&source.by, 20));
+                        link(line, &from, Act::OpenPage, (INK, light(TEAL)), l);
+                    }
+                    link(line, "Copy as text", Act::CopyText, (INK, light(TEAL)), l);
+                });
+            if let Some(deck) = published.filter(|deck| deck.by().is_some()) {
                 words
-                    .spawn(side_by_side(18.0, Node::default()))
-                    .with_children(|line| {
-                        if let Some(source) = &list.source {
-                            // It may have been changed a lot since.
-                            let from = format!("From a deck by {}", cut(&source.by, 20));
-                            link(line, &from, Act::OpenPage, (INK, light(TEAL)), l);
-                        }
-                        copy(line);
-                    });
+                    .spawn(side_by_side(6.0, Node::default()))
+                    .with_children(|line| l.made_of(line, deck.stats));
             }
         });
 }
@@ -1635,10 +1618,39 @@ pub fn link(
             ..default()
         },
         BorderColor::all(under),
+        Link { colour, under },
         Hovered(false),
     ));
-    link.with_child(l.text(words, Size::Small, colour));
+    link.with_child(l.text(words, Size::Small, colour))
+        .observe(pointed_at)
+        .observe(left_alone);
     picked_by(&mut link, Pick::Deck(act));
+}
+
+/// The colours of a link that is not pointed at.
+#[derive(Component)]
+pub struct Link {
+    colour: Color,
+    under: Color,
+}
+
+/// Lights links up while they are pointed at, as lines and keys are.
+pub fn light_links(
+    mut links: Query<(&Link, &Hovered, &Children, &mut BorderColor), Changed<Hovered>>,
+    mut words: Query<&mut TextColor>,
+) {
+    for (link, hovered, inside, mut under) in &mut links {
+        let (colour, line) = if hovered.0 {
+            (LIME, LIME)
+        } else {
+            (link.colour, link.under)
+        };
+        *under = BorderColor::all(line);
+        let mut words = words.iter_many_mut(inside);
+        while let Some(Ok(mut word)) = words.fetch_next() {
+            word.0 = colour;
+        }
+    }
 }
 
 /// Where the measures begin, and how far apart they are.
@@ -1908,7 +1920,7 @@ fn large_key(panel: &mut ChildSpawnerCommands, words: &str, pick: Pick, pen: &mu
         .with_children(|keys| pen.wide_key(keys, words, None, Look::Main, large, pick));
 }
 
-/// A key no wider than its words, as there can be four beside each other.
+/// A key no wider than its words, as there can be several beside each other.
 fn small_key(keys: &mut ChildSpawnerCommands, words: &str, pick: Pick, pen: &mut Pen) {
     let key = pen.key(keys, words, &[], Look::Dark, Some(pick));
     let mut key = keys.commands_mut().entity(key);
@@ -2023,9 +2035,7 @@ fn what_to_do(
                 let words = if sure { "Sure?" } else { "Delete" };
                 small(words, Pick::Deck(Act::Delete(id)));
             }
-            None => {
-                small("Edit a copy", Pick::Go(Go::Edit(id)));
-            }
+            None => small("Edit a copy", Pick::Go(Go::Edit(id))),
         }
     });
 }

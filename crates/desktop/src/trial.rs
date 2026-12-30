@@ -19,7 +19,7 @@ use icebreach_play::trial::{
 };
 use icebreach_play::{Decklist, Players};
 
-use crate::choices::{Face, Look, Pen};
+use crate::choices::{BESIDE_BACK, Face, Look, Pen};
 use crate::decks::{Act, Bench, PANEL_LEFT, link};
 use crate::game::{Pick, Screen, Table};
 use crate::grid::cut;
@@ -628,8 +628,8 @@ fn words(
 
 fn over(page: &mut ChildSpawnerCommands, head: &Head, against: Against, pen: &mut Pen) {
     let l = pen.letters;
-    words(page, (212.0, 18.0), &head.says, Size::Figure, INK, l);
-    words(page, (212.0, 54.0), head.about, Size::Small, SOFT, l);
+    words(page, (BESIDE_BACK, 18.0), &head.says, Size::Figure, INK, l);
+    words(page, (BESIDE_BACK, 54.0), head.about, Size::Small, SOFT, l);
     page.spawn(side_by_side(12.0, spot(LEFT, 92.0)))
         .with_children(|tabs| {
             for (name, which, wide) in [

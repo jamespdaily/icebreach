@@ -269,7 +269,7 @@ fn main() -> AppExit {
                 (log::draw, log::scroll, log::tell).chain(),
                 (piles::draw, piles::say).chain(),
                 choices::aim,
-                choices::light_up,
+                (choices::light_up, decks::light_links),
                 choices::light_subroutines,
                 hud::forecast,
                 hud::explain,

@@ -10,7 +10,7 @@ use icebreach_engine::Side;
 use icebreach_play::{Lesson, Level};
 
 use crate::check::Check;
-use crate::choices::{barred, chosen_or, lights_up, picked_by};
+use crate::choices::{BEHIND, barred, chosen_or, picked_by};
 use crate::game::{Go, Pick, Playback, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light, side_by_side};
 use crate::lesson::Learned;
@@ -450,8 +450,7 @@ fn leads_to(panel: &mut ChildSpawnerCommands, l: &Letters, name: &str, about: &s
         padding: UiRect::axes(px(14), px(9)),
         ..default()
     };
-    let mut line = panel.spawn(barred(node, (light(TEAL), false), (PANEL, 0.92)));
-    lights_up(&mut line);
+    let mut line = barred(panel, node, (light(TEAL), false), (PANEL, BEHIND));
     line.with_children(|line| {
         line.spawn(l.text(name, Size::Words, INK));
         line.spawn(l.text(about, Size::Small, SOFT));
@@ -507,15 +506,13 @@ fn ways<T: Choice>(
             ))
             .with_child(l.text(name, Size::Words, INK));
             for &way in T::ALL {
-                let on = way == chosen;
-                let (bar, behind, words) = chosen_or(on, light(TEAL));
+                let (bar, behind, words) = chosen_or(way == chosen, light(TEAL));
                 let node = Node {
                     padding: UiRect::new(px(9), px(14), px(7), px(7)),
                     ..default()
                 };
-                let mut key = line.spawn(barred(node, (bar, on), (behind, 0.92)));
+                let mut key = barred(line, node, bar, (behind, BEHIND));
                 key.with_child(l.text(way.says(), Size::Small, words));
-                lights_up(&mut key);
                 pick(&mut key, way);
             }
         });
