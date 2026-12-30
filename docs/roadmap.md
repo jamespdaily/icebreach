@@ -50,9 +50,9 @@ Macs and the web come later.
    Corp that thinks as hard, it wins about 1 game in 3 (83 of 239). Thinking 4
    times as hard, as it does at the table, it won 86 of 200, too few games to be
    sure that is better. Neither a safer grip nor learning from games where both
-   sides think harder, nor looking a round further, clearly won it more. It loses to
-   most of the Corp's decks, though some are much harder for it than others.
-   What else was tried is under the balance pass below.
+   sides think harder, nor looking a round further, clearly won it more. It
+   loses to most of the Corp's decks, though some are much harder for it than
+   others. What else was tried is under the balance pass below.
 4. **Guessing hidden cards.** Built. Neither side knows the other's decklist any
    more: a network that learned from published decks fills in what was not seen.
    Another tells from how the Corp played a card what it might be. Against the
@@ -136,9 +136,9 @@ Macs and the web come later.
      - What it falls back on when nothing looks clearly better. Over 480 deals it
        won 38% as it is and 39% when it took the network's advice instead, plus or
        minus 5. Always taking the best score won 33%.
-   - The Corp's Epiphany Analytica won 2 of 20 of those quick games, Editorial
-     Division 5 and the Zwicky deck with Borehole 6, where a Corp deck won 66% on
-     average.
+   - Two Corp decks are too weak. Epiphany Analytica won 2 of 20 of those quick
+     games and 32 of 93 before, Editorial Division 5 of 20 and 35 of 93. A Corp
+     deck won about 65% on average.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.
