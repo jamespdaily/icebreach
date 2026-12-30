@@ -14,10 +14,10 @@ use icebreach_play::text::count;
 use icebreach_play::{Decklist, Level, Matchup, Players};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
-use crate::choices::{Cut, Face, Look, Pen, column, picked_by};
+use crate::choices::{BESIDE_BACK, Cut, Face, Look, Pen, column, picked_by};
 use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size, backed};
+use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
 use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
 use crate::lesson::Learned;
 use crate::library::{DeckId, Library, Shelved, side_of};
@@ -532,9 +532,9 @@ fn shelves(side: Side, library: &Library) -> Vec<Row> {
 }
 
 /// What sets a deck apart from others with the same identity, which its name
-/// begins with. The player's own are called what they called them.
-fn short_name((id, list): &Shelved) -> String {
-    if id.is_own() {
+/// begins with. Any other is called what whoever made it called it.
+pub fn short_name(id: DeckId, list: &Decklist) -> String {
+    if !id.is_built_in() {
         return list.name.clone();
     }
     let name = list
@@ -599,49 +599,63 @@ pub fn draw(
         });
     commands
         .spawn(centred(at(-3.75, -0.06, 0.0)))
-        .with_children(|spot| levels(spot, picked.level, &mut pen));
+        .with_children(|spot| levels(spot, picked.level, &pen));
     commands
-        .spawn(centred(at(-6.2, 3.55, 0.0)))
-        .with_children(|spot| {
-            pen.key(spot, "Back", &[], Look::Dark, Some(Pick::Go(Go::Home)));
-        });
-    commands
-        .spawn(centred(at(-4.95, 3.55, 0.0)))
-        .with_children(|spot| {
-            pen.key(spot, "Decks", &[], Look::Dark, Some(Pick::Go(Go::Decks)));
-        });
-    commands
-        .spawn(centred(at(-3.62, 3.55, 0.0)))
-        .with_children(|spot| {
-            let words = match picked.you {
-                Side::Runner => "Play the Corp",
-                Side::Corp => "Play the Runner",
+        .spawn((Redrawn, page(Vec2::new(620.0, 104.0), 8)))
+        .with_children(|page| {
+            pen.way_back(page, Pick::Go(Go::Home));
+            let beside = Node {
+                align_items: AlignItems::Center,
+                height: px(62),
+                column_gap: px(14),
+                ..spot(BESIDE_BACK, 21.0)
             };
-            let switch = Some(Pick::Go(Go::SwitchSides));
-            pen.key(spot, words, &[], Look::Dark, switch);
+            page.spawn((beside, Pickable::IGNORE))
+                .with_children(|keys| {
+                    pen.key(keys, "Decks", &[], Look::Dark, Some(Pick::Go(Go::Decks)));
+                    let words = match picked.you {
+                        Side::Runner => "Play the Corp",
+                        Side::Corp => "Play the Runner",
+                    };
+                    let switch = Some(Pick::Go(Go::SwitchSides));
+                    pen.key(keys, words, &[], Look::Dark, switch);
+                });
         });
 }
 
 /// How good the opponent can be, with the one that is picked lit up.
-fn levels(spot: &mut ChildSpawnerCommands, picked: Level, pen: &mut Pen) {
-    spot.spawn((column(AlignItems::Center, 8.0), Pickable::IGNORE))
-        .with_children(|column| {
-            let row = Node {
-                column_gap: px(6),
-                ..default()
-            };
-            column.spawn((row, Pickable::IGNORE)).with_children(|row| {
-                for level in Level::ALL {
-                    let (name, _) = about(level);
-                    pen.one_of(row, name, level == picked, Pick::Go(Go::Level(level)));
-                }
-            });
-            let l = pen.letters;
-            let (_, says) = about(picked);
-            column
-                .spawn(backed())
-                .with_child(l.text(says, Size::Small, INK));
+fn levels(spot: &mut ChildSpawnerCommands, picked: Level, pen: &Pen) {
+    let sheet = Node {
+        padding: UiRect::axes(px(12), px(10)),
+        ..column(AlignItems::Start, 7.0)
+    };
+    // One for all of them, as the horizon behind it is bright.
+    spot.spawn((
+        sheet,
+        BackgroundColor(PANEL.with_alpha(0.93)),
+        Pickable::IGNORE,
+    ))
+    .with_children(|column| {
+        let row = Node {
+            column_gap: px(6),
+            ..default()
+        };
+        column.spawn((row, Pickable::IGNORE)).with_children(|row| {
+            for level in Level::ALL {
+                let (name, _) = about(level);
+                pen.choice(
+                    row,
+                    name,
+                    level == picked,
+                    136.0,
+                    Pick::Go(Go::Level(level)),
+                );
+            }
         });
+        let l = pen.letters;
+        let (_, says) = about(picked);
+        column.spawn(l.text(says, Size::Small, SOFT));
+    });
 }
 
 /// What a level is called, and what to expect of it.
@@ -1031,7 +1045,13 @@ fn decks(
                 let first = decks.iter().take(most - usize::from(further.is_some()));
                 for deck in first.chain(further) {
                     let pick = Pick::Go(go(Some(deck.0)));
-                    let line = pen.choice(names, &short_name(deck), is_picked(deck), wide, pick);
+                    let line = pen.choice(
+                        names,
+                        &short_name(deck.0, &deck.1),
+                        is_picked(deck),
+                        wide,
+                        pick,
+                    );
                     if !theirs {
                         names.commands_mut().entity(line).insert(Listed(deck.0));
                     }
@@ -1121,7 +1141,10 @@ mod tests {
                 assert!(portraits.join(format!("{who}.jpg")).exists(), "{who}");
                 // More would not fit beside the portraits.
                 assert!(decks.len() <= MOST_NAMES, "{who}");
-                let names: HashSet<_> = decks.iter().map(short_name).collect();
+                let names: HashSet<_> = decks
+                    .iter()
+                    .map(|(id, list)| short_name(*id, list))
+                    .collect();
                 assert_eq!(names.len(), decks.len(), "{who} has two decks of one name");
             }
         }

@@ -481,9 +481,10 @@ fn caption(
             warning,
         } => {
             // A little wider than the card, for long names.
+            const WIDER: f32 = 24.0;
             let lines = Node {
-                left: px(-21),
-                right: px(-21),
+                left: px(-WIDER),
+                right: px(-WIDER),
                 width: auto(),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -495,10 +496,8 @@ fn caption(
             };
             card.spawn((below(lines), crate::hud::plate()))
                 .with_children(|lines| {
-                    lines.spawn((
-                        l.text(&cut(name, 22), Size::Words, INK),
-                        TextLayout::no_wrap(),
-                    ));
+                    let name = fitted(name, Size::Label, shape.wide + 2.0 * WIDER - 4.0);
+                    lines.spawn((l.text(&name, Size::Label, INK), TextLayout::no_wrap()));
                     let colour = if *warning { WARNING } else { SOFT };
                     let line = side_by_side(5.0, Node::default());
                     lines.spawn(line).with_children(|line| {
@@ -596,6 +595,34 @@ pub fn cut(words: &str, most: usize) -> String {
     }
     let kept: String = words.chars().take(most - 1).collect();
     format!("{}…", kept.trim_end())
+}
+
+/// As much of something as there is room for on a line this wide.
+pub fn fitted(words: &str, size: Size, wide: f32) -> String {
+    let long = |words: &str| words.chars().map(width).sum::<f32>() * size.px();
+    if long(words) <= wide {
+        return words.to_owned();
+    }
+    let all = words.chars().count();
+    let shorter = (2..all).rev().map(|most| cut(words, most));
+    let mut fits = shorter.filter(|words| long(words) <= wide);
+    fits.next().unwrap_or_default()
+}
+
+/// About how wide a letter of bold Inter is, for one that is 1 high.
+fn width(letter: char) -> f32 {
+    match letter {
+        ' ' | '!' | '\'' | ',' | '.' | ':' | ';' | 'I' | 'i' | 'j' | 'l' | '’' => 0.27,
+        'f' | 'r' | 't' | '(' | ')' | '/' | '1' | '[' | ']' | '|' => 0.38,
+        '"' | '*' | '-' | '?' | 's' => 0.53,
+        'M' | 'm' | 'w' => 0.88,
+        'W' | '%' | '@' | '…' => 1.0,
+        // Those from far away are wider, and in another font.
+        letter if letter > '\u{2fff}' => 1.0,
+        'A' | 'C' | 'D' | 'G' | 'H' | 'K' | 'N' | 'O' | 'Q' | 'U' | 'V' | 'X' | 'Y' | '&' => 0.74,
+        letter if letter.is_uppercase() => 0.68,
+        _ => 0.6,
+    }
 }
 
 /// A card on its way into the deck or out of it.
@@ -770,7 +797,11 @@ pub fn read(
 
 #[cfg(test)]
 mod tests {
+    use icebreach_engine::Side;
+
     use super::*;
+    use crate::library::Library;
+    use crate::menu::short_name;
 
     #[test]
     fn cards_stand_side_by_side_beside_the_deck() {
@@ -831,5 +862,21 @@ mod tests {
     fn long_names_are_cut_short() {
         assert_eq!(cut("Loup", 21), "Loup");
         assert_eq!(cut("Tāo tricks and more", 11), "Tāo tricks…");
+    }
+
+    #[test]
+    fn a_long_name_is_cut_where_the_room_ends() {
+        let fits = |words: &str| fitted(words, Size::Label, 252.0) == words;
+        let library = Library::new(None);
+        for side in [Side::Runner, Side::Corp] {
+            for (id, list) in library.built_in(side) {
+                let name = short_name(id, &list);
+                assert!(fits(&name), "{name}");
+            }
+        }
+        // As many letters, but wider ones.
+        assert!(!fits("WHO WOULD WIN: MOMMA OR WARM MEWS?"));
+        assert_eq!(fitted("Mammoth", Size::Label, 60.0), "Mam…");
+        assert_eq!(fitted("Mammoth", Size::Label, 1.0), "");
     }
 }

@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use icebreach_engine::Side;
 use icebreach_play::{Beside, Hint, Lesson, Outcome};
 
-use crate::choices::{Face, Look, Pen, column, hung, key_column};
+use crate::choices::{Face, Look, Pen, chosen_or, column, hung, key_column};
 use crate::drag::{Dragging, Raised};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, WARNING, light};
@@ -70,12 +70,10 @@ const fn colour_of(side: Side) -> Color {
     }
 }
 
-/// Behind the lesson that is picked.
-const PICKED: Color = Color::srgb(0.42, 0.07, 0.22);
 /// The picture of a lesson, and where it is.
 const PICTURE: Vec2 = Vec2::new(930.0, 523.0);
 const RIGHT: f32 = 850.0;
-const TOP: f32 = 208.0;
+const TOP: f32 = 176.0;
 
 /// Draws the list of lessons, whenever the table or its colours change.
 pub fn draw(
@@ -111,13 +109,13 @@ pub fn draw(
     commands
         .spawn((Redrawn, page(Vec2::new(1920.0, 1080.0), 8)))
         .with_children(|page| {
-            page.spawn((spot(110.0, 54.0), Pickable::IGNORE))
-                .with_child(l.text("Learn to play", Size::Headline, INK));
-            page.spawn((spot(114.0, 144.0), Pickable::IGNORE))
+            pen.way_back(page, Pick::Go(Go::Home));
+            pen.name_menu(page, "Learn to play");
+            page.spawn((spot(112.0, 114.0), Pickable::IGNORE))
                 .with_child(l.text("Pick any lesson, in any order.", Size::Strong, SOFT));
             let sides = [
                 (Side::Runner, "Playing the Runner", TOP),
-                (Side::Corp, "Playing the Corp", 646.0),
+                (Side::Corp, "Playing the Corp", TOP + 438.0),
             ];
             for (side, heading, top) in sides {
                 page.spawn((
@@ -137,10 +135,6 @@ pub fn draw(
                     }
                 });
             }
-            page.spawn((spot(102.0, 896.0), Pickable::IGNORE))
-                .with_children(|spot| {
-                    pen.key(spot, "Home", &[], Look::Dark, Some(Pick::Go(Go::Home)));
-                });
             about(page, picked, &assets, &mut pen);
         });
 }
@@ -148,11 +142,7 @@ pub fn draw(
 fn row(list: &mut ChildSpawnerCommands, lesson: Lesson, picked: bool, done: bool, pen: &Pen) {
     let l = pen.letters;
     let colour = colour_of(lesson.side());
-    let (bar, behind) = if picked {
-        (Color::WHITE, PICKED)
-    } else {
-        (colour, PANEL)
-    };
+    let (bar, behind, words) = chosen_or(picked, colour);
     let node = Node {
         width: px(640),
         height: px(66),
@@ -174,7 +164,7 @@ fn row(list: &mut ChildSpawnerCommands, lesson: Lesson, picked: bool, done: bool
                 Pickable::IGNORE,
             ))
             .with_children(|lines| {
-                lines.spawn(l.text(lesson.title(), Size::Strong, INK));
+                lines.spawn(l.text(lesson.title(), Size::Strong, words));
                 lines.spawn(l.text(lesson.about(), Size::Small, SOFT));
             });
         if done {
@@ -243,7 +233,7 @@ fn about(page: &mut ChildSpawnerCommands, lesson: Lesson, assets: &AssetServer, 
         words.spawn(l.text(&title, Size::Title, INK));
         words.spawn(l.text(lesson.more(), Size::Words, SOFT));
     });
-    page.spawn((spot(RIGHT, 896.0), Pickable::IGNORE))
+    page.spawn((spot(RIGHT, TOP + 688.0), Pickable::IGNORE))
         .with_children(|spot| {
             let size = Vec2::new(330.0, 84.0);
             let begin = Pick::Go(Go::Teach(lesson));

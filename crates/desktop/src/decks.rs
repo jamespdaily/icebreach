@@ -18,17 +18,21 @@ use icebreach_play::text::{count, subtype};
 use icebreach_play::{Decklist, KINDS, kind_of, simplified};
 
 use crate::cards::Hovered;
-use crate::choices::{Face, Look, Pen, picked_by};
+use crate::choices::{BESIDE_BACK, Face, Look, Pen, picked_by};
 use crate::decklist::{Beside, can_be_read, columns};
 use crate::game::{Go, Pick, Screen, Table};
-use crate::grid::{Carried, Cell, Grid, Item, POOL, PUBLISHED, SHELF, Shape, Under, cut, dot};
+use crate::grid::{
+    Carried, Cell, Grid, Item, POOL, PUBLISHED, SHELF, Shape, Under, cut, dot, fitted,
+};
 use crate::helper::{
     COMPARED, SUGGESTED, Suggested, Topic, beside_others, has_breaker, is_breaker, over_suggested,
 };
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::likes::{Sort, Stats, this_year};
-use crate::menu::{Hexagon, Picked, Portraits, faction_name, identity, page, portrait, spot};
+use crate::menu::{
+    Hexagon, Picked, Portraits, faction_name, identity, page, portrait, short_name, spot,
+};
 use crate::netrunnerdb::{Paste, Published, Search, Site, State, begins_word, open_page};
 use crate::table::TEAL;
 use crate::theme::{Theme, accent, colour_of};
@@ -928,7 +932,8 @@ fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
             chosen: Some(id) == bench.chosen,
             full: false,
             under: Under::Words {
-                name: list.name.clone(),
+                // The front of the card says whose it is.
+                name: short_name(id, &list),
                 stats: match (published, &problem) {
                     (Some(deck), None) => deck.stats,
                     _ => Stats::default(),
@@ -1118,15 +1123,7 @@ pub fn draw(
                 let empty = bench.published(&site).next().is_none();
                 how_it_goes(page, &site, empty, &mut pen);
             }
-            let top = Node {
-                align_items: AlignItems::Center,
-                height: px(62),
-                ..spot(36.0, if editing.is_some() { 16.0 } else { 21.0 })
-            };
-            page.spawn((top, Pickable::IGNORE)).with_children(|key| {
-                let back = Some(Pick::Deck(Act::Back));
-                pen.key(key, "Back", &[], Look::Dark, back);
-            });
+            pen.way_back(page, Pick::Deck(Act::Back));
             // Out of the deck, onto the cards.
             if let Some((_, true, true)) = coming {
                 lit_edge(page, PANEL_LEFT);
@@ -1150,7 +1147,7 @@ pub fn draw(
                         let failed = library.failed;
                         who(
                             panel,
-                            list,
+                            (id, list),
                             (editing, published),
                             failed,
                             &portraits,
@@ -1253,14 +1250,12 @@ fn over(page: &mut ChildSpawnerCommands, high: f32) {
 
 fn over_shelf(page: &mut ChildSpawnerCommands, bench: &Bench, pen: &Pen) {
     over(page, SHELF.top);
-    let l = pen.letters;
     let words = if bench.making {
         "Who is it for?"
     } else {
         "Decks"
     };
-    page.spawn((spot(212.0, 26.0), Pickable::IGNORE))
-        .with_child(l.text(words, Size::Purse, INK));
+    pen.name_menu(page, words);
     if bench.making {
         return;
     }
@@ -1475,7 +1470,7 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, p
     let l = pen.letters;
     let field = Node {
         width: px(410),
-        ..spot(212.0, 24.0)
+        ..spot(BESIDE_BACK, 29.0)
     };
     let naming = editing.naming.is_some();
     let hint = "Type to find a card";
@@ -1483,7 +1478,7 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, p
     let side = editing.identity().side;
     let factions = factions_of(side);
     let wide = 680.0 / factions.len() as f32 - 10.0;
-    page.spawn(side_by_side(10.0, spot(642.0, 26.0)))
+    page.spawn(side_by_side(10.0, spot(642.0, 31.0)))
         .with_children(|toggles| {
             for faction in factions {
                 let there = !editing.hidden.contains(&faction);
@@ -1523,20 +1518,22 @@ fn over_pool(page: &mut ChildSpawnerCommands, editing: &Editing, found: usize, p
 /// Whose deck it is, and what it is called.
 fn who(
     panel: &mut ChildSpawnerCommands,
-    list: &Decklist,
+    (id, list): (DeckId, &Decklist),
     (editing, published): (Option<&Editing>, Option<&Published>),
     failed: bool,
     portraits: &Portraits,
     hexagons: &mut Assets<Hexagon>,
     l: &Letters,
 ) {
+    /// The room beside the portrait.
+    const WORDS: f32 = INSIDE - 116.0;
     let name = identity(list);
     portrait(panel, name, (74.0, 78.0), 54.0, portraits, hexagons);
     let naming = editing.and_then(|editing| editing.naming.as_ref());
     panel
         .spawn((
             Node {
-                width: px(INSIDE - 116.0),
+                width: px(WORDS),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Start,
                 row_gap: px(4),
@@ -1547,7 +1544,7 @@ fn who(
         .with_children(|words| {
             let called = match naming {
                 Some(new) => format!("{new}|"),
-                None => list.name.clone(),
+                None => short_name(id, list),
             };
             let colour = if naming.is_some() { LIME } else { INK };
             let mut field = words.spawn((
@@ -1562,7 +1559,7 @@ fn who(
                 BorderColor::all(if naming.is_some() { LIME } else { light(TEAL) }),
             ));
             field.with_child((
-                l.text(&cut(&called, 29), Size::Figure, colour),
+                l.text(&fitted(&called, Size::Figure, WORDS), Size::Figure, colour),
                 TextLayout::no_wrap(),
             ));
             if editing.is_some() {
@@ -1572,6 +1569,9 @@ fn who(
                 field.insert(Pickable::IGNORE);
             }
             words.spawn(l.text(&cut(title(name), 52), Size::Small, SOFT));
+            let copy = |line: &mut ChildSpawnerCommands| {
+                link(line, "Copy as text", Act::CopyText, (INK, light(TEAL)), l);
+            };
             if naming.is_some() {
                 words.spawn(l.text("Enter keeps the name", Size::Small, SOFT));
             } else if failed {
@@ -1579,7 +1579,7 @@ fn who(
                     .spawn(side_by_side(18.0, Node::default()))
                     .with_children(|line| {
                         line.spawn(l.text("This could not be saved", Size::Small, WARNING));
-                        link(line, "Copy as text", Act::CopyText, (INK, light(TEAL)), l);
+                        copy(line);
                     });
             } else if editing.is_some() {
                 words
@@ -1587,24 +1587,36 @@ fn who(
                     .with_children(|line| {
                         line.spawn(l.text("Kept as you go", Size::Small, SOFT));
                         link(line, "Decks like this", Act::Alike, (INK, light(TEAL)), l);
-                        link(line, "Copy as text", Act::CopyText, (INK, light(TEAL)), l);
+                        copy(line);
                     });
             } else if let Some(deck) = published {
                 let by = match (deck.by(), deck.day()) {
                     (None, _) => "Pasted just now".to_owned(),
-                    (Some(by), day) if day.is_empty() => format!("By {}", cut(by, 28)),
-                    (Some(by), day) => format!("By {}, {day}", cut(by, 28)),
+                    (Some(by), day) if day.is_empty() => format!("By {}", cut(by, 18)),
+                    (Some(by), day) => format!("By {}, {day}", cut(by, 18)),
                 };
-                words.spawn(l.text(&by, Size::Small, SOFT));
+                words
+                    .spawn(side_by_side(18.0, Node::default()))
+                    .with_children(|line| {
+                        line.spawn(l.text(&by, Size::Small, SOFT));
+                        copy(line);
+                    });
                 if deck.by().is_some() {
                     words
                         .spawn(side_by_side(6.0, Node::default()))
                         .with_children(|line| l.made_of(line, deck.stats));
                 }
-            } else if let Some(source) = &list.source {
-                // It may have been changed a lot since.
-                let from = format!("From a deck by {}", cut(&source.by, 28));
-                link(words, &from, Act::OpenPage, (INK, light(TEAL)), l);
+            } else {
+                words
+                    .spawn(side_by_side(18.0, Node::default()))
+                    .with_children(|line| {
+                        if let Some(source) = &list.source {
+                            // It may have been changed a lot since.
+                            let from = format!("From a deck by {}", cut(&source.by, 20));
+                            link(line, &from, Act::OpenPage, (INK, light(TEAL)), l);
+                        }
+                        copy(line);
+                    });
             }
         });
 }
@@ -1936,7 +1948,6 @@ fn what_to_do_with(
         if let Some((words, then)) = small {
             small_key(keys, words, Pick::Deck(Act::Keep(id, then)), pen);
         }
-        small_key(keys, "Copy as text", Pick::Deck(Act::CopyText), pen);
         if deck.by().is_some() {
             small_key(keys, "See its page", Pick::Deck(Act::OpenPage), pen);
         }
@@ -2009,13 +2020,11 @@ fn what_to_do(
                     small("Edit", Pick::Go(Go::Edit(id)));
                 }
                 small("Duplicate", Pick::Deck(Act::Copy(id)));
-                small("Copy as text", Pick::Deck(Act::CopyText));
                 let words = if sure { "Sure?" } else { "Delete" };
                 small(words, Pick::Deck(Act::Delete(id)));
             }
             None => {
                 small("Edit a copy", Pick::Go(Go::Edit(id)));
-                small("Copy as text", Pick::Deck(Act::CopyText));
             }
         }
     });

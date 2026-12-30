@@ -41,6 +41,10 @@ impl DeckId {
     pub const fn is_own(self) -> bool {
         matches!(self, Self::Own(_))
     }
+
+    pub const fn is_built_in(self) -> bool {
+        matches!(self, Self::BuiltIn(_))
+    }
 }
 
 impl fmt::Display for DeckId {

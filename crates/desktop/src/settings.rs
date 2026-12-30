@@ -10,7 +10,7 @@ use icebreach_engine::Side;
 use icebreach_play::{Lesson, Level};
 
 use crate::check::Check;
-use crate::choices::picked_by;
+use crate::choices::{barred, chosen_or, lights_up, picked_by};
 use crate::game::{Go, Pick, Playback, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light, side_by_side};
 use crate::lesson::Learned;
@@ -445,15 +445,13 @@ pub fn draw(
 
 /// A line that does something else than to change a setting.
 fn leads_to(panel: &mut ChildSpawnerCommands, l: &Letters, name: &str, about: &str, to: Go) {
-    let mut line = panel.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::axes(px(14), px(9)),
-            border: UiRect::left(px(4)),
-            ..default()
-        },
-        BorderColor::all(light(TEAL)),
-    ));
+    let node = Node {
+        flex_direction: FlexDirection::Column,
+        padding: UiRect::axes(px(14), px(9)),
+        ..default()
+    };
+    let mut line = panel.spawn(barred(node, (light(TEAL), false), (PANEL, 0.92)));
+    lights_up(&mut line);
     line.with_children(|line| {
         line.spawn(l.text(name, Size::Words, INK));
         line.spawn(l.text(about, Size::Small, SOFT));
@@ -510,16 +508,14 @@ fn ways<T: Choice>(
             .with_child(l.text(name, Size::Words, INK));
             for &way in T::ALL {
                 let on = way == chosen;
-                let mut key = line.spawn((
-                    Node {
-                        padding: UiRect::axes(px(9), px(7)),
-                        border: UiRect::bottom(px(3)),
-                        ..default()
-                    },
-                    BorderColor::all(if on { LIME } else { SOFT.with_alpha(0.25) }),
-                    BackgroundColor(Color::WHITE.with_alpha(if on { 0.08 } else { 0.0 })),
-                ));
-                key.with_child(l.text(way.says(), Size::Small, if on { LIME } else { SOFT }));
+                let (bar, behind, words) = chosen_or(on, light(TEAL));
+                let node = Node {
+                    padding: UiRect::new(px(9), px(14), px(7), px(7)),
+                    ..default()
+                };
+                let mut key = line.spawn(barred(node, (bar, on), (behind, 0.92)));
+                key.with_child(l.text(way.says(), Size::Small, words));
+                lights_up(&mut key);
                 pick(&mut key, way);
             }
         });

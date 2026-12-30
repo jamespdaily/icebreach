@@ -19,8 +19,9 @@ use crate::hud::{
     plate, side_by_side,
 };
 use crate::layout::{Grip, Layout};
+use crate::menu::spot;
 use crate::run::{BESIDE, Bar, HEIGHT as ICE_HEIGHT, Hologram};
-use crate::table::{TEAL, VIEW, at, seen};
+use crate::table::{VIEW, at, seen};
 use crate::theme::Theme;
 
 /// More answers than this stand in several columns.
@@ -33,6 +34,9 @@ const OPENING: Vec2 = Vec2::new(3.75, 0.6);
 const FOOT: f32 = -3.92;
 /// How much of its node's height a key fills. The rest is for its glow.
 const FILLED: f32 = 0.70;
+
+/// Where there is room at the right of the way back.
+pub const BESIDE_BACK: f32 = 212.0;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(UiMaterialPlugin::<Face>::default());
@@ -253,6 +257,24 @@ impl Pen<'_> {
         key.id()
     }
 
+    /// The way back from a menu, always in the same corner.
+    pub fn way_back(&mut self, page: &mut ChildSpawnerCommands, pick: Pick) {
+        let corner = Node {
+            align_items: AlignItems::Center,
+            height: px(62),
+            ..spot(36.0, 21.0)
+        };
+        page.spawn((corner, Pickable::IGNORE)).with_children(|key| {
+            self.key(key, "Back", &[], Look::Dark, Some(pick));
+        });
+    }
+
+    /// What a menu is called, beside the way back.
+    pub fn name_menu(&self, page: &mut ChildSpawnerCommands, words: &str) {
+        page.spawn((spot(BESIDE_BACK, 26.0), Pickable::IGNORE))
+            .with_child(self.letters.text(words, Size::Purse, INK));
+    }
+
     /// A large key with a line under its name.
     pub fn wide_key(
         &mut self,
@@ -277,26 +299,6 @@ impl Pen<'_> {
                         lines.spawn(l.text(about, Size::Words, Color::WHITE));
                     }
                 });
-        });
-        can_be_picked(parent, key, pick);
-    }
-
-    /// A small key for one of several things of which one is chosen.
-    pub fn one_of(
-        &mut self,
-        parent: &mut ChildSpawnerCommands,
-        words: &str,
-        chosen: bool,
-        pick: Pick,
-    ) {
-        let (look, colour) = if chosen {
-            (Look::Plain(TEAL * 0.35), Color::WHITE)
-        } else {
-            (Look::Dark, SOFT)
-        };
-        let size = Vec2::new(150.0, 46.0);
-        let key = self.around(parent, look, Cut::Pointed, size, |inside, l| {
-            inside.spawn(l.text(words, Size::Words, colour));
         });
         can_be_picked(parent, key, pick);
     }
@@ -384,13 +386,8 @@ impl Pen<'_> {
         wide: f32,
         pick: Pick,
     ) -> Entity {
-        let (bar, words) = if chosen {
-            (Color::WHITE, INK)
-        } else {
-            let colour = light(self.theme.clicks());
-            (colour.with_alpha(0.45), SOFT)
-        };
-        self.label(parent, name, (bar, chosen), words, wide, pick)
+        let (bar, behind, words) = chosen_or(chosen, light(self.theme.clicks()));
+        self.label(parent, name, (bar, chosen), (behind, words), wide, pick)
     }
 
     /// Something that is there or left out, with a bar of its own colour.
@@ -408,15 +405,15 @@ impl Pen<'_> {
         } else {
             (Color::from(colour).with_alpha(0.3), SOFT.with_alpha(0.45))
         };
-        self.label(parent, name, (bar, there), words, wide, pick)
+        self.label(parent, name, (bar, there), (PANEL, words), wide, pick)
     }
 
     fn label(
         &self,
         parent: &mut ChildSpawnerCommands,
         name: &str,
-        (colour, thick): (Color, bool),
-        words: Color,
+        bar: (Color, bool),
+        (behind, words): (Color, Color),
         wide: f32,
         pick: Pick,
     ) -> Entity {
@@ -425,7 +422,7 @@ impl Pen<'_> {
             padding: UiRect::axes(px(12), px(8)),
             ..default()
         };
-        self.entry(parent, node, (colour, thick), PANEL, pick, |inside| {
+        self.entry(parent, node, bar, behind, pick, |inside| {
             inside.spawn(self.letters.text(name, Size::Words, words));
         })
     }
@@ -453,19 +450,9 @@ impl Pen<'_> {
         pick: Pick,
         inside: impl FnOnce(&mut ChildSpawnerCommands),
     ) -> Entity {
-        let mut line = parent.spawn((
-            Line::new(colour, behind),
-            Hovered(false),
-            Node {
-                border: UiRect::left(px(if thick { 6 } else { 4 })),
-                ..node
-            },
-            BorderColor::all(colour),
-            fading(behind.0, behind.1),
-        ));
-        line.with_children(inside)
-            .observe(pointed_at)
-            .observe(left_alone);
+        let mut line = parent.spawn(barred(node, (colour, thick), behind));
+        line.with_children(inside);
+        lights_up(&mut line);
         picked_by(&mut line, pick);
         line.id()
     }
@@ -710,9 +697,45 @@ fn at_the_end() -> impl Bundle {
 
 /// Dark behind the start of a line, so that it can be read over anything.
 pub fn fading(colour: Color, dark: f32) -> BackgroundGradient {
-    let stops = [(dark, 0.0), (dark * 0.88, 50.0), (0.0, 94.0)];
-    let stops = stops.map(|(dark, along)| ColorStop::percent(colour.with_alpha(dark), along));
-    BackgroundGradient::from(LinearGradient::to_right(stops.into()))
+    // With a third stop between them, a seam would show where its two halves meet.
+    let stops = vec![
+        ColorStop::percent(colour.with_alpha(dark), 0.0).with_hint(0.8),
+        ColorStop::percent(colour.with_alpha(0.0), 94.0),
+    ];
+    BackgroundGradient::from(LinearGradient::to_right(stops))
+}
+
+/// Behind whatever is chosen, a little lighter than the rest.
+const CHOSEN: Color = Color::srgb(0.13, 0.16, 0.25);
+
+/// The colours of the bar, of what is behind and of the words, for one of several
+/// things of which one is chosen. White is for what is chosen, wherever that is,
+/// and lime only for what is pointed at.
+pub fn chosen_or(chosen: bool, colour: Color) -> (Color, Color, Color) {
+    if chosen {
+        (Color::WHITE, CHOSEN, INK)
+    } else {
+        (colour.with_alpha(0.45), PANEL, SOFT)
+    }
+}
+
+/// A line with a bar of this colour at its left.
+pub fn barred(node: Node, (colour, thick): (Color, bool), behind: (Color, f32)) -> impl Bundle {
+    (
+        Line::new(colour, behind),
+        Hovered(false),
+        Node {
+            border: UiRect::left(px(if thick { 6 } else { 4 })),
+            ..node
+        },
+        BorderColor::all(colour),
+        fading(behind.0, behind.1),
+    )
+}
+
+/// Has a line light up while it is pointed at.
+pub fn lights_up(line: &mut EntityCommands) {
+    line.observe(pointed_at).observe(left_alone);
 }
 
 /// The point of the first key at the right.
