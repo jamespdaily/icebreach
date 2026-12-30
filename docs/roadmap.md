@@ -50,12 +50,9 @@ Macs and the web come later.
    Corp that thinks as hard, it wins about 1 game in 3 (83 of 239). Thinking 4
    times as hard, as it does at the table, it won 86 of 200, too few games to be
    sure that is better. Neither a safer grip nor learning from games where both
-   sides think harder, nor looking a round further, clearly won it more. It runs itself out of credits: in the 10
-   flatlines by Measured Response looked at, it had 7 or fewer and needed 8.
-   Being poor goes with losing but does not explain it: over 400 deals, valuing
-   credits or installed cards more, or running Archives less, changed how often it
-   won by 2 points at most, give or take 3. It loses to most of the Corp's decks,
-   though some are much harder for it than others.
+   sides think harder, nor looking a round further, clearly won it more. It loses to
+   most of the Corp's decks, though some are much harder for it than others.
+   What else was tried is under the balance pass below.
 4. **Guessing hidden cards.** Built. Neither side knows the other's decklist any
    more: a network that learned from published decks fills in what was not seen.
    Another tells from how the Corp played a card what it might be. Against the
@@ -125,6 +122,23 @@ Macs and the web come later.
      of 31%, plus or minus 5, and was flatlined in 115 instead of 129. It takes
      about a third longer to think. It also no longer installs an icebreaker it
      has already.
+   - Why the Runner loses more than the Corp is still open. What it is not:
+     - Credits. Over 160 games it had about 4 at the start of a turn, won or lost.
+       Over 400 deals, valuing credits or installed cards more, or running
+       Archives less, changed how often it won by 2 points at most, plus or
+       minus 3.
+     - Single moves. Played on to the end, no other kind of move did better than
+       what it chose, in 392 of its actions and 467 decisions during runs.
+     - Surprise. From 2,081 of its actions it expected to be flatlined in 20% of
+       games, and was in 14%.
+     - The decks. Over 400 quick games each way it won 30% with those of the game
+       on both sides and 32% with much-liked published ones.
+     - What it falls back on when nothing looks clearly better. Over 480 deals it
+       won 38% as it is and 39% when it took the network's advice instead, plus or
+       minus 5. Always taking the best score won 33%.
+   - The Corp's Epiphany Analytica won 2 of 20 of those quick games, Editorial
+     Division 5 and the Zwicky deck with Borehole 6, where a Corp deck won 66% on
+     average.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.
