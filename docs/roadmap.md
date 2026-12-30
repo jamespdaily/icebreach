@@ -136,6 +136,11 @@ Macs and the web come later.
      - What it falls back on when nothing looks clearly better. Over 480 deals it
        won 38% as it is and 39% when it took the network's advice instead, plus or
        minus 5. Always taking the best score won 33%.
+     - What experienced players advise. It runs early, as they say to. It often
+       draws after installing or taking a credit, but drawing first won no more
+       from 372 such positions. A run on the last click is what they warn of, yet
+       from 365 where it chose one, doing something else won 3 games fewer in 100.
+       All of that is against a computer Corp, which may punish less than people.
    - Two Corp decks are too weak. Epiphany Analytica won 2 of 20 of those quick
      games and 32 of 93 before, Editorial Division 5 of 20 and 35 of 93. A Corp
      deck won about 65% on average.
