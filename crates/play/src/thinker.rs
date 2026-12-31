@@ -329,7 +329,7 @@ impl Thinker {
     }
 
     /// What the opponent's deck might be.
-    fn deck_guess(&self, game: &Game) -> DeckGuess<'static> {
+    fn deck_guess(&self, game: &Game) -> DeckGuess<'_> {
         let setup = game.setup();
         let deck = match self.side {
             Side::Corp => &setup.runner,
@@ -651,6 +651,58 @@ mod tests {
                 runner.saw(&event.seen_by(Side::Runner));
             }
         }
+    }
+
+    /// The Runner sees nothing new on top of R&D until the Corp draws, and has
+    /// to know that when it imagines another run there.
+    #[test]
+    fn it_remembers_what_it_left_on_top_of_rd() {
+        /// Runs R&D, and tells what is still on top afterwards.
+        fn run(game: &mut Game, mut saw: impl FnMut(&Event)) -> Option<&'static str> {
+            let mut top = None;
+            let mut next = Choice::Run(ServerId::Rd);
+            loop {
+                for event in game.choose(next).expect("nothing is in the way") {
+                    let event = event.seen_by(Side::Runner);
+                    saw(&event);
+                    match event {
+                        Event::Accessed { card, .. } => top = card.known.map(|card| card.def.id),
+                        Event::Stolen { .. } => top = None,
+                        _ => {}
+                    }
+                }
+                let options = &game.decision().expect("the game goes on").options;
+                let on = [Choice::Continue, Choice::Pass];
+                match on.into_iter().find(|choice| options.contains(choice)) {
+                    Some(choice) => next = choice,
+                    None => return top,
+                }
+            }
+        }
+        let mut left = 0;
+        for seed in 0..8 {
+            let mut thinker = Thinker::runner(EFFORT);
+            let (mut game, _) =
+                Game::new(Matchup::STARTER.setup(seed)).expect("the decks can be played");
+            while game.view(Side::Runner).own.clicks < 4 {
+                for event in game
+                    .choose(crate::script::waits(&game))
+                    .expect("it is an option")
+                {
+                    thinker.saw(&event.seen_by(Side::Runner));
+                }
+            }
+            let top = run(&mut game, |event| thinker.saw(event));
+            if top.is_none() {
+                continue;
+            }
+            left += 1;
+            for seed in 0..8 {
+                let mut again = game.imagine_with(seed, &mut thinker.deck_guess(&game));
+                assert_eq!(run(&mut again, |_| {}), top);
+            }
+        }
+        assert!(left > 0, "it stole everything");
     }
 
     /// What an asset gives as a turn begins cannot come any sooner, so there is no

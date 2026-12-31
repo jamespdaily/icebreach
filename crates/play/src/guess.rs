@@ -5,11 +5,12 @@
 //! plays those, and `tools/train_guess.py` learns from them.
 
 use std::collections::HashMap;
+use std::iter;
 use std::sync::LazyLock;
 
 use icebreach_engine::{
-    CardDef, CardType, Counter, Event, IceKind, InstalledView, ObjectId, ServerId, ServerView,
-    Side, Subtype, View,
+    CardDef, CardType, Cards, Counter, Event, IceKind, InstalledView, ObjectId, ServerId,
+    ServerView, Side, Subtype, View,
 };
 
 use crate::deck_guess::in_sight;
@@ -33,6 +34,10 @@ pub struct Memory {
     installed: HashMap<ObjectId, u32>,
     /// Cards that have been seen and may be face down again.
     known: HashMap<ObjectId, &'static CardDef>,
+    /// Cards the Runner saw that are still where they were, if they are in R&D at
+    /// all. Whatever leaves it becomes a new object, and so does everything in it
+    /// when it is shuffled.
+    left_in_rd: HashMap<ObjectId, &'static CardDef>,
     /// The ice being approached.
     approaching: Option<ObjectId>,
     left_alone: HashMap<ObjectId, LeftAlone>,
@@ -67,18 +72,42 @@ impl Memory {
                 self.known.remove(&card.id);
                 self.left_alone.remove(&card.id);
             }
-            Event::Accessed { card, .. } => {
+            Event::Accessed { card, server, .. } => {
                 if let Some(card) = card.known {
                     self.known.insert(card.id, card.def);
+                    self.saw_together(iter::once(card.def));
+                    if *server == ServerId::Rd {
+                        self.left_in_rd.insert(card.id, card.def);
+                    }
                 }
             }
+            Event::LookedAt {
+                side: Side::Runner,
+                deck: Side::Corp,
+                cards: Cards::Known(cards),
+            } => self
+                .left_in_rd
+                .extend(cards.iter().map(|card| (card.id, card.def))),
+            // Only the Corp knows which of them it took, or in what order it left
+            // them. With a single card there is nothing to hide.
+            Event::LookedAt {
+                side: Side::Corp,
+                deck: Side::Corp,
+                cards: Cards::Hidden(2..),
+            }
+            | Event::Arranged {
+                side: Side::Corp,
+                deck: Side::Corp,
+                ..
+            } => self.left_in_rd.clear(),
             // It keeps being the same card for as long as it stays there.
             Event::Revealed { cards, .. } => {
-                self.known
-                    .extend(cards.iter().map(|card| (card.id, card.def)));
+                let revealed = cards.iter().map(|card| (card.id, card.def));
+                self.left_in_rd.extend(revealed.clone());
+                self.known.extend(revealed);
                 self.saw_together(cards.iter().map(|card| card.def));
             }
-            Event::Found { card, .. } => self.saw_together([card.def].into_iter()),
+            Event::Found { card, .. } => self.saw_together(iter::once(card.def)),
             Event::SwappedIn { card, .. } => {
                 self.installed.insert(card.id, self.turn);
                 if let Some(card) = card.known {
@@ -124,6 +153,12 @@ impl Memory {
     #[must_use]
     pub fn most_seen(&self, def: &CardDef) -> usize {
         self.most_seen.get(def.id).copied().unwrap_or(0)
+    }
+
+    /// Cards that the Runner saw and that are what they were, if they are in R&D.
+    #[must_use]
+    pub const fn left_in_rd(&self) -> &HashMap<ObjectId, &'static CardDef> {
+        &self.left_in_rd
     }
 
     /// Everything the Corp has on the table that the Runner cannot see now.
@@ -305,7 +340,7 @@ impl Guesser {
 
 #[cfg(test)]
 mod tests {
-    use icebreach_engine::{Game, cards};
+    use icebreach_engine::{Game, SeenCard, cards};
 
     use super::*;
     use crate::decks::Matchup;
@@ -396,6 +431,36 @@ mod tests {
             }
         });
         assert!(shown > 0, "nothing was ever face down");
+    }
+
+    #[test]
+    fn a_card_left_in_rd_stays_known_until_the_corp_may_have_moved_it() {
+        let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("the decks can be played");
+        let card = game.view(Side::Corp).own.hand[0];
+        // Not hidden from the Corp, as with cards that say they are revealed.
+        let accessed = Event::Accessed {
+            card: SeenCard::from(card),
+            server: ServerId::Rd,
+            from_deck: false,
+        };
+        let looked = |side, cards| Event::LookedAt {
+            side,
+            deck: Side::Corp,
+            cards,
+        };
+        let seen = looked(Side::Runner, Cards::Known(vec![card]));
+        let revealed = Event::Revealed {
+            side: Side::Corp,
+            cards: vec![card],
+        };
+        for event in [accessed, seen, revealed] {
+            let mut memory = Memory::default();
+            memory.saw(&event);
+            memory.saw(&looked(Side::Corp, Cards::Hidden(1)));
+            assert!(memory.left_in_rd().contains_key(&card.id), "{event:?}");
+            memory.saw(&looked(Side::Corp, Cards::Hidden(3)));
+            assert!(memory.left_in_rd().is_empty(), "{event:?}");
+        }
     }
 
     #[test]
