@@ -329,7 +329,7 @@ impl Thinker {
     }
 
     /// What the opponent's deck might be.
-    fn deck_guess(&self, game: &Game) -> DeckGuess<'static> {
+    fn deck_guess(&self, game: &Game) -> DeckGuess<'_> {
         let setup = game.setup();
         let deck = match self.side {
             Side::Corp => &setup.runner,
@@ -685,17 +685,10 @@ mod tests {
             let (mut game, _) =
                 Game::new(Matchup::STARTER.setup(seed)).expect("the decks can be played");
             while game.view(Side::Runner).own.clicks < 4 {
-                let options = &game.decision().expect("the game has begun").options;
-                let idle = [
-                    Choice::Keep,
-                    Choice::GainCredit,
-                    Choice::Pass,
-                    Choice::EndTurn,
-                ];
-                let idle = idle.into_iter().find(|choice| options.contains(choice));
-                // Otherwise it is discarding, and any card will do.
-                let idle = idle.unwrap_or(options[0]);
-                for event in game.choose(idle).expect("it is an option") {
+                for event in game
+                    .choose(crate::script::waits(&game))
+                    .expect("it is an option")
+                {
                     thinker.saw(&event.seen_by(Side::Runner));
                 }
             }

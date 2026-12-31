@@ -114,7 +114,7 @@ pub struct DeckGuess<'a> {
     /// What there is to go by for each facedown card, by candidate.
     facedown: HashMap<ObjectId, Vec<f32>>,
     known: HashMap<ObjectId, &'static CardDef>,
-    left_in_rd: HashMap<ObjectId, &'static CardDef>,
+    left_in_rd: &'a HashMap<ObjectId, &'static CardDef>,
 }
 
 impl<'a> DeckGuess<'a> {
@@ -123,7 +123,7 @@ impl<'a> DeckGuess<'a> {
     #[must_use]
     pub fn new(
         net: &'a DeckNet,
-        memory: &Memory,
+        memory: &'a Memory,
         view: &View,
         identity: &CardDef,
         size: usize,
@@ -181,7 +181,7 @@ impl<'a> DeckGuess<'a> {
                 .map(|card| (card.id, Guesser::ours().weights(card, &defs)))
                 .collect(),
             known,
-            left_in_rd: memory.left_in_rd().clone(),
+            left_in_rd: memory.left_in_rd(),
             chances: Vec::new(),
             added: 0,
             candidates,
@@ -439,7 +439,8 @@ mod tests {
         let setup = Matchup::ANARCH_AGAINST_WEYLAND.setup(1);
         let (game, _) = Game::new(setup).expect("the decks can be played");
         let view = game.view(Side::Runner);
-        let guess = DeckGuess::new(DeckNet::ours(), &Memory::default(), &view, ampere, 45);
+        let memory = Memory::default();
+        let guess = DeckGuess::new(DeckNet::ours(), &memory, &view, ampere, 45);
         for seed in 0..200_u32 {
             let mut guess = guess.clone();
             let mut dice = seed;

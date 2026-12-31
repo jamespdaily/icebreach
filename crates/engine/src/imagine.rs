@@ -86,20 +86,19 @@ impl State {
         let opponent = &mut self.players[viewer.opponent()];
         let discard = opponent.discard.iter_mut().filter(|card| !card.faceup);
         let deck = opponent.deck.iter_mut().rev().skip(seen(viewer.opponent()));
-        let mut remembers = |card: &mut Card| {
-            let known = hunch.as_mut().and_then(|hunch| hunch.remembers(card.id));
-            known.map(|def| card.def = def).is_some()
-        };
-        let deck: Vec<_> = deck
-            .filter(hidden)
-            .filter_map(|card| (!remembers(card)).then_some(card))
-            .collect();
-        let anywhere = deck.into_iter().chain(&mut opponent.hand);
-        let anywhere = anywhere.chain(discard.map(|discarded| &mut discarded.card));
+        let mut anywhere = Vec::new();
+        for card in deck.filter(hidden) {
+            match hunch.as_mut().and_then(|it| it.remembers(card.id)) {
+                Some(def) => card.def = def,
+                None => anywhere.push(card),
+            }
+        }
+        let elsewhere = opponent.hand.iter_mut();
+        let elsewhere = elsewhere.chain(discard.map(|discarded| &mut discarded.card));
         let hosted = self.hosted.iter_mut();
         let hosted = hosted.filter(|h| !h.faceup && h.card.def.side != viewer);
-        let anywhere = anywhere.chain(hosted.map(|hosted| &mut hosted.card));
-        let anywhere = anywhere.filter(hidden).collect();
+        let elsewhere = elsewhere.chain(hosted.map(|hosted| &mut hosted.card));
+        anywhere.extend(elsewhere.filter(hidden));
         let mut table = Vec::new();
         if viewer == Side::Runner {
             for server in &mut self.servers {
