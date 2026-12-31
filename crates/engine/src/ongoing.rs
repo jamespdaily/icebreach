@@ -467,23 +467,23 @@ impl State {
         let rezzed = ice.filter(|ice| ice.is_faceup()).map(|ice| ice.card);
         rezzed.filter(move |ice| {
             let kind = subtype.ice_kind();
-            ice.def.is(subtype) || kind.is_some_and(|kind| self.is_kind(*ice, kind))
+            kind.map_or_else(|| ice.def.is(subtype), |kind| self.is_kind(*ice, kind))
         })
     }
 
     /// Whether the Runner cannot trash this installed card.
-    pub fn resists_trashing(&self, id: ObjectId) -> bool {
-        let installed = self.find_installed(id);
-        installed.is_some_and(|installed| {
-            let mut constants = self.constants_of(installed.card);
-            installed.is_faceup() && constants.any(|c| *c == Constant::RunnerCannotTrash)
-        })
+    pub fn resists_trashing(&self, card: Card) -> bool {
+        let mut constants = card.def.constants();
+        constants.any(|constant| *constant == Constant::RunnerCannotTrash)
+            && self
+                .find_installed(card.id)
+                .is_some_and(Installed::is_faceup)
+            && !self.is_blank(card.id)
     }
 
     /// Whether the Corp can advance this card, which a card can say it can.
     pub fn is_advanceable(&self, card: Card) -> bool {
-        let says_so = !card.def.is_agenda();
-        card.def.is_advanceable() && !(says_so && self.is_blank(card.id))
+        card.def.is_agenda() || (card.def.is_advanceable() && !self.is_blank(card.id))
     }
 
     /// Whether this installed card has lost its abilities. Ice keeps its
@@ -649,14 +649,11 @@ impl State {
         }
         let mut purses = Vec::new();
         if side == Side::Runner {
-            // Credits on an event are for anything during its run, unless it says
-            // what for.
-            let events = self.play_area.iter();
-            let events = events.filter(|played| {
-                let mut constants = played.card.def.constants();
-                self.run.is_some() || constants.any(|constant| *constant == Constant::PoolLocked)
-            });
-            let events = events.filter(|played| played.card.def.side == side);
+            // Credits on an event are for anything, unless it says what for.
+            let events = self
+                .play_area
+                .iter()
+                .filter(|played| played.card.def.side == side);
             let played = events.filter(|played| {
                 let constants = played.card.def.constants();
                 let mut purposes = constants.filter_map(|constant| match constant {

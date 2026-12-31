@@ -14,7 +14,7 @@ use crate::ability::Amount::{Each, Plus};
 use crate::ability::Condition::{
     DamageTrashedOddCost, FacedownInArchives, Protects, RunnerCreditsAtMost, Tagged,
 };
-use crate::ability::Constant::{Advanceable, FirstBasicDraw, PlayOnlyIf};
+use crate::ability::Constant::{Advanceable, FirstBasicDraw, PaysFor, PlayOnlyIf};
 use crate::ability::Cost::{Clicks, Credits, LoseClicks as LosingClicks, TrashThis};
 use crate::ability::Counter::{Advancement, Credit, Virus};
 use crate::ability::Effect::{
@@ -22,6 +22,7 @@ use crate::ability::Effect::{
     MayJackOut, Search, TakeCredits,
 };
 use crate::ability::Filter::{Agenda, Hardware, Ice, NotInstalledThisTurn, Program, Unrezzed};
+use crate::ability::Purpose::DuringItsRuns;
 use crate::ability::Stat::{InstallCost, MaximumHandSize, Memory, RezCost, Strength};
 use crate::ability::Trigger::{
     AccessedWhileInstalled, AdvancedUntouched, Breached, DiscardPhaseEnded, Emptied, Encountered,
@@ -72,7 +73,9 @@ fn runner() -> Vec<CardDef> {
         ),
         card("creative_commission").on_play([gain(5), LoseClicks(1)]),
         card("jailbreak").on_play([run(Servers::HqOrRd, [draw(1), AccessMore(1.into())])]),
-        card("overclock").on_play([place(Credit, 5), run(Servers::Any, [])]),
+        card("overclock")
+            .always(PaysFor(DuringItsRuns))
+            .on_play([place(Credit, 5), run(Servers::Any, [])]),
         card("sure_gamble").on_play([gain(9)]),
         card("zahya_sadeghi_versatile_smuggler")
             .may_when(

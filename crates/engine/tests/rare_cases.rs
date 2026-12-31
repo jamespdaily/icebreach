@@ -3,25 +3,14 @@
 mod common;
 
 use common::{
-    FIRST, HQ, NEW, RD, RIG, RUNNER, accessed, act, action_on, choose, credits, damage, facing,
-    hand_size, in_hand, install, installed, kind, meet, offers, on_card, paid, play, quietly,
-    ready_to_act, rez, run, run_through, score_one, table, table_for, tags, through,
+    ARCHIVES, FIRST, HQ, NEW, RD, RIG, RUNNER, accessed, act, action_on, choose, credits, damage,
+    facing, hand_size, in_hand, install, installed, kind, least, meet, offers, on_card, paid, play,
+    quietly, ready_to_act, rez, run, run_through, runner_turn, save_up, score_one, strength,
+    succeeded, table, table_for, tags, through, until_offered,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Side,
 };
-
-const ARCHIVES: Destination = Destination::Server(ServerId::Archives);
-
-/// Lets turns go by until the Corp has this many credits, and stops at one of
-/// its actions.
-fn save_up(game: &mut Game, wanted: u32) {
-    ready_to_act(game);
-    while credits(game, Side::Corp) < wanted {
-        quietly(game, Side::Runner);
-        quietly(game, Side::Corp);
-    }
-}
 
 /// Makes the first of these choices that is offered, or else does as little as
 /// possible, until `side` next takes an action.
@@ -37,21 +26,6 @@ fn on_to(game: &mut Game, side: Side, choices: &[Choice]) -> Vec<Event> {
         let choice = *choice.unwrap_or(&decision.options[0]);
         events.extend(choose(game, choice));
     }
-}
-
-/// Does as little as possible until this can be chosen.
-fn until_offered(game: &mut Game, wanted: Choice) {
-    while !offers(game, wanted) {
-        least(game);
-    }
-}
-
-fn least(game: &mut Game) {
-    let options = &game.decision().expect("the game goes on").options;
-    let least = [Choice::Continue, Choice::Pass, Choice::Done];
-    let choice = least.iter().find(|choice| options.contains(choice));
-    let choice = *choice.unwrap_or(&options[0]);
-    choose(game, choice);
 }
 
 /// Does as little as possible until this card's ability can be used, and uses
@@ -78,12 +52,6 @@ fn shuffled(events: &[Event], whose: Side) -> bool {
     events.iter().any(shuffled)
 }
 
-/// The newest remote server.
-fn last_remote(game: &Game) -> ServerId {
-    let servers = game.view(Side::Corp).servers;
-    servers.last().expect("there are always the centrals").id
-}
-
 fn install_faceup(game: &mut Game, card: &str) -> ObjectId {
     ready_to_act(game);
     let card = in_hand(game, Side::Corp, card);
@@ -108,8 +76,7 @@ fn losing_its_last_advancement_does_not_empty_the_borehole() {
     let politics = install(&mut game, "hearts_and_minds", NEW);
     let ice = install(&mut game, "logjam", HQ);
     save_up(&mut game, 14);
-    score_one(&mut game, "sericulture_expansion", 4);
-    let trigger = game.view(Side::Corp).own.score_area[0].id;
+    let trigger = score_one(&mut game, "sericulture_expansion", 4);
     on_to(
         &mut game,
         Side::Runner,
@@ -126,7 +93,7 @@ fn losing_its_last_advancement_does_not_empty_the_borehole() {
     for left in [1, 0] {
         on_to(&mut game, Side::Corp, &moves);
         assert_eq!(on_card(&game, borehole, Counter::Advancement), left);
-        on_to(&mut game, Side::Runner, &[]);
+        quietly(&mut game, Side::Runner);
     }
     assert!(on_card(&game, borehole, Counter::BadPublicity) > 0);
     assert!(game.outcome().is_none());
@@ -149,7 +116,19 @@ fn arruaceiras_crew_cannot_trash_kessleroid() {
     assert!(installed(&game, ice).is_some());
 }
 
-/// The Runner cannot trash Kessleroid only while it is rezzed.
+#[test]
+fn chisel_cannot_trash_kessleroid() {
+    let mut game = table(&["kessleroid"], &["chisel"]);
+    let ice = install(&mut game, "kessleroid", HQ);
+    quietly(&mut game, Side::Runner);
+    let chisel = install(&mut game, "chisel", Destination::On(ice));
+    run_through(&mut game, ServerId::Hq, &[Choice::Rez(ice)]);
+    assert_eq!(on_card(&game, chisel, Counter::Virus), 1);
+    assert_eq!(strength(&game, ice), Some(0));
+    run_through(&mut game, ServerId::Hq, &[]);
+    assert!(installed(&game, ice).is_some());
+}
+
 #[test]
 fn an_agenda_is_never_rezzed() {
     let corp = [
@@ -161,8 +140,7 @@ fn an_agenda_is_never_rezzed() {
     let public = install_faceup(&mut game, "sacrifice_zone_expansion");
     let campaign = install(&mut game, "refuge_campaign", NEW);
     rez(&mut game, campaign);
-    score_one(&mut game, "elivagar_bifurcation", 2);
-    let agenda = game.view(Side::Corp).own.score_area[0].id;
+    let agenda = score_one(&mut game, "elivagar_bifurcation", 2);
     if offers(&game, Choice::Trigger(agenda)) {
         choose(&mut game, Choice::Trigger(agenda));
     }
@@ -277,13 +255,12 @@ fn light_the_fire_burns_archives_if_the_runner_is_moved_there() {
     let mut game = table(&corp, &["light_the_fire"]);
     let upgrade = install(&mut game, "manegarm_skunkworks", ARCHIVES);
     install(&mut game, "palisade", NEW);
-    let remote = last_remote(&game);
     let agenda = score_one(&mut game, "proprionegation", 4);
     quietly(&mut game, Side::Runner);
     let fire = install(&mut game, "light_the_fire", RIG);
     act(&mut game, fire);
-    if offers(&game, Choice::Run(remote)) {
-        choose(&mut game, Choice::Run(remote));
+    if offers(&game, Choice::Run(FIRST)) {
+        choose(&mut game, Choice::Run(FIRST));
     }
     use_when_possible(&mut game, agenda);
     let events = through(&mut game, &[]);
@@ -324,8 +301,7 @@ fn beatriz_does_not_get_into_rd_unless_the_run_on_hq_succeeds() {
 #[test]
 fn mu_safecracker_sees_nothing_more_in_rd_for_a_run_on_hq() {
     let runner = ["mu_safecracker", "mantle", "beatriz_friere_gonzalez"];
-    let mut game = table(&[], &runner);
-    quietly(&mut game, Side::Runner);
+    let mut game = runner_turn(&[], &runner);
     let cracker = install(&mut game, "mu_safecracker", RIG);
     install(&mut game, "mantle", RIG);
     quietly(&mut game, Side::Corp);
@@ -417,8 +393,7 @@ fn zato_trashes_ice_for_a_subroutine_it_gained() {
     let choices = [resolve, Choice::Trigger(grid), Choice::Rez(ice)];
     let events = through(&mut game, &choices);
     assert!(installed(&game, ice).is_none());
-    let succeeded = |event: &Event| matches!(event, Event::RunSucceeded { .. });
-    assert!(!events.iter().any(succeeded));
+    assert!(!succeeded(&events));
 }
 
 // Agendas and decks.
@@ -440,8 +415,7 @@ fn ip_enforcement_goes_by_the_printed_points() {
 #[test]
 fn beta_build_keeps_nothing_it_cannot_install() {
     // There is no ice to put Saci on.
-    let mut game = table(&[], &["beta_build", "saci"]);
-    quietly(&mut game, Side::Runner);
+    let mut game = runner_turn(&[], &["beta_build", "saci"]);
     let (held, deck) = (
         hand_size(&game, Side::Runner),
         game.view(Side::Runner).own.deck_size,
@@ -493,4 +467,17 @@ fn tranquility_home_grid_pays_once_a_turn() {
     assert!(installed(&game, first).is_none());
     install(&mut game, bass, Destination::Server(FIRST));
     assert_ne!(kind(&game), Some(DecisionKind::Option));
+}
+
+/// The Runner shuffles the stack even if the Corp picks nothing.
+#[test]
+fn touch_ups_shuffles_the_stack_whatever_is_picked() {
+    let mut game = table(&["touch_ups", "superconducting_hub"], &["sure_gamble"]);
+    ready_to_act(&mut game);
+    let agenda = install(&mut game, "superconducting_hub", NEW);
+    play(&mut game, "touch_ups");
+    choose(&mut game, Choice::Target(agenda));
+    choose(&mut game, Choice::Option(0));
+    let events = choose(&mut game, Choice::Pass);
+    assert!(shuffled(&events, Side::Runner));
 }

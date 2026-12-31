@@ -653,16 +653,10 @@ impl Filter {
         cards.iter().filter(like).map(|installed| installed.card)
     }
 
-    /// Whether being of this kind can depend on being of the other.
-    pub(crate) fn asks_for(&self, other: &Self) -> bool {
+    /// Whether only cards of the other kind can be of this kind.
+    pub(crate) fn requires(&self, other: &Self) -> bool {
         self == other
-            || match self {
-                Self::Not(filter) => filter.asks_for(other),
-                Self::Either(filters) | Self::Both(filters) => {
-                    filters.iter().any(|filter| filter.asks_for(other))
-                }
-                _ => false,
-            }
+            || matches!(self, Self::Both(filters) if filters.iter().any(|f| f.requires(other)))
     }
 
     /// Whether a card is of this kind. `installed` is what is known of it in

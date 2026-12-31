@@ -4,7 +4,7 @@ mod common;
 
 use common::{
     CORP, RIG, choose, credits, hand_size, install, installed, on_card, paid, play, quietly, rez,
-    run, run_through, runner_turn, strength, table, table_for, through,
+    run, run_through, runner_turn, strength, table, table_for, through, until_offered,
 };
 use icebreach_engine::{Choice, Counter, DecisionKind, Destination, Event, Game, ServerId, Side};
 
@@ -209,17 +209,6 @@ fn supercorridor_pays_when_both_players_are_as_rich() {
             credits(&game, Side::Runner) == corp + 2,
             "corp {corp}"
         );
-    }
-}
-
-/// Answers until this is offered.
-fn until_offered(game: &mut Game, wanted: Choice) {
-    while !common::offers(game, wanted) {
-        let options = &game.decision().expect("the game goes on").options;
-        let least = [Choice::Continue, Choice::Pass, Choice::Done];
-        let choice = least.iter().find(|choice| options.contains(choice));
-        let choice = *choice.unwrap_or(&options[0]);
-        choose(game, choice);
     }
 }
 

@@ -876,8 +876,8 @@ impl Position {
             }
             if side == Side::Corp
                 && card.def.side == side
+                && self.check_advance().is_ok()
                 && state.is_advanceable(card)
-                && self.check_advance(card).is_ok()
             {
                 actions.push(Choice::Advance(card.id));
             }
@@ -955,11 +955,9 @@ impl Position {
         )
     }
 
-    /// Whether the Corp can spend a click to advance this card, which is one
-    /// that can be advanced.
-    fn check_advance(&self, card: Card) -> Result<(), Refusal> {
-        let blank = card.def.is_ice() && self.state.is_blank(card.id);
-        ensure(!blank, Refusal::Barred)?;
+    /// Whether the Corp can spend a click to advance a card that can be
+    /// advanced.
+    fn check_advance(&self) -> Result<(), Refusal> {
         let (needs, has) = (1, self.state.players[Side::Corp].credits);
         ensure(needs <= has, Refusal::Credits { needs, has })
     }

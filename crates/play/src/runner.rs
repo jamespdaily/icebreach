@@ -1136,23 +1136,18 @@ impl Thinking<'_> {
     /// What the card that starts a run does to the Runner if it fails.
     fn price_of_failing(&self, plan: Option<&RunPlan>) -> f32 {
         let afterwards = plan.into_iter().flat_map(|plan| &plan.afterwards);
-        let otherwise = afterwards.filter_map(|effect| match effect {
+        let failing = afterwards.filter_map(|effect| match effect {
             Effect::If {
-                condition: Condition::Happened(Span::ThisRun, Deed::RanSuccessfully(Servers::Any)),
-                otherwise: failing,
-                ..
-            }
-            | Effect::If {
                 condition: Condition::RanUnsuccessfully,
-                then: failing,
+                then,
                 ..
             } => Some(
                 self.scales()
-                    .effects(failing, self.view.own.identity.def, None),
+                    .effects(then, self.view.own.identity.def, None),
             ),
             _ => None,
         });
-        -otherwise.sum::<f32>()
+        -failing.sum::<f32>()
     }
 
     fn is_playing_a_card(&self, plan: Option<&RunPlan>) -> bool {

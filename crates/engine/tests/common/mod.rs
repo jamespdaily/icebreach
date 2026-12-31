@@ -616,3 +616,29 @@ pub fn wait_for(game: &mut Game, choice: Choice) -> Vec<Event> {
     events.extend(choose(game, choice));
     events
 }
+
+/// Does as little as possible, once.
+pub fn least(game: &mut Game) {
+    let options = &game.decision().expect("the game goes on").options;
+    let least = [Choice::Continue, Choice::Pass, Choice::Done];
+    let choice = least.iter().find(|choice| options.contains(choice));
+    let choice = *choice.unwrap_or(&options[0]);
+    choose(game, choice);
+}
+
+/// Does as little as possible until this is offered.
+pub fn until_offered(game: &mut Game, wanted: Choice) {
+    while !offers(game, wanted) {
+        least(game);
+    }
+}
+
+/// Lets turns go by until the Corp has this many credits, and stops at one of
+/// its actions.
+pub fn save_up(game: &mut Game, wanted: u32) {
+    ready_to_act(game);
+    while credits(game, Side::Corp) < wanted {
+        quietly(game, Side::Runner);
+        quietly(game, Side::Corp);
+    }
+}

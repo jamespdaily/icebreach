@@ -324,13 +324,9 @@ impl State {
             gained: Vec::new(),
             limited: Vec::new(),
             cannot_break: Vec::new(),
-            meant_for: plan.map_or(Servers::Any, |(_, _, plan)| {
-                if plan.wherever {
-                    Servers::Any
-                } else {
-                    plan.servers
-                }
-            }),
+            meant_for: plan
+                .filter(|(_, _, plan)| !plan.wherever)
+                .map_or(Servers::Any, |(_, _, plan)| plan.servers),
             if_successful: plan.map(|(card, _, plan)| (card, plan.if_successful.as_slice())),
             reached: false,
             successful: false,

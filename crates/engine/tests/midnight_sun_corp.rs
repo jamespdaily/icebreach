@@ -5,8 +5,8 @@ mod common;
 use common::{
     ARCHIVES, FIRST, HQ, NEW, NO, RD, RIG, RUNNER, YES, advance, advancements, choose, clicks,
     credits, faceup, hand_size, hits, ids, in_hand, install, installed, kind, offers, on_card,
-    paid, play, quietly, ready_to_act, resolved, rez, run, run_through, score, succeeded, table,
-    table_for, tags, through,
+    paid, play, quietly, ready_to_act, resolved, rez, run, run_through, save_up, score, succeeded,
+    table, table_for, tags, through,
 };
 use icebreach_engine::{
     CardType, Choice, Counter, DamageKind, DecisionKind, Destination, Event, Game, ObjectId,
@@ -28,15 +28,6 @@ fn wait_for(game: &mut Game, choice: Choice) -> Vec<Event> {
     }
     events.extend(choose(game, choice));
     events
-}
-
-/// Has the Corp save up this many credits, and stops at its action.
-fn save_up(game: &mut Game, wanted: u32) {
-    ready_to_act(game);
-    while credits(game, Side::Corp) < wanted {
-        quietly(game, Side::Runner);
-        quietly(game, Side::Corp);
-    }
 }
 
 /// This ice on HQ, a rich Corp, and a Runner about to act.

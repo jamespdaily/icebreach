@@ -394,10 +394,7 @@ impl Position {
                 }
             }
             Effect::TrashEncountered => {
-                let ice = self.state.encountered();
-                let ice =
-                    ice.filter(|ice| side == Side::Corp || !self.state.resists_trashing(ice.id));
-                if let Some(ice) = ice {
+                if let Some(ice) = self.state.encountered() {
                     self.do_to(Do::Trash, &[ice.id], context, events);
                 }
             }
@@ -1736,7 +1733,7 @@ impl Position {
         }
         match pick.then {
             Do::Trash if context.side == Side::Runner => {
-                options.retain(|card| !self.state.resists_trashing(card.id));
+                options.retain(|card| !self.state.resists_trashing(*card));
             }
             Do::Attach(which) => {
                 let moved = self.which(which, context);
@@ -1796,11 +1793,13 @@ impl Position {
             self.resolve(Context { it, ..context }, &pick.after);
         }
         self.do_to(pick.then, chosen, context, events);
-        // Shuffling no cards into a deck still shuffles it.
-        let into_own_deck = pick.then == Do::ShuffleIntoDeck && are_own(&pick.from);
-        if searches(&pick.from) || (chosen.is_empty() && into_own_deck) {
+        if searches(&pick.from) {
             self.state.looking = None;
             self.state.shuffle(context.side, events);
+        } else if chosen.is_empty() && pick.then == Do::ShuffleIntoDeck {
+            // Shuffling no cards into a deck still shuffles it.
+            let owner = owner_of(&pick.from[0], context.side);
+            self.state.shuffle(owner, events);
         }
     }
 
@@ -1913,7 +1912,7 @@ impl Position {
         cards.retain(|card| {
             state.find_installed(card.id).is_some() || like.fits(*card, None, state.turn)
         });
-        if like.asks_for(&Filter::Advanceable) {
+        if like.requires(&Filter::Advanceable) {
             cards.retain(|card| state.is_advanceable(*card));
         }
         cards
@@ -1961,8 +1960,14 @@ impl Position {
             }
             Do::Trash => {
                 let installed = |id: &ObjectId| self.state.find_installed(*id).is_some();
-                let (installed, elsewhere): (Vec<_>, Vec<_>) =
+                let (mut installed, elsewhere): (Vec<_>, Vec<_>) =
                     cards.iter().copied().partition(installed);
+                if side == Side::Runner {
+                    installed.retain(|id| {
+                        let card = self.state.find_installed(*id).map(|card| card.card);
+                        !card.is_some_and(|card| self.state.resists_trashing(card))
+                    });
+                }
                 let is_own = |state: &State, id: ObjectId| {
                     let found = state.locate(id);
                     found.is_some_and(|found| found.card.def.side == side)
@@ -2653,11 +2658,13 @@ impl Position {
     }
 }
 
-/// Whether all of these places hold only cards of the player who picks from
-/// them.
-fn are_own(from: &[Zone]) -> bool {
-    let own = [Zone::Hand, Zone::Discard, Zone::FacedownArchives];
-    from.iter().all(|zone| own.contains(zone))
+/// Whose cards are in this place, for a player who picks from it.
+fn owner_of(zone: &Zone, picker: Side) -> Side {
+    match zone {
+        Zone::Grip | Zone::Heap => Side::Runner,
+        Zone::Installed(whose) => *whose,
+        _ => picker,
+    }
 }
 
 /// Whether any of these places is a deck that has to be searched.

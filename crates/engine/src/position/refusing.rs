@@ -156,7 +156,7 @@ impl Position {
         let mut refusals = Vec::new();
         if self.state.is_advanceable(card) {
             let advance = [Choice::Advance(card.id)];
-            refusals.extend(self.not_taking(side, &advance, || self.check_advance(card)));
+            refusals.extend(self.not_taking(side, &advance, || self.check_advance()));
         }
         if card.def.is_agenda() {
             if self.state.active == side && !self.offers(&[Choice::Score(card.id)]) {
