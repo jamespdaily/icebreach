@@ -141,9 +141,10 @@ Macs and the web come later.
        from 372 such positions. A run on the last click is what they warn of, yet
        from 365 where it chose one, doing something else won 3 games fewer in 100.
        All of that is against a computer Corp, which may punish less than people.
-   - Two Corp decks are too weak. Epiphany Analytica won 2 of 20 of those quick
-     games and 32 of 93 before, Editorial Division 5 of 20 and 35 of 93. A Corp
-     deck won about 65% on average.
+   - Two weak Corp decks were built again with cards that published ones rely on.
+     On the same deals, Epiphany Analytica won 60% of 124 quick games instead of
+     37%, and Editorial Division 65% of 186 instead of 51%. A Corp deck wins about
+     65% on average.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.

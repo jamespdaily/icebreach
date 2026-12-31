@@ -8,27 +8,22 @@ Agenda (9)
 1x Tomorrowʼs Headline
 3x Witch Hunt
 
-Asset (9)
-2x Magistrate Revontulet
+Asset (10)
+2x Luana Campos
 2x Nihilo Agent
-2x Public Access Plaza
 3x Regolith Mining License
+3x Spin Doctor
 
-ICE (16)
+ICE (14)
 2x Funhouse
-2x Grubber
-2x Lethe
-2x Palisade
+3x Grubber
+3x Palisade
 3x Paywall
 3x Ping
-2x Tithe
 
-Operation (11)
+Operation (13)
 3x Hedge Fund
-2x Predictive Planogram
+3x Predictive Planogram
+2x Retribution
 2x Scapegoat
-2x Touch-ups
-2x Unleash
-
-Upgrade (2)
-2x Hype Machine
+3x Vulture Fund
