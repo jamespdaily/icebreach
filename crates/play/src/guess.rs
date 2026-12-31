@@ -33,6 +33,10 @@ pub struct Memory {
     installed: HashMap<ObjectId, u32>,
     /// Cards that have been seen and may be face down again.
     known: HashMap<ObjectId, &'static CardDef>,
+    /// Cards that were accessed from R&D and are still where they were, if they
+    /// are in it at all. Whatever leaves it becomes a new object, and so does
+    /// everything in it when it is shuffled.
+    left_in_rd: HashMap<ObjectId, &'static CardDef>,
     /// The ice being approached.
     approaching: Option<ObjectId>,
     left_alone: HashMap<ObjectId, LeftAlone>,
@@ -67,11 +71,28 @@ impl Memory {
                 self.known.remove(&card.id);
                 self.left_alone.remove(&card.id);
             }
-            Event::Accessed { card, .. } => {
+            Event::Accessed {
+                card, from_deck, ..
+            } => {
                 if let Some(card) = card.known {
                     self.known.insert(card.id, card.def);
+                    self.saw_together([card.def].into_iter());
+                    if *from_deck {
+                        self.left_in_rd.insert(card.id, card.def);
+                    }
                 }
             }
+            // Only the Corp knows what order it left them in.
+            Event::LookedAt {
+                side: Side::Corp,
+                deck: Side::Corp,
+                ..
+            }
+            | Event::Arranged {
+                side: Side::Corp,
+                deck: Side::Corp,
+                ..
+            } => self.left_in_rd.clear(),
             // It keeps being the same card for as long as it stays there.
             Event::Revealed { cards, .. } => {
                 self.known
@@ -124,6 +145,13 @@ impl Memory {
     #[must_use]
     pub fn most_seen(&self, def: &CardDef) -> usize {
         self.most_seen.get(def.id).copied().unwrap_or(0)
+    }
+
+    /// Cards that the Runner left in R&D and that are what they were, if they are
+    /// still in it.
+    #[must_use]
+    pub const fn left_in_rd(&self) -> &HashMap<ObjectId, &'static CardDef> {
+        &self.left_in_rd
     }
 
     /// Everything the Corp has on the table that the Runner cannot see now.

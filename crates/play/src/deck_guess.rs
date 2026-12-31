@@ -114,6 +114,7 @@ pub struct DeckGuess<'a> {
     /// What there is to go by for each facedown card, by candidate.
     facedown: HashMap<ObjectId, Vec<f32>>,
     known: HashMap<ObjectId, &'static CardDef>,
+    left_in_rd: HashMap<ObjectId, &'static CardDef>,
 }
 
 impl<'a> DeckGuess<'a> {
@@ -180,6 +181,7 @@ impl<'a> DeckGuess<'a> {
                 .map(|card| (card.id, Guesser::ours().weights(card, &defs)))
                 .collect(),
             known,
+            left_in_rd: memory.left_in_rd().clone(),
             chances: Vec::new(),
             added: 0,
             candidates,
@@ -243,6 +245,17 @@ impl<'a> DeckGuess<'a> {
         self.added += 1;
     }
 
+    /// Puts one of the copies out of sight somewhere, or one more if there are
+    /// none left.
+    fn place(&mut self, at: usize) {
+        let card = &mut self.candidates[at];
+        if card.out_of_sight > 0 {
+            card.out_of_sight -= 1;
+        } else {
+            self.add(at);
+        }
+    }
+
     /// Adds a card out of those that `may` be, if any can.
     fn add_one(&mut self, dice: f32, may: impl Fn(&Candidate) -> bool) -> Option<&'static CardDef> {
         self.keep_up();
@@ -263,6 +276,13 @@ impl<'a> DeckGuess<'a> {
 }
 
 impl Hunch for DeckGuess<'_> {
+    fn remembers(&mut self, card: ObjectId) -> Option<&'static CardDef> {
+        let def = *self.left_in_rd.get(&card)?;
+        let at = self.candidates.iter().position(|it| it.def.id == def.id)?;
+        self.place(at);
+        Some(def)
+    }
+
     fn facedown(
         &mut self,
         card: ObjectId,
@@ -294,14 +314,8 @@ impl Hunch for DeckGuess<'_> {
                 .find(|def| def.side == Side::Corp && suits(def));
             return any.expect("some card can be there");
         };
-        let it = &mut self.candidates[at];
-        let def = it.def;
-        if it.out_of_sight > 0 {
-            it.out_of_sight -= 1;
-        } else {
-            self.add(at);
-        }
-        def
+        self.place(at);
+        self.candidates[at].def
     }
 
     fn elsewhere(&mut self, count: usize, dice: &mut dyn FnMut() -> f32) -> Vec<&'static CardDef> {

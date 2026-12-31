@@ -7,6 +7,12 @@ use crate::{Card, CardDef, Counter, ObjectId, ServerId, Side, cards};
 /// A player's own idea of what the cards it cannot see are, for one imagined
 /// game. `dice` gives another number from 0 up to 1 each time.
 pub trait Hunch {
+    /// What this card of the opponent's deck is, if the player knows that it is
+    /// still where they saw it. This is asked before anything else.
+    fn remembers(&mut self, _card: ObjectId) -> Option<&'static CardDef> {
+        None
+    }
+
     /// What a facedown card on the table is. `suits` says whether the rules
     /// allow a card there, or make it likely.
     fn facedown(
@@ -54,7 +60,7 @@ impl State {
     /// refers to a card goes astray.
     ///
     /// With a hunch, the opponent's cards are what that says instead.
-    pub fn redeal(&mut self, viewer: Side, seed: u64, hunch: Option<&mut dyn Hunch>) {
+    pub fn redeal(&mut self, viewer: Side, seed: u64, mut hunch: Option<&mut dyn Hunch>) {
         let mut rng = Rng::new(seed);
         self.rng = Rng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
         let accessed: Vec<ObjectId> = self
@@ -80,7 +86,15 @@ impl State {
         let opponent = &mut self.players[viewer.opponent()];
         let discard = opponent.discard.iter_mut().filter(|card| !card.faceup);
         let deck = opponent.deck.iter_mut().rev().skip(seen(viewer.opponent()));
-        let anywhere = deck.chain(&mut opponent.hand);
+        let mut remembers = |card: &mut Card| {
+            let known = hunch.as_mut().and_then(|hunch| hunch.remembers(card.id));
+            known.map(|def| card.def = def).is_some()
+        };
+        let deck: Vec<_> = deck
+            .filter(hidden)
+            .filter_map(|card| (!remembers(card)).then_some(card))
+            .collect();
+        let anywhere = deck.into_iter().chain(&mut opponent.hand);
         let anywhere = anywhere.chain(discard.map(|discarded| &mut discarded.card));
         let hosted = self.hosted.iter_mut();
         let hosted = hosted.filter(|h| !h.faceup && h.card.def.side != viewer);
