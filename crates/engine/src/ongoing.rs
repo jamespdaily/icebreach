@@ -148,6 +148,7 @@ impl State {
             Condition::RunnerOutOfClicks => runner.clicks == 0,
             Condition::RunnerClicksAtLeast(clicks) => runner.clicks >= *clicks,
             Condition::Untagged => self.tags == 0,
+            Condition::RanUnsuccessfully => self.last_run.unsuccessful,
             Condition::TypeNamed(named) => {
                 let encounter = self.encounter.as_ref();
                 encounter.is_some_and(|encounter| encounter.named == Some(*named))
@@ -464,7 +465,25 @@ impl State {
     pub fn rezzed_ice(&self, subtype: Subtype) -> impl Iterator<Item = Card> {
         let ice = self.servers.iter().flat_map(|server| &server.ice);
         let rezzed = ice.filter(|ice| ice.is_faceup()).map(|ice| ice.card);
-        rezzed.filter(move |ice| ice.def.is(subtype))
+        rezzed.filter(move |ice| {
+            let kind = subtype.ice_kind();
+            ice.def.is(subtype) || kind.is_some_and(|kind| self.is_kind(*ice, kind))
+        })
+    }
+
+    /// Whether the Runner cannot trash this installed card.
+    pub fn resists_trashing(&self, id: ObjectId) -> bool {
+        let installed = self.find_installed(id);
+        installed.is_some_and(|installed| {
+            let mut constants = self.constants_of(installed.card);
+            installed.is_faceup() && constants.any(|c| *c == Constant::RunnerCannotTrash)
+        })
+    }
+
+    /// Whether the Corp can advance this card, which a card can say it can.
+    pub fn is_advanceable(&self, card: Card) -> bool {
+        let says_so = !card.def.is_agenda();
+        card.def.is_advanceable() && !(says_so && self.is_blank(card.id))
     }
 
     /// Whether this installed card has lost its abilities. Ice keeps its
@@ -629,9 +648,14 @@ impl State {
             return Vec::new();
         }
         let mut purses = Vec::new();
-        if side == Side::Runner && self.run.is_some() {
-            // Credits on an event are for anything, unless it says what for.
+        if side == Side::Runner {
+            // Credits on an event are for anything during its run, unless it says
+            // what for.
             let events = self.play_area.iter();
+            let events = events.filter(|played| {
+                let mut constants = played.card.def.constants();
+                self.run.is_some() || constants.any(|constant| *constant == Constant::PoolLocked)
+            });
             let events = events.filter(|played| played.card.def.side == side);
             let played = events.filter(|played| {
                 let constants = played.card.def.constants();
@@ -1006,11 +1030,12 @@ impl State {
         }
     }
 
-    /// How many tags would be worth an agenda the Runner stole, fewest first.
+    /// The points printed on agendas the Runner stole that they have as many tags
+    /// for, fewest first.
     pub fn tags_for_stolen(&self) -> Vec<u32> {
         let stolen = self.players[Side::Runner].score_area.iter();
-        let worth = stolen.filter_map(|agenda| u32::try_from(self.worth(*agenda)).ok());
-        let mut worth: Vec<u32> = worth.collect();
+        let agendas = stolen.filter(|card| card.def.is_agenda());
+        let mut worth: Vec<u32> = agendas.map(|agenda| agenda.def.points()).collect();
         worth.retain(|points| *points <= self.tags);
         worth.sort_unstable();
         worth.dedup();

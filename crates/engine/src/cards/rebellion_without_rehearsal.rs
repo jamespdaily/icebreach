@@ -233,7 +233,7 @@ fn criminal() -> Vec<CardDef> {
             ),
         card("malandragem")
             .when([Installed], [place(Power, 2)])
-            .when([Emptied], [RemoveThis])
+            .when([Emptied(Power)], [RemoveThis])
             .may_when(
                 [AnyIceEncountered],
                 [when_true(
@@ -272,7 +272,7 @@ fn criminal() -> Vec<CardDef> {
             ),
         card("juli_moreira_lee")
             .when([Installed], [place(Power, 4)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Power)], [Effect::Trash(Which::This)])
             .when(
                 [TookActionOn(Resource)],
                 [RemoveCounters(Power, 1), GainClicks(1)],
@@ -324,7 +324,7 @@ fn shaper() -> Vec<CardDef> {
             ]),
         card("cataloguer")
             .when([Installed], [place(Power, 2)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Power)], [Effect::Trash(Which::This)])
             .may_when(
                 [RunSucceeded(Servers::Rd)],
                 [pay(

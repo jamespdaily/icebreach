@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ability::{Change, Constant, Cost, Counter, Duration, Forbidden, RigType};
 use crate::happening::Happening;
-use crate::server::{Counters, Kinds};
+use crate::server::{Counters, Installed, Kinds};
 use crate::state::{State, new_object};
 use crate::{Ability, Card, CardDef, Effect, Event, ObjectId, SeenCard, ServerId, Side, Subtype};
 
@@ -26,6 +26,9 @@ pub struct RunPlan {
     pub detour: Option<Detour>,
     /// What happens if the run is successful.
     pub if_successful: Vec<Effect>,
+    /// Whether that also goes for servers other than these, if the Runner is
+    /// moved to one. A card that says "when that run is successful" means any.
+    pub wherever: bool,
     /// What happens when the run ends, successful or not.
     pub afterwards: Vec<Effect>,
     /// Whether the first time the Corp would end the run it does not, unless
@@ -69,6 +72,8 @@ pub(crate) struct LastRun {
     pub last_ice: Option<ObjectId>,
     /// The server that was last attacked.
     pub server: Option<ServerId>,
+    /// Whether the run was unsuccessful [6.8.4].
+    pub unsuccessful: bool,
 }
 
 /// Some of the servers.
@@ -154,12 +159,17 @@ pub(crate) struct Run {
     pub meant_for: Servers,
     /// The card that started the run, and what it does if successful.
     pub if_successful: Option<(Card, &'static [Effect])>,
+    /// Whether the Runner has reached the server, so that the run cannot be
+    /// unsuccessful any more [6.8.4a].
+    pub reached: bool,
     pub successful: bool,
     /// The card that will keep the run going once, if one still will.
     pub holds_out: Option<Card>,
     /// Whether cards in the root of the attacked server have no abilities.
     pub blanks_root: bool,
-    pub extra_access: usize,
+    /// How many more cards the Runner accesses when they breach a server, for
+    /// each card that said so.
+    pub extra_access: Vec<(ServerId, usize)>,
     /// Whether something happens instead of the breach.
     pub skips_breach: bool,
     /// The server to breach, if it is not the one being run on.
@@ -209,8 +219,8 @@ pub(crate) struct Encounter {
 #[derive(Clone, Debug)]
 pub(crate) struct Breach {
     pub server: ServerId,
-    /// Whether the Runner has put a card on another and not accessed it.
-    pub set_one_aside: bool,
+    /// The Runner's cards that a card has been put on instead of accessing it.
+    pub has_hosted: Vec<ObjectId>,
     /// How many cards may still be chosen from HQ or R&D [7.3.5].
     pub random_left: usize,
     /// Everything accessed so far. The Runner can still see these cards
@@ -254,6 +264,20 @@ impl Accessed {
     }
 }
 
+impl Run {
+    /// The server the Runner breaches if nothing else happens.
+    pub fn to_breach(&self) -> ServerId {
+        let planned = || {
+            let (_, effects) = self.if_successful?;
+            effects.iter().find_map(|effect| match effect {
+                Effect::BreachInstead(server) => Some(*server),
+                _ => None,
+            })
+        };
+        self.breaches.or_else(planned).unwrap_or(self.server)
+    }
+}
+
 impl Breach {
     pub fn has_accessed(&self, id: ObjectId) -> bool {
         self.accessed.iter().any(|accessed| accessed.card.id == id)
@@ -284,12 +308,7 @@ impl State {
             detour: plan.and_then(|(card, _, plan)| Some((card, plan.detour.as_ref()?))),
             fund: self.bad_publicity,
             skips_breach: false,
-            breaches: plan.and_then(|(_, _, plan)| {
-                plan.if_successful.iter().find_map(|effect| match effect {
-                    Effect::BreachInstead(server) => Some(*server),
-                    _ => None,
-                })
-            }),
+            breaches: None,
             access_only: None,
             access_not: Vec::new(),
             on_ice: plan.map(|(card, _, plan)| (card, plan.on_ice.as_slice())),
@@ -305,12 +324,19 @@ impl State {
             gained: Vec::new(),
             limited: Vec::new(),
             cannot_break: Vec::new(),
-            meant_for: plan.map_or(Servers::Any, |(_, _, plan)| plan.servers),
+            meant_for: plan.map_or(Servers::Any, |(_, _, plan)| {
+                if plan.wherever {
+                    Servers::Any
+                } else {
+                    plan.servers
+                }
+            }),
             if_successful: plan.map(|(card, _, plan)| (card, plan.if_successful.as_slice())),
+            reached: false,
             successful: false,
             holds_out: plan.and_then(|(card, _, plan)| plan.holds_out.then_some(card)),
             blanks_root: plan.is_some_and(|(_, _, plan)| plan.blanks_root),
-            extra_access: 0,
+            extra_access: Vec::new(),
             after: plan
                 .filter(|(_, _, plan)| !plan.afterwards.is_empty())
                 .map(|(source, it, plan)| Promise {
@@ -455,6 +481,17 @@ impl State {
         let gained = gained.filter(|(id, _)| *id == ice.id && !blank);
         subroutines.extend(gained.map(|(_, effects)| *effects));
         (subroutines, printed)
+    }
+
+    /// Every subroutine a piece of ice has where it is. Only rezzed ice has
+    /// gained any.
+    pub fn subroutines_now(&self, ice: Card) -> Vec<&'static [Effect]> {
+        let installed = self.find_installed(ice.id);
+        if installed.is_some_and(Installed::is_faceup) {
+            self.subroutines(ice).0
+        } else {
+            ice.def.subroutines().collect()
+        }
     }
 
     /// The card that this encounter is the first for at the server chosen for
@@ -673,6 +710,7 @@ impl State {
 
     pub fn succeed(&mut self, events: &mut Vec<Event>) {
         let run = self.run_mut();
+        run.reached = true;
         run.successful = true;
         let server = run.server;
         events.push(Event::RunSucceeded { server });
@@ -690,12 +728,14 @@ impl State {
 
     /// Returns how many cards in Archives that turned face up.
     pub fn begin_breach(&mut self, server: ServerId, events: &mut Vec<Event>) -> usize {
-        let extra = self.run.as_ref().map_or(0, |run| run.extra_access);
+        let extra = self.run.iter().flat_map(|run| &run.extra_access);
+        let extra = extra.filter(|(breached, _)| *breached == server);
+        let extra: usize = extra.map(|(_, cards)| cards).sum();
         let root = self.server(server).root.iter();
         let at_first = root.map(|installed| installed.card.id).collect();
         self.breach = Some(Breach {
             server,
-            set_one_aside: false,
+            has_hosted: Vec::new(),
             random_left: 1 + extra,
             accessed: Vec::new(),
             at_first,
@@ -739,11 +779,16 @@ impl State {
     }
 
     /// Lets the Runner access more cards from HQ or R&D, in this breach or the
-    /// one to come.
-    pub fn access_more(&mut self, cards: usize) {
+    /// one to come. That is of the attacked server, unless `source` has them
+    /// breach another.
+    pub fn access_more(&mut self, cards: usize, source: ObjectId) {
         match (&mut self.breach, &mut self.run) {
             (Some(breach), _) => breach.random_left += cards,
-            (None, Some(run)) => run.extra_access += cards,
+            (None, Some(run)) => {
+                let other = run.breaches.filter(|_| run.by == Some(source));
+                let server = other.unwrap_or(run.server);
+                run.extra_access.push((server, cards));
+            }
             (None, None) => {}
         }
     }
@@ -982,7 +1027,7 @@ impl State {
     /// Puts a card in Archives that the Runner was about to access on one of
     /// theirs, face up.
     pub fn host_instead(&mut self, id: ObjectId, on: ObjectId, events: &mut Vec<Event>) {
-        self.breach_mut().set_one_aside = true;
+        self.breach_mut().has_hosted.push(on);
         self.put_onto(id, on, true, events);
     }
 
@@ -1021,6 +1066,8 @@ impl State {
         self.expire(Duration::Run);
         self.protected.clear();
         let run = self.run.take().expect("a run is in progress");
+        let is_there = self.servers.iter().any(|server| server.id == run.server);
+        self.last_run.unsuccessful = !run.reached && is_there;
         events.push(Event::RunEnded {
             server: run.server,
             successful: run.successful,

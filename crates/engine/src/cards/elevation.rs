@@ -272,7 +272,7 @@ fn criminal() -> Vec<CardDef> {
             ),
         card("open_market")
             .when([Installed], [place(Credit, 6)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Credit)], [Effect::Trash(Which::This)])
             .when([TurnBegan], [TakeCredits(1)])
             .always(PaysFor(Installing(both([
                 Resource,
@@ -340,7 +340,10 @@ fn haas_bioroid() -> Vec<CardDef> {
         ),
         card("otto_campaign")
             .when([Rezzed], [place(Credit, 6)])
-            .when([Emptied], [Effect::Trash(Which::This), GainClicks(2)])
+            .when(
+                [Emptied(Credit)],
+                [Effect::Trash(Which::This), GainClicks(2)],
+            )
             .when([TurnBegan], [TakeCredits(2)]),
         card("nanomanagement").on_play([GainClicks(2)]),
         card("top_down_solutions").on_play([draw(2), install_up_to(2)]),
@@ -622,7 +625,7 @@ fn weyland() -> Vec<CardDef> {
             ),
         card("anthill_excavation_contract")
             .when([Rezzed], [place(Credit, 8)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Credit)], [Effect::Trash(Which::This)])
             .when([TurnBegan], [TakeCredits(4), draw(1)]),
         card("plutus")
             .always(RezAlsoCosts(vec![Forfeit, RevealAndTrash(3)]))

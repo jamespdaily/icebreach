@@ -86,7 +86,7 @@ fn anarch() -> Vec<CardDef> {
         )]),
         card("nga")
             .when([Installed], [place(Power, 3)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Power)], [Effect::Trash(Which::This)])
             .may_when(
                 [RunSucceeded(Servers::Any)],
                 [pay(Cost::Counters(Power, 1), [Sabotage(1)])],
@@ -172,7 +172,7 @@ fn criminal() -> Vec<CardDef> {
             .first_each_turn(),
         card("poison_vial")
             .when([Installed], [place(Power, 3)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Power)], [Effect::Trash(Which::This)])
             .encounter(Cost::Counters(Power, 1), [break_up_to(2, None)])
             .usable_if(BrokeThisEncounter),
         card("reprise")
@@ -231,7 +231,7 @@ fn shaper() -> Vec<CardDef> {
             .always(more(Stat::Clicks, 1)),
         card("dr_nuka_vrolyck")
             .when([Installed], [place(Power, 2)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Power)], [Effect::Trash(Which::This)])
             .action_costing(Cost::Counters(Power, 1), [draw(3)]),
         card("flux_capacitor").when([HostFirstBroken], [charge()]),
         card("hippocampic_mechanocytes")
@@ -478,7 +478,7 @@ fn weyland() -> Vec<CardDef> {
         card("regulatory_capture").always(less(Requirement, AtMost(4, Count::BadPublicity))),
         card("superdeep_borehole")
             .when([WasRezzed], [place(BadPublicity, 6)])
-            .when([Emptied], [Win(WinReason::BoreholeEmptied)])
+            .when([Emptied(BadPublicity)], [Win(WinReason::BoreholeEmptied)])
             .when(
                 [TurnBegan],
                 [RemoveCounters(BadPublicity, 1), BAD_PUBLICITY],

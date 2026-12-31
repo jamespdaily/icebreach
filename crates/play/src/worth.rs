@@ -1009,7 +1009,7 @@ fn counted(counter: Counter, amount: f32) -> f32 {
 /// How many times something happens in this many turns.
 fn times(trigger: &Trigger, turns: f32) -> f32 {
     let each_turn = match trigger {
-        Trigger::Installed | Trigger::Rezzed | Trigger::Emptied => return 1.0,
+        Trigger::Installed | Trigger::Rezzed | Trigger::Emptied(_) => return 1.0,
         // What waits for ice trashes itself for it.
         Trigger::AnyIceEncountered => return 0.5,
         Trigger::Forfeited | Trigger::Purged => return 0.2,

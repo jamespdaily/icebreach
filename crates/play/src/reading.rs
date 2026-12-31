@@ -407,7 +407,7 @@ pub fn refills(def: &CardDef) -> bool {
 pub fn wins_when_empty(def: &CardDef) -> bool {
     let wins = |ability: &Ability| {
         matches!(ability, Ability::When { triggers, effects, .. }
-            if triggers.contains(&Trigger::Emptied)
+            if triggers.iter().any(|trigger| matches!(trigger, Trigger::Emptied(_)))
                 && effects.iter().any(|effect| matches!(effect, Effect::Win(_))))
     };
     def.abilities.iter().any(wins)
@@ -485,7 +485,7 @@ pub fn waits_for_a_turn(def: &CardDef) -> bool {
         Ability::When { triggers, .. } => triggers.iter().all(|trigger| {
             matches!(
                 trigger,
-                Trigger::TurnBegan | Trigger::Rezzed | Trigger::Emptied
+                Trigger::TurnBegan | Trigger::Rezzed | Trigger::Emptied(_)
             )
         }),
         // It is advanced face down as well.

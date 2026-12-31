@@ -394,7 +394,10 @@ impl Position {
                 }
             }
             Effect::TrashEncountered => {
-                if let Some(ice) = self.state.encountered() {
+                let ice = self.state.encountered();
+                let ice =
+                    ice.filter(|ice| side == Side::Corp || !self.state.resists_trashing(ice.id));
+                if let Some(ice) = ice {
                     self.do_to(Do::Trash, &[ice.id], context, events);
                 }
             }
@@ -437,7 +440,7 @@ impl Position {
             Effect::ResolveOn { which, optional } => {
                 let card = self.which(*which, context);
                 let card = card.and_then(|id| self.installed_or_in_pile(id));
-                let mut options = card.map_or_else(Vec::new, subroutines_of);
+                let mut options = card.map_or_else(Vec::new, |ice| self.subroutines_of(ice));
                 if !options.is_empty() {
                     options.extend(optional.then_some(Choice::Pass));
                     self.frames
@@ -447,7 +450,7 @@ impl Position {
             }
             Effect::TrashToResolve => {
                 let ice = self.state.encountered();
-                let mut options = ice.map_or_else(Vec::new, subroutines_of);
+                let mut options = ice.map_or_else(Vec::new, |ice| self.subroutines_of(ice));
                 if !options.is_empty() {
                     options.push(Choice::Pass);
                     self.frames
@@ -529,15 +532,17 @@ impl Position {
             }
             Effect::StealAccessed => {
                 let accessed = self.state.accessing.map(|accessed| accessed.card);
-                let mut frames = self.frames.iter_mut().rev();
-                let step = frames.find_map(|frame| match frame {
-                    Frame::Access(step) => Some(step),
-                    _ => None,
-                });
-                if let Some(step) = step
+                let mut frames = self.frames.iter();
+                let access = frames.rposition(|frame| matches!(frame, Frame::Access(_)));
+                if let Some(access) = access
                     && accessed.is_some_and(|agenda| self.state.may_take(agenda))
                 {
-                    *step = AccessStep::Take;
+                    self.frames[access] = Frame::Access(AccessStep::Take);
+                    // It is not being accessed any more, so nothing else that
+                    // was waiting for that happens.
+                    if let Some(Frame::Reaction(pending)) = self.frames.get_mut(access + 1) {
+                        pending.clear();
+                    }
                 }
             }
             Effect::NameType(named) => {
@@ -795,7 +800,7 @@ impl Position {
             }
             Effect::AccessMore(amount) => {
                 let cards = self.cards(*amount, context);
-                self.state.access_more(cards);
+                self.state.access_more(cards, source.id);
             }
             Effect::AccessHq => self.access_hq(events),
             Effect::Bypass => self.bypass(events),
@@ -1368,7 +1373,7 @@ impl Position {
             && installed.counters[counter] == 0
         {
             let card = installed.card;
-            self.announce(Happening::Emptied(card));
+            self.announce(Happening::Emptied(card, counter));
         }
     }
 
@@ -1400,8 +1405,18 @@ impl Position {
         rezzed
             .map(|ice| ice.card)
             .filter(|ice| state.is_kind(*ice, kind))
-            .flat_map(subroutines_of)
+            .flat_map(|ice| self.subroutines_of(ice))
             .collect()
+    }
+
+    /// Every subroutine of this ice, to pick one to resolve.
+    fn subroutines_of(&self, ice: Card) -> Vec<Choice> {
+        let resolve = |subroutine| Choice::Resolve {
+            card: ice.id,
+            subroutine,
+        };
+        let subroutines = 0..self.state.subroutines_now(ice).len();
+        subroutines.map(resolve).collect()
     }
 
     /// An installed card, or one in a hand or discard pile.
@@ -1421,7 +1436,7 @@ impl Position {
     ) {
         let card = self.installed_or_in_pile(ice);
         let card = card.expect("only ice that is there is offered");
-        let effects = card.def.subroutines().nth(index);
+        let effects = self.state.subroutines_now(card).get(index).copied();
         let effects = effects.expect("only subroutines on the ice are offered");
         let effects = self.state.softened().unwrap_or(effects);
         let context = Context::new(Side::Corp, card);
@@ -1655,7 +1670,7 @@ impl Position {
             amount,
         });
         if emptied {
-            self.announce(Happening::Emptied(source));
+            self.announce(Happening::Emptied(source, Counter::Credit));
         }
     }
 
@@ -1720,10 +1735,9 @@ impl Position {
             options.retain(|card| card.id != except);
         }
         match pick.then {
-            Do::Trash if context.side == Side::Runner => options.retain(|card| {
-                let mut constants = card.def.constants();
-                constants.all(|constant| *constant != Constant::RunnerCannotTrash)
-            }),
+            Do::Trash if context.side == Side::Runner => {
+                options.retain(|card| !self.state.resists_trashing(card.id));
+            }
             Do::Attach(which) => {
                 let moved = self.which(which, context);
                 let host = moved.and_then(|id| self.state.host_of(id));
@@ -1782,7 +1796,9 @@ impl Position {
             self.resolve(Context { it, ..context }, &pick.after);
         }
         self.do_to(pick.then, chosen, context, events);
-        if searches(&pick.from) {
+        // Shuffling no cards into a deck still shuffles it.
+        let into_own_deck = pick.then == Do::ShuffleIntoDeck && are_own(&pick.from);
+        if searches(&pick.from) || (chosen.is_empty() && into_own_deck) {
             self.state.looking = None;
             self.state.shuffle(context.side, events);
         }
@@ -1812,9 +1828,7 @@ impl Position {
                     state.players[Side::Runner]
                         .score_area
                         .iter()
-                        .filter(|agenda| {
-                            u32::try_from(state.worth(**agenda)) == Ok(state.just_removed_tags)
-                        }),
+                        .filter(|agenda| agenda.def.points() == state.just_removed_tags),
                 ),
                 Zone::Grip => cards.extend(&state.players[Side::Runner].hand),
                 Zone::Heap => {
@@ -1888,15 +1902,20 @@ impl Position {
                 }
                 Zone::CopiesOfAccessed => {
                     let accessed = &state.accessed_in_archives;
-                    let rezzed = state.installed(Side::Corp).filter(|card| card.is_faceup());
-                    let rezzed = rezzed.map(|installed| installed.card);
-                    cards.extend(rezzed.filter(|card| accessed.contains(&card.def.id)));
+                    let copies = state.installed(Side::Corp);
+                    let copies = copies.filter(|copy| accessed.contains(&copy.card.def.id));
+                    let rezzed = copies
+                        .filter(|copy| Filter::Rezzed.fits(copy.card, Some(copy), state.turn));
+                    cards.extend(rezzed.map(|installed| installed.card));
                 }
             }
         }
         cards.retain(|card| {
             state.find_installed(card.id).is_some() || like.fits(*card, None, state.turn)
         });
+        if like.asks_for(&Filter::Advanceable) {
+            cards.retain(|card| state.is_advanceable(*card));
+        }
         cards
     }
 
@@ -2215,6 +2234,21 @@ impl Position {
         if searches(&install.from) {
             self.state.looking = None;
             self.state.shuffle(side, events);
+        }
+    }
+
+    /// Lets the rest of an ability go on to use a card that it searched a deck
+    /// for and is having installed.
+    pub(super) fn note_found(&mut self, install: &Install, card: ObjectId) {
+        if let [
+            ..,
+            Frame::Resolve { context: rest, .. },
+            Frame::InstallFrom { context, .. },
+        ] = &mut self.frames[..]
+            && rest.source.id == context.source.id
+            && searches(&install.from)
+        {
+            rest.it = Some(card);
         }
     }
 
@@ -2619,20 +2653,17 @@ impl Position {
     }
 }
 
+/// Whether all of these places hold only cards of the player who picks from
+/// them.
+fn are_own(from: &[Zone]) -> bool {
+    let own = [Zone::Hand, Zone::Discard, Zone::FacedownArchives];
+    from.iter().all(|zone| own.contains(zone))
+}
+
 /// Whether any of these places is a deck that has to be searched.
 fn searches(from: &[Zone]) -> bool {
     let deck = |zone: &Zone| matches!(zone, Zone::Deck | Zone::DeckJustBelow);
     from.iter().any(deck)
-}
-
-/// Every subroutine of this ice, to pick one to resolve.
-fn subroutines_of(ice: Card) -> Vec<Choice> {
-    let subroutines = 0..ice.def.subroutines().count();
-    let resolve = |subroutine| Choice::Resolve {
-        card: ice.id,
-        subroutine,
-    };
-    subroutines.map(resolve).collect()
 }
 
 /// This way to install a card if it goes where it may, for an ability of

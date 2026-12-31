@@ -337,8 +337,7 @@ impl View {
                         .detour
                         .filter(|(_, detour)| detour.cost.is_none())
                         .and_then(|(_, detour)| state.servers_to_run(detour.to).first().copied())
-                        .or(run.breaches)
-                        .unwrap_or(run.server),
+                        .unwrap_or_else(|| run.to_breach()),
                     fund: run.fund,
                     server: run.server,
                     ice: state.encounter.as_ref().map(|now| now.ice).or(run.ice),

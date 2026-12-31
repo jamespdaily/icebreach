@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    BAD_PUBLICITY, RAN_SUCCESSFULLY_LAST_TURN, RUN_SUCCESSFUL, advance, and_then, both,
-    break_up_to, companion, corp_may, draw, either, gain, install, last_turn, less, more,
-    net_damage, not, not_true, one_of, option, pay, pick, pick_up_to, place, plan, run, runner_may,
-    strengthen, tag, this_turn, trace, trash_from_rig, unless, when_true,
+    BAD_PUBLICITY, RAN_SUCCESSFULLY_LAST_TURN, advance, and_then, both, break_up_to, companion,
+    corp_may, draw, either, gain, install, last_turn, less, more, net_damage, not, not_true,
+    one_of, option, pay, pick, pick_up_to, place, plan, run, runner_may, strengthen, tag,
+    this_turn, trace, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -16,7 +16,8 @@ use crate::ability::Amount::{AtMost, Each, Plus};
 use crate::ability::Condition::{
     ActionPhaseOf, DamageTrashedNamed, DamageTrashedNamedCard, EncounteredStrengthAtMost,
     EncounteredWithin, EncounteringKind, InstalledAtLeast, NoActionYet, Not, PickedAny,
-    PointsAtLeast, Protects, Running, SameCredits, SameHandSizes, ThisIs, TurnOf,
+    PointsAtLeast, Protects, RanUnsuccessfully, Running, SameCredits, SameHandSizes, ThisIs,
+    TurnOf,
 };
 use crate::ability::Constant::{
     BeforeFirstDraw, BlanksIdentities, BreaksLimitedWhile, PlayAlsoCosts, PlayOnlyIf, RevealedInRd,
@@ -194,7 +195,7 @@ fn criminal() -> Vec<CardDef> {
     vec![
         card("always_have_a_backup_plan").on_play([Effect::Run(RunPlan {
             afterwards: vec![when_true(
-                not_true(RUN_SUCCESSFUL),
+                RanUnsuccessfully,
                 [Effect::Run(RunPlan {
                     optional: true,
                     free: true,

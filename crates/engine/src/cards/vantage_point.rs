@@ -218,11 +218,10 @@ fn shaper() -> Vec<CardDef> {
             }),
         ]),
         card("beta_build").on_play([
-            Search(both([Program, not(Is(Subtype::Virus))])),
             Effect::Install(Install {
-                only: Some(Which::It),
+                optional: true,
                 price: Price::Free,
-                ..install([Zone::Hand], Program)
+                ..install([Zone::Deck], both([Program, not(Is(Subtype::Virus))]))
             }),
             Effect::Run(RunPlan {
                 afterwards: vec![PutOnTop(Which::It)],

@@ -104,7 +104,7 @@ fn with_three(then: impl Into<Vec<Effect>>, otherwise: impl Into<Vec<Effect>>) -
 fn loaded(id: &str, credits: u32) -> CardDef {
     card(id)
         .when([Installed], [place(Credit, credits)])
-        .when([Emptied], [Effect::Trash(Which::This)])
+        .when([Emptied(Credit)], [Effect::Trash(Which::This)])
 }
 
 /// Whether this card was installed this turn.

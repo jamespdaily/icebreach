@@ -693,7 +693,7 @@ fn rez_cost(view: &View, installed: &InstalledView) -> Option<u32> {
 }
 
 /// The subroutines on ice, with any it has gained for the encounter.
-fn subroutines(view: &View, ice: Card) -> Vec<&'static [Effect]> {
+pub(crate) fn subroutines(view: &View, ice: Card) -> Vec<&'static [Effect]> {
     let run = view.run.as_ref().filter(|run| run.ice == Some(ice.id));
     let encounter = run.and_then(|run| run.encounter.as_ref());
     let now = encounter.map(|encounter| encounter.subroutines.clone());

@@ -383,8 +383,9 @@ pub enum Trigger {
     Rezzed,
     /// This ice was rezzed during a run on the server it protects.
     RezzedDuringRunHere,
-    /// The last credit was taken from the card [10.9].
-    Emptied,
+    /// The last counter of this kind, which the card is loaded with, was taken
+    /// from it [10.9].
+    Emptied(Counter),
     /// The card came to have at least this many counters of this kind.
     Reached(Counter, u32),
     /// The Runner encountered this ice.
@@ -1555,6 +1556,9 @@ pub enum RigType {
 pub enum Condition {
     /// The Runner is tagged.
     Tagged,
+    /// The last run was unsuccessful. The Runner never reached the server, and
+    /// it is still there [6.8.4].
+    RanUnsuccessfully,
     /// The Runner is not tagged.
     Untagged,
     /// This happened then.

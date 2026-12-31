@@ -14,6 +14,7 @@ use icebreach_engine::{
 
 use crate::reading;
 use crate::scoreboard::Player;
+use crate::show;
 use crate::worth::{Scales, TAG, price};
 
 /// The Corp in this file, as a player for the scoreboard.
@@ -394,8 +395,8 @@ impl Corp<'_> {
             let Some(def) = self.def(*card) else {
                 return f32::MIN;
             };
-            let effects = def.subroutines().nth(*subroutine).unwrap_or_default();
-            match effects {
+            let all = show::subroutines(&self.view, Card { id: *card, def });
+            match all.get(*subroutine).copied().unwrap_or_default() {
                 [Effect::ResolveSubroutine(_)] => -1.0,
                 effects if effects.contains(&Effect::EndRun) => self.worth_of_ending_the_run(),
                 effects => self.scales().effects(effects, def, None),

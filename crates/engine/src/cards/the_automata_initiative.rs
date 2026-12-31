@@ -2,10 +2,9 @@
 
 use super::card;
 use super::words::{
-    RUN_SUCCESSFUL, advance, and_then, both, break_up_to, core_damage, corp_may, draw, either,
-    gain, install, last_turn, less, may_install, meat_damage, more, net_damage, not, not_true,
-    one_of, pay, pick, pick_up_to, place, plan, run, runner_may, strengthen, tag, this_run, threat,
-    unless, when_true,
+    advance, and_then, both, break_up_to, core_damage, corp_may, draw, either, gain, install,
+    last_turn, less, may_install, meat_damage, more, net_damage, not, not_true, one_of, pay, pick,
+    pick_up_to, place, plan, run, runner_may, strengthen, tag, this_run, threat, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -14,8 +13,8 @@ use crate::ability::Agendas::{Any, FromHere, This};
 use crate::ability::Amount::{AtMost, Each};
 use crate::ability::Condition::{
     All, CorpRicher, EncounteredHosts, Encountering, FaceupInArchives, GripAtLeast, HappenedTimes,
-    IsStolen, NoIceHere, PickedAny, PrintedUnbrokenBy, RunElsewhere, RunHere, RunOn,
-    RunOnHostServer, Running, Tagged, Threat, TurnOf,
+    IsStolen, NoIceHere, PickedAny, PrintedUnbrokenBy, RanUnsuccessfully, RunElsewhere, RunHere,
+    RunOn, RunOnHostServer, Running, Tagged, Threat, TurnOf,
 };
 use crate::ability::Constant::{
     Advanceable, FirstRunNotRemote, FreezesCredits, OnlyIn, PaysFor, PlayAlsoCosts, PlayOnlyIf,
@@ -94,11 +93,7 @@ fn anarch() -> Vec<CardDef> {
             .action([
                 GainClicks(1),
                 Effect::Run(RunPlan {
-                    afterwards: vec![Effect::If {
-                        condition: RUN_SUCCESSFUL,
-                        then: Vec::new(),
-                        otherwise: vec![tag(1)],
-                    }],
+                    afterwards: vec![when_true(RanUnsuccessfully, [tag(1)])],
                     ..plan(Servers::Remote)
                 }),
             ])
@@ -232,7 +227,7 @@ fn shaper() -> Vec<CardDef> {
         card("joy_ride").on_play([run(Servers::Rd, [draw(5)])]),
         card("airbladex_jsrf_ed")
             .when([Installed], [place(Power, 3)])
-            .when([Emptied], [Effect::Trash(Which::This)])
+            .when([Emptied(Power)], [Effect::Trash(Which::This)])
             .prevents(NetDamage, Cost::Counters(Power, 1))
             .usable_if(Running)
             .prevents(WhenEncountered, Cost::Counters(Power, 1)),

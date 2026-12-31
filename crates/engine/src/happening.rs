@@ -4,7 +4,7 @@ use crate::ability::{Ability, Agendas, Filter, Trigger};
 use crate::position::is_same_action;
 use crate::server::Installed;
 use crate::state::{State, Whence};
-use crate::{Card, CardDef, CardType, Choice, ObjectId, ServerId, Side};
+use crate::{Card, CardDef, CardType, Choice, Counter, ObjectId, ServerId, Side};
 
 /// Something that happened. Those from this turn are remembered, so that
 /// abilities can ask whether it was the first time.
@@ -50,7 +50,8 @@ pub(crate) enum Happening {
     Derezzed(Card),
     /// This card moved to the root of another server.
     Moved(Card),
-    Emptied(Card),
+    /// The last counter of this kind left this card.
+    Emptied(Card, Counter),
     /// This card got as many counters as it was waiting for.
     Reached(Card),
     /// The Corp trashed this rezzed card of its own, and not to install
@@ -210,7 +211,7 @@ impl Happening {
         match self {
             Self::Installed { card, .. }
             | Self::Rezzed { card, .. }
-            | Self::Emptied(card)
+            | Self::Emptied(card, _)
             | Self::Reached(card)
             | Self::Scrapped(card)
             | Self::Scored { card, .. }
@@ -273,7 +274,6 @@ impl State {
                     ..
                 },
             )
-            | (Trigger::Emptied, Happening::Emptied(card))
             | (Trigger::Reached(..), Happening::Reached(card))
             | (Trigger::Forfeited, Happening::Forfeited(card))
             | (Trigger::Encountered, Happening::Encountered(card))
@@ -416,6 +416,9 @@ impl State {
             (Trigger::TurnedUpInArchives(enough), Happening::ArchivesTurnedUp(cards)) => {
                 cards >= *enough
             }
+            (Trigger::Emptied(kind), Happening::Emptied(card, last)) => {
+                card.id == source.id && *kind == last
+            }
             (Trigger::RunSucceededElsewhere, Happening::RunSucceeded { server, .. }) => self
                 .whereabouts(source.id)
                 .is_some_and(|here| here != server),
@@ -434,8 +437,9 @@ impl State {
                     ..
                 },
             ) => {
-                self.whereabouts(card).is_some()
-                    && self.whereabouts(card) == self.whereabouts(source.id)
+                // It may be gone by the time another is installed.
+                let there = self.last_whereabouts(card);
+                there.is_some() && there == self.whereabouts(source.id)
             }
             (Trigger::RunSucceededOnChosen, Happening::RunSucceeded { server, .. }) => {
                 self.chosen_servers.contains(&(source.id, server))
@@ -649,6 +653,18 @@ impl Filter {
         cards.iter().filter(like).map(|installed| installed.card)
     }
 
+    /// Whether being of this kind can depend on being of the other.
+    pub(crate) fn asks_for(&self, other: &Self) -> bool {
+        self == other
+            || match self {
+                Self::Not(filter) => filter.asks_for(other),
+                Self::Either(filters) | Self::Both(filters) => {
+                    filters.iter().any(|filter| filter.asks_for(other))
+                }
+                _ => false,
+            }
+    }
+
     /// Whether a card is of this kind. `installed` is what is known of it in
     /// play, if it is there.
     pub(crate) fn fits(&self, card: Card, installed: Option<&Installed>, turn: u32) -> bool {
@@ -662,7 +678,8 @@ impl Filter {
             Self::Upgrade => matches!(card.def.card_type, CardType::Upgrade { .. }),
             Self::Unique => card.def.unique,
             Self::TrashesItself => card.def.abilities.iter().any(Ability::trashes_itself),
-            Self::Rezzed => installed.is_some_and(Installed::is_faceup),
+            // Faceup agendas are neither rezzed nor unrezzed [8.1.1].
+            Self::Rezzed => !card.def.is_agenda() && installed.is_some_and(Installed::is_faceup),
             Self::Ice => card.def.is_ice(),
             Self::Called(id) => card.def.id == *id,
             Self::Program => matches!(card.def.card_type, CardType::Program { .. }),

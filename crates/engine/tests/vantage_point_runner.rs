@@ -437,9 +437,7 @@ fn beta_build_borrows_a_program_for_one_run() {
     let deck = game.view(Side::Runner).own.deck_size;
     let pool = credits(&game, Side::Runner);
     play(&mut game, "beta_build");
-    let found = game.decision().expect("searching").options[0];
-    choose(&mut game, found);
-    let install = game.decision().expect("installing").options[0];
+    let install = game.decision().expect("searching").options[0];
     choose(&mut game, install);
     go_on(&mut game, &[Choice::Done]);
     let view = game.view(Side::Runner);

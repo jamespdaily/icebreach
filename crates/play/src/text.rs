@@ -1400,6 +1400,7 @@ fn when(condition: &Condition) -> String {
         Condition::IsKind(kind) => format!("while this is a {}", kind_of_ice(*kind)),
         Condition::MoreInHqThanGrip => "if HQ holds more cards than your grip".to_owned(),
         Condition::Untagged => "if you are not tagged".to_owned(),
+        Condition::RanUnsuccessfully => "if the run was unsuccessful".to_owned(),
         Condition::Happened(span, deed) => format!("if {} {}", did(deed), then(*span)),
         Condition::HappenedTimes(times, span, deed) => {
             format!("if {} {times} or more times {}", did(deed), then(*span))

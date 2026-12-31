@@ -1036,6 +1036,11 @@ impl Thinking<'_> {
                     then,
                     ..
                 } => &then[..],
+                Effect::If {
+                    condition: Condition::RanUnsuccessfully,
+                    otherwise,
+                    ..
+                } => &otherwise[..],
                 effect => std::slice::from_ref(effect),
             });
             let afterwards = afterwards.flat_map(Effect::all);
@@ -1134,11 +1139,16 @@ impl Thinking<'_> {
         let otherwise = afterwards.filter_map(|effect| match effect {
             Effect::If {
                 condition: Condition::Happened(Span::ThisRun, Deed::RanSuccessfully(Servers::Any)),
-                otherwise,
+                otherwise: failing,
+                ..
+            }
+            | Effect::If {
+                condition: Condition::RanUnsuccessfully,
+                then: failing,
                 ..
             } => Some(
                 self.scales()
-                    .effects(otherwise, self.view.own.identity.def, None),
+                    .effects(failing, self.view.own.identity.def, None),
             ),
             _ => None,
         });

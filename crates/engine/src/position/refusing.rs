@@ -154,7 +154,7 @@ impl Position {
             return refusal.flatten().into_iter().collect();
         }
         let mut refusals = Vec::new();
-        if card.def.is_advanceable() {
+        if self.state.is_advanceable(card) {
             let advance = [Choice::Advance(card.id)];
             refusals.extend(self.not_taking(side, &advance, || self.check_advance(card)));
         }

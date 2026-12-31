@@ -9,8 +9,8 @@ use crate::past::Span;
 use crate::refusal::{Refusal, ensure};
 use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
-    Ability, Candidate, Card, Choice, Cost, DecisionKind, Effect, Event, ObjectId, RunCost,
-    ServerId, Side,
+    Ability, Candidate, Card, Choice, Cost, Counter, DecisionKind, Effect, Event, ObjectId,
+    RunCost, ServerId, Side,
 };
 
 /// The steps of a run. Paid ability windows where the Corp cannot rez and
@@ -310,7 +310,10 @@ impl Position {
                 let pending = self.hear(Happening::ServerApproached(server));
                 (RunStep::Succeed, Some(Frame::Reaction(pending)))
             }
-            RunStep::Succeed if self.is_denied_success() => (RunStep::Breach, None),
+            RunStep::Succeed if self.is_denied_success() => {
+                self.state.run_mut().reached = true;
+                (RunStep::Breach, None)
+            }
             RunStep::Succeed => {
                 self.state.succeed(events);
                 let run = self.state.run_mut();
@@ -395,12 +398,13 @@ impl Position {
     /// Cards in Archives that the Runner could put on one of theirs.
     fn ways_to_host_instead(&self, candidates: &[Candidate]) -> Vec<Choice> {
         let state = &self.state;
-        if state.breach.as_ref().is_none_or(|b| b.set_one_aside) {
+        let Some(breach) = &state.breach else {
             return Vec::new();
-        }
+        };
         let hosts = state.active_cards(Side::Runner).filter(|card| {
             let mut constants = card.def.constants();
             constants.any(|constant| *constant == Constant::HostsFromArchives)
+                && !breach.has_hosted.contains(&card.id)
         });
         let in_archives = |id: &ObjectId| state.find_installed(*id).is_none();
         let cards = candidates.iter().filter_map(|candidate| match candidate {
@@ -946,7 +950,7 @@ impl Position {
         if credits > 0
             && let Some(emptied) = self.state.spend_hosted(card, credits, on, events)
         {
-            self.announce(Happening::Emptied(emptied));
+            self.announce(Happening::Emptied(emptied, Counter::Credit));
         }
     }
 

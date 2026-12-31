@@ -195,6 +195,7 @@ pub(super) const fn plan(servers: Servers) -> RunPlan {
         on_ice: Vec::new(),
         detour: None,
         if_successful: Vec::new(),
+        wherever: false,
         afterwards: Vec::new(),
         holds_out: false,
         blanks_root: false,

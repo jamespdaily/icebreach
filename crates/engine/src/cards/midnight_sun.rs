@@ -112,6 +112,7 @@ fn anarch() -> Vec<CardDef> {
             [Effect::Run(RunPlan {
                 blanks_root: true,
                 if_successful: vec![TrashRoot],
+                wherever: true,
                 ..plan(Servers::Remote)
             })],
         ),

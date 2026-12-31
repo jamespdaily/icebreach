@@ -876,7 +876,7 @@ impl Position {
             }
             if side == Side::Corp
                 && card.def.side == side
-                && card.def.is_advanceable()
+                && state.is_advanceable(card)
                 && self.check_advance(card).is_ok()
             {
                 actions.push(Choice::Advance(card.id));
@@ -2106,6 +2106,7 @@ impl Position {
         installing.faceup = faceup;
         installing.then = then;
         if let Some(install) = searched {
+            self.note_found(install, card);
             self.stop_searching(install, side, events);
         }
         self.frames.push(Frame::Install);
