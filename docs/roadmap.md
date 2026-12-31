@@ -140,6 +140,10 @@ Macs and the web come later.
        draws after installing or taking a credit, but drawing first won no more
        from 372 such positions. A run on the last click is what they warn of, yet
        from 365 where it chose one, doing something else won 3 games fewer in 100.
+       Nor should it go after the Corp's money more: from 457 positions with a
+       faceup asset it could pay to trash, behind no ice, doing so at once won 3
+       games fewer in 100 than what it chose. With Regolith Mining License it was
+       2 fewer, and with Nico Campaign the same.
        All of that is against a computer Corp, which may punish less than people.
    - Two weak Corp decks were built again with cards that published ones rely on.
      On the same deals, Epiphany Analytica won 60% of 124 quick games instead of
