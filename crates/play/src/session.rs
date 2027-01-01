@@ -780,13 +780,14 @@ impl<'a> Step<'a> {
                 if self.you == Side::Corp && !pays {
                     beat.cards_held = Some(show::cards_held(&view));
                 }
-                if show::changes_board(event) {
+                let changes = show::changes(event);
+                if changes.board {
                     beat.board = Some(show::board(&view));
                 }
-                if show::changes_score_area(event) {
+                if changes.score_area {
                     beat.score_area = Some(show::score_area(&view));
                 }
-                if show::changes_rig(event) {
+                if changes.rig {
                     beat.rig = Some(show::rig(&view));
                 }
                 beats.push(beat);

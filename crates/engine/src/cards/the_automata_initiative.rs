@@ -4,7 +4,8 @@ use super::card;
 use super::words::{
     advance, and_then, both, break_up_to, core_damage, corp_may, draw, either, gain, install,
     last_turn, less, may_install, meat_damage, more, net_damage, not, not_true, one_of, pay, pick,
-    pick_up_to, place, plan, run, runner_may, strengthen, tag, this_run, threat, unless, when_true,
+    pick_up_to, place, plan, run, runner_may, stocked, strengthen, tag, this_run, threat, unless,
+    when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -39,9 +40,9 @@ use crate::ability::Purpose::{DuringItsRuns, Installing, Trashing};
 use crate::ability::Stat::{Memory, RezCost, Strength};
 use crate::ability::Trigger::{
     Accessed, AccessedWhileInstalled, AnyIceBypassed, AnyIceEncountered, AnyRezzed, Breached,
-    DiscardPhaseEnded, Emptied, Encountered, FullyBroke, HostDerezzed, HostPassed, HostRezzed,
-    InDiscard, Installed, InstalledInRemote, InstalledInRoot, Passed, RezzedDuringRunHere,
-    RunBegan, RunSucceededHere, RunnerTrashed, Scored, Stolen, TookSameAction, TrashedUnplayed,
+    DiscardPhaseEnded, Encountered, FullyBroke, HostDerezzed, HostPassed, HostRezzed, InDiscard,
+    Installed, InstalledInRemote, InstalledInRoot, Passed, RezzedDuringRunHere, RunBegan,
+    RunSucceededHere, RunnerTrashed, Scored, Stolen, TookSameAction, TrashedUnplayed,
     TrashedWhileAccessing, TurnBegan, YouInstalled, YouPlayed,
 };
 use crate::ability::{
@@ -225,9 +226,7 @@ fn shaper() -> Vec<CardDef> {
             .once_per_turn()
             .usable_if(Running),
         card("joy_ride").on_play([run(Servers::Rd, [draw(5)])]),
-        card("airbladex_jsrf_ed")
-            .when([Installed], [place(Power, 3)])
-            .when([Emptied(Power)], [Effect::Trash(Which::This)])
+        stocked("airbladex_jsrf_ed", Installed, Power, 3)
             .prevents(NetDamage, Cost::Counters(Power, 1))
             .usable_if(Running)
             .prevents(WhenEncountered, Cost::Counters(Power, 1)),

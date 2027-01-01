@@ -4,8 +4,8 @@ use super::card;
 use super::words::{
     advance, and_then, both, break_up_to, but_not, core_damage, corp_may, draw, either, gain,
     install, last_turn, may_install, may_install_free, more, net_damage, not, one_of, option, pay,
-    pick, pick_up_to, place, plan, ran_every_central, revealing, run, runner_may, strengthen, tag,
-    this_turn, threat, trash_from_rig, unless, weaken_ice, when_true,
+    pick, pick_up_to, place, plan, ran_every_central, revealing, run, runner_may, stocked,
+    strengthen, tag, this_turn, threat, trash_from_rig, unless, weaken_ice, when_true,
 };
 use crate::CardDef;
 use crate::DamageKind::Net;
@@ -270,9 +270,7 @@ fn criminal() -> Vec<CardDef> {
                     [LoseCredits(Corp, 10.into())],
                 )],
             ),
-        card("juli_moreira_lee")
-            .when([Installed], [place(Power, 4)])
-            .when([Emptied(Power)], [Effect::Trash(Which::This)])
+        stocked("juli_moreira_lee", Installed, Power, 4)
             .when(
                 [TookActionOn(Resource)],
                 [RemoveCounters(Power, 1), GainClicks(1)],
@@ -322,9 +320,7 @@ fn shaper() -> Vec<CardDef> {
                     ..plan(Servers::Rd)
                 }),
             ]),
-        card("cataloguer")
-            .when([Installed], [place(Power, 2)])
-            .when([Emptied(Power)], [Effect::Trash(Which::This)])
+        stocked("cataloguer", Installed, Power, 2)
             .may_when(
                 [RunSucceeded(Servers::Rd)],
                 [pay(

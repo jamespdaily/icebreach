@@ -5,7 +5,8 @@ use super::words::{
     RAN_SUCCESSFULLY_LAST_TURN, RUN_SUCCESSFUL, advance, all_different, and_then, both,
     break_up_to, but_not, companion, core_damage, corp_may, draw, either, gain, install, last_turn,
     less, may_install_free, meat_damage, more, net_damage, not, not_true, one_of, pay, pick,
-    pick_up_to, place, plan, strengthen, tag, this_turn, trace, trash_from_rig, unless, when_true,
+    pick_up_to, place, plan, stocked, strengthen, tag, this_turn, trace, trash_from_rig, unless,
+    when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -42,7 +43,7 @@ use crate::ability::Purpose::{DuringRuns, Installing, Playing, Using};
 use crate::ability::Stat::{InstallCost, Link, Memory, Strength};
 use crate::ability::Trigger::{
     AccessedAnywhere, AccessedWhileInstalled, AnyIceEncountered, CorpCostRunnerInRun,
-    DiscardPhaseEnded, Emptied, Encountered, FullyBroke, Installed, InstalledInRootHere,
+    DiscardPhaseEnded, Encountered, FullyBroke, Installed, InstalledInRootHere,
     PrintedSubroutineBroken, Purged, RunBegan, RunSucceeded, RunSucceededOnChosen, RunnerTurnBegan,
     RunnersTrashed, Scored, ServerApproached, SpentFromInstalled, TrashedByRunner,
     TrashedFromGripOrStack, TurnBegan, UsedInRun, YouInstalled, YouPlayed,
@@ -98,13 +99,6 @@ fn with_three(then: impl Into<Vec<Effect>>, otherwise: impl Into<Vec<Effect>>) -
         then: then.into(),
         otherwise: otherwise.into(),
     }
-}
-
-/// A card that comes with this many credits, and is trashed with none left.
-fn loaded(id: &str, credits: u32) -> CardDef {
-    card(id)
-        .when([Installed], [place(Credit, credits)])
-        .when([Emptied(Credit)], [Effect::Trash(Which::This)])
 }
 
 /// Whether this card was installed this turn.
@@ -248,7 +242,7 @@ fn criminal() -> Vec<CardDef> {
                 [RunSucceeded(Servers::Rd)],
                 [pay(StealthCredits(2), [AccessMore(1.into())])],
             ),
-        loaded("penumbral_toolkit", 4)
+        stocked("penumbral_toolkit", Installed, Credit, 4)
             .always(less(InstallCost, 2).only_if(this_turn(Deed::RanSuccessfully(Servers::Hq))))
             .always(PaysFor(DuringRuns(Servers::Any))),
         card("prognostic_q_loop")
@@ -404,7 +398,7 @@ fn neutral_runner() -> Vec<CardDef> {
                 RemoveThis,
                 [pick(1, Filter::Any, [Zone::Discard], Do::PutOnTop)],
             ),
-        loaded("daily_casts", 8).when([TurnBegan], [TakeCredits(2)]),
+        stocked("daily_casts", Installed, Credit, 8).when([TurnBegan], [TakeCredits(2)]),
         card("dreamnet")
             .when(
                 [RunSucceeded(Servers::Any)],

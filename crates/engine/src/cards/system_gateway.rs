@@ -4,8 +4,8 @@ use super::card;
 use super::words::{
     RAN_SUCCESSFULLY, RAN_SUCCESSFULLY_LAST_TURN, both, break_up_to, draw, either, gain, less,
     may_install, may_install_it, meat_damage, more, net_damage, not, not_true, one_of, option, pay,
-    pick, pick_up_to, place, plan, run, strengthen, tag, this_run, this_turn, trash_from_rig,
-    unless, weaken_ice, when_true,
+    pick, pick_up_to, place, plan, run, stocked, strengthen, tag, this_run, this_turn,
+    trash_from_rig, unless, weaken_ice, when_true,
 };
 use crate::IceKind::{Barrier, CodeGate, Sentry};
 use crate::Side::{Corp, Runner};
@@ -152,16 +152,12 @@ fn runner() -> Vec<CardDef> {
         card("unity")
             .interface(Credits(1), [break_up_to(1, CodeGate)])
             .encounter(Credits(1), [strengthen(Each(1, Count::Icebreakers))]),
-        card("red_team")
-            .when([Installed], [place(Credit, 12)])
-            .when([Emptied(Credit)], [Effect::Trash(Which::This)])
+        stocked("red_team", Installed, Credit, 12)
             .action([run(Servers::CentralNotRunThisTurn, [TakeCredits(3)])]),
         card("smartware_distributor")
             .action([place(Credit, 3)])
             .when([TurnBegan], [TakeCredits(1)]),
-        card("telework_contract")
-            .when([Installed], [place(Credit, 9)])
-            .when([Emptied(Credit)], [Effect::Trash(Which::This)])
+        stocked("telework_contract", Installed, Credit, 9)
             .action([TakeCredits(3)])
             .once_per_turn(),
         card("verbal_plasticity").always(FirstBasicDraw(2)),
@@ -237,10 +233,7 @@ fn corp() -> Vec<CardDef> {
             .when([Rezzed], [place(Credit, 9)])
             .when([Emptied(Credit)], [Effect::Trash(Which::This), draw(1)])
             .when([TurnBegan], [TakeCredits(3)]),
-        card("regolith_mining_license")
-            .when([Rezzed], [place(Credit, 15)])
-            .when([Emptied(Credit)], [Effect::Trash(Which::This)])
-            .action([TakeCredits(3)]),
+        stocked("regolith_mining_license", Rezzed, Credit, 15).action([TakeCredits(3)]),
         card("urtica_cipher")
             .always(Advanceable)
             .when([AccessedWhileInstalled], [net_damage(Plus(2, on_this))]),

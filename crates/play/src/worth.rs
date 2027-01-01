@@ -1245,4 +1245,79 @@ mod tests {
             assert!(installed.abs() < 40.0, "{} is worth {installed}", def.id);
         }
     }
+    /// Cards that the scales see nothing in. Some are weighed where they are
+    /// used, such as what starts a run. The rest are played only by chance.
+    const WEIGHTLESS: [&str; 44] = [
+        "alarm_clock",
+        "anoetic_void",
+        "arruaceiras_crew",
+        "b_1001",
+        "baker",
+        "bass_ch1r180g4",
+        "beatriz_friere_gonzalez",
+        "beta_build",
+        "cerebral_overwriter",
+        "chromatophores",
+        "clearinghouse",
+        "devil_charm",
+        "eru_ayase_pessoa",
+        "flip_switch",
+        "gachapon",
+        "hype_machine",
+        "idiosyncresis",
+        "illumination",
+        "increased_drop_rates",
+        "jailbreak",
+        "jeitinho",
+        "knickknack_obrian",
+        "la_costa_grid",
+        "light_the_fire",
+        "lucky_charm",
+        "no_free_lunch",
+        "paules_cafe",
+        "penumbral_toolkit",
+        "pivot",
+        "privileged_access",
+        "read_write_share",
+        "ritual",
+        "scapegoat",
+        "self_modifying_code",
+        "simulchip",
+        "stargate",
+        "stick_and_poke",
+        "stoneship_chart_room",
+        "svyatogor_excavator",
+        "the_wizards_chest",
+        "transfer_of_wealth",
+        "ubiquitous_vig",
+        "vladisibirsk_city_grid",
+        "window_of_opportunity",
+    ];
+
+    /// A new card that is not worth anything to the computer should be noticed.
+    #[test]
+    fn cards_that_weigh_nothing_are_known() {
+        let (game, _) = Game::new(Matchup::STARTER.setup(1)).expect("the decks can be played");
+        let weightless = cards::all().iter().filter(|def| {
+            let view = game.view(def.side);
+            let scales = Scales::new(&view, def.side);
+            let worth = match def.card_type {
+                CardType::Event | CardType::Operation { .. } => scales.playing(def),
+                CardType::Asset { .. }
+                | CardType::Upgrade { .. }
+                | CardType::Hardware { .. }
+                | CardType::Resource
+                | CardType::Program { .. }
+                    if !def.is_icebreaker() =>
+                {
+                    scales.having(def, None)
+                }
+                _ => return false,
+            };
+            worth == 0.0
+        });
+        let mut weightless: Vec<&str> = weightless.map(|def| def.id).collect();
+        weightless.sort_unstable();
+        assert_eq!(weightless, WEIGHTLESS);
+    }
 }

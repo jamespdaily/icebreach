@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    advance, and_then, both, break_up_to, but_not, charge, core_damage, corp_may, draw, either,
-    gain, install, less, meat_damage, more, net_damage, not, one_of, option, pay, pick, pick_up_to,
-    place, plan, ran_every_central, revealing, run, runner_may, strengthen, tag, trash_from_rig,
-    when_true,
+    access_for, advance, and_then, both, break_up_to, but_not, charge, core_damage, corp_may, draw,
+    either, gain, install, less, meat_damage, more, net_damage, not, one_of, option, pay, pick,
+    pick_up_to, place, plan, ran_every_central, revealing, run, runner_may, strengthen, tag,
+    trash_from_rig, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -83,12 +83,6 @@ fn end_run_for_each_counter(first: bool) -> Constant {
 }
 
 fn anarch() -> Vec<CardDef> {
-    let access_for = |counters| {
-        vec![pay(
-            Cost::Counters(Power, counters),
-            [AccessMore(counters.into())],
-        )]
-    };
     vec![
         card("avgustina_ivanovskaya")
             .when(

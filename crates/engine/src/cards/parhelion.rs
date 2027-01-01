@@ -2,10 +2,10 @@
 
 use super::card;
 use super::words::{
-    BAD_PUBLICITY, advance, all_different, and_then, both, break_up_to, but_not, charge,
-    core_damage, corp_may, draw, either, gain, install, last_turn, less, may_install, meat_damage,
-    more, net_damage, not, one_of, pay, pick, pick_as_many, pick_up_to, place, plan, run,
-    strengthen, tag, this_run, this_turn, trash_from_rig, unless, when_true,
+    BAD_PUBLICITY, access_for, advance, all_different, and_then, both, break_up_to, but_not,
+    charge, core_damage, corp_may, draw, either, gain, install, last_turn, less, may_install,
+    meat_damage, more, net_damage, not, one_of, pay, pick, pick_as_many, pick_up_to, place, plan,
+    run, stocked, strengthen, tag, this_run, this_turn, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::IceKind::{Barrier, CodeGate, Sentry};
@@ -84,9 +84,7 @@ fn anarch() -> Vec<CardDef> {
             Servers::Any,
             [pick(1, Filter::Any, [Zone::Discard], Do::AddToHand)],
         )]),
-        card("nga")
-            .when([Installed], [place(Power, 3)])
-            .when([Emptied(Power)], [Effect::Trash(Which::This)])
+        stocked("nga", Installed, Power, 3)
             .may_when(
                 [RunSucceeded(Servers::Any)],
                 [pay(Cost::Counters(Power, 1), [Sabotage(1)])],
@@ -126,12 +124,6 @@ fn anarch() -> Vec<CardDef> {
 
 fn criminal() -> Vec<CardDef> {
     let wanted = either([Is(Subtype::Virus), Is(Subtype::Weapon)]);
-    let access_for = |counters| {
-        vec![pay(
-            Cost::Counters(Power, counters),
-            [AccessMore(counters.into())],
-        )]
-    };
     vec![
         card("asmund_pudlat")
             .when(
@@ -170,9 +162,7 @@ fn criminal() -> Vec<CardDef> {
                 )],
             )
             .first_each_turn(),
-        card("poison_vial")
-            .when([Installed], [place(Power, 3)])
-            .when([Emptied(Power)], [Effect::Trash(Which::This)])
+        stocked("poison_vial", Installed, Power, 3)
             .encounter(Cost::Counters(Power, 1), [break_up_to(2, None)])
             .usable_if(BrokeThisEncounter),
         card("reprise")
@@ -229,9 +219,7 @@ fn shaper() -> Vec<CardDef> {
         card("basilar_synthgland_2kvj")
             .when([Installed], [core_damage(2)])
             .always(more(Stat::Clicks, 1)),
-        card("dr_nuka_vrolyck")
-            .when([Installed], [place(Power, 2)])
-            .when([Emptied(Power)], [Effect::Trash(Which::This)])
+        stocked("dr_nuka_vrolyck", Installed, Power, 2)
             .action_costing(Cost::Counters(Power, 1), [draw(3)]),
         card("flux_capacitor").when([HostFirstBroken], [charge()]),
         card("hippocampic_mechanocytes")

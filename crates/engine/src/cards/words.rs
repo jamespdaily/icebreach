@@ -42,6 +42,22 @@ pub(super) fn trace(base: u32, then: impl Into<Vec<Effect>>) -> Effect {
     }
 }
 
+/// A card that comes with this many counters once it is installed or rezzed, and
+/// is trashed with none left.
+pub(super) fn stocked(id: &'static str, once: Trigger, with: Counter, amount: u32) -> CardDef {
+    card(id)
+        .when([once], [place(with, amount)])
+        .when([Trigger::Emptied(with)], [Effect::Trash(Which::This)])
+}
+
+/// To access that many more cards for as many power counters.
+pub(super) fn access_for(counters: u32) -> Vec<Effect> {
+    vec![pay(
+        Cost::Counters(Counter::Power, counters),
+        [Effect::AccessMore(counters.into())],
+    )]
+}
+
 /// A resource that gathers credits for something, and is trouble once it has
 /// too many.
 pub(super) fn companion(id: &'static str, pays_for: Purpose, trouble: Effect) -> CardDef {

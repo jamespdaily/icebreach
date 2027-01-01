@@ -4,8 +4,8 @@ use super::card;
 use super::words::{
     RAN_SUCCESSFULLY_LAST_TURN, advance, both, break_up_to, core_damage, draw, either, gain,
     install, less, may_install, may_install_free, may_install_it, meat_damage, more, net_damage,
-    not, one_of, option, pay, pick, pick_any, pick_up_to, place, plan, run, strengthen, tag,
-    this_turn, threat, trash_from_rig, unless, when_true,
+    not, one_of, option, pay, pick, pick_any, pick_up_to, place, plan, run, stocked, strengthen,
+    tag, this_turn, threat, trash_from_rig, unless, when_true,
 };
 use crate::CardDef;
 use crate::DamageKind::Net;
@@ -270,9 +270,7 @@ fn criminal() -> Vec<CardDef> {
                     [pay([TrashThis], [Bypass])],
                 )],
             ),
-        card("open_market")
-            .when([Installed], [place(Credit, 6)])
-            .when([Emptied(Credit)], [Effect::Trash(Which::This)])
+        stocked("open_market", Installed, Credit, 6)
             .when([TurnBegan], [TakeCredits(1)])
             .always(PaysFor(Installing(both([
                 Resource,
@@ -623,9 +621,7 @@ fn weyland() -> Vec<CardDef> {
                     [Search(Filter::Any), may_install_it(Price::Free)],
                 )],
             ),
-        card("anthill_excavation_contract")
-            .when([Rezzed], [place(Credit, 8)])
-            .when([Emptied(Credit)], [Effect::Trash(Which::This)])
+        stocked("anthill_excavation_contract", Rezzed, Credit, 8)
             .when([TurnBegan], [TakeCredits(4), draw(1)]),
         card("plutus")
             .always(RezAlsoCosts(vec![Forfeit, RevealAndTrash(3)]))

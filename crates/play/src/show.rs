@@ -9,10 +9,7 @@
 
 mod beats;
 
-pub use self::beats::{
-    Beat, BeatKind, CardsHeld, beat, cards_held, changes_board, changes_rig, changes_score_area,
-    count_back,
-};
+pub use self::beats::{Beat, BeatKind, CardsHeld, beat, cards_held, changes, count_back};
 
 use icebreach_engine::ability::Constant;
 use icebreach_engine::{

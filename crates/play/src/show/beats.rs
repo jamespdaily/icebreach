@@ -149,109 +149,119 @@ pub fn cards_held(view: &View) -> CardsHeld {
     }
 }
 
-/// Whether this changes the Corp's side in a way worth seeing at once.
-pub const fn changes_board(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Installed { .. }
-            | Event::Rezzed { .. }
-            | Event::Advanced { .. }
-            | Event::Derezzed { .. }
-            | Event::Returned { .. }
-            | Event::Removed { .. }
-            | Event::Swapped { .. }
-            | Event::SwappedIn { .. }
-            | Event::Moved { .. }
-            | Event::PutOnTop { .. }
-            | Event::PutOnBottom { .. }
-            | Event::TakenBack { .. }
-            | Event::MadeAgenda { .. }
-            | Event::BadPublicityTaken { .. }
-            | Event::BadPublicityRemoved { .. }
-            | Event::Flipped { .. }
-            | Event::Marked { .. }
-            | Event::CountersPlaced {
-                counter: Counter::Advancement,
-                ..
-            }
-            | Event::Scored { .. }
-            | Event::Stolen { .. }
-            | Event::Trashed { .. }
-            | Event::Drew { .. }
-            | Event::Played { .. }
-            | Event::Discarded { .. }
-            | Event::CreditsTaken { .. }
-            | Event::Found { .. }
-            | Event::Forfeited { .. }
-            | Event::Hosted { .. }
-            | Event::TrashedFromHand { .. }
-            | Event::TrashedFromDeck { .. }
-            | Event::CountersPlaced {
-                counter: Counter::Agenda | Counter::Power | Counter::BadPublicity,
-                ..
-            }
-            | Event::CountersSpent {
-                counter: Counter::Agenda | Counter::Power | Counter::BadPublicity,
-                ..
-            }
-    )
+/// What an event changes in a way worth seeing at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// The Corp's side.
+    pub board: bool,
+    /// The Runner's rig.
+    pub rig: bool,
+    /// The Runner's score area. The Corp can take agendas back out of it by
+    /// installing them, or shuffling them into R&D.
+    pub score_area: bool,
 }
 
-/// Whether this changes the Runner's rig in a way worth seeing at once.
-pub const fn changes_rig(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::CountersPlaced {
-            counter: Counter::Virus | Counter::Power,
-            ..
-        } | Event::CountersSpent {
-            counter: Counter::Virus | Counter::Power,
-            ..
-        } | Event::Purged { .. }
-            | Event::Installed { .. }
-            | Event::Hosted { .. }
-            | Event::Attached { .. }
-            | Event::ServerChosen { .. }
-            | Event::CardChosen { .. }
-            | Event::HostedTurned { .. }
-            | Event::Removed { .. }
-            | Event::Trashed {
-                side: Side::Runner,
-                ..
-            }
-            | Event::TakenBack {
-                side: Side::Runner,
-                ..
-            }
-            | Event::MadeAgenda { .. }
-    )
+impl Changes {
+    const fn new(board: bool, rig: bool, score_area: bool) -> Self {
+        Self {
+            board,
+            rig,
+            score_area,
+        }
+    }
 }
 
-/// Whether this changes the Runner's score area. The Corp can take agendas
-/// back out of it by installing them, or shuffling them into R&D.
-pub const fn changes_score_area(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Stolen { .. }
-            | Event::Forfeited { .. }
-            | Event::MadeAgenda { .. }
-            | Event::Returned {
-                side: Side::Corp,
-                ..
+/// What this changes in a way worth seeing at once.
+pub const fn changes(event: &Event) -> Changes {
+    match event {
+        Event::Rezzed { .. }
+        | Event::Advanced { .. }
+        | Event::Derezzed { .. }
+        | Event::Swapped { .. }
+        | Event::SwappedIn { .. }
+        | Event::Moved { .. }
+        | Event::PutOnTop { .. }
+        | Event::PutOnBottom { .. }
+        | Event::BadPublicityTaken { .. }
+        | Event::BadPublicityRemoved { .. }
+        | Event::Flipped { .. }
+        | Event::Marked { .. }
+        | Event::Scored { .. }
+        | Event::Drew { .. }
+        | Event::Played { .. }
+        | Event::Discarded { .. }
+        | Event::CreditsTaken { .. }
+        | Event::Found { .. }
+        | Event::TrashedFromHand { .. }
+        | Event::TrashedFromDeck { .. } => Changes::new(true, false, false),
+        Event::Purged { .. }
+        | Event::Attached { .. }
+        | Event::ServerChosen { .. }
+        | Event::CardChosen { .. }
+        | Event::HostedTurned { .. } => Changes::new(false, true, false),
+        Event::Hosted { .. } | Event::Removed { .. } => Changes::new(true, true, false),
+        Event::Stolen { .. } | Event::Forfeited { .. } => Changes::new(true, false, true),
+        Event::MadeAgenda { .. } => Changes::new(true, true, true),
+        Event::Installed { side, .. } => Changes::new(true, true, matches!(side, Side::Corp)),
+        Event::Returned { side, .. } => Changes::new(true, false, matches!(side, Side::Corp)),
+        Event::Trashed { side, .. } | Event::TakenBack { side, .. } => {
+            Changes::new(true, matches!(side, Side::Runner), false)
+        }
+        Event::CountersPlaced { counter, .. } | Event::CountersSpent { counter, .. } => {
+            match counter {
+                Counter::Advancement | Counter::BadPublicity => Changes::new(true, false, false),
+                Counter::Agenda => Changes::new(true, false, true),
+                Counter::Power => Changes::new(true, true, false),
+                Counter::Virus => Changes::new(false, true, false),
+                Counter::Credit => Changes::new(false, false, false),
             }
-            | Event::Installed {
-                side: Side::Corp,
-                ..
-            }
-            | Event::CountersPlaced {
-                counter: Counter::Agenda,
-                ..
-            }
-            | Event::CountersSpent {
-                counter: Counter::Agenda,
-                ..
-            }
-    )
+        }
+        Event::Shuffled { .. }
+        | Event::Mulliganed { .. }
+        | Event::TurnBegan { .. }
+        | Event::TurnEnded { .. }
+        | Event::ClicksGained { .. }
+        | Event::ClicksSpent { .. }
+        | Event::ClicksLost { .. }
+        | Event::CreditsGained { .. }
+        | Event::CreditsSpent { .. }
+        | Event::ServerCreated { .. }
+        | Event::ServerRemoved { .. }
+        | Event::AbilityUsed { .. }
+        | Event::Arranged { .. }
+        | Event::BidsRevealed { .. }
+        | Event::Named { .. }
+        | Event::ArchivesTurnedDown
+        | Event::TraceSet { .. }
+        | Event::Traced { .. }
+        | Event::OtherSideSet { .. }
+        | Event::Revealed { .. }
+        | Event::CreditsLost { .. }
+        | Event::HostedCreditsSpent { .. }
+        | Event::RunBegan { .. }
+        | Event::IceApproached { .. }
+        | Event::IceEncountered { .. }
+        | Event::StrengthGained { .. }
+        | Event::StrengthLost { .. }
+        | Event::LookedAt { .. }
+        | Event::IceBypassed { .. }
+        | Event::RunMoved { .. }
+        | Event::SubroutineGained { .. }
+        | Event::SubroutineBroken { .. }
+        | Event::SubroutineResolved { .. }
+        | Event::IcePassed { .. }
+        | Event::JackedOut
+        | Event::ServerApproached { .. }
+        | Event::RunSucceeded { .. }
+        | Event::Breached { .. }
+        | Event::ArchivesTurnedUp { .. }
+        | Event::Accessed { .. }
+        | Event::Damaged { .. }
+        | Event::TagsTaken { .. }
+        | Event::TagsRemoved { .. }
+        | Event::RunEnded { .. }
+        | Event::GameEnded(_) => Changes::new(false, false, false),
+    }
 }
 
 /// The view behind these beats was taken after the last of them. This takes the

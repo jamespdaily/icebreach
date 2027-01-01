@@ -36,7 +36,7 @@ const SERVERS: usize = 10;
 const TABLE_NUMBERS: usize = 46;
 /// Numbers about each option.
 const OPTION_NUMBERS: usize = 9;
-/// Kinds of option.
+/// Kinds of option. A new one needs this raised and the networks trained again.
 const KINDS: usize = 40;
 /// How many of everything there is on the table.
 const SIZES: Sizes = Sizes {
@@ -435,6 +435,7 @@ const fn credits_in(cost: Cost) -> u32 {
 
 fn offer(choice: &Choice, found: &HashMap<ObjectId, Found>, view: &View, credits: u32) -> Offer {
     let (kind, about) = about(choice);
+    debug_assert!(usize::from(kind) < KINDS, "no room for {choice:?}");
     let find = |id: Option<ObjectId>| id.and_then(|id| found.get(&id));
     let numbered =
         |found: Option<&Found>| found.map_or(NONE, |found| found.def.map_or_else(unknown, number));
