@@ -186,10 +186,7 @@ first four are any good.
 - **Rivals.** Named Corps with a style of their own: one that rushes, one that
   sets traps, one that taxes. Each has decks that suit it and a network that
   learned to value its way of winning, and not just another portrait.
-- **Puzzles.** A position and a goal, such as winning this turn. Candidates come
-  out of games played for training, and each is solved by the engine before it
-  goes in. It must have a solution whatever the hidden cards are, or say what is
-  known about them. Maybe a daily one, picked by date so it needs no server.
+- **Puzzles.** A real position and a goal. See "Puzzles" below.
 - **Game review.** Step back through a game and see the turns that decided it.
 - **Advice.** Ask what the network would do and how much better it is. It only
   goes by what the player can see, and can be turned off.
@@ -197,6 +194,33 @@ first four are any good.
   against what.
 - **A run of games.** Start with a small deck, beat one rival after another and
   pick new cards in between. The biggest of these, so after the rest is solid.
+
+## Puzzles
+
+A draft, not built yet. It comes after 1.0.
+
+- **The goal is to win this turn**, as either side: steal or score the last
+  points, or flatline the Runner. Keeping the Runner out for a turn may follow.
+- **Every card is shown.** The other side's hidden cards are drawn the way the
+  player's own facedown cards are. A solution never needs luck: no draw, shuffle
+  or random access may decide it.
+- **The other side answers as well as it can.** A solution must win against every
+  reply.
+- **Not solved** comes up as soon as the turn can't be won any more. It names the
+  choice that lost it, and the player can go back there, start over or see the
+  answer. **Solved** gives the idea behind it in a line or two.
+- **They come out of games between computer players.** A solver proves each one.
+  The ones to look at are those where few first moves win and the computer player
+  missed it. A person picks from those and writes the name and the text.
+- **The list** works like the lessons: by side, with one to three marks for how
+  hard it is and a tick once solved. A daily one is picked by date, offline.
+
+A first try looked at 1,721 turns with enough points in reach. A rough solver
+found a win in 160, none in 345, and gave up on 1,216. About a dozen of the wins
+were real puzzles. The rest were plain, such as gaining credits and then running.
+
+In order: a better solver, two puzzles played from start to end, the list with
+about ten for each side, then the daily one.
 
 ## From launch to a game
 
