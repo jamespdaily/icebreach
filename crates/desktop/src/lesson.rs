@@ -11,7 +11,7 @@ use crate::game::{Go, Pick, Screen, Table};
 use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, WARNING, light};
 use crate::layout::{CARD, Layout, Zone, places};
 use crate::log::Opened;
-use crate::menu::{page, spot, spot_right};
+use crate::menu::{backdrop, page, spot, spot_right};
 use crate::table::{TEAL, at, seen};
 use crate::theme::Theme;
 
@@ -95,17 +95,7 @@ pub fn draw(
         faces: &mut faces,
     };
     let l = pen.letters;
-    commands.spawn((
-        Redrawn,
-        Node {
-            width: percent(100),
-            height: percent(100),
-            ..spot(0.0, 0.0)
-        },
-        BackgroundColor(PANEL.with_alpha(0.62)),
-        GlobalZIndex(5),
-        Pickable::IGNORE,
-    ));
+    commands.spawn((Redrawn, backdrop(0.62)));
     commands
         .spawn((Redrawn, page(Vec2::new(1920.0, 1080.0), 8)))
         .with_children(|page| {

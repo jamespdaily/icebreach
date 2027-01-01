@@ -21,8 +21,8 @@ use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
 use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
 use crate::lesson::Learned;
 use crate::library::{DeckId, Library, Shelved, side_of};
-use crate::report::Trouble;
-use crate::saves::{Lost, VERSION};
+use crate::report::{Trouble, VERSION};
+use crate::saves::Lost;
 use crate::settings::Open;
 use crate::table::{VIEW, at};
 use crate::theme::{Theme, accent};
@@ -176,16 +176,18 @@ pub struct Left {
 impl Left {
     /// What was left when Icebreach was closed.
     pub fn since(kept: Result<Option<Table>, Lost>) -> Self {
-        let (game, lost) = match kept {
-            Ok(game) => (game, None),
-            Err(lost) => (None, Some(lost)),
-        };
-        if let Some(lost) = &lost {
-            warn!("The game that was left cannot go on: {lost}");
-        }
-        Self {
-            game: game.map(|game| (game, Playback::default())),
-            lost,
+        match kept {
+            Ok(game) => Self {
+                game: game.map(|game| (game, Playback::default())),
+                lost: None,
+            },
+            Err(lost) => {
+                warn!("The game that was left cannot go on: {lost}");
+                Self {
+                    game: None,
+                    lost: Some(lost),
+                }
+            }
         }
     }
 
@@ -693,6 +695,20 @@ pub fn page(size: Vec2, over: i32) -> impl Bundle {
     )
 }
 
+/// Darkens the place behind a page, which is only a backdrop there.
+pub fn backdrop(dark: f32) -> impl Bundle {
+    (
+        Node {
+            width: percent(100),
+            height: percent(100),
+            ..spot(0.0, 0.0)
+        },
+        BackgroundColor(PANEL.with_alpha(dark)),
+        GlobalZIndex(5),
+        Pickable::IGNORE,
+    )
+}
+
 /// Somewhere on the screen, counted in from a corner of what it is in.
 pub fn spot(left: f32, top: f32) -> Node {
     Node {
@@ -784,7 +800,7 @@ fn home(
                     Lost::Changed(_) => {
                         "The game you left can't go on. The cards or rules have changed since."
                     }
-                    Lost::Broken(_) => "The game you left can't go on. Its file is damaged.",
+                    Lost::Broken(_) => "The game you left can't go on. Its file can't be read.",
                 };
                 page.spawn((spot(116.0, 455.0), Pickable::IGNORE))
                     .with_child(l.text(sorry, Size::Words, INK));

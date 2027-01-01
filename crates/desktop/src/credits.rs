@@ -4,13 +4,12 @@ use bevy::prelude::*;
 use icebreach_engine::{CardDef, cards};
 
 use crate::choices::{Face, Pen, column};
-use crate::decks::{PANEL_LEFT, PANEL_WIDE};
+use crate::decks::side_panel;
 use crate::game::{Go, Pick, Screen, Table};
-use crate::grid::{Cell, Item, SHELF, Under, fitted};
-use crate::hud::{INK, Letters, PANEL, Redrawn, SOFT, Size, light};
-use crate::likes::Stats;
-use crate::menu::{page, spot};
-use crate::saves::VERSION;
+use crate::grid::{Cell, Item, SHELF, fitted};
+use crate::hud::{INK, Letters, PANEL, Redrawn, SCREEN, SOFT, Size, light};
+use crate::menu::{backdrop, page};
+use crate::report::VERSION;
 use crate::table::TEAL;
 use crate::theme::Theme;
 
@@ -44,21 +43,10 @@ const ABOUT: [(&str, &str); 5] = [
 /// Every card, with those of each artist together.
 pub fn cells() -> Vec<Cell> {
     let mut all: Vec<&CardDef> = cards::all().iter().collect();
-    all.sort_by_key(|def| (def.artist.to_lowercase(), def.title));
+    all.sort_by_cached_key(|def| (def.artist.to_lowercase(), def.title));
     let cells = all.into_iter().map(|def| {
         let (name, about) = caption(def);
-        Cell {
-            item: Item::Exhibit(def.id),
-            front: Some(def.id),
-            chosen: false,
-            full: false,
-            under: Under::Words {
-                name,
-                stats: Stats::default(),
-                about,
-                warning: false,
-            },
-        }
+        Cell::named(Item::Exhibit(def.id), Some(def.id), name, about)
     });
     cells.collect()
 }
@@ -97,30 +85,18 @@ pub fn draw(
         faces: &mut faces,
     };
     let l = pen.letters;
-    commands.spawn((
-        Redrawn,
-        Node {
-            width: percent(100),
-            height: percent(100),
-            ..spot(0.0, 0.0)
-        },
-        BackgroundColor(PANEL.with_alpha(0.8)),
-        GlobalZIndex(5),
-        Pickable::IGNORE,
-    ));
+    commands.spawn((Redrawn, backdrop(0.8)));
     commands
-        .spawn((Redrawn, page(Vec2::new(1920.0, 1080.0), 7)))
+        .spawn((Redrawn, page(SCREEN, 7)))
         .with_children(|page| {
             pen.way_back(page, Pick::Go(Go::Home));
             pen.name_menu(page, "Credits");
             page.spawn((
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(PANEL_LEFT),
-                    width: px(PANEL_WIDE),
-                    height: px(1080),
                     padding: UiRect::axes(px(36), px(40)),
-                    ..column(AlignItems::Start, 26.0)
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(26),
+                    ..side_panel()
                 },
                 BackgroundColor(PANEL.with_alpha(1.0)),
                 Pickable::IGNORE,
@@ -147,6 +123,7 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::Under;
 
     #[test]
     fn every_card_is_shown_once_under_its_artist() {

@@ -7,10 +7,13 @@ Goes by what Cargo would build for that system.
 
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
 NAMES = ("license", "licence", "copying", "copyright", "notice", "unlicense")
+# Those that are there for other packages, and one that doesn't have to be.
+KNOWN = {"MIT", "Apache-2.0", "BSL-1.0", "MIT-0"}
 RULE = "=" * 78
 
 
@@ -18,7 +21,7 @@ def built_in(system):
     """Every package that ends up in the game, by name."""
     asked = ["cargo", "metadata", "--format-version", "1", "--locked"]
     asked += ["--filter-platform", system]
-    told = json.loads(subprocess.run(asked, check=True, capture_output=True).stdout)
+    told = json.loads(subprocess.run(asked, check=True, stdout=subprocess.PIPE).stdout)
     packages = {package["id"]: package for package in told["packages"]}
     needs = {
         node["id"]: [
@@ -64,6 +67,8 @@ def main(system, out):
         for text in found:
             by_text.setdefault(text, []).append(name)
         if not found:
+            if not KNOWN & set(re.split(r" OR |/", package["license"] or "")):
+                sys.exit(f"{name} comes without its licence: {package['license']}")
             by = ", ".join(package["authors"]) or package["repository"] or "its authors"
             without.append(f"{name}, by {by}: {package['license']}")
     parts = [

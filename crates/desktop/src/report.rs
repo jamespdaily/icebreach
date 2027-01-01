@@ -17,9 +17,11 @@ use crate::check::Check;
 use crate::game::{Carried, Go, Pick, Playback, Screen, Table};
 use crate::netrunnerdb::encoded;
 use crate::result::name_of;
-use crate::saves::{GAME, VERSION, dated, write_whole, written_down};
+use crate::saves::{GAME, dated, write_whole, written_down};
 
 const ISSUES: &str = "https://github.com/jamespdaily/icebreach/issues/new";
+/// This version of the game.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Longer addresses may not get to the browser whole on Windows.
 const LONGEST: usize = 1900;
 /// The first few things that go wrong lead to all the others.

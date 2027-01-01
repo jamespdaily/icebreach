@@ -28,11 +28,11 @@ use crate::grid::{
 use crate::helper::{
     COMPARED, SUGGESTED, Suggested, Topic, beside_others, has_breaker, is_breaker, over_suggested,
 };
-use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, WARNING, light, side_by_side};
+use crate::hud::{INK, LIME, Letters, PANEL, SCREEN, SOFT, Size, WARNING, light, side_by_side};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::likes::{Sort, Stats, this_year};
 use crate::menu::{
-    Hexagon, Picked, Portraits, faction_name, identity, page, portrait, short_name, spot,
+    Hexagon, Picked, Portraits, backdrop, faction_name, identity, page, portrait, short_name, spot,
 };
 use crate::netrunnerdb::{Paste, Published, Search, Site, State, begins_word, open_page};
 use crate::table::TEAL;
@@ -42,7 +42,7 @@ use crate::words::plain_text_of;
 
 /// Where the deck itself begins, at the right of everything else.
 pub const PANEL_LEFT: f32 = 1340.0;
-pub const PANEL_WIDE: f32 = 580.0;
+const PANEL_WIDE: f32 = 580.0;
 /// How wide everything in it is.
 pub const INSIDE: f32 = PANEL_WIDE - 52.0;
 
@@ -896,23 +896,22 @@ pub fn fill(
     }
 }
 
+/// Where there is more to read, beside the grid.
+pub fn side_panel() -> Node {
+    Node {
+        width: px(PANEL_WIDE),
+        height: px(SCREEN.y),
+        ..spot(PANEL_LEFT, 0.0)
+    }
+}
+
 fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
     let new = [
         (Item::New, "New deck", "Pick an identity first"),
         (Item::Paste, "Paste a deck", "A list, or a link to one"),
     ];
-    let new = new.map(|(item, name, about)| Cell {
-        item,
-        front: None,
-        chosen: false,
-        full: false,
-        under: Under::Words {
-            name: name.to_owned(),
-            stats: Stats::default(),
-            about: about.to_owned(),
-            warning: false,
-        },
-    });
+    let new =
+        new.map(|(item, name, about)| Cell::named(item, None, name.to_owned(), about.to_owned()));
     let this_year = this_year();
     let decks = bench.shelved(library, site).into_iter().map(|(id, list)| {
         let published = site.find(id);
@@ -956,17 +955,10 @@ fn someone(side: Side) -> Vec<Cell> {
     });
     let mut all: Vec<_> = all.collect();
     all.sort_by_key(|def| (def.faction.is_neutral(), def.faction as usize, def.title));
-    let cells = all.into_iter().map(|def| Cell {
-        item: Item::Someone(def.id),
-        front: Some(def.id),
-        chosen: false,
-        full: false,
-        under: Under::Words {
-            name: show::short(def.title).to_owned(),
-            stats: Stats::default(),
-            about: faction_name(def.faction).unwrap_or("No faction").to_owned(),
-            warning: false,
-        },
+    let cells = all.into_iter().map(|def| {
+        let name = show::short(def.title).to_owned();
+        let about = faction_name(def.faction).unwrap_or("No faction").to_owned();
+        Cell::named(Item::Someone(def.id), Some(def.id), name, about)
     });
     cells.collect()
 }
@@ -1073,18 +1065,7 @@ pub fn draw(
         Screen::Editor | Screen::Trial => (bench.editing.as_ref(), None),
         _ => return,
     };
-    // The place behind is only a backdrop here.
-    commands.spawn((
-        Page,
-        Node {
-            width: percent(100),
-            height: percent(100),
-            ..spot(0.0, 0.0)
-        },
-        BackgroundColor(PANEL.with_alpha(0.8)),
-        GlobalZIndex(5),
-        Pickable::IGNORE,
-    ));
+    commands.spawn((Page, backdrop(0.8)));
     let list = match (editing, chosen) {
         (Some(editing), _) => Some((editing.id, &editing.list)),
         (_, Some(id)) => {
@@ -1131,11 +1112,7 @@ pub fn draw(
                 lit_edge(page, PANEL_LEFT);
             }
             page.spawn((
-                Node {
-                    width: px(PANEL_WIDE),
-                    height: px(1080),
-                    ..spot(PANEL_LEFT, 0.0)
-                },
+                side_panel(),
                 BackgroundColor(PANEL.with_alpha(1.0)),
             ))
             .with_children(|panel| {

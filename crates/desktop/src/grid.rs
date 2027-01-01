@@ -88,6 +88,24 @@ pub struct Cell {
     pub under: Under,
 }
 
+impl Cell {
+    /// One with two lines under it, and nothing else to say about it.
+    pub fn named(item: Item, front: Option<Name>, name: String, about: String) -> Self {
+        Self {
+            item,
+            front,
+            chosen: false,
+            full: false,
+            under: Under::Words {
+                name,
+                stats: Stats::default(),
+                about,
+                warning: false,
+            },
+        }
+    }
+}
+
 /// The cells, in their order, and how they are laid out.
 #[derive(Resource, Default)]
 pub struct Grid {
@@ -844,17 +862,9 @@ mod tests {
 
     #[test]
     fn it_scrolls_no_further_than_it_has_to() {
-        let cell = |number| Cell {
-            item: Item::Deck(DeckId::Own(number)),
-            front: None,
-            chosen: false,
-            full: false,
-            under: Under::Words {
-                stats: Stats::default(),
-                name: String::new(),
-                about: String::new(),
-                warning: false,
-            },
+        let cell = |number| {
+            let item = Item::Deck(DeckId::Own(number));
+            Cell::named(item, None, String::new(), String::new())
         };
         let mut grid = Grid {
             cells: (0..60).map(cell).collect(),

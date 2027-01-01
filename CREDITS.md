@@ -659,6 +659,17 @@ The desktop version uses Inter by the Inter Project Authors, under the
 pictures of cards are set in Saira Condensed by the Saira Project Authors and
 Barlow by the Barlow Project Authors, under the same license.
 
+## Decks
+
+The published decks are from [NetrunnerDB](https://netrunnerdb.com), and belong to
+the players who shared them there. The opponent learned from decks like those.
+
+## Software
+
+The game is built with [Bevy](https://bevy.org), Rust and the work of many others.
+Their licences are in `LICENSES.txt`, which `tools/licenses.py` puts beside the
+Windows version.
+
 ## Sounds
 
 Every sound was made for this game, by `tools/sounds.py`.

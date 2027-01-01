@@ -19,9 +19,6 @@ use crate::menu::{page, spot};
 /// The file with the game that is being played.
 pub const GAME: &str = "game.json";
 
-/// This version of the game.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 /// Why a game that was kept cannot go on.
 #[derive(Debug)]
 pub enum Lost {
@@ -158,13 +155,7 @@ pub fn written_down(table: &Table) -> Option<String> {
 
 fn written(players: &Players, level: Level, saved: &Saved) -> String {
     let decks = [&players.runner, &players.corp].map(|list| list.written());
-    json!({
-        "version": VERSION,
-        "decks": decks,
-        "level": level.word(),
-        "game": saved,
-    })
-    .to_string()
+    json!({ "decks": decks, "level": level.word(), "game": saved }).to_string()
 }
 
 /// The decks of a game that was kept.
@@ -182,26 +173,19 @@ fn decks(kept: &Value) -> Option<Players> {
 
 fn read(text: &str) -> Result<Table, Lost> {
     let mut kept: Value = serde_json::from_str(text).map_err(Error::from)?;
-    // The first versions did not say which they were.
-    let same = kept["version"] == VERSION;
-    let lost = |why: String| {
-        if same {
-            Lost::Broken(Error::other(why))
-        } else {
-            Lost::Changed(why)
-        }
-    };
     let game = kept["game"].take();
     if !game.is_object() {
         return Err(Error::other("there is no game in it").into());
     }
-    let saved: Saved = serde_json::from_value(game).map_err(|error| lost(error.to_string()))?;
-    let players = decks(&kept["decks"]).ok_or_else(|| lost("its decks are gone".to_owned()))?;
+    // The file is whole, so whatever does not fit from here on did once.
+    let lost = |error: &dyn fmt::Display| Lost::Changed(error.to_string());
+    let saved: Saved = serde_json::from_value(game).map_err(|error| lost(&error))?;
+    let players = decks(&kept["decks"]).ok_or_else(|| lost(&"its decks are gone"))?;
     // There was only one once.
     let level = kept["level"].as_str().and_then(Level::named);
     let level = level.unwrap_or_default();
     let session = Session::restore(saved, level.effort());
-    let session = session.map_err(|error| Lost::Changed(error.to_string()))?;
+    let session = session.map_err(|error| lost(&error))?;
     Ok(Table::playing(players, level, session))
 }
 
@@ -359,13 +343,10 @@ pub mod tests {
         let saved = Session::between(Matchup::STARTER, 1).save();
         let text = written(&Matchup::STARTER.players(), Level::Easy, &saved);
         assert!(read(&text).is_ok());
-        // Another version is no reason by itself.
-        let here = format!("\"version\":\"{VERSION}\"");
-        let older = text.replace(&here, "\"version\":\"0.1.0\"");
-        assert!(older != text && read(&older).is_ok());
         let rules = icebreach_engine::RULES_VERSION;
         for (now, then) in [(rules, "20.01"), ("\"choices\"", "\"picks\"")] {
-            let gone = older.replace(now, then);
+            let gone = text.replace(now, then);
+            assert_ne!(gone, text);
             assert!(matches!(read(&gone), Err(Lost::Changed(_))), "{then}");
         }
     }
