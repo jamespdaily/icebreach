@@ -7,7 +7,7 @@ use crate::ability::{
     Install, Limit, Pick, Preventable, Price, Stat, Timing, Trigger, Where, Which, Zone,
 };
 use crate::happening::Happening;
-use crate::ongoing::{Spending, is_gear};
+use crate::ongoing::Spending;
 use crate::past::Span;
 use crate::place::Place;
 use crate::refusal::{Often, Refusal, ensure};
@@ -16,7 +16,7 @@ use crate::server::{Installed, Server};
 use crate::state::{Looking, State};
 use crate::{
     Card, CardDef, CardType, Cards, Choice, Cost, DamageKind, DecisionKind, Destination, Effect,
-    Event, IceKind, Instruction, ObjectId, Pile, ServerId, Side, Subtype, Waiting, cards,
+    Event, IceKind, Instruction, ObjectId, Pile, ServerId, Side, Waiting, cards,
 };
 
 /// The most either player can bid in a Psi Game [10.14.6b].
@@ -1284,25 +1284,6 @@ impl Position {
         self.announce(Happening::Forfeited(card));
     }
 
-    pub(super) fn return_hosted_step(
-        &mut self,
-        side: Side,
-        host: ObjectId,
-        left: usize,
-        events: &mut Vec<Event>,
-    ) {
-        let hosted: Vec<ObjectId> = self.state.hosted_on(host).map(|card| card.id).collect();
-        if hosted.len() <= left {
-            for id in hosted {
-                self.state.give_back(id, Pile::Hand, events);
-            }
-        } else if left > 0 {
-            let options = hosted.into_iter().map(Choice::Target).collect();
-            self.frames.push(Frame::ReturnHosted { side, host, left });
-            self.ask(side, DecisionKind::Target, options);
-        }
-    }
-
     /// Rezzes the card that was just installed, if the Corp can pay what is left
     /// of its price. If not, the Corp reveals it.
     fn rez_it(&mut self, effect: &'static Effect, context: Context, events: &mut Vec<Event>) {
@@ -1336,7 +1317,7 @@ impl Position {
         }
     }
 
-    fn give_tags(&mut self, amount: u32, events: &mut Vec<Event>) {
+    pub(super) fn give_tags(&mut self, amount: u32, events: &mut Vec<Event>) {
         if amount > 0 {
             let first = self.state.tags == 0;
             self.state.give_tags(amount, events);
@@ -1381,7 +1362,7 @@ impl Position {
     }
 
     /// Asks the Corp how many tags to remove, if there is a choice.
-    fn choose_tags(
+    pub(super) fn choose_tags(
         &mut self,
         tags: Vec<u32>,
         asked_by: Option<Instruction>,
@@ -1447,25 +1428,6 @@ impl Position {
             effects,
         });
         self.state.note_subroutine(events);
-    }
-
-    /// The Corp derezzes another piece of ice with this subtype, and picks
-    /// which if there are several.
-    pub(super) fn derez_other_step(
-        &mut self,
-        subtype: Subtype,
-        but: ObjectId,
-        events: &mut Vec<Event>,
-    ) {
-        let ice = self.state.rezzed_ice(subtype).map(|ice| ice.id);
-        let ice: Vec<ObjectId> = ice.filter(|id| *id != but).collect();
-        if let [only] = ice[..] {
-            self.state.derez(only, events);
-        } else {
-            self.frames.push(Frame::DerezOther { subtype, but });
-            let options = ice.into_iter().map(Choice::Target).collect();
-            self.ask(Side::Corp, DecisionKind::Target, options);
-        }
     }
 
     fn ask_to_prevent(
@@ -1579,47 +1541,6 @@ impl Position {
             .into_iter()
             .map(|def| Choice::Name(def.name()))
             .collect()
-    }
-
-    /// Asks a player which program or piece of hardware goes back to their hand.
-    pub(super) fn take_back_gear_step(&mut self, side: Side) {
-        let cards = self.state.installed(side).map(|installed| installed.card);
-        let options = cards.filter(|card| is_gear(*card));
-        let options = options.map(|card| Choice::Target(card.id)).collect();
-        self.frames.push(Frame::TakeBackGear(side));
-        self.ask(side, DecisionKind::Target, options);
-    }
-
-    /// Asks a player where the next virus counter comes from, if there is a
-    /// choice.
-    pub(super) fn spend_virus_step(&mut self, side: Side, left: u32, events: &mut Vec<Event>) {
-        let on = |card: &Installed| card.counters[Counter::Virus];
-        let cards = self.state.installed(side).filter(|card| on(card) > 0);
-        let cards: Vec<_> = cards.map(|card| (card.card.id, on(card))).collect();
-        if left == 0 {
-            return;
-        }
-        if let [(only, _)] = cards[..] {
-            self.spend_counters(only, Counter::Virus, left, events);
-        } else {
-            let options = cards.iter().map(|(card, _)| Choice::Target(*card));
-            let options = options.collect();
-            self.frames.push(Frame::SpendVirus { side, left });
-            self.ask(side, DecisionKind::Target, options);
-        }
-    }
-
-    /// The Corp trashes a rezzed card like this where the run is, and picks
-    /// which if there are several.
-    pub(super) fn trash_where_attacked_step(&mut self, subtype: Subtype, events: &mut Vec<Event>) {
-        let cards = self.state.rezzed_where_attacked(subtype);
-        if let [only] = cards[..] {
-            self.state.trash_own(only.id, events);
-        } else {
-            self.frames.push(Frame::TrashWhereAttacked(subtype));
-            let options = cards.into_iter().map(|card| Choice::Target(card.id));
-            self.ask(Side::Corp, DecisionKind::Target, options.collect());
-        }
     }
 
     /// Trashes cards the Corp picked from HQ, and the rest from R&D.
@@ -2335,148 +2256,6 @@ impl Position {
 
     pub(super) fn can_pay_all(&self, costs: &[Cost], context: Context) -> bool {
         self.check_costs(costs, context).is_ok()
-    }
-
-    pub(super) fn pay_all(&mut self, costs: &[Cost], context: Context, events: &mut Vec<Event>) {
-        for cost in costs {
-            self.pay(*cost, context, events);
-        }
-    }
-
-    /// Has someone pay credits for an ability of a card.
-    fn owe_for(&mut self, context: Context, credits: u32) {
-        if context.side == Side::Runner && credits > 0 {
-            self.note_corp_cost(context.source);
-        }
-        self.owe(context.side, credits, Spending::Using(context.source));
-    }
-
-    /// Lets the Corp's cards hear that this card had the Runner spend or lose
-    /// credits, if it is one of the Corp's and there is a run.
-    fn note_corp_cost(&mut self, source: Card) {
-        if source.def.side == Side::Corp && self.state.run.is_some() {
-            self.announce(Happening::CorpCostRunnerInRun);
-        }
-    }
-
-    /// Charges for an ability. Some costs are paid only once whatever is on the
-    /// stack above them is done, so push the result first.
-    pub(super) fn pay(&mut self, cost: Cost, context: Context, events: &mut Vec<Event>) {
-        let Context { side, source, .. } = context;
-        match (cost, side) {
-            (Cost::Credits(amount), _) => self.owe_for(context, amount),
-            (Cost::CreditsPerAdvancedIce(each), _) => {
-                let ice = self.state.advanced_ice_around(source.id);
-                self.owe_for(context, each * ice);
-            }
-            (Cost::Clicks(amount), _) => {
-                for _ in 0..amount {
-                    self.state.spend_click(side, events);
-                }
-            }
-            (Cost::LoseClicks(amount), _) => self.state.lose_clicks(side, amount, events),
-            (Cost::Counters(counter, amount), _) => {
-                self.spend_counters(source.id, counter, amount, events);
-            }
-            (Cost::CreditPerSubroutine, _) => {
-                let credits = self.state.credits_for_subroutines();
-                self.owe(side, credits, Spending::Using(source));
-            }
-            (Cost::DerezThis, _) => self.state.derez(source.id, events),
-            (Cost::AddThisToHand, _) => self.state.give_back(source.id, Pile::Hand, events),
-            (Cost::TrashTopOfDeck, Side::Corp) => self.sabotage(&[], 1, events),
-            (Cost::TrashTopOfDeck, Side::Runner) => self.state.trash_from_top(side, 1, events),
-            (Cost::TakeBadPublicity(amount), _) => self.take_bad_publicity(amount, events),
-            (Cost::StealthCredits(amount), _) => {
-                self.owe(side, amount, Spending::Stealth(Some(source)));
-            }
-            (Cost::StealthForAccessed, _) => {
-                let accessed = self.state.accessing.map_or(0, |a| a.card.def.cost);
-                self.owe(side, accessed, Spending::Stealth(Some(source)));
-            }
-            (Cost::TrashAnother | Cost::TrashResource | Cost::TrashProgram, _) => {
-                let like = match cost {
-                    Cost::TrashResource => &Filter::Resource,
-                    Cost::TrashProgram => &Filter::Program,
-                    _ => &Filter::Any,
-                };
-                let but = source.id;
-                self.frames.push(Frame::TrashOwn { side, like, but });
-            }
-            (Cost::TakeBackGear, _) => self.frames.push(Frame::TakeBackGear(side)),
-            (Cost::VirusCounters(left), _) => self.frames.push(Frame::SpendVirus { side, left }),
-            (Cost::RevealAndTrashThis, _) => {
-                self.state.showed.push(side);
-                self.trash_from_hand(side, &[source.id], true, events);
-            }
-            (Cost::HostFacedown(_), _) => {
-                let on = source.id;
-                self.frames.push(Frame::HostFacedown { side, on });
-            }
-            (Cost::HostBadPublicity, _) => {
-                self.state.remove_bad_publicity(1, events);
-                self.state
-                    .place(source.id, Counter::BadPublicity, 1, events);
-            }
-            (Cost::JackOut, _) => self.jack_out(events),
-            (Cost::TrashAtRandom(cards), _) => {
-                let cards = self.state.at_random(side, cards);
-                let cards: Vec<ObjectId> = cards.iter().map(|card| card.id).collect();
-                self.trash_from_hand(side, &cards, true, events);
-            }
-            (Cost::BottomAtRandom(cards), _) => {
-                for card in self.state.at_random(side, cards) {
-                    self.state.put_on_bottom(card.id, events);
-                }
-            }
-            (Cost::TrashThis, _) => self.state.trash_own(source.id, events),
-            (Cost::TrashWhileAccessed, _) => self.state.trash_accessed(events),
-            (Cost::RemoveThis, _) => self.state.remove_from_game(source.id, events),
-            (Cost::TrashHardwareFromHand, _) => self.frames.push(Frame::TrashFromHand {
-                side,
-                cards: 1,
-                like: &Filter::Hardware,
-                revealed: false,
-                chosen: Vec::new(),
-            }),
-            (Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards), _) => {
-                self.frames.push(Frame::TrashFromHand {
-                    side,
-                    cards,
-                    like: &Filter::Any,
-                    revealed: matches!(cost, Cost::RevealAndTrash(_)),
-                    chosen: Vec::new(),
-                });
-            }
-            (Cost::Forfeit, _) => self.frames.push(Frame::Forfeit(side)),
-            (Cost::ForfeitThis, _) => self.forfeit(side, context.source.id, events),
-            (Cost::ReturnHosted(cards), _) => self.frames.push(Frame::ReturnHosted {
-                side,
-                host: source.id,
-                left: cards,
-            }),
-            (Cost::TakeTags(amount), _) => self.give_tags(amount, events),
-            (Cost::RemoveTags(tags), _) => self.remove_tags(side, tags, events),
-            (Cost::TagsForStolen, _) => {
-                let tags = self.state.tags_for_stolen();
-                self.choose_tags(tags, None, events);
-            }
-            (Cost::Suffer(kind, amount), _) => {
-                self.state.damage(side, kind, amount, events);
-            }
-            (Cost::TurnHostedDown, _) => {
-                let faceup = self.state.hosted_faceup(source.id);
-                let first = &faceup[..faceup.len().min(1)];
-                self.state.turn_hosted(first, true, events);
-            }
-            (Cost::DerezOther(subtype), _) => {
-                let but = source.id;
-                self.frames.push(Frame::DerezOther { subtype, but });
-            }
-            (Cost::TrashWhereAttacked(subtype), _) => {
-                self.frames.push(Frame::TrashWhereAttacked(subtype));
-            }
-        }
     }
 
     /// Whether an ability that may be declined would do nothing at all, so

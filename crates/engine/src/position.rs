@@ -1,10 +1,12 @@
 mod effects;
+mod paying;
 mod refusing;
 mod run;
 
 use std::mem::discriminant;
 
 use self::effects::Context;
+use self::paying::Owed;
 use self::run::{AccessStep, RunStep};
 use crate::ability::{
     Constant, Cost, Counter, Duration, Filter, Forbidden, Install, Pick, Price, Users,
@@ -18,8 +20,8 @@ use crate::setup::ResolvedDeck;
 use crate::state::{Installing, STARTING_HAND, State, Tossed, Whence};
 use crate::{
     Ability, Card, CardDef, CardType, Choice, DamageKind, Decision, DecisionKind, Destination,
-    Effect, Event, Instruction, ObjectId, Pile, ServerId, Servers, Side, SpentOn, Subtype, Waiting,
-    WinReason,
+    Effect, Event, Instruction, ObjectId, Payment, ServerId, Servers, Side, SpentOn, Subtype,
+    Waiting, WinReason,
 };
 
 /// What either player's basic action about tags costs, on top of a click
@@ -75,21 +77,17 @@ enum Frame {
         revealed: bool,
         chosen: Vec<ObjectId>,
     },
-    /// A player has to put a card from their hand on this one, face down.
-    HostFacedown {
+    /// A player has to pick this many more cards, or counters on them, to pay
+    /// with.
+    PickToPay {
         side: Side,
-        on: ObjectId,
+        payment: Payment,
+        left: usize,
     },
     /// This card moves to the root of another server.
     MoveToRoot(ObjectId),
     /// A player has to forfeit an agenda.
     Forfeit(Side),
-    /// Cards a player still has to return to HQ from another card.
-    ReturnHosted {
-        side: Side,
-        host: ObjectId,
-        left: usize,
-    },
     /// Cards to pick before something happens to them all.
     Pick {
         context: Context,
@@ -115,18 +113,11 @@ enum Frame {
     },
     /// The Runner may choose a server for this card.
     NameServer(Card),
-    /// The Corp has to derez another piece of ice with this subtype.
-    DerezOther {
-        subtype: Subtype,
-        but: ObjectId,
-    },
     /// The Corp picks how many tags to remove.
     RemoveTags {
         tags: Vec<u32>,
         asked_by: Option<Instruction>,
     },
-    /// The Corp has to trash a rezzed card like this where the run is.
-    TrashWhereAttacked(Subtype),
     /// Someone may take a card they are looking at from the top of their deck.
     TakeFromTop,
     /// A card has its controller install up to this many, one at a time.
@@ -144,25 +135,10 @@ enum Frame {
         cards: usize,
         chosen: Vec<ObjectId>,
     },
-    /// A player has to trash one of their installed cards like this, but not
-    /// the one that says so.
-    TrashOwn {
-        side: Side,
-        like: &'static Filter,
-        but: ObjectId,
-    },
-    /// A player has to add one of their programs or pieces of hardware to their
-    /// hand.
-    TakeBackGear(Side),
     /// The Runner draws this many cards.
     Draw(usize),
     /// A player names a card.
     Name,
-    /// Virus counters a player still has to remove from their cards.
-    SpendVirus {
-        side: Side,
-        left: u32,
-    },
     /// The Corp may trash this many cards to end the run after all.
     HoldOut,
     /// A card allows its controller to play one.
@@ -295,18 +271,6 @@ enum Threat {
         context: Context,
         effect: &'static Effect,
     },
-}
-
-/// Credits still to be paid.
-#[derive(Clone, Debug)]
-struct Owed {
-    side: Side,
-    amount: u32,
-    spending: Spending,
-    /// Cards whose credits have been spent, or kept.
-    settled: Vec<ObjectId>,
-    /// Whether any came from a card yet.
-    from_cards: bool,
 }
 
 /// What can be done in a paid ability window, besides using paid abilities.
@@ -597,12 +561,11 @@ impl Position {
                 revealed,
                 chosen,
             } => self.trash_from_hand_step(side, cards, like, revealed, chosen, events),
-            Frame::HostFacedown { side, on } => {
-                let hand = self.state.players[side].hand.iter();
-                let options = hand.map(|card| Choice::Target(card.id)).collect();
-                self.frames.push(Frame::HostFacedown { side, on });
-                self.ask(side, DecisionKind::Target, options);
-            }
+            Frame::PickToPay {
+                side,
+                payment,
+                left,
+            } => self.pick_to_pay_step(side, payment, left, events),
             Frame::RemoveTags { tags, asked_by } => {
                 let options = tags.iter().map(|tags| Choice::RemoveTags(*tags)).collect();
                 self.frames.push(Frame::RemoveTags { tags, asked_by });
@@ -618,9 +581,6 @@ impl Position {
                 taken,
             } => self.one_of_step(context, effect, taken),
             Frame::Forfeit(side) => self.forfeit_step(side, events),
-            Frame::ReturnHosted { side, host, left } => {
-                self.return_hosted_step(side, host, left, events);
-            }
             Frame::ChooseServer { .. }
             | Frame::Detour(..)
             | Frame::Unless { .. }
@@ -654,24 +614,7 @@ impl Position {
                 self.state.shuffle(deck, events);
             }
             Frame::Score(id) => self.score(id, events),
-            Frame::TrashWhereAttacked(subtype) => {
-                self.trash_where_attacked_step(subtype, events);
-            }
-            Frame::DerezOther { subtype, but } => self.derez_other_step(subtype, but, events),
-            Frame::TrashOwn { side, like, but } => {
-                let turn = self.state.turn;
-                let cards = self.state.installed(side);
-                let cards = cards.filter(|installed| {
-                    installed.card.id != but && like.fits(installed.card, Some(installed), turn)
-                });
-                let options = cards.map(|installed| Choice::Target(installed.card.id));
-                let options = options.collect();
-                self.frames.push(Frame::TrashOwn { side, like, but });
-                self.ask(side, DecisionKind::Target, options);
-            }
             Frame::Draw(cards) => self.state.draw(Side::Runner, cards, events),
-            Frame::TakeBackGear(side) => self.take_back_gear_step(side),
-            Frame::SpendVirus { side, left } => self.spend_virus_step(side, left, events),
             Frame::Install => self.install_step(),
             Frame::Installed => self.finish_install(events),
             Frame::Rez(id) => self.rez(id, events),
@@ -1414,17 +1357,6 @@ impl Position {
         }
     }
 
-    /// Has a player pay credits next.
-    fn owe(&mut self, side: Side, amount: u32, spending: Spending) {
-        self.frames.push(Frame::Pay(Owed {
-            side,
-            amount,
-            spending,
-            settled: Vec::new(),
-            from_cards: false,
-        }));
-    }
-
     fn pass_priority(&mut self) {
         match self.frames.last_mut() {
             Some(Frame::Window {
@@ -1485,6 +1417,7 @@ impl Position {
             kind: DecisionKind::Trigger,
             options,
             asked_by: None,
+            paying: None,
             waiting: theirs
                 .iter()
                 .map(|pending| Waiting {
@@ -1597,6 +1530,7 @@ impl Position {
             kind,
             options,
             asked_by: None,
+            paying: None,
             waiting: Vec::new(),
         });
     }
@@ -1615,6 +1549,7 @@ impl Position {
             kind,
             options,
             asked_by: Some(Instruction { card, effect }),
+            paying: None,
             waiting: Vec::new(),
         });
     }
@@ -1760,31 +1695,13 @@ impl Position {
                         self.owe(side, *credits, Spending::Other);
                     }
                 }
-                Some(Frame::TrashOwn { .. }) => {
-                    self.frames.pop();
-                    self.state.cost_of_trashed = self.installed_mut(id).card.def.cost;
-                    self.state.trash_own(id, events);
-                }
-                Some(Frame::TakeBackGear(_)) => {
-                    self.frames.pop();
-                    self.state.cost_of_trashed = self.installed_mut(id).card.def.cost;
-                    self.state.give_back(id, Pile::Hand, events);
-                }
-                Some(Frame::SpendVirus { left, .. }) => {
+                Some(Frame::PickToPay { payment, left, .. }) => {
                     *left -= 1;
-                    self.spend_counters(id, Counter::Virus, 1, events);
-                }
-                Some(&mut Frame::HostFacedown { on, .. }) => {
-                    self.frames.pop();
-                    self.state.put_onto(id, on, false, events);
-                }
-                Some(Frame::DerezOther { .. }) => {
-                    self.frames.pop();
-                    self.state.derez(id, events);
-                }
-                Some(Frame::TrashWhereAttacked(_)) => {
-                    self.frames.pop();
-                    self.state.trash_own(id, events);
+                    let (payment, done) = (*payment, *left == 0);
+                    if done {
+                        self.frames.pop();
+                    }
+                    self.pay_with(payment, id, events);
                 }
                 Some(&mut Frame::Search { to_top }) => {
                     self.frames.pop();
@@ -1794,10 +1711,6 @@ impl Position {
                     self.frames.pop();
                     self.state.looking = None;
                     self.state.take_from_top(id, events);
-                }
-                Some(Frame::ReturnHosted { left, .. }) => {
-                    *left -= 1;
-                    self.state.give_back(id, Pile::Hand, events);
                 }
                 other => unreachable!("cards are picked for an effect, not {other:?}"),
             },

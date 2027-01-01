@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use icebreach_engine::ability::{
-    Amount, Change, Constant, Count, Do, Filter, Install, Limit, Pick, Price, Purpose, Stat,
-    Trigger, Which, Zone,
+    Amount, Change, Constant, Count, Do, Duration, Filter, Forbidden, Install, Limit, Pick, Price,
+    Purpose, Stat, Trigger, Which, Zone,
 };
 use icebreach_engine::{
     Ability, Candidate, Card, CardDef, CardType, Cards, Choice, Condition, Cost, Counter,
@@ -1638,13 +1638,14 @@ fn worth_bypassing(view: &View, inside: f32) -> bool {
 fn best_tactic(view: &View, inside: f32) -> Option<(Tactic, f32)> {
     Tactic::lightest(view, |tactic| {
         let credits = view.funds.saturating_sub(tactic.credits);
+        let clicks = view.own.clicks.saturating_sub(tactic.clicks);
         let left = unbroken(view, tactic);
         tactic.credits as f32
             + tactic.clicks as f32 * CLICK
-            + tactic.virus as f32 * 0.7
+            + tactic.counters as f32 * 0.7
             // Mayfly is gone once it has been used.
             + if tactic.trashes { 3.0 } else { 0.0 }
-            + trouble(left, view, credits, view.own.hand.len(), inside)
+            + trouble(left, view, (credits, clicks), inside)
     })
 }
 
@@ -1690,131 +1691,204 @@ fn unbroken<'a>(view: &'a View, tactic: &Tactic) -> impl Iterator<Item = &'a [Ef
 fn trouble<'a>(
     subroutines: impl Iterator<Item = &'a [Effect]>,
     view: &View,
-    mut credits: u32,
-    grip: usize,
+    (credits, clicks): (u32, u32),
     inside: f32,
 ) -> f32 {
-    let stopped = inside + STOPPED;
-    // What it costs to have the Corp trash a card like this, if there is one.
-    let trashed = |like: &Filter| match like {
-        _ if !reading::in_rig(view, like) => None,
-        Filter::Resource => Some(PROGRAM / 2.0),
-        _ => Some(PROGRAM),
+    let mut harm = Harm {
+        view,
+        ice: view.ice_here(),
+        inside,
+        frozen: is_frozen(view),
+        now: Standing {
+            credits,
+            clicks,
+            corp: view.opponent.credits,
+            damage: 0,
+            tags: view.tags,
+        },
     };
-    let frozen = is_frozen(view);
-    let mut corp = view.opponent.credits;
-    let mut damage = 0;
-    let mut tags = view.tags;
-    let mut cost = 0.0;
-    for effect in subroutines.flatten() {
-        cost += match effect {
-            Effect::EndRun => stopped,
-            Effect::UnlessRunnerPays { costs, .. } if matches!(costs[..], [Cost::Suffer(..)]) => {
-                let [Cost::Suffer(_, suffered)] = costs[..] else {
-                    unreachable!("it was just seen to be that");
-                };
-                // They can always be stopped instead.
-                let each = if grip > damage + suffered as usize {
-                    CARD
-                } else {
-                    stopped
-                };
-                (suffered as f32 * each).min(stopped)
-            }
-            Effect::UnlessRunnerPays { costs, effects } => {
-                let harm = match &effects[..] {
-                    [Effect::GiveTags(tags)] => tags.least() as f32 * TAG,
-                    [Effect::Damage(_, amount)] => amount.least() as f32 * CARD,
-                    [effect] if reading::trashes_from_rig(effect).is_some() => {
-                        let like = reading::trashes_from_rig(effect);
-                        like.and_then(trashed).unwrap_or(0.0)
-                    }
-                    _ => stopped,
-                };
-                let asked = costs.iter().filter_map(|cost| match cost {
-                    Cost::Credits(price) if *price > credits || frozen => None,
-                    Cost::JackOut => Some((stopped, *cost)),
-                    cost => Some((worth::price(*cost), *cost)),
-                });
-                let least = asked.min_by(|(a, _), (b, _)| a.total_cmp(b));
-                match least.filter(|(price, _)| *price < harm) {
-                    Some((price, Cost::Credits(paid))) => {
-                        credits -= paid;
-                        price
-                    }
-                    Some((price, _)) => price,
-                    None => {
-                        if let [Effect::Damage(_, amount)] = effects[..] {
-                            damage += amount.least() as usize;
-                        }
-                        harm
-                    }
-                }
-            }
-            Effect::As(Side::Runner, effects) if matches!(effects[..], [Effect::LoseClicks(_)]) => {
-                CLICK
-            }
-            Effect::If { condition, .. } => match condition {
-                Condition::RunnerCreditsAtMost(most) if credits <= *most => stopped,
-                Condition::RunnerCreditsAtMost(_) => 0.0,
-                Condition::CorpRicher if corp > credits => stopped,
-                Condition::CorpRicher => 0.0,
-                Condition::Tagged if view.tags == 0 => 0.0,
-                Condition::TagsAtLeast(least) if tags < *least => 0.0,
-                Condition::TagsAtLeast(_) => {
-                    let hurts = effect.all().map(|effect| match effect {
-                        Effect::Damage(_, amount) => amount.least(),
-                        _ => 0,
-                    });
-                    let hurts = hurts.sum::<u32>();
-                    damage += hurts as usize;
-                    hurts as f32 * CARD
-                }
-                Condition::Threat(_) => match reading::holds(view, condition) {
-                    Some(true) => stopped,
-                    _ => 0.0,
-                },
-                _ => stopped / 2.0,
+    let cost: f32 = subroutines
+        .map(|effects| harm.all(effects, Side::Corp))
+        .sum();
+    let damage = harm.now.damage;
+    match view.own.hand.len().checked_sub(damage) {
+        None => 1_000.0,
+        Some(0 | 1) if damage > 0 => cost + 3.0,
+        Some(_) => cost,
+    }
+}
+
+/// What subroutines do to the Runner as they fire one after another.
+struct Harm<'a> {
+    view: &'a View,
+    ice: Option<&'a InstalledView>,
+    /// What there is to gain from the run.
+    inside: f32,
+    /// Whether the Runner cannot spend credits.
+    frozen: bool,
+    now: Standing,
+}
+
+/// What both players have left partway through.
+#[derive(Clone, Copy)]
+struct Standing {
+    credits: u32,
+    clicks: u32,
+    /// The Corp's credits.
+    corp: u32,
+    damage: usize,
+    tags: u32,
+}
+
+impl Harm<'_> {
+    fn stopped(&self) -> f32 {
+        self.inside + STOPPED
+    }
+
+    fn all(&mut self, effects: &[Effect], by: Side) -> f32 {
+        effects.iter().map(|effect| self.one(effect, by)).sum()
+    }
+
+    /// What some effects would cost, and how things would stand after them.
+    fn would(&mut self, effects: &[Effect], by: Side) -> (f32, Standing) {
+        let before = self.now;
+        let cost = self.all(effects, by);
+        (cost, std::mem::replace(&mut self.now, before))
+    }
+
+    fn amount(&self, amount: Amount) -> u32 {
+        reading::amount(self.view, amount, self.ice)
+    }
+
+    /// What an effect costs the Runner. `by` is whoever it is about.
+    fn one(&mut self, effect: &Effect, by: Side) -> f32 {
+        match effect {
+            Effect::EndRun => self.stopped(),
+            // There is no stealing anything after this.
+            Effect::Forbid(Duration::Run, Forbidden::StealingAndTrashing) => self.inside,
+            Effect::UnlessRunnerPays { costs, effects } => self.unless_paid(costs, effects),
+            Effect::As(side, effects) => self.all(effects, *side),
+            Effect::Pay { then, .. } => self.all(then, by),
+            Effect::If {
+                condition,
+                then,
+                otherwise,
+            } => match self.holds(condition) {
+                Some(true) => self.all(then, by),
+                Some(false) => self.all(otherwise, by),
+                None => (self.would(then, by).0 + self.would(otherwise, by).0) / 2.0,
             },
-            Effect::OneOf { options, .. } => {
-                let effects = options.iter().flat_map(|option| &option.effects);
-                let trashes = effects.filter_map(reading::trashes_from_rig);
-                trashes.filter_map(trashed).fold(stopped, f32::min)
+            Effect::Trace { then, .. } => self.would(then, by).0 * worth::TRACED,
+            Effect::OneOf { by, options, .. } => {
+                let options: Vec<_> = options
+                    .iter()
+                    .map(|option| self.would(&option.effects, *by))
+                    .collect();
+                let options = options.into_iter();
+                let picked = match by {
+                    Side::Corp => options.max_by(|(a, _), (b, _)| a.total_cmp(b)),
+                    Side::Runner => options.min_by(|(a, _), (b, _)| a.total_cmp(b)),
+                };
+                let Some((cost, after)) = picked else {
+                    return 0.0;
+                };
+                self.now = after;
+                cost
+            }
+            Effect::LoseClicks(clicks) => {
+                let lost = self.now.clicks.min(*clicks);
+                self.now.clicks -= lost;
+                lost as f32 * CLICK
             }
             Effect::LoseCredits(Side::Runner, amount) => {
-                let lost = credits.min(amount.least());
-                credits -= lost;
+                let lost = self.now.credits.min(self.amount(*amount));
+                self.now.credits -= lost;
                 lost as f32
             }
             Effect::Damage(kind, amount) => {
-                damage += amount.least() as usize;
+                let amount = self.amount(*amount);
+                self.now.damage += amount as usize;
                 let each = match kind {
                     DamageKind::Net | DamageKind::Meat => CARD,
                     DamageKind::Core => 6.0,
                 };
-                amount.least() as f32 * each
+                amount as f32 * each
             }
             Effect::GiveTags(amount) => {
-                tags += amount.least();
-                amount.least() as f32 * TAG
+                let amount = self.amount(*amount);
+                self.now.tags += amount;
+                amount as f32 * TAG
             }
             Effect::GainCredits(amount) => {
-                corp += amount.least();
-                amount.least() as f32 * 0.7
+                let amount = self.amount(*amount);
+                match by {
+                    Side::Corp => {
+                        self.now.corp += amount;
+                        amount as f32 * 0.7
+                    }
+                    Side::Runner => {
+                        self.now.credits += amount;
+                        -(amount as f32)
+                    }
+                }
             }
             effect if reading::installs_inward(effect) => 5.0,
             Effect::MayRez(..) | Effect::ResolveSubroutine(_) => 3.0,
             effect if reading::advances(effect) => 1.5,
-            effect => {
-                let trashes = reading::trashes_from_rig(effect);
-                trashes.and_then(trashed).unwrap_or(0.0)
-            }
-        };
+            effect => reading::trashes_from_rig(effect).map_or(0.0, |like| self.trashed(like)),
+        }
     }
-    match grip.checked_sub(damage) {
-        None => 1_000.0,
-        Some(0 | 1) if damage > 0 => cost + 3.0,
-        Some(_) => cost,
+
+    /// What it costs to have a card like this trashed, if there is one.
+    fn trashed(&self, like: &Filter) -> f32 {
+        match like {
+            _ if !reading::in_rig(self.view, like) => 0.0,
+            Filter::Resource => PROGRAM / 2.0,
+            _ => PROGRAM,
+        }
+    }
+
+    /// Pays the least it can if that is better than what happens otherwise.
+    fn unless_paid(&mut self, costs: &[Cost], otherwise: &[Effect]) -> f32 {
+        let (harm, after) = self.would(otherwise, Side::Corp);
+        let grip = self.view.own.hand.len();
+        let price = |cost: &Cost| match cost {
+            Cost::Credits(price) if *price > self.now.credits || self.frozen => None,
+            Cost::Clicks(clicks) if *clicks > self.now.clicks => None,
+            Cost::Suffer(_, damage) if grip <= self.now.damage + *damage as usize => None,
+            Cost::Suffer(_, damage) => Some(*damage as f32 * CARD),
+            Cost::JackOut => Some(self.stopped()),
+            cost => Some(worth::price(*cost)),
+        };
+        let prices = costs.iter().filter_map(|cost| Some((price(cost)?, *cost)));
+        let least = prices.min_by(|(a, _), (b, _)| a.total_cmp(b));
+        let Some((price, cost)) = least.filter(|(price, _)| *price < harm) else {
+            self.now = after;
+            return harm;
+        };
+        match cost {
+            Cost::Credits(paid) => self.now.credits -= paid,
+            Cost::Clicks(paid) => self.now.clicks -= paid,
+            _ => {}
+        }
+        price
+    }
+
+    /// Whether something is true by now, if anyone can tell.
+    fn holds(&self, condition: &Condition) -> Option<bool> {
+        match condition {
+            Condition::RunnerCreditsAtMost(most) => Some(self.now.credits <= *most),
+            Condition::CorpCreditsAtLeast(least) => Some(self.now.corp >= *least),
+            Condition::CorpRicher => Some(self.now.corp > self.now.credits),
+            Condition::Tagged => Some(self.now.tags > 0),
+            Condition::Untagged => Some(self.now.tags == 0),
+            Condition::TagsAtLeast(least) => Some(self.now.tags >= *least),
+            Condition::Counters(counter, least) => {
+                self.ice.map(|ice| ice.counters[*counter] >= *least)
+            }
+            Condition::IsKind(kind) => self.ice.map(|ice| reading::is_kind(self.view, ice, *kind)),
+            _ => reading::holds(self.view, condition),
+        }
     }
 }
 
@@ -1848,14 +1922,16 @@ fn is_soon_gone(install: &Install, def: &CardDef) -> bool {
 fn leaves_it_to_chance(view: &View, tactic: &Tactic) -> bool {
     unbroken(view, tactic).any(|effects| {
         effects.iter().any(|effect| {
-            matches!(effect, Effect::EndRun | Effect::OneOf { .. })
-                || reading::ends_run_if(effect).is_some_and(|condition| match condition {
-                    Condition::DamageTrashedOddCost => true,
-                    Condition::Threat(_) | Condition::CorpRicher => {
-                        reading::holds(view, condition) == Some(true)
-                    }
-                    _ => false,
-                })
+            matches!(
+                effect,
+                Effect::EndRun | Effect::OneOf { .. } | Effect::Trace { .. }
+            ) || reading::ends_run_if(effect).is_some_and(|condition| match condition {
+                Condition::DamageTrashedOddCost => true,
+                Condition::Threat(_) | Condition::CorpRicher => {
+                    reading::holds(view, condition) == Some(true)
+                }
+                _ => false,
+            })
         })
     })
 }

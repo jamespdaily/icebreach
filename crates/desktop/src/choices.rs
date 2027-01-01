@@ -8,7 +8,7 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use icebreach_engine::{DecisionKind, Side};
-use icebreach_play::show::{IceShown, Prompt, RunShown, Shown, Standing, title};
+use icebreach_play::show::{IceShown, Prompt, RunShown, Shown, Standing, Unit, title};
 use icebreach_play::text::count;
 
 use crate::cards::{Card, CardArt, Hovered, left_alone, pointed_at};
@@ -194,7 +194,7 @@ impl Pen<'_> {
         &mut self,
         parent: &mut ChildSpawnerCommands,
         words: &str,
-        costs: &[(u32, &str)],
+        costs: &[(u32, Unit)],
         look: Look,
         pick: Option<Pick>,
     ) -> Entity {
@@ -207,7 +207,7 @@ impl Pen<'_> {
         parent: &mut ChildSpawnerCommands,
         words: &str,
         about: &str,
-        costs: &[(u32, &str)],
+        costs: &[(u32, Unit)],
         look: Look,
         pick: Option<Pick>,
     ) -> Entity {

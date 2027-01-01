@@ -35,7 +35,8 @@ pub use card::{Card, CardDef, CardName, CardType, Faction, IceKind, ObjectId, Se
 pub use deck_building::{DeckProblem, agenda_points_for};
 pub use event::{Cards, DamageKind, Event, Origin, Pile, SpentOn};
 pub use game::{
-    Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Replay, ReplayError, Waiting,
+    Choice, Decision, DecisionKind, Game, IllegalChoice, Instruction, Payment, Replay, ReplayError,
+    Waiting,
 };
 pub use imagine::Hunch;
 pub use past::{Deed, Span};

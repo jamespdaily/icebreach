@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use icebreach_engine::{
     Ability, Card, CardDef, Choice, Condition, Cost, Counter, DamageKind, Decision, DecisionKind,
-    Destination, Effect, Event, Game, InstalledView, ObjectId, Replay, ReplayError, RunCost,
-    SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
+    Destination, Effect, Event, Game, InstalledView, ObjectId, Payment, Replay, ReplayError,
+    RunCost, SeenCard, ServerId, ServerView, Setup, Side, View, WinReason,
 };
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use crate::runner::Runner;
 use crate::scoreboard::Player;
 use crate::show::{
     self, Beat, BeatKind, CardShown, Ending, Prompt, RunShown, Scene, Shown, Spot, Standing,
-    TollShown, short,
+    TollShown, Unit, short,
 };
 use crate::story::Story;
 use crate::text::{self, count};
@@ -1083,6 +1083,7 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
         .using
         .iter()
         .map(|(card, strength)| match (find(view, *card), strength) {
+            (Some(def), _) if plan.trashed.contains(card) => format!("Trash {}.", def.title),
             (Some(def), Some(strength)) => format!("{} at strength {strength}.", def.title),
             // It spends virus counters, unless this is the ice's own way out.
             (Some(def), None) if view.rig.iter().any(|i| i.card.id == *card) => {
@@ -1138,16 +1139,16 @@ fn past_ice(game: &Game, view: &View, mut run: RunShown) -> RunShown {
     run
 }
 
-fn plan_costs(plan: &Plan) -> Vec<(u32, &'static str)> {
-    let mut costs = Vec::new();
-    if plan.credits > 0 || plan.clicks + plan.virus == 0 {
-        costs.push((plan.credits, "credit"));
-    }
-    if plan.clicks > 0 {
-        costs.push((plan.clicks, "click"));
-    }
-    if plan.virus > 0 {
-        costs.push((plan.virus, "virus"));
+fn plan_costs(plan: &Plan) -> Vec<(u32, Unit)> {
+    let mut costs = vec![
+        (plan.credits, Unit::Credit),
+        (plan.clicks, Unit::Click),
+        (plan.virus, Unit::Virus),
+        (plan.power, Unit::Power),
+    ];
+    costs.retain(|(amount, _)| *amount > 0);
+    if costs.is_empty() && plan.trashed.is_empty() {
+        costs.push((0, Unit::Credit));
     }
     costs
 }
@@ -1293,7 +1294,7 @@ fn one_of_yours(like: &Filter) -> String {
 }
 
 /// What a choice costs whoever makes it now, with every discount counted.
-fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
+fn costs(game: &Game, choice: Choice) -> Vec<(u32, Unit)> {
     let you = game.decision().map(|decision| decision.side);
     let mut game = game.clone();
     let mut events = game.choose(choice).unwrap_or_default();
@@ -1319,7 +1320,7 @@ fn costs(game: &Game, choice: Choice) -> Vec<(u32, &'static str)> {
             _ => {}
         }
     }
-    let costs = [(clicks, "click"), (credits, "credit")];
+    let costs = [(clicks, Unit::Click), (credits, Unit::Credit)];
     costs
         .into_iter()
         .filter(|(amount, _)| *amount > 0)
@@ -1403,12 +1404,12 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             ..about(card, format!("Install {}", title(card)))
         },
         Choice::Install { card, .. } => about(card, format!("Install {}", title(card))),
-        Choice::Use { card, .. } if def(card).is_some_and(holds_cards) => {
-            about(card, format!("Host programs on {}", title(card)))
-        }
-        Choice::Use { card, ability } => Shown {
-            detail: def(card).map_or_else(String::new, |def| one_of_two(def, ability)),
-            ..about(card, format!("Use {}", own(card)))
+        Choice::Use { card, ability } => match def(card).and_then(|def| hosts(def, ability)) {
+            Some(what) => about(card, format!("Host {what} on {}", title(card))),
+            None => Shown {
+                detail: def(card).map_or_else(String::new, |def| one_of_two(def, ability)),
+                ..about(card, format!("Use {}", own(card)))
+            },
         },
         Choice::Prevent(card) => {
             let what = match kind {
@@ -1422,11 +1423,18 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             };
             about(card, format!("{what} with {}", title(card)))
         }
-        Choice::UsePaid { card, .. } if def(card).is_some_and(holds_cards) => Shown {
-            detail: "You pay its install cost.".to_owned(),
-            ..about(card, format!("Install a program from {}", title(card)))
-        },
-        Choice::UsePaid { card, .. } => about(card, format!("Use {}", title(card))),
+        Choice::UsePaid { card, ability } => {
+            match def(card).and_then(|def| installs_hosted(def, ability)) {
+                Some((what, detail)) => Shown {
+                    detail: detail.to_owned(),
+                    ..about(card, format!("Install {what} from {}", title(card)))
+                },
+                None => Shown {
+                    detail: def(card).map_or_else(String::new, |def| one_of_two(def, ability)),
+                    ..about(card, format!("Use {}", title(card)))
+                },
+            }
+        }
         Choice::Run(server) if kind == DecisionKind::Detour => Shown {
             server: Some(text::server(server)),
             ..plain(&format!("Breach {} instead", text::server(server)), "")
@@ -1568,10 +1576,38 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
 /// What an option is called that has no better name.
 const CARRY_ON: &str = "Carry on";
 
-/// Whether the Runner can put cards of their own on this one to install later.
-fn holds_cards(def: &CardDef) -> bool {
-    let mut effects = def.abilities.iter().flat_map(Ability::effects);
-    effects.any(|effect| matches!(effect, Effect::Pick(pick) if pick.then == Do::Host))
+/// The cards that this action puts on its own card, if it does.
+fn hosts(def: &CardDef, ability: usize) -> Option<String> {
+    def.abilities[ability].effects().iter().find_map(|effect| {
+        let Effect::Pick(pick) = effect else {
+            return None;
+        };
+        (pick.then == Do::Host).then(|| match pick.at_most {
+            1 => text::a(&pick.like),
+            _ => text::several(&pick.like),
+        })
+    })
+}
+
+/// The card that this ability installs from its own, if it does, and a word on
+/// what that costs.
+fn installs_hosted(def: &CardDef, ability: usize) -> Option<(String, &'static str)> {
+    let effects = def.abilities[ability].effects().iter();
+    let installs = effects
+        .flat_map(Effect::all)
+        .filter_map(|effect| match effect {
+            Effect::Install(install) if install.from[..] == [Zone::OnThis] => Some(install),
+            _ => None,
+        });
+    let installs: Vec<_> = installs.collect();
+    let what = text::a(&installs.first()?.like);
+    let full = installs.iter().all(|install| install.price == Price::Full);
+    let detail = if full {
+        "You pay its install cost."
+    } else {
+        "You pay its install cost, which this can lower."
+    };
+    Some((what, detail))
 }
 
 /// What it takes to trash the card being accessed with this one.
@@ -1613,12 +1649,12 @@ fn otherwise(decision: &Decision) -> String {
 }
 
 /// What it costs to run a server besides the click.
-fn run_cost(view: &View, server: ServerId) -> Vec<(u32, &'static str)> {
+fn run_cost(view: &View, server: ServerId) -> Vec<(u32, Unit)> {
     let mut servers = view.servers.iter();
     let cost = servers
         .find(|it| it.id == server)
         .map_or_else(RunCost::default, |it| it.run_cost);
-    let costs = [(cost.clicks, "click"), (cost.credits, "credit")];
+    let costs = [(cost.clicks, Unit::Click), (cost.credits, Unit::Credit)];
     costs.into_iter().filter(|(cost, _)| *cost > 0).collect()
 }
 
@@ -1752,6 +1788,9 @@ fn question(game: &Game, view: &View) -> (String, String) {
     let ask = |title: &str, detail: String| (title.to_owned(), detail);
     let cards = count(view.own.hand.len(), "card");
     let from_asker = || from_asker(decision);
+    if let Some(payment) = decision.paying {
+        return pay_with_what(payment);
+    }
     match decision.kind {
         DecisionKind::Action => (
             match view.own.clicks {
@@ -1902,8 +1941,8 @@ fn question(game: &Game, view: &View) -> (String, String) {
         }
         DecisionKind::Pay => {
             let cost = decision.options.iter().find_map(|choice| match choice {
-                Choice::Pay(Cost::TakeTags(_)) => Some("Take a tag".to_owned()),
-                Choice::Pay(cost @ (Cost::Clicks(1) | Cost::Suffer(..))) => {
+                Choice::Pay(Cost::TakeTags(1)) => Some("Take a tag".to_owned()),
+                Choice::Pay(cost @ (Cost::Clicks(1) | Cost::TakeTags(_) | Cost::Suffer(..))) => {
                     Some(text::sentence(&text::cost(*cost)))
                 }
                 _ => None,
@@ -1947,6 +1986,10 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 Some(Effect::Pick(pick)) if matches!(pick.like, Filter::Called(_)) => {
                     ask("Host which copy?", from_asker())
                 }
+                Some(Effect::Pick(pick)) if pick.at_most == 1 => ask(
+                    &format!("Host {}?", text::a(&pick.like)),
+                    "It stays faceup there until you install it.".to_owned(),
+                ),
                 _ => ask(
                     "Host which programs?",
                     "They stay faceup there until you install them.".to_owned(),
@@ -1979,20 +2022,6 @@ fn question(game: &Game, view: &View) -> (String, String) {
                 ),
             }
         }
-        DecisionKind::Target if decision.asked_by.is_none() && trashes_own(decision, view) => ask(
-            "Trash which of your cards?",
-            "It is part of the price.".to_owned(),
-        ),
-        DecisionKind::Target if decision.asked_by.is_none() && hosts_from_grip(decision, view) => {
-            ask(
-                "Host which card?",
-                "It goes there facedown, from your grip.".to_owned(),
-            )
-        }
-        DecisionKind::Target if decision.asked_by.is_none() => ask(
-            "Return which card to HQ?",
-            "The Corp takes back what it costs to use this.".to_owned(),
-        ),
         DecisionKind::Target if picks_to(decision, Do::Derez) => ask(
             "Derez a card",
             "The Corp has to pay for it again.".to_owned(),
@@ -2015,12 +2044,17 @@ fn question(game: &Game, view: &View) -> (String, String) {
     }
 }
 
-/// What one of a card's actions does, if it has others to tell it from.
+/// What one of the abilities that a player can use on a card does, if it has
+/// others to tell it from.
 fn one_of_two(def: &CardDef, ability: usize) -> String {
-    let actions = def.abilities.iter();
-    let actions = actions.filter(|ability| matches!(ability, Ability::Action { .. }));
+    let others = def.abilities.iter().enumerate();
+    let mut others = others.filter(|(index, _)| *index != ability);
+    let others =
+        others.any(|(_, other)| matches!(other, Ability::Action { .. } | Ability::Paid { .. }));
     match def.abilities.get(ability) {
-        Some(Ability::Action { costs, effects, .. }) if actions.count() > 1 => {
+        Some(Ability::Action { costs, effects, .. } | Ability::Paid { costs, effects, .. })
+            if others =>
+        {
             let does = text::option(effects, def.side);
             let costs: Vec<String> = costs.iter().map(|cost| text::cost(*cost)).collect();
             if costs.is_empty() {
@@ -2034,16 +2068,15 @@ fn one_of_two(def: &CardDef, ability: usize) -> String {
     }
 }
 
-/// Whether what is asked for is a card in the Runner's grip.
-fn hosts_from_grip(decision: &Decision, view: &View) -> bool {
-    let mut grip = view.own.hand.iter();
-    grip.any(|card| decision.options.contains(&Choice::Target(card.id)))
-}
-
-/// Whether what is asked for is one of the Runner's installed cards.
-fn trashes_own(decision: &Decision, view: &View) -> bool {
-    let mut rig = view.rig.iter();
-    rig.any(|card| decision.options.contains(&Choice::Target(card.card.id)))
+/// What a player is asked when they pay with one of several cards.
+fn pay_with_what(payment: Payment) -> (String, String) {
+    let card = short(payment.card.def.title);
+    let card = card.trim_end_matches(['!', '.']);
+    let detail = match payment.cost {
+        Cost::HostFacedown(_) => format!("It goes on {card} facedown, from your grip."),
+        _ => format!("It is part of the price of {card}."),
+    };
+    (text::pick_to_pay(payment.cost).to_owned(), detail)
 }
 
 /// What a card allows the Runner to pay for the one they install.
@@ -2285,6 +2318,19 @@ mod tests {
                     session.game.decision()
                 );
             }
+            for (index, offer) in session.options.iter().enumerate() {
+                let looks = |offer: &Offer| format!("{:?}", offer.shown);
+                let mut before = session.options[..index].iter();
+                if let Some(twin) = before.find(|twin| looks(twin) == looks(offer)) {
+                    assert!(
+                        is_about_copies(&twin.choices, &offer.choices),
+                        "{:?} and {:?} both read as {:?}",
+                        twin.choices,
+                        offer.choices,
+                        offer.shown
+                    );
+                }
+            }
             random ^= random << 13;
             random ^= random >> 7;
             random ^= random << 17;
@@ -2294,6 +2340,19 @@ mod tests {
             assert!(picks < 6_000, "the game goes on for ever");
         }
         session.game.outcome().expect("nothing left to do").reason
+    }
+
+    /// Whether these do the same, but for which copy of a card it is with.
+    fn is_about_copies(one: &[Choice], other: &[Choice]) -> bool {
+        let without_ids = |choices: &[Choice]| {
+            let text = format!("{choices:?}");
+            let parts = text.split("ObjectId(").map(|part| {
+                let id = part.find(|letter: char| !letter.is_ascii_digit());
+                part[id.unwrap_or(0)..].to_owned()
+            });
+            parts.collect::<Vec<_>>()
+        };
+        without_ids(one) == without_ids(other)
     }
 
     #[test]
@@ -2727,7 +2786,7 @@ mod tests {
                         continue;
                     };
                     let mut costs = offer.shown.costs.iter();
-                    let paid = costs.find(|(_, unit)| *unit == "credit");
+                    let paid = costs.find(|(_, unit)| *unit == Unit::Credit);
                     let paid = paid.map_or(0, |(credits, _)| *credits);
                     let title = &offer.shown.label;
                     assert_eq!(prices[&show::id(card)], Some(paid), "{title} in {matchup}");
@@ -2909,7 +2968,9 @@ mod tests {
                 }
                 for offer in &session.options {
                     let shown = &offer.shown;
-                    if shown.breaks.is_some() && shown.costs.iter().any(|cost| cost.1 == "click") {
+                    if shown.breaks.is_some()
+                        && shown.costs.iter().any(|cost| cost.1 == Unit::Click)
+                    {
                         lost += 1;
                         assert!(shown.detail.contains("Lose "), "{}", shown.detail);
                     }
@@ -2970,9 +3031,15 @@ mod tests {
                 .costs
                 .clone()
         };
-        assert_eq!(cost("Install Carmen"), [(1, "click"), (5, "credit")]);
-        assert_eq!(cost("Play Overclock"), [(1, "click"), (1, "credit")]);
-        assert_eq!(cost("Run Server 1"), [(1, "click")]);
+        assert_eq!(
+            cost("Install Carmen"),
+            [(1, Unit::Click), (5, Unit::Credit)]
+        );
+        assert_eq!(
+            cost("Play Overclock"),
+            [(1, Unit::Click), (1, Unit::Credit)]
+        );
+        assert_eq!(cost("Run Server 1"), [(1, Unit::Click)]);
     }
 
     #[test]
@@ -2988,6 +3055,6 @@ mod tests {
         }
         let carmen = position(&session, "Install Carmen");
         let costs = &session.options[carmen].shown.costs;
-        assert_eq!(costs, &[(1, "click"), (3, "credit")]);
+        assert_eq!(costs, &[(1, Unit::Click), (3, Unit::Credit)]);
     }
 }

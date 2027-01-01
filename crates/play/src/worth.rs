@@ -643,7 +643,7 @@ impl<'a> Scales<'a> {
             // Whoever bids has a third of a chance of matching the other.
             Effect::Psi { differ, same } => (all(differ) * 2.0 + all(same)) / 3.0,
             // The Runner pays to get out of some of them.
-            Effect::Trace { then, .. } => all(then) * 0.6,
+            Effect::Trace { then, .. } => all(then) * TRACED,
             Effect::ShuffleAllIn => 1.0,
             Effect::Repeat(times, effects) => amount(*times).min(3.0) * all(effects),
             Effect::SetAside { cards, then, .. } => amount(*cards) * 0.2 + all(then),
@@ -930,6 +930,9 @@ fn needs_a_tag(def: &CardDef) -> bool {
         ) || ability.effects().iter().flat_map(Effect::all).any(tagged)
     })
 }
+
+/// How often the Corp wins a trace, more or less.
+pub const TRACED: f32 = 0.6;
 
 /// What a cost is worth to whoever pays it.
 pub fn price(cost: Cost) -> f32 {

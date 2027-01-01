@@ -232,6 +232,8 @@ pub struct PieceShown {
     pub advancement: u32,
     /// Virus counters on it.
     pub virus: u32,
+    /// Power counters on it.
+    pub power: u32,
     /// Anything unusual about it, in a word or two.
     pub note: String,
 }
@@ -255,11 +257,33 @@ pub struct RootShown {
 }
 
 /// What it would take to break all of a piece of ice.
+/// What a price is counted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Unit {
+    Credit,
+    Click,
+    Virus,
+    Power,
+}
+
+impl Unit {
+    /// What one of them is called.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Credit => "credit",
+            Self::Click => "click",
+            Self::Virus => "virus counter",
+            Self::Power => "power counter",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct TollShown {
     pub id: String,
     /// `None` if it cannot be done.
-    pub costs: Option<Vec<(u32, &'static str)>>,
+    pub costs: Option<Vec<(u32, Unit)>>,
     pub with: Vec<Name>,
 }
 
@@ -357,7 +381,7 @@ pub struct Shown {
     pub label: String,
     pub detail: String,
     /// What it costs, and the unit.
-    pub costs: Vec<(u32, &'static str)>,
+    pub costs: Vec<(u32, Unit)>,
     /// What it is, if the table has a place of its own for it.
     pub standing: Option<Standing>,
     /// The card it is about, if the table shows that card.
@@ -458,6 +482,7 @@ pub enum BeatKind {
     Played,
     Installed,
     Rezzed,
+    Derezzed,
     Advanced,
     Scored,
     RunBegan,
@@ -785,6 +810,7 @@ pub fn board(view: &View) -> Board {
                 rez: rez_cost(view, installed),
                 advancement: installed.counters[Counter::Advancement],
                 virus: installed.counters[Counter::Virus],
+                power: installed.counters[Counter::Power],
                 note: if installed.blank && installed.faceup {
                     "silenced".to_owned()
                 } else {
@@ -1141,6 +1167,12 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             server: holding(view, card.id).unwrap_or_default(),
             ..plain(BeatKind::Rezzed, Side::Corp, 0)
         },
+        Event::Derezzed { card } => Beat {
+            cards: vec![card.def.id],
+            say: format!("{} was derezzed", card.def.title),
+            server: holding(view, card.id).unwrap_or_default(),
+            ..plain(BeatKind::Derezzed, Side::Corp, 0)
+        },
         Event::Advanced { card }
         | Event::CountersPlaced {
             card,
@@ -1211,18 +1243,18 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         // These only change the numbers on the table.
         Event::CountersPlaced {
-            counter: Counter::Agenda | Counter::Power,
+            counter: Counter::Agenda | Counter::Power | Counter::BadPublicity,
             amount,
             ..
         } => plain(BeatKind::CountersPlaced, Side::Corp, *amount),
         Event::CountersSpent {
-            counter: Counter::Agenda | Counter::Power,
+            counter: Counter::Agenda | Counter::Power | Counter::BadPublicity | Counter::Advancement,
             amount,
             ..
         } => plain(BeatKind::CountersSpent, Side::Corp, *amount),
         Event::Purged { amount } => Beat {
             say: match amount {
-                0 => "The Corp spent 3 clicks on a purge".to_owned(),
+                0 => "The Corp purged, but there were no virus counters".to_owned(),
                 1 => "The Corp purged your virus counter".to_owned(),
                 _ => format!("The Corp purged your {amount} virus counters"),
             },
@@ -1363,16 +1395,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             },
             ..plain(BeatKind::PutOnBottom, *side, 0)
         },
-        Event::Arranged {
-            side: side @ Side::Corp,
-            deck,
-            cards,
-        }
-        | Event::Arranged {
-            side,
-            deck: deck @ Side::Corp,
-            cards,
-        } => Beat {
+        Event::Arranged { side, deck, cards } => Beat {
             say: format!(
                 "{} arranged the top {} of {}",
                 who(*side),
@@ -1507,16 +1530,22 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         },
         Event::Returned {
             side: Side::Corp,
-            card: SeenCard {
-                known: Some(card), ..
-            },
-            to_deck: true,
+            card,
+            to_deck,
             ..
-        } => Beat {
-            cards: vec![card.def.id],
-            say: format!("{} was shuffled into R&D", card.def.title),
-            ..plain(BeatKind::ShuffledIn, Side::Corp, 0)
-        },
+        } => {
+            let what = card.known.map_or("A card", |card| card.def.title);
+            let (kind, went) = if *to_deck {
+                (BeatKind::ShuffledIn, "shuffled into R&D")
+            } else {
+                (BeatKind::TakenBack, "added to HQ")
+            };
+            Beat {
+                cards: name(card).into_iter().collect(),
+                say: format!("{what} was {went}"),
+                ..plain(kind, Side::Corp, 0)
+            }
+        }
         Event::Revealed { side, cards } if !cards.is_empty() => Beat {
             cards: names(cards),
             say: format!(
@@ -1576,6 +1605,26 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             server: named(*server),
             ..plain(BeatKind::Moved, Side::Corp, 0)
         },
+        Event::Swapped { ice } => {
+            let known = ice.map(|ice| {
+                let mut installed = view.in_servers();
+                let installed = installed.find(|installed| installed.card.id == ice);
+                installed.and_then(|installed| installed.card.known)
+            });
+            let [one, other] = known.map(|card| card.map_or("unrezzed ice", |card| card.def.title));
+            Beat {
+                cards: known
+                    .into_iter()
+                    .flatten()
+                    .map(|card| card.def.id)
+                    .collect(),
+                say: match known {
+                    [None, None] => "Two pieces of unrezzed ice changed places".to_owned(),
+                    _ => text::sentence(&format!("{one} and {other} changed places")),
+                },
+                ..plain(BeatKind::SwappedIn, Side::Corp, 0)
+            }
+        }
         Event::SwappedIn {
             card, to_archives, ..
         } => {
@@ -1591,11 +1640,23 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 ..plain(BeatKind::SwappedIn, Side::Corp, 0)
             }
         }
-        Event::Hosted { card, on, .. } => Beat {
+        Event::Hosted {
+            side,
+            card,
+            on,
+            from,
+            ..
+        } => Beat {
             cards: name(card).into_iter().collect(),
             say: match (card.known, &in_rig(view, *on)[..]) {
                 (Some(card), [host]) => {
-                    format!("{} went from HQ onto {}", card.def.title, title(host))
+                    let from = match from {
+                        Origin::Hand => format!(" from {}", text::hand_of(*side)),
+                        Origin::Deck => format!(" from {}", text::deck_of(*side)),
+                        Origin::Discard => format!(" from {}", text::discard_of(*side)),
+                        Origin::Play(_) => String::new(),
+                    };
+                    format!("{} went{from} onto {}", card.def.title, title(host))
                 }
                 _ => String::new(),
             },
@@ -1663,7 +1724,31 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             },
             ..plain(BeatKind::RunEnded, Side::Runner, u32::from(*successful))
         },
-        _ => return None,
+        // Nobody saw a card.
+        Event::ArchivesTurnedUp { .. } | Event::Revealed { .. } | Event::LookedAt { .. } => {
+            return None;
+        }
+        // The table shows these, or what comes next does.
+        Event::AbilityUsed {
+            side: Side::Runner, ..
+        }
+        | Event::CountersPlaced {
+            counter: Counter::Credit,
+            ..
+        }
+        | Event::CountersSpent {
+            counter: Counter::Credit,
+            ..
+        }
+        | Event::Shuffled { .. }
+        | Event::TurnEnded { .. }
+        | Event::ServerCreated { .. }
+        | Event::ServerRemoved { .. }
+        | Event::ArchivesTurnedDown
+        | Event::OtherSideSet { .. }
+        | Event::HostedCreditsSpent { .. }
+        | Event::Breached { .. }
+        | Event::GameEnded(_) => return None,
     };
     Some(Beat {
         say: text::told_to(reader, &beat.say),

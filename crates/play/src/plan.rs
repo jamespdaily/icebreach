@@ -1,8 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use icebreach_engine::{
-    Ability, CardDef, Choice, Counter, Decision, DecisionKind, Effect, Event, Game, InstalledView,
-    ObjectId, ServerId, Side, View,
+    Ability, CardDef, Choice, Cost, Counter, Decision, DecisionKind, Effect, Event, Game,
+    InstalledView, ObjectId, ServerId, Side, View,
 };
 
 use crate::reading;
@@ -21,8 +21,61 @@ pub struct Plan {
     pub clicks: u32,
     /// Virus counters it spends.
     pub virus: u32,
+    /// Power counters it spends.
+    pub power: u32,
+    /// Cards it gives up.
+    pub trashed: Vec<ObjectId>,
     /// Cards it breaks with, and how strong each ends up.
     pub using: Vec<(ObjectId, Option<u32>)>,
+}
+
+impl Plan {
+    /// What these choices came to, from how things were to how they are now.
+    fn so_far(start: &View, now: &View, choices: Vec<Choice>) -> Self {
+        let still_there = |card: &InstalledView| {
+            let mut rig = now.rig.iter();
+            rig.find(|i| i.card.id == card.card.id)
+        };
+        // What was on a card that is gone went with it.
+        let spent = |counter: Counter| -> u32 {
+            let rig = start.rig.iter();
+            rig.filter_map(|was| Some((was, still_there(was)?)))
+                .map(|(was, is)| was.counters[counter].saturating_sub(is.counters[counter]))
+                .sum()
+        };
+        Self {
+            using: using(now, &choices),
+            choices,
+            broken: broken(now),
+            credits: credits(start).saturating_sub(credits(now)),
+            clicks: start.own.clicks.saturating_sub(now.own.clicks),
+            virus: spent(Counter::Virus),
+            power: spent(Counter::Power),
+            trashed: start
+                .rig
+                .iter()
+                .filter(|card| still_there(card).is_none())
+                .map(|card| card.card.id)
+                .collect(),
+        }
+    }
+
+    /// The smaller, the cheaper: what is hardest to get back comes first.
+    fn price(&self) -> (usize, u32, u32, u32) {
+        let counters = self.virus + self.power;
+        (self.trashed.len(), self.clicks, self.credits, counters)
+    }
+
+    /// Whether another plan is no better than this one in any way.
+    fn beats(&self, other: &Self) -> bool {
+        let mut broken = self.broken.iter().zip(&other.broken);
+        broken.all(|(this, other)| *this || !*other)
+            && self.credits <= other.credits
+            && self.clicks <= other.clicks
+            && self.virus <= other.virus
+            && self.power <= other.power
+            && self.trashed.iter().all(|card| other.trashed.contains(card))
+    }
 }
 
 /// More positions than any encounter with the starter decks reaches.
@@ -35,13 +88,15 @@ pub fn plans(game: &Game) -> Vec<Plan> {
     if !deciding(game, &view) {
         return Vec::new();
     }
-    let start = resources(&view);
+    let start = view.clone();
     let nothing = Plan {
         choices: vec![Choice::Pass],
         broken: broken(&view),
         credits: 0,
         clicks: 0,
         virus: 0,
+        power: 0,
+        trashed: Vec::new(),
         using: Vec::new(),
     };
     let mut found: Vec<Plan> = Vec::new();
@@ -52,17 +107,9 @@ pub fn plans(game: &Game) -> Vec<Plan> {
             continue;
         };
         if decision.kind == DecisionKind::Window && !choices.is_empty() {
-            let left = resources(&view);
             let mut choices: Vec<Choice> = choices.clone();
             choices.push(Choice::Pass);
-            found.push(Plan {
-                using: using(&view, &choices),
-                choices,
-                broken: broken(&view),
-                credits: start.credits.saturating_sub(left.credits),
-                clicks: start.clicks - left.clicks,
-                virus: start.virus - left.virus,
-            });
+            found.push(Plan::so_far(&start, &view, choices));
         }
         if seen.len() > MOST_POSITIONS {
             break;
@@ -85,7 +132,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
             if let Some(over) = events.iter().position(ends_encounter) {
                 let mut choices = choices.clone();
                 choices.push(choice);
-                found.push(last_plan(&view, choices, &events[..over], start));
+                found.push(last_plan(&start, &view, choices, &events[..over]));
                 continue;
             }
             let view = next.view(Side::Runner);
@@ -102,13 +149,13 @@ pub fn plans(game: &Game) -> Vec<Plan> {
     found.retain(|plan| plan.broken != nothing.broken && !ends(plan));
     let mut best: Vec<Plan> = Vec::new();
     for plan in found {
-        if !best.iter().any(|other| beats(other, &plan)) {
-            best.retain(|other| !beats(&plan, other));
+        if !best.iter().any(|other| other.beats(&plan)) {
+            best.retain(|other| !plan.beats(other));
             best.push(plan);
         }
     }
     let unbroken = |plan: &Plan| plan.broken.iter().filter(|b| !**b).count();
-    best.sort_by_key(|plan| (unbroken(plan), plan.clicks, plan.credits, plan.virus));
+    best.sort_by_key(|plan| (unbroken(plan), plan.price()));
     best.push(nothing);
     best
 }
@@ -123,16 +170,14 @@ const fn ends_encounter(event: &Event) -> bool {
 
 /// A plan whose last choice left the Runner nothing more to use, so that the
 /// game went straight on. `events` are what that choice did before it did.
-fn last_plan(view: &View, choices: Vec<Choice>, events: &[Event], start: Resources) -> Plan {
-    let left = resources(view);
-    let mut plan = Plan {
-        using: using(view, &choices),
-        choices,
-        broken: broken(view),
-        credits: start.credits.saturating_sub(left.credits),
-        clicks: start.clicks - left.clicks,
-        virus: start.virus - left.virus,
-    };
+fn last_plan(start: &View, view: &View, choices: Vec<Choice>, events: &[Event]) -> Plan {
+    let last = choices.last().copied();
+    let mut plan = Plan::so_far(start, view, choices);
+    if let Some(Choice::UsePaid { card, ability }) = last
+        && gives_up_itself(view, card, ability)
+    {
+        plan.trashed.push(card);
+    }
     for event in events {
         match event {
             Event::SubroutineBroken { index, .. } => plan.broken[*index] = true,
@@ -155,6 +200,11 @@ fn last_plan(view: &View, choices: Vec<Choice>, events: &[Event], start: Resourc
                 amount,
                 ..
             } => plan.virus += amount,
+            Event::CountersSpent {
+                counter: Counter::Power,
+                amount,
+                ..
+            } => plan.power += amount,
             _ => {}
         }
     }
@@ -228,7 +278,7 @@ fn breaks_all(game: &Game) -> Option<Plan> {
     plans(game)
         .into_iter()
         .filter(|plan| plan.broken.iter().all(|broken| *broken))
-        .min_by_key(|plan| (plan.clicks, plan.credits, plan.virus))
+        .min_by_key(Plan::price)
 }
 
 /// The choice that lets a run go on without doing anything, for either side.
@@ -386,11 +436,6 @@ fn breaks(view: &View, def: &CardDef, ice: &InstalledView) -> bool {
     })
 }
 
-fn beats(a: &Plan, b: &Plan) -> bool {
-    let covers = a.broken.iter().zip(&b.broken).all(|(a, b)| *a || !*b);
-    covers && a.credits <= b.credits && a.clicks <= b.clicks && a.virus <= b.virus
-}
-
 fn broken(view: &View) -> Vec<bool> {
     let encounter = view.run.as_ref().and_then(|run| run.encounter.as_ref());
     encounter
@@ -398,24 +443,20 @@ fn broken(view: &View) -> Vec<bool> {
         .unwrap_or_default()
 }
 
-/// What the Runner can spend on breaking ice.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Resources {
-    credits: u32,
-    clicks: u32,
-    virus: u32,
+/// Everything there is to spend on breaking ice, whatever it is good for.
+pub fn credits(view: &View) -> u32 {
+    view.funds + reading::kept_for(view, |_| true)
 }
 
-fn resources(view: &View) -> Resources {
-    Resources {
-        credits: view.funds,
-        clicks: view.own.clicks,
-        virus: view
-            .rig
-            .iter()
-            .map(|installed| installed.counters[Counter::Virus])
-            .sum(),
-    }
+/// Whether a card in the rig is trashed to use it like this.
+fn gives_up_itself(view: &View, card: ObjectId, ability: usize) -> bool {
+    let installed = view.rig.iter().find(|i| i.card.id == card);
+    let known = installed.and_then(|installed| installed.card.known);
+    known
+        .and_then(|card| card.def.abilities.get(ability))
+        .is_some_and(|ability| {
+            matches!(ability, Ability::Paid { costs, .. } if costs.contains(&Cost::TrashThis))
+        })
 }
 
 fn using(view: &View, choices: &[Choice]) -> Vec<(ObjectId, Option<u32>)> {
@@ -433,9 +474,9 @@ fn using(view: &View, choices: &[Choice]) -> Vec<(ObjectId, Option<u32>)> {
 
 type PositionKey = (
     Option<Choice>,
-    Resources,
+    (u32, u32),
     Vec<bool>,
-    Vec<(Option<u32>, u32)>,
+    Vec<(ObjectId, Option<u32>, u32, u32)>,
     Vec<Choice>,
 );
 
@@ -449,10 +490,14 @@ fn position_key(game: &Game, view: &View, choices: &[Choice]) -> PositionKey {
     let with = breaking.and_then(|_| used.find(|c| matches!(c, Choice::UsePaid { .. })));
     (
         with,
-        resources(view),
+        (credits(view), view.own.clicks),
         broken(view),
         ice.chain(&view.rig)
-            .map(|installed| (installed.strength, installed.counters[Counter::Virus]))
+            .map(|installed| {
+                let counters = &installed.counters;
+                let (virus, power) = (counters[Counter::Virus], counters[Counter::Power]);
+                (installed.card.id, installed.strength, virus, power)
+            })
             .collect(),
         options.unwrap_or_default(),
     )

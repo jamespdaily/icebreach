@@ -414,6 +414,9 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
             Moment::Other => ask("Use something?", String::new()),
         };
     }
+    if let Some(payment) = decision.paying {
+        return super::pay_with_what(payment);
+    }
     match decision.kind {
         DecisionKind::Action => ask(
             &match view.own.clicks {
@@ -496,7 +499,6 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
                 runner_has(view)
             ),
         ),
-        DecisionKind::Target if effect.is_none() => ask("Choose a card", String::new()),
         DecisionKind::Target if picks_to(decision, Do::Swap) => {
             ask("Swap two pieces of ice", "Choose both of them.".to_owned())
         }
@@ -529,18 +531,24 @@ fn could_break(game: &Game, view: &View, ice: ObjectId) -> String {
         .collect();
     let costs: Vec<_> = super::plan_costs(&plan)
         .into_iter()
-        .map(|(amount, unit)| match unit {
-            "virus" => count(amount as usize, "virus counter"),
-            unit => count(amount as usize, unit),
-        })
+        .map(|(amount, unit)| count(amount as usize, unit.name()))
         .collect();
     let costs: Vec<_> = costs.iter().map(String::as_str).collect();
+    let price = match &costs[..] {
+        [] => String::new(),
+        costs => format!(" for {}", show::list(costs)),
+    };
+    let gone = plan.trashed.iter().filter_map(|card| find(view, *card));
+    let gone = match &gone.map(|def| def.title).collect::<Vec<_>>()[..] {
+        [] => String::new(),
+        gone => format!(", trashing {}", show::list(gone)),
+    };
     let who = if with.is_empty() {
         "They".to_owned()
     } else {
         show::list(&with)
     };
-    format!("{who} can break it for {}.", show::list(&costs))
+    format!("{who} can break it{price}{gone}.")
 }
 
 /// What the Runner has to spend.

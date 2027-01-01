@@ -1,7 +1,7 @@
 //! How a run goes, step by step [6.9], and what cards do during one.
 
 use super::effects::Context;
-use super::{Frame, Owed, Pending, Position, WindowKind};
+use super::{Frame, Pending, Position, WindowKind};
 use crate::ability::{Change, Constant, Do, Filter, Scope, Timing, Zone};
 use crate::happening::Happening;
 use crate::ongoing::Spending;
@@ -9,8 +9,8 @@ use crate::past::Span;
 use crate::refusal::{Refusal, ensure};
 use crate::run::{Accessed, AccessedFrom, Encounter, Promise, RunPlan};
 use crate::{
-    Ability, Candidate, Card, Choice, Cost, Counter, DecisionKind, Effect, Event, ObjectId,
-    RunCost, ServerId, Side,
+    Ability, Candidate, Card, Choice, Cost, DecisionKind, Effect, Event, ObjectId, RunCost,
+    ServerId, Side,
 };
 
 /// The steps of a run. Paid ability windows where the Corp cannot rez and
@@ -889,69 +889,6 @@ impl Position {
                 && only_by.is_none_or(|subtype| card.def.is(subtype))
                 && (*effect != Effect::BreakOnHost || state.host_of(card.id) == Some(ice.id)),
         )
-    }
-
-    /// Lets a player split a cost between their pool and cards with credits for
-    /// it, such as Overclock, one card at a time. They are asked only if there
-    /// is more than one way to.
-    pub(super) fn pay_step(&mut self, owed: Owed, events: &mut Vec<Event>) {
-        let Owed {
-            side,
-            amount,
-            spending,
-            ref settled,
-            ..
-        } = owed;
-        let mut purses = self.state.purses(side, spending);
-        purses.retain(|(card, _)| !settled.contains(card));
-        let Some(&(card, credits)) = purses.first() else {
-            let on = spending.told(side);
-            self.state.spend_credits(side, amount, on, events);
-            return;
-        };
-        let elsewhere: u32 = purses.iter().skip(1).map(|(_, credits)| credits).sum();
-        let elsewhere = elsewhere + self.state.pool_for(side, spending);
-        let least = amount.saturating_sub(elsewhere);
-        let most = amount.min(credits);
-        if least == most {
-            self.pay_from(owed, card, most, events);
-        } else {
-            self.frames.push(Frame::Pay(owed));
-            let options = (least..=most).rev();
-            let options = options.map(|credits| Choice::PayFromCard { card, credits });
-            self.ask(side, DecisionKind::SplitPayment, options.collect());
-        }
-    }
-
-    /// Pays this much of what is owed from one card, and goes on to the rest.
-    pub(super) fn pay_from(
-        &mut self,
-        mut owed: Owed,
-        card: ObjectId,
-        credits: u32,
-        events: &mut Vec<Event>,
-    ) {
-        let on = owed.spending.told(owed.side);
-        owed.amount -= credits;
-        owed.settled.push(card);
-        // Whatever this sets off waits until all of it is paid.
-        if credits > 0
-            && !std::mem::replace(&mut owed.from_cards, true)
-            && let Some(run) = &self.state.run
-        {
-            self.announce(Happening::SpentFromCards(run.server));
-        }
-        let installed = self.state.find_installed(card).filter(|_| credits > 0);
-        if let Some(from) = installed.map(|installed| installed.card) {
-            self.announce(Happening::SpentFromInstalled(from));
-            self.note_use(from);
-        }
-        self.frames.push(Frame::Pay(owed));
-        if credits > 0
-            && let Some(emptied) = self.state.spend_hosted(card, credits, on, events)
-        {
-            self.announce(Happening::Emptied(emptied, Counter::Credit));
-        }
     }
 
     /// Breaks a subroutine with this card, for this many credits more than the

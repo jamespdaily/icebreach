@@ -33,6 +33,8 @@ pub struct Decision {
     pub options: Vec<Choice>,
     /// The instruction that asks for it, if a card does.
     pub asked_by: Option<Instruction>,
+    /// What it pays for, if the answer is a card to pay with.
+    pub paying: Option<Payment>,
     /// The abilities that wait, when the question is which happens next. Never
     /// two of one card.
     pub waiting: Vec<Waiting>,
@@ -45,6 +47,15 @@ pub struct Waiting {
     pub card: Card,
     /// What it does.
     pub effects: &'static [Effect],
+}
+
+/// A cost that a card asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Payment {
+    /// The card it is on.
+    pub card: Card,
+    /// What it takes.
+    pub cost: Cost,
 }
 
 /// An instruction being carried out.

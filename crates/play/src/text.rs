@@ -451,6 +451,22 @@ pub fn cost(cost: Cost) -> String {
     }
 }
 
+/// What a player who pays this with one of several cards is asked.
+pub fn pick_to_pay(cost: Cost) -> &'static str {
+    match cost {
+        Cost::TrashResource => "Trash which resource?",
+        Cost::TrashProgram => "Trash which program?",
+        Cost::TrashAnother => "Trash which of your cards?",
+        Cost::TakeBackGear => "Add which card to your grip?",
+        Cost::VirusCounters(_) => "Remove a virus counter from which card?",
+        Cost::HostFacedown(_) => "Host which card?",
+        Cost::ReturnHosted(_) => "Return which card to HQ?",
+        Cost::DerezOther(_) => "Derez which piece of ice?",
+        Cost::TrashWhereAttacked(_) => "Trash which rezzed card?",
+        _ => "Pay with which card?",
+    }
+}
+
 /// The same text with a capital letter to begin with.
 pub fn sentence(text: &str) -> String {
     let mut letters = text.chars();
@@ -762,6 +778,22 @@ pub const fn deck_of(side: Side) -> &'static str {
     }
 }
 
+/// What the Runner calls this player's hand.
+pub const fn hand_of(side: Side) -> &'static str {
+    match side {
+        Side::Corp => "HQ",
+        Side::Runner => "your grip",
+    }
+}
+
+/// What the Runner calls this player's discard pile.
+pub const fn discard_of(side: Side) -> &'static str {
+    match side {
+        Side::Corp => "Archives",
+        Side::Runner => "your heap",
+    }
+}
+
 /// "card of R&D", "3 cards of your stack".
 fn top_of(cards: Amount, deck: Side) -> String {
     let deck = deck_of(deck);
@@ -807,6 +839,11 @@ fn kinds(cards: usize, like: &Filter) -> String {
         Filter::Hardware => format!("{cards} pieces of hardware"),
         like => count(cards, &bare(like)),
     }
+}
+
+/// "programs", for any number of them.
+pub fn several(like: &Filter) -> String {
+    kinds(2, like).split_off(2)
 }
 
 const fn kind_of_ice(kind: IceKind) -> &'static str {

@@ -844,7 +844,7 @@ impl Table {
                 self.show = first;
                 (1.0 + 0.5 * beat.amount as f32).min(3.0)
             }
-            (BeatKind::Removed, _) => 0.8,
+            (BeatKind::Removed | BeatKind::Derezzed, _) => 0.8,
             (BeatKind::ShuffledIn, false) => {
                 self.show = first;
                 1.2

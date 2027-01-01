@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use icebreach_engine::{DamageKind, DecisionKind, Side, cards};
-use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, title};
+use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, Unit, title};
 use icebreach_play::text::{count, damage, numbers_line, type_line};
 
 use crate::cards::{Card, CardArt, Glide, Hovered};
@@ -226,7 +226,9 @@ impl Letters {
                     "trash" => &self.trash,
                     "recurring-credit" => &self.recurring,
                     "link" => &self.link,
-                    unit => self.unit(unit),
+                    "click" => &self.click,
+                    "virus" => &self.virus,
+                    _ => &self.credit,
                 };
                 word.spawn(self.symbol(image, SIZE.px(), INK));
             }
@@ -283,13 +285,13 @@ impl Letters {
     pub fn costs(
         &self,
         row: &mut ChildSpawnerCommands,
-        costs: &[(u32, &str)],
+        costs: &[(u32, Unit)],
         size: Size,
         colour: Color,
     ) {
         for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
             row.spawn(self.text(&count.to_string(), size, colour));
-            row.spawn(self.symbol(self.unit(unit), size.px() * 0.9, colour));
+            self.unit(row, *unit, size.px() * 0.9, colour);
         }
     }
 
@@ -310,12 +312,19 @@ impl Letters {
         }
     }
 
-    fn unit(&self, unit: &str) -> &Handle<Image> {
-        match unit {
-            "click" => &self.click,
-            "virus" => &self.virus,
-            _ => &self.credit,
-        }
+    /// What a price is counted in, after the number.
+    fn unit(&self, row: &mut ChildSpawnerCommands, unit: Unit, size: f32, colour: Color) {
+        let symbol = match unit {
+            Unit::Credit => &self.credit,
+            Unit::Click => &self.click,
+            Unit::Virus => &self.virus,
+            // The game has no symbol for these.
+            Unit::Power => {
+                row.spawn(self.text("power", Size::Small, colour));
+                return;
+            }
+        };
+        row.spawn(self.symbol(symbol, size, colour));
     }
 }
 
@@ -650,7 +659,7 @@ fn on_cards(commands: &mut Commands, table: &Table, l: &Letters) {
     let on_ice = ice().map(|piece| {
         let note = piece.note.clone();
         let advancement = counted(piece.advancement);
-        (&piece.id, 0, advancement, piece.virus, 0, note)
+        (&piece.id, 0, advancement, piece.virus, piece.power, note)
     });
     let in_reach = |card: &&CardShown| {
         let protected = |server: &ServerShown| {
@@ -838,12 +847,15 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
                         row.spawn(side_by_side(3.0, Node::default()))
                             .with_children(|counters| {
                                 for (count, symbol, colour) in [
-                                    (piece.advancement, &l.advancement, WARNING),
-                                    (piece.virus, &l.virus, VIRUS),
+                                    (piece.advancement, Some(&l.advancement), WARNING),
+                                    (piece.virus, Some(&l.virus), VIRUS),
+                                    (piece.power, None, POWER),
                                 ] {
                                     if count > 0 {
                                         let count = count.to_string();
-                                        counters.spawn(l.symbol(symbol, 16.0, ink(colour)));
+                                        if let Some(symbol) = symbol {
+                                            counters.spawn(l.symbol(symbol, 16.0, ink(colour)));
+                                        }
                                         counters.spawn(l.text(&count, Size::Label, ink(colour)));
                                     }
                                 }
@@ -1025,7 +1037,7 @@ pub fn look_closer(
 #[derive(Clone, PartialEq)]
 pub struct More {
     says: String,
-    costs: Vec<(u32, &'static str)>,
+    costs: Vec<(u32, Unit)>,
     detail: String,
     kind: Kind,
 }
@@ -1403,7 +1415,7 @@ pub fn forecast(
                     row.spawn(l.text(&with.join(", "), Size::Small, SOFT));
                     for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
                         row.spawn(l.text(&count.to_string(), Size::Strong, LIME));
-                        row.spawn(l.symbol(l.unit(unit), 22.0, LIME));
+                        l.unit(row, *unit, 22.0, LIME);
                     }
                 }
             });
@@ -1417,7 +1429,7 @@ pub struct Explanation;
 struct Explained {
     title: String,
     /// What it costs, and whether the Runner is short of it.
-    costs: Vec<(u32, &'static str, bool)>,
+    costs: Vec<(u32, Unit, bool)>,
     note: String,
 }
 
@@ -1475,7 +1487,7 @@ fn explained(control: Control, table: &Table) -> Explained {
         Control::Tag if scene.yours() && table.asking() == Some(DecisionKind::Action) => {
             Explained {
                 title: "Remove 1 tag".to_owned(),
-                costs: vec![(1, "click", false), (2, "credit", true)],
+                costs: vec![(1, Unit::Click, false), (2, Unit::Credit, true)],
                 note: format!("You have {}", count(scene.credits as usize, "credit")),
             }
         }
@@ -1639,7 +1651,7 @@ pub fn explain(
                     for (count, unit, short) in costs {
                         let colour = match (short, unit) {
                             (true, _) => RED,
-                            (false, "click") => light(theme.runner.clicks),
+                            (false, Unit::Click) => light(theme.runner.clicks),
                             _ => INK,
                         };
                         row.spawn((
@@ -1654,7 +1666,7 @@ pub fn explain(
                             Size::Strong,
                             colour,
                         ));
-                        row.spawn(l.symbol(l.unit(unit), 22.0, colour));
+                        l.unit(row, unit, 22.0, colour);
                     }
                 });
             if !note.is_empty() {

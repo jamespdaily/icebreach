@@ -10,6 +10,7 @@ use bevy::picking::pointer::{PointerId, PointerLocation};
 use bevy::prelude::*;
 use icebreach_engine::{DecisionKind, Side};
 use icebreach_play::Landing;
+use icebreach_play::show::Unit;
 
 use crate::cards::Card;
 use crate::game::{Pick, Playback, Table};
@@ -413,13 +414,13 @@ pub fn draw_slots(
             Transform::from_translation(at(slot.at.x, slot.at.y, 0.16)),
         ));
         let costs = &table.options()[landing.option].costs;
-        let credits = costs.iter().find(|(_, unit)| *unit == "credit");
+        let credits = costs.iter().find(|(_, unit)| *unit == Unit::Credit);
         // While the card is there, it goes under it.
         let below = if will { slot.size.y / 2.0 + 0.2 } else { 0.0 };
         label(&mut commands, slot.at - Vec2::Y * below).with_children(|row| {
             let ink = if will { LIME } else { INK };
             match credits.filter(|(credits, _)| *credits > 0) {
-                Some((credits, unit)) => l.costs(row, &[(*credits, unit)], Size::Strong, ink),
+                Some((credits, unit)) => l.costs(row, &[(*credits, *unit)], Size::Strong, ink),
                 None => drop(row.spawn(l.text("Free", Size::Words, ink))),
             }
         });
