@@ -314,7 +314,7 @@ impl View {
             bad_publicity: state.bad_publicity,
             funds: state.funds(Side::Runner, Spending::Other),
             scored_this_turn: state.points_scored_this_turn(),
-            mark: state.mark,
+            mark: state.this_turn.mark,
             chosen_servers: state.chosen_servers.clone(),
             hosted: state
                 .hosted

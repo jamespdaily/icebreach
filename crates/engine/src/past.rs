@@ -69,15 +69,15 @@ impl State {
     /// What happened then, oldest first.
     pub fn past(&self, span: Span) -> &[Happening] {
         match span {
-            Span::ThisTurn => &self.history,
+            Span::ThisTurn => &self.this_turn.history,
             Span::RunnersLastTurn => &self.runners_last_turn,
             Span::ThisRun => {
                 let began = |happening: &Happening| matches!(happening, Happening::RunBegan(_));
                 let ended = |happening: &Happening| matches!(happening, Happening::RunEnded { .. });
-                let Some(start) = self.history.iter().rposition(began) else {
+                let Some(start) = self.this_turn.history.iter().rposition(began) else {
                     return &[];
                 };
-                let run = &self.history[start + 1..];
+                let run = &self.this_turn.history[start + 1..];
                 let end = run.iter().position(ended);
                 &run[..end.unwrap_or(run.len())]
             }

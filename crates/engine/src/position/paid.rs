@@ -133,7 +133,7 @@ impl Position {
             }
             let key = (card.id, index);
             let limit = match limit {
-                Limit::OncePerTurn => Some((&state.used, Often::OncePerTurn)),
+                Limit::OncePerTurn => Some((&state.this_turn.used, Often::OncePerTurn)),
                 Limit::OncePerRun => Some((&state.used_this_run, Often::OncePerRun)),
                 Limit::OncePerEncounter => {
                     Some((&state.used_this_encounter, Often::OncePerEncounter))
@@ -175,7 +175,7 @@ impl Position {
         };
         let costs = self.state.discounted(costs, cheaper.as_ref(), id);
         match limit {
-            Limit::OncePerTurn => self.state.used.push((id, index)),
+            Limit::OncePerTurn => self.state.this_turn.used.push((id, index)),
             Limit::OncePerRun => self.state.used_this_run.push((id, index)),
             Limit::OncePerEncounter => self.state.used_this_encounter.push((id, index)),
             Limit::None | Limit::FirstEachTurn | Limit::FirstEachRun => {}

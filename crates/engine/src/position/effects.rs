@@ -74,12 +74,16 @@ impl Position {
                 let waiting_for = |what| triggers.iter().any(|t| state.sets_off(t, what, source));
                 let allowed = || match limit {
                     Limit::None => true,
-                    Limit::FirstEachTurn => !state.history.iter().any(|past| waiting_for(*past)),
+                    Limit::FirstEachTurn => !state
+                        .this_turn
+                        .history
+                        .iter()
+                        .any(|past| waiting_for(*past)),
                     Limit::FirstEachRun => {
                         let mut past = state.past(Span::ThisRun).iter();
                         state.run.is_some() && !past.any(|past| waiting_for(*past))
                     }
-                    Limit::OncePerTurn => !state.used.contains(&(source.id, index)),
+                    Limit::OncePerTurn => !state.this_turn.used.contains(&(source.id, index)),
                     Limit::OncePerRun => !state.used_this_run.contains(&(source.id, index)),
                     Limit::OncePerEncounter => {
                         !state.used_this_encounter.contains(&(source.id, index))
@@ -124,7 +128,7 @@ impl Position {
                 .any(|heard| heard.once && std::ptr::eq(*heard, watch))
         };
         self.state.watching.retain(|(_, watch)| !spent(*watch));
-        self.state.history.push(happening);
+        self.state.this_turn.history.push(happening);
         set_off
     }
 
@@ -281,11 +285,11 @@ impl Position {
             }
             Effect::CannotScore(which) => {
                 let card = self.which(*which, context);
-                self.state.unscorable.extend(card);
+                self.state.this_turn.unscorable.extend(card);
             }
             Effect::CannotRez(which) => {
                 let card = self.which(*which, context);
-                self.state.unrezzable.extend(card);
+                self.state.this_turn.unrezzable.extend(card);
             }
             Effect::MayScore(which) => {
                 let card = self.which(*which, context);
@@ -297,7 +301,7 @@ impl Position {
                     self.ask_for(source, effect, side, DecisionKind::Score, options);
                 }
             }
-            Effect::SkipDiscard => self.state.skips_discard = true,
+            Effect::SkipDiscard => self.state.this_turn.skips_discard = true,
             Effect::Repeat(times, effects) => {
                 for _ in 0..self.amount(*times, context) {
                     self.resolve(context, effects);
@@ -1064,8 +1068,8 @@ impl Position {
             return;
         }
         let drew = |happening: &Happening| matches!(happening, Happening::Drew);
-        let first = !self.state.history.iter().any(drew);
-        self.state.history.push(Happening::Drew);
+        let first = !self.state.this_turn.history.iter().any(drew);
+        self.state.this_turn.history.push(Happening::Drew);
         self.frames.push(Frame::Draw(cards));
         if !first {
             return;
@@ -1089,7 +1093,7 @@ impl Position {
         let counters = if installed {
             self.state.counters_mut(source.id)
         } else {
-            let mut departed = self.state.departed.iter_mut();
+            let mut departed = self.state.this_turn.departed.iter_mut();
             let last = departed.find(|(id, ..)| *id == source.id);
             last.map(|(_, counters, _)| counters)
         };

@@ -19,7 +19,7 @@ impl Position {
             Some(Frame::Turn(_, TurnStep::AfterAction))
         ) && !matches!(choice, Choice::Trash(_))
         {
-            self.state.actions.push(choice);
+            self.state.this_turn.actions.push(choice);
         }
         match choice {
             Choice::Keep | Choice::EndTurn => {}
@@ -90,7 +90,7 @@ impl Position {
                 let Ability::Action { costs, effects, .. } = &card.def.abilities[ability] else {
                     unreachable!("only actions are offered");
                 };
-                self.state.used.push((id, ability));
+                self.state.this_turn.used.push((id, ability));
                 let context = Context::new(side, card);
                 self.frames.push(Frame::Finished(card));
                 self.use_ability(context, effects, events);

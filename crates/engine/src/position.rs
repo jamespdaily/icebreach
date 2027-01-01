@@ -602,7 +602,7 @@ impl Position {
                     self.state.trash_from_play(side, card.id, events);
                 }
                 if card.def.is(Subtype::Terminal) {
-                    self.state.action_phase_over = true;
+                    self.state.this_turn.action_phase_over = true;
                 }
                 self.announce(Happening::Finished(card));
             }

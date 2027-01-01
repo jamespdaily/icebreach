@@ -47,27 +47,27 @@ impl Position {
                 self.state.draw(side, 1, events);
                 (TurnStep::BeforeAction, None)
             }
-            TurnStep::BeforeAction if self.state.action_phase_over => {
+            TurnStep::BeforeAction if self.state.this_turn.action_phase_over => {
                 let left = self.state.players[side].clicks;
                 self.state.lose_clicks(side, left, events);
                 (TurnStep::ActionPhaseEnds, None)
             }
             TurnStep::BeforeAction => {
-                self.state.in_action_phase = true;
+                self.state.this_turn.in_action_phase = true;
                 (TurnStep::Action, Some(window(main)))
             }
             TurnStep::Action if self.state.players[side].clicks > 0 => {
                 self.ask(side, DecisionKind::Action, self.actions(side));
                 (TurnStep::AfterAction, None)
             }
-            TurnStep::DifferentAction if self.state.action_phase_over => {
+            TurnStep::DifferentAction if self.state.this_turn.action_phase_over => {
                 (TurnStep::BeforeAction, None)
             }
             TurnStep::DifferentAction => {
                 self.state.gain_clicks(side, 1, events);
                 let mut actions = self.actions(side);
                 actions.retain(|action| {
-                    let mut taken = self.state.actions.iter();
+                    let mut taken = self.state.this_turn.actions.iter();
                     taken.all(|taken| !is_same_action(*taken, *action))
                 });
                 if actions.is_empty() {
@@ -79,8 +79,8 @@ impl Position {
                 }
             }
             TurnStep::AfterAction => {
-                self.state.finished_action = true;
-                let taken = self.state.actions.split_last();
+                self.state.this_turn.finished_action = true;
+                let taken = self.state.this_turn.actions.split_last();
                 let times = taken.map_or(0, |(last, before)| {
                     1 + before.iter().filter(|b| is_same_action(**b, *last)).count()
                 });
@@ -94,11 +94,13 @@ impl Position {
                 (TurnStep::ActionPhaseEnds, None)
             }
             TurnStep::ActionPhaseEnds => {
-                self.state.in_action_phase = false;
+                self.state.this_turn.in_action_phase = false;
                 let pending = self.hear(Happening::ActionPhaseEnded(side));
                 (TurnStep::Discard, Some(Frame::Reaction(pending)))
             }
-            TurnStep::Discard if self.state.skips_discard => (TurnStep::AfterDiscard, None),
+            TurnStep::Discard if self.state.this_turn.skips_discard => {
+                (TurnStep::AfterDiscard, None)
+            }
             TurnStep::Discard => {
                 let Ok(limit) = usize::try_from(self.state.maximum_hand_size(side)) else {
                     self.state

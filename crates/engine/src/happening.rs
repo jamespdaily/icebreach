@@ -454,12 +454,12 @@ impl State {
             }
             Trigger::TookThreeDifferentActions => {
                 let different = |(index, action): (usize, &Choice)| {
-                    let mut before = self.actions[..index].iter();
+                    let mut before = self.this_turn.actions[..index].iter();
                     before.all(|other| !is_same_action(*other, *action))
                 };
                 matches!(happening, ActionTaken { side, .. } if yours(side))
-                    && self.actions.len() == 3
-                    && self.actions.iter().enumerate().all(different)
+                    && self.this_turn.actions.len() == 3
+                    && self.this_turn.actions.iter().enumerate().all(different)
             }
             Trigger::YouRevealed => matches!(happening, Revealed(side) if yours(side)),
             Trigger::FlippedDuringRunOn(wanted) => {
@@ -710,7 +710,12 @@ impl State {
 impl State {
     /// The server a card is in, or was in when it left play this turn.
     pub fn last_whereabouts(&self, id: ObjectId) -> Option<ServerId> {
-        let departed = || self.departed.iter().find(|(gone, ..)| *gone == id);
+        let departed = || {
+            self.this_turn
+                .departed
+                .iter()
+                .find(|(gone, ..)| *gone == id)
+        };
         self.whereabouts(id)
             .or_else(|| departed().and_then(|(.., server)| *server))
     }

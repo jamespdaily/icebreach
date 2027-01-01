@@ -519,7 +519,7 @@ impl State {
         if self.run.is_none() {
             return;
         }
-        self.history.push(Happening::SubroutineResolved);
+        self.this_turn.history.push(Happening::SubroutineResolved);
         let tallies = |card: &Card| {
             let mut constants = card.def.constants();
             constants.any(|constant| *constant == Constant::TalliesSubroutines)
@@ -1000,7 +1000,7 @@ impl State {
             .filter(|from| from.from != AccessedFrom::Root)
         {
             let was = (accessed.id, Counters::default(), Some(from.server));
-            self.departed.push(was);
+            self.this_turn.departed.push(was);
         }
         let def = self.remove_accessed();
         let card = new_object(&mut self.next_object, def);

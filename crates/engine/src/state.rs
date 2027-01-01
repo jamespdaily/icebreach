@@ -185,6 +185,36 @@ impl IndexMut<Side> for Players {
     }
 }
 
+/// What is only remembered until the turn ends. The next one begins without any
+/// of it, so whatever is added here is forgotten in time by itself.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ThisTurn {
+    /// What has happened this turn that abilities may ask about.
+    pub history: Vec<Happening>,
+    /// Abilities that have had their one use this turn, by card and place on
+    /// the card.
+    pub used: Vec<(ObjectId, usize)>,
+    /// Every action taken this turn.
+    pub actions: Vec<Choice>,
+    /// Counters that were on cards when they left play this turn, and the
+    /// servers those were in. Abilities may still ask.
+    pub departed: Vec<(ObjectId, Counters, Option<ServerId>)>,
+    /// Whether the active player has finished an action this turn.
+    pub finished_action: bool,
+    /// Whether a terminal operation has ended the action phase [5.4.3].
+    pub action_phase_over: bool,
+    /// Whether the action phase is going on.
+    pub in_action_phase: bool,
+    /// Cards that cannot be scored for the rest of the turn.
+    pub unscorable: Vec<ObjectId>,
+    /// Cards that cannot be rezzed for the rest of the turn.
+    pub unrezzable: Vec<ObjectId>,
+    /// Whether there is no discard step this turn.
+    pub skips_discard: bool,
+    /// The Runner's mark, if they have one this turn [10.11].
+    pub mark: Option<ServerId>,
+}
+
 /// The facts of a game, and the basic changes that can be made to them. Every
 /// change reports itself as an event.
 #[derive(Clone, Debug)]
@@ -219,31 +249,14 @@ pub(crate) struct State {
     pub last_encounter: Option<Encounter>,
     /// The cards accessed in Archives during that run.
     pub accessed_in_archives: Vec<&'static str>,
-    /// What has happened this turn that abilities may ask about.
-    pub history: Vec<Happening>,
+    /// What is only remembered until the turn ends.
+    pub this_turn: ThisTurn,
     /// What happened during the Runner's last turn.
     pub runners_last_turn: Arc<[Happening]>,
-    /// Abilities that have had their one use this turn, by card and place on
-    /// the card.
-    pub used: Vec<(ObjectId, usize)>,
     /// The same for abilities that have one use each run.
     pub used_this_run: Vec<(ObjectId, usize)>,
     /// The same for abilities that have one use each encounter.
     pub used_this_encounter: Vec<(ObjectId, usize)>,
-    /// Every action taken this turn.
-    pub actions: Vec<Choice>,
-    /// Whether the active player has finished an action this turn.
-    pub finished_action: bool,
-    /// Whether a terminal operation has ended the action phase [5.4.3].
-    pub action_phase_over: bool,
-    /// Whether the action phase is going on.
-    pub in_action_phase: bool,
-    /// Cards that cannot be scored for the rest of the turn.
-    pub unscorable: Vec<ObjectId>,
-    /// Cards that cannot be rezzed for the rest of the turn.
-    pub unrezzable: Vec<ObjectId>,
-    /// Whether there is no discard step this turn.
-    pub skips_discard: bool,
     /// What cards said to do when the turn ends.
     pub at_turn_end: Vec<Promise>,
     /// How many cards were last picked for something.
@@ -278,8 +291,6 @@ pub(crate) struct State {
     /// The servers that cards of the Corp's were trashed from, with those that
     /// were rezzed, which abilities have yet to hear about too.
     pub trashed_from: Vec<(ServerId, Option<Card>)>,
-    /// The Runner's mark, if they have one this turn [10.11].
-    pub mark: Option<ServerId>,
     /// Servers chosen for cards this turn, until the Runner encounters ice
     /// there.
     pub chosen_servers: Vec<(ObjectId, ServerId)>,
@@ -298,9 +309,6 @@ pub(crate) struct State {
     /// A card whose hosted cards an ability still needs though it is gone
     /// [9.5.5].
     pub set_aside_from: Option<ObjectId>,
-    /// Counters that were on cards when they left play this turn, and the
-    /// servers those were in. Abilities may still ask.
-    pub departed: Vec<(ObjectId, Counters, Option<ServerId>)>,
     /// Cards trashed in this run or breach whose persistent abilities still work, and
     /// the servers they were in [9.12.5].
     pub outlasting: Vec<(Card, ServerId)>,
@@ -383,18 +391,10 @@ impl State {
             encounter: None,
             last_encounter: None,
             accessed_in_archives: Vec::new(),
-            history: Vec::new(),
+            this_turn: ThisTurn::default(),
             runners_last_turn: Arc::default(),
-            used: Vec::new(),
             used_this_run: Vec::new(),
             used_this_encounter: Vec::new(),
-            actions: Vec::new(),
-            finished_action: false,
-            action_phase_over: false,
-            in_action_phase: false,
-            unscorable: Vec::new(),
-            unrezzable: Vec::new(),
-            skips_discard: false,
             at_turn_end: Vec::new(),
             just_picked: 0,
             agendas_picked: 0,
@@ -410,7 +410,6 @@ impl State {
             core_damaged: false,
             derezzed: Vec::new(),
             trashed_from: Vec::new(),
-            mark: None,
             chosen_servers: Vec::new(),
             chosen_cards: Vec::new(),
             blank: Vec::new(),
@@ -419,7 +418,6 @@ impl State {
             protected: Vec::new(),
             spare: 0,
             set_aside_from: None,
-            departed: Vec::new(),
             outlasting: Vec::new(),
             lasting: Vec::new(),
             forbidden: Vec::new(),
@@ -448,35 +446,25 @@ impl State {
     /// Makes a random central server the Runner's mark for the rest of the turn,
     /// unless they have one [10.11].
     pub fn identify_mark(&mut self, events: &mut Vec<Event>) {
-        if self.mark.is_none() {
+        if self.this_turn.mark.is_none() {
             let centrals = [ServerId::Hq, ServerId::Rd, ServerId::Archives];
             let server = centrals[self.rng.index(centrals.len())];
-            self.mark = Some(server);
+            self.this_turn.mark = Some(server);
             events.push(Event::Marked { server });
         }
     }
 
     /// Forgets whatever only mattered during the turn that just ended.
     pub fn begin_turn(&mut self, side: Side) {
+        let over = std::mem::take(&mut self.this_turn);
         if self.active == Side::Runner && self.turn > 0 {
-            self.runners_last_turn = std::mem::take(&mut self.history).into();
+            self.runners_last_turn = over.history.into();
         }
         self.active = side;
         self.turn += 1;
-        self.history.clear();
-        self.used.clear();
-        self.actions.clear();
-        self.departed.clear();
-        self.finished_action = false;
-        self.action_phase_over = false;
-        self.in_action_phase = false;
-        self.unscorable.clear();
-        self.unrezzable.clear();
-        self.skips_discard = false;
         for side in [Side::Corp, Side::Runner] {
             self.players[side].buried = false;
         }
-        self.mark = None;
         let lingering: Vec<ObjectId> = self.lingering().map(|card| card.id).collect();
         self.chosen_servers
             .retain(|(card, _)| lingering.contains(card));
@@ -881,8 +869,8 @@ impl State {
     /// How many cards the basic action draws now, which some cards make more.
     pub fn basic_draw(&mut self, side: Side) -> usize {
         let drew = |happening: &Happening| matches!(happening, Happening::BasicDraw);
-        let first = !self.history.iter().any(drew);
-        self.history.push(Happening::BasicDraw);
+        let first = !self.this_turn.history.iter().any(drew);
+        self.this_turn.history.push(Happening::BasicDraw);
         let larger = self.first_basic_draw(side).filter(|_| first);
         larger.unwrap_or(1)
     }
@@ -1048,7 +1036,7 @@ impl State {
                 became: Kinds::default(),
             },
         );
-        self.departed.push((old, replaced.counters, None));
+        self.this_turn.departed.push((old, replaced.counters, None));
         if let Some(run) = &mut self.run
             && run.ice == Some(old)
         {
@@ -1361,7 +1349,9 @@ impl State {
                 Some(place.remove(index))
             })
             .expect("only installed cards leave play this way");
-        self.departed.push((id, uninstalled.counters, server));
+        self.this_turn
+            .departed
+            .push((id, uninstalled.counters, server));
         let returns = self
             .constants_of(uninstalled.card)
             .any(|constant| *constant == Constant::ReturnsBadPublicity);

@@ -695,7 +695,7 @@ impl Position {
             possible
                 && like.fits(accessed, None, state.turn)
                 && self.can_pay_all(&all, Context::new(Side::Runner, *card))
-                && !(*once_per_turn && state.used.contains(&(card.id, index)))
+                && !(*once_per_turn && state.this_turn.used.contains(&(card.id, index)))
         };
         let cards = state.rig.iter().map(|installed| installed.card);
         let cards = cards.filter(|card| !state.is_blank(card.id));
@@ -718,7 +718,7 @@ impl Position {
         else {
             unreachable!("only cards with the ability are offered");
         };
-        self.state.used.push((id, index));
+        self.state.this_turn.used.push((id, index));
         let context = Context::new(Side::Runner, card);
         self.use_ability(context, then, events);
         self.note_use(card);

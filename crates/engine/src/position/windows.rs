@@ -254,7 +254,7 @@ impl Position {
             needs_card: _,
         } = self.reaction_mut().remove(index);
         if let Some(ability) = once {
-            self.state.used.push((source, ability));
+            self.state.this_turn.used.push((source, ability));
         }
         // Something mandatory is not used, but happens [9.1.6].
         if optional {

@@ -118,7 +118,7 @@ impl Position {
                 let holds = self.state.holds(condition, card.id);
                 ensure(holds, Refusal::Only(condition))?;
             }
-            let used = *once_per_turn && self.state.used.contains(&(card.id, index));
+            let used = *once_per_turn && self.state.this_turn.used.contains(&(card.id, index));
             ensure(!used, Refusal::Used(Often::OncePerTurn))?;
             // Told together with the click for the action itself.
             let more = costs.iter().map(|cost| match cost {
@@ -233,8 +233,8 @@ impl Position {
         let needs = self.state.requirement(card).ok_or(Refusal::NotNow)?;
         let has = agenda.counters[Counter::Advancement];
         ensure(needs <= has, Refusal::Advancements { needs, has })?;
-        let barred =
-            self.state.is_forbidden(Forbidden::Scoring) || self.state.unscorable.contains(&card.id);
+        let barred = self.state.is_forbidden(Forbidden::Scoring)
+            || self.state.this_turn.unscorable.contains(&card.id);
         ensure(!barred, Refusal::Barred)?;
         for constant in card.def.constants() {
             if let Constant::ScoreOnlyIf(condition) = constant {
@@ -265,7 +265,7 @@ impl Position {
             }
         }
         let advanced =
-            self.state.history.iter().any(
+            self.state.this_turn.history.iter().any(
                 |happening| matches!(happening, Happening::Advanced { card, .. } if *card == id),
             );
         let (card, excess) = self.state.score(id, events);
