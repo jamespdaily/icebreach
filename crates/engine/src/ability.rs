@@ -264,6 +264,11 @@ pub enum Counter {
     BadPublicity,
 }
 
+impl Counter {
+    /// How many kinds there are.
+    pub(crate) const KINDS: usize = Self::BadPublicity as usize + 1;
+}
+
 /// How much of something, which may depend on how the game stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Amount {
@@ -1773,15 +1778,125 @@ impl Effect {
             | Self::SetAside { then, .. }
             | Self::Trace { then, .. } => Box::new(then.iter()),
             Self::Psi { differ, same } => Box::new(differ.iter().chain(same)),
-            Self::Run(plan) => Box::new(
-                plan.at_first
-                    .iter()
-                    .chain(plan.on_ice.iter().flatten())
-                    .chain(&plan.if_successful)
-                    .chain(&plan.afterwards),
-            ),
+            Self::Run(plan) => {
+                let RunPlan {
+                    at_first,
+                    on_ice,
+                    on_last_ice,
+                    if_successful,
+                    afterwards,
+                    servers: _,
+                    optional: _,
+                    during: _,
+                    detour: _,
+                    wherever: _,
+                    holds_out: _,
+                    blanks_root: _,
+                    free: _,
+                } = plan;
+                Box::new(
+                    at_first
+                        .iter()
+                        .chain(on_ice.iter().flatten())
+                        .chain(on_last_ice)
+                        .chain(if_successful)
+                        .chain(afterwards),
+                )
+            }
             Self::Install(install) => Box::new(install.then.iter()),
-            _ => Box::new(std::iter::empty()),
+            Self::GainCredits(..)
+            | Self::LoseCredits(..)
+            | Self::Draw(..)
+            | Self::ShuffleAllIn
+            | Self::Shuffle
+            | Self::RemoveFromTop(..)
+            | Self::GainClicks(..)
+            | Self::LoseClicks(..)
+            | Self::ClicksNextTurn(..)
+            | Self::GiveTags(..)
+            | Self::RemoveTags(..)
+            | Self::RemoveAnyTags
+            | Self::TakeBadPublicity(..)
+            | Self::RemoveBadPublicity(..)
+            | Self::RevealGrip
+            | Self::Reveal(..)
+            | Self::RevealAtRandom(..)
+            | Self::Damage(..)
+            | Self::Place(..)
+            | Self::RemoveCounters(..)
+            | Self::TakeCredits(..)
+            | Self::Trash(..)
+            | Self::TrashFromTop(..)
+            | Self::ShuffleThisIn
+            | Self::RemoveThis
+            | Self::Derez(..)
+            | Self::Rez(..)
+            | Self::CannotScore(..)
+            | Self::CannotRez(..)
+            | Self::MayScore(..)
+            | Self::SkipDiscard
+            | Self::TrashRoot
+            | Self::BecomeKind(..)
+            | Self::Purge
+            | Self::TurnArchivesDown
+            | Self::EncounteredBecomes(..)
+            | Self::NameType(..)
+            | Self::TrashUnlessPaid(..)
+            | Self::TakeDifferentAction
+            | Self::NameCard(..)
+            | Self::StealAccessed
+            | Self::Search(..)
+            | Self::SearchToTop(..)
+            | Self::LookAtRd
+            | Self::PutOnTop(..)
+            | Self::PutOnBottom(..)
+            | Self::AddToHand(..)
+            | Self::RevealLookedAt
+            | Self::TakeLookedAt
+            | Self::TakeFromTop(..)
+            | Self::MayPlay(..)
+            | Self::MayRez(..)
+            | Self::RezIt
+            | Self::MoveToServerOf(..)
+            | Self::MoveToAnotherRoot
+            | Self::MoveToOutermost
+            | Self::HostFromHq
+            | Self::HostFromTop
+            | Self::TrashHosted
+            | Self::ShuffleHostedIn
+            | Self::Flip
+            | Self::SetOtherSide(..)
+            | Self::AddToScoreArea(..)
+            | Self::Win(..)
+            | Self::TrashFromHq(..)
+            | Self::TrashFromHqAtRandom(..)
+            | Self::Sabotage(..)
+            | Self::Change(..)
+            | Self::Forbid(..)
+            | Self::AccessMore(..)
+            | Self::AccessHq
+            | Self::Breach(..)
+            | Self::InsteadOfBreach
+            | Self::BreachInstead(..)
+            | Self::AccessOnly(..)
+            | Self::CannotAccess(..)
+            | Self::EncounterIce(..)
+            | Self::EncounterAgain
+            | Self::TrashEncountered
+            | Self::Bypass
+            | Self::EndRun
+            | Self::MoveRunner(..)
+            | Self::ResolveSubroutine(..)
+            | Self::ResolveOn { .. }
+            | Self::TrashToResolve
+            | Self::LimitBreaks
+            | Self::IdentifyMark
+            | Self::ChooseServer { .. }
+            | Self::TurnHostedUp
+            | Self::MayJackOut
+            | Self::BackToOutermost
+            | Self::Break { .. }
+            | Self::BreakOnHost => Box::new(std::iter::empty()),
         };
         Box::new(std::iter::once(self).chain(inside.flat_map(Self::all)))
     }

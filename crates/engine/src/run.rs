@@ -1054,6 +1054,15 @@ impl State {
         }
     }
 
+    /// The Runner is done accessing cards. What they trashed stops working now
+    /// if there is no run that it could go on working for.
+    pub fn end_breach(&mut self) {
+        self.breach = None;
+        if self.run.is_none() {
+            self.outlasting.clear();
+        }
+    }
+
     /// Finishes the run and returns it.
     pub fn end_run(&mut self, events: &mut Vec<Event>) -> Run {
         self.end_encounter();

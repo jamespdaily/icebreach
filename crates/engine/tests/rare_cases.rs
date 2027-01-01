@@ -3,10 +3,11 @@
 mod common;
 
 use common::{
-    ARCHIVES, FIRST, HQ, NEW, RD, RIG, RUNNER, accessed, act, action_on, choose, credits, damage,
-    facing, hand_size, in_hand, install, installed, kind, least, meet, offers, on_card, paid, play,
-    quietly, ready_to_act, rez, run, run_through, runner_turn, save_up, score_one, strength,
-    succeeded, table, table_for, tags, through, until_offered,
+    ARCHIVES, FIRST, HQ, NEW, RD, RIG, RUNNER, accessed, act, action_on, choose, corp_deck,
+    credits, damage, facing, hand_size, in_hand, install, installed, kind, least, meet,
+    next_action, offers, on_card, paid, play, quietly, ready_to_act, rez, run, run_through,
+    runner_deck, runner_turn, save_up, score_one, started_with, strength, succeeded, table,
+    table_for, tags, through, until_offered,
 };
 use icebreach_engine::{
     Choice, Counter, DecisionKind, Deck, Destination, Event, Game, ObjectId, ServerId, Side,
@@ -480,4 +481,37 @@ fn touch_ups_shuffles_the_stack_whatever_is_picked() {
     choose(&mut game, Choice::Option(0));
     let events = choose(&mut game, Choice::Pass);
     assert!(shuffled(&events, Side::Runner));
+}
+
+/// A card whose ability outlives it does so for the rest of the run [9.12.5].
+/// Without one that is when the breach is over.
+#[test]
+fn a_trashed_upgrade_is_forgotten_after_a_breach_outside_a_run() {
+    let mut game = started_with(
+        corp_deck("amaze_amusements", 20).with("offworld_office", 20),
+        runner_deck("cataloguer", 10).with("sure_gamble", 30),
+        &["amaze_amusements", "cataloguer", "sure_gamble"],
+    );
+    let amaze = install(&mut game, "amaze_amusements", RD);
+    next_action(&mut game, Side::Runner);
+    play(&mut game, "sure_gamble");
+    let list = install(&mut game, "cataloguer", RIG);
+    run_through(
+        &mut game,
+        ServerId::Rd,
+        &[Choice::Trigger(list), Choice::Rez(amaze)],
+    );
+    act(&mut game, list);
+    through(&mut game, &[Choice::TrashAccessed]);
+    assert!(installed(&game, amaze).is_none(), "it was trashed");
+    let before = tags(&game);
+    // The Corp draws until there is an agenda on top of R&D.
+    loop {
+        next_action(&mut game, Side::Runner);
+        let events = run_through(&mut game, ServerId::Rd, &[]);
+        if events.iter().any(|e| matches!(e, Event::Stolen { .. })) {
+            break;
+        }
+    }
+    assert_eq!(tags(&game), before);
 }

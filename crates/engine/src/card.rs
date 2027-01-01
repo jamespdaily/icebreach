@@ -224,6 +224,11 @@ pub enum IceKind {
     Other,
 }
 
+impl IceKind {
+    /// How many there are.
+    pub(crate) const KINDS: usize = Self::Other as usize + 1;
+}
+
 impl Subtype {
     /// The kind of ice that has this subtype, if it makes one.
     pub(crate) const fn ice_kind(self) -> Option<IceKind> {

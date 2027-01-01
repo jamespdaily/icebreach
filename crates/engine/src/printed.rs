@@ -5,22 +5,13 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
+use crate::cards::PRINTED;
 use crate::{CardType, Faction, IceKind, Side, Subtype};
 
-static ALL: LazyLock<Vec<Printed>> = LazyLock::new(|| {
-    let sets = [
-        include_str!("../data/system_gateway.json"),
-        include_str!("../data/elevation.json"),
-        include_str!("../data/vantage_point.json"),
-        include_str!("../data/rebellion_without_rehearsal.json"),
-        include_str!("../data/the_automata_initiative.json"),
-        include_str!("../data/parhelion.json"),
-        include_str!("../data/midnight_sun.json"),
-        include_str!("../data/uprising.json"),
-        include_str!("../data/downfall.json"),
-    ];
-    let cards = |set| -> Vec<Printed> { serde_json::from_str(set).expect("the data is sound") };
-    sets.into_iter().flat_map(cards).collect()
+pub(crate) static ALL: LazyLock<Vec<Printed>> = LazyLock::new(|| {
+    let cards =
+        |set: &&str| -> Vec<Printed> { serde_json::from_str(set).expect("the data is sound") };
+    PRINTED.iter().flat_map(cards).collect()
 });
 
 /// The printed facts of one card. A fact is there only if the card has it.

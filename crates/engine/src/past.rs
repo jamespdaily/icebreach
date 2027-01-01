@@ -3,7 +3,7 @@
 use crate::ability::Filter;
 use crate::happening::Happening;
 use crate::state::{State, Whence};
-use crate::{ObjectId, Servers, Side};
+use crate::{Card, ObjectId, Servers, Side};
 
 /// A stretch of the game that is over, or still going on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,50 +98,73 @@ impl State {
     }
 
     fn is_deed(&self, deed: &Deed, happening: Happening, source: ObjectId) -> bool {
-        match (deed, happening) {
-            (Deed::Played(like), Happening::Played(card))
-            | (Deed::Installed(like), Happening::Installed { card, .. })
-            | (Deed::Rezzed(like), Happening::Rezzed { card, .. })
-            | (
-                Deed::RigTrashed(like),
-                Happening::Tossed {
-                    card,
-                    from: Whence::Rig,
-                    ..
-                },
-            ) => like.fits(card, None, self.turn),
-            (Deed::InstalledFromThis, Happening::Installed { from_host, .. }) => {
-                from_host == Some(source)
+        let fits = |like: &Filter, card: Card| like.fits(card, None, self.turn);
+        match deed {
+            Deed::Played(like) => matches!(happening, Happening::Played(card) if fits(like, card)),
+            Deed::Installed(like) => {
+                matches!(happening, Happening::Installed { card, .. } if fits(like, card))
             }
-            (Deed::RezzedThis, Happening::Rezzed { card, .. })
-            | (Deed::ScoredThis, Happening::Scored { card, .. }) => card.id == source,
-            (Deed::DerezzedIce, Happening::Derezzed(card)) => card.def.is_ice(),
-            (Deed::RanSuccessfully(servers), Happening::RunSucceeded { server, .. })
-            | (Deed::Breached(servers), Happening::Breached(server)) => {
-                self.include(*servers, server)
+            Deed::Rezzed(like) => {
+                matches!(happening, Happening::Rezzed { card, .. } if fits(like, card))
             }
-            (Deed::RanHere, Happening::RunSucceeded { server, .. }) => {
-                self.whereabouts(source) == Some(server)
+            Deed::RigTrashed(like) => matches!(
+                happening,
+                Happening::Tossed { card, from: Whence::Rig, .. } if fits(like, card)
+            ),
+            Deed::InstalledFromThis => matches!(
+                happening,
+                Happening::Installed { from_host, .. } if from_host == Some(source)
+            ),
+            Deed::RezzedThis => {
+                matches!(happening, Happening::Rezzed { card, .. } if card.id == source)
             }
-            (Deed::InstalledFromHq, Happening::CorpInstalled { from_hq: true, .. })
-            | (Deed::ScoredAfterWaiting, Happening::Scored { fresh: false, .. })
-            | (Deed::Stole | Deed::TookAgenda | Deed::Robbed, Happening::Stolen { .. })
-            | (Deed::TookAgenda, Happening::Scored { .. })
-            | (Deed::Robbed, Happening::RunnerTrashed { .. })
-            | (
-                Deed::TrashedOwn,
+            Deed::ScoredThis => {
+                matches!(happening, Happening::Scored { card, .. } if card.id == source)
+            }
+            Deed::DerezzedIce => {
+                matches!(happening, Happening::Derezzed(card) if card.def.is_ice())
+            }
+            Deed::RanSuccessfully(servers) => matches!(
+                happening,
+                Happening::RunSucceeded { server, .. } if self.include(*servers, server)
+            ),
+            Deed::Breached(servers) => {
+                matches!(happening, Happening::Breached(server) if self.include(*servers, server))
+            }
+            Deed::RanHere => matches!(
+                happening,
+                Happening::RunSucceeded { server, .. } if self.whereabouts(source) == Some(server)
+            ),
+            Deed::InstalledFromHq => {
+                matches!(happening, Happening::CorpInstalled { from_hq: true, .. })
+            }
+            Deed::ScoredAfterWaiting => matches!(happening, Happening::Scored { fresh: false, .. }),
+            Deed::Stole => matches!(happening, Happening::Stolen { .. }),
+            Deed::TookAgenda => {
+                matches!(
+                    happening,
+                    Happening::Stolen { .. } | Happening::Scored { .. }
+                )
+            }
+            Deed::Robbed => {
+                matches!(
+                    happening,
+                    Happening::Stolen { .. } | Happening::RunnerTrashed { .. }
+                )
+            }
+            Deed::TrashedOwn => matches!(
+                happening,
                 Happening::Tossed {
                     from: Whence::Rig,
                     by: Some(Side::Runner),
                     ..
-                },
-            )
-            | (Deed::PassedIce, Happening::Passed { .. })
-            | (Deed::BrokeSubroutine, Happening::SubroutineBroken { .. })
-            | (Deed::SubroutineResolved, Happening::SubroutineResolved)
-            | (Deed::Accessed, Happening::Accessed { .. })
-            | (Deed::GainedClicksInRun, Happening::ClicksGainedInRun) => true,
-            _ => false,
+                }
+            ),
+            Deed::PassedIce => matches!(happening, Happening::Passed { .. }),
+            Deed::BrokeSubroutine => matches!(happening, Happening::SubroutineBroken { .. }),
+            Deed::SubroutineResolved => matches!(happening, Happening::SubroutineResolved),
+            Deed::Accessed => matches!(happening, Happening::Accessed { .. }),
+            Deed::GainedClicksInRun => matches!(happening, Happening::ClicksGainedInRun),
         }
     }
 }

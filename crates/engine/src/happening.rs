@@ -236,7 +236,43 @@ impl Happening {
             | Self::TrashedFrom {
                 rezzed: Some(card), ..
             } => Some(card.id),
-            _ => None,
+            Self::TurnBegan(..)
+            | Self::ActionPhaseEnded(..)
+            | Self::DiscardPhaseEnded(..)
+            | Self::DiscardedDown(..)
+            | Self::BasicDraw
+            | Self::Played(..)
+            | Self::GainedCredits(..)
+            | Self::TagsTaken { .. }
+            | Self::TagsRemoved(..)
+            | Self::BadPublicityTaken
+            | Self::Purged
+            | Self::TrashedFromRd
+            | Self::ActionTaken { .. }
+            | Self::ClicksGainedInRun
+            | Self::Flipped(..)
+            | Self::DidDamage(..)
+            | Self::CoreDamaged
+            | Self::TrashedFromHand(..)
+            | Self::RunBegan(..)
+            | Self::IceApproached(..)
+            | Self::SubroutineResolved
+            | Self::SubroutineBroken { .. }
+            | Self::CorpCostRunnerInRun
+            | Self::WeakIceBroken
+            | Self::SpentFromCards(..)
+            | Self::SpentFromInstalled(..)
+            | Self::ServerApproached(..)
+            | Self::Drew
+            | Self::Revealed(..)
+            | Self::RunSucceeded { .. }
+            | Self::Breached(..)
+            | Self::ArchivesTurnedUp(..)
+            | Self::TossedUnplayed
+            | Self::UsedInRun(..)
+            | Self::RunnerTrashed { .. }
+            | Self::TrashedFrom { .. }
+            | Self::RunEnded { .. } => None,
         }
     }
 }
@@ -256,6 +292,9 @@ impl State {
     }
 
     fn is_met(&self, trigger: &Trigger, happening: Happening, source: Card) -> bool {
+        #[allow(clippy::enum_glob_use, reason = "every one of them is named below")]
+        use Happening::*;
+
         let this = |id: ObjectId| id == source.id;
         let here = |server: ServerId| self.whereabouts(source.id) == Some(server);
         let from = |agendas: Agendas, card: Card, from: ServerId| match agendas {
@@ -263,311 +302,342 @@ impl State {
             Agendas::FromHere => here(from),
             Agendas::Any => true,
         };
-        match (trigger, happening) {
-            (Trigger::Installed, Happening::Installed { card, .. })
-            | (Trigger::Rezzed, Happening::Rezzed { card, .. })
-            | (
-                Trigger::RezzedDuringRunHere,
-                Happening::Rezzed {
-                    card,
-                    run_here: true,
-                    ..
-                },
-            )
-            | (Trigger::Reached(..), Happening::Reached(card))
-            | (Trigger::Forfeited, Happening::Forfeited(card))
-            | (Trigger::Encountered, Happening::Encountered(card))
-            | (Trigger::EncounterEnded, Happening::EncounterEnded(card))
-            | (Trigger::FullyBroken, Happening::FullyBroken { ice: card, .. })
-            | (Trigger::Moved, Happening::Moved(card))
-            | (Trigger::Bypassed, Happening::Bypassed(card)) => this(card.id),
-            (Trigger::FullyBroke(kind), Happening::FullyBroken { ice, by }) => {
-                by == Some(source) && kind.is_none_or(|kind| self.is_kind(ice, kind))
+        let host_is = |ice: ObjectId| self.host_of(source.id) == Some(ice);
+        let yours = |side: Side| side == source.def.side;
+        let like = |filter: &Filter, card: Card| filter.fits(card, None, self.turn);
+        let your = |filter: &Filter, card: Card| yours(card.def.side) && like(filter, card);
+        match trigger {
+            // To this card.
+            Trigger::Installed => matches!(happening, Installed { card, .. } if this(card.id)),
+            Trigger::InstalledFromElsewhere => {
+                matches!(happening, CorpInstalled { card, from_hq: false, .. } if this(card))
             }
-            (
-                Trigger::HostFirstBroken,
-                Happening::SubroutineBroken {
-                    ice, first: true, ..
-                },
-            ) => self.host_of(source.id) == Some(ice.id),
+            Trigger::Rezzed => matches!(happening, Rezzed { card, .. } if this(card.id)),
+            Trigger::RezzedDuringRunHere => {
+                matches!(happening, Rezzed { card, run_here: true, .. } if this(card.id))
+            }
+            Trigger::Moved => matches!(happening, Moved(card) if this(card.id)),
+            Trigger::Advanced => matches!(happening, Advanced { card, .. } if this(card)),
+            Trigger::Reached(..) => matches!(happening, Reached(card) if this(card.id)),
+            Trigger::Emptied(kind) => {
+                matches!(happening, Emptied(card, last) if this(card.id) && *kind == last)
+            }
+            Trigger::Forfeited => matches!(happening, Forfeited(card) if this(card.id)),
+            Trigger::TrashedUnplayed => {
+                matches!(happening, Tossed { card, from: Whence::Unplayed, .. } if this(card.id))
+            }
+            Trigger::TrashedByRunner => {
+                matches!(happening, RunnerTrashed { rezzed: Some(card), .. } if this(card.id))
+            }
+            Trigger::Accessed => {
+                matches!(happening, Accessed { card, discarded: false, .. } if this(card))
+            }
+            Trigger::AccessedWhileInstalled => {
+                matches!(happening, Accessed { card, installed: true, .. } if this(card))
+            }
+            Trigger::AccessedAnywhere => matches!(happening, Accessed { card, .. } if this(card)),
+
+            // To this ice, or to the ice this card is on.
+            Trigger::Encountered => matches!(happening, Encountered(ice) if this(ice.id)),
+            Trigger::EncounterEnded => matches!(happening, EncounterEnded(ice) if this(ice.id)),
+            Trigger::FullyBroken => matches!(happening, FullyBroken { ice, .. } if this(ice.id)),
+            Trigger::PrintedSubroutineBroken => {
+                matches!(happening, SubroutineBroken { ice, printed: true, .. } if this(ice.id))
+            }
+            Trigger::Bypassed => matches!(happening, Bypassed(ice) if this(ice.id)),
+            Trigger::Passed => matches!(happening, Passed { ice, .. } if this(ice)),
+            Trigger::HostEncountered => matches!(happening, Encountered(ice) if host_is(ice.id)),
+            Trigger::HostRezzed => matches!(happening, Rezzed { card, .. } if host_is(card.id)),
+            Trigger::HostDerezzed => matches!(happening, Derezzed(card) if host_is(card.id)),
+            Trigger::HostPassed => matches!(happening, Passed { ice, .. } if host_is(ice)),
+            Trigger::HostFirstBroken => {
+                matches!(happening, SubroutineBroken { ice, first: true, .. } if host_is(ice.id))
+            }
+
+            // To any ice.
+            Trigger::FullyBroke(kind) => {
+                matches!(happening, FullyBroken { ice, by } if by == Some(source)
+                    && kind.is_none_or(|kind| self.is_kind(ice, kind)))
+            }
             // The ice has this ability, so it goes with its others.
-            (Trigger::IceEncounteredHere, Happening::Encountered(ice)) => {
-                self.whereabouts(ice.id).is_some_and(here) && !self.is_blank(ice.id)
+            Trigger::IceEncounteredHere => {
+                matches!(happening, Encountered(ice) if !self.is_blank(ice.id)
+                    && self.whereabouts(ice.id).is_some_and(here))
             }
-            (Trigger::TrashedHere, Happening::TrashedFrom { server, .. }) => {
-                self.last_whereabouts(source.id) == Some(server)
+            Trigger::RezzedIcePassed(kinds) => {
+                let is_one = |ice| kinds.iter().any(|kind| self.is_kind(ice, *kind));
+                matches!(happening, Passed { rezzed: Some(ice), .. } if is_one(ice))
             }
-            (Trigger::HostEncountered, Happening::Encountered(ice))
-            | (Trigger::HostRezzed, Happening::Rezzed { card: ice, .. })
-            | (Trigger::HostDerezzed, Happening::Derezzed(ice)) => {
-                self.host_of(source.id) == Some(ice.id)
+            Trigger::OutermostIceBeaten => {
+                matches!(
+                    happening,
+                    Passed {
+                        outermost: true,
+                        fully_broken: true,
+                        ..
+                    }
+                )
             }
-            (Trigger::HostPassed, Happening::Passed { ice, .. }) => {
-                self.host_of(source.id) == Some(ice)
+            Trigger::AnyIceEncountered => matches!(happening, Encountered(_)),
+            Trigger::AnyIceBypassed => matches!(happening, Bypassed(_)),
+            Trigger::WeakIceBroken => matches!(happening, WeakIceBroken),
+            Trigger::IceApproachedHere => {
+                matches!(happening, IceApproached(server) if here(server))
             }
-            (Trigger::TookSameAction(wanted), Happening::ActionTaken { side, times }) => {
-                side == source.def.side && times == *wanted
+
+            // What players do with cards.
+            Trigger::YouPlayed(filter) => {
+                matches!(happening, Played(card) if your(filter, card))
             }
-            (
-                Trigger::TrashedUnplayed,
-                Happening::Tossed {
-                    card,
-                    from: Whence::Unplayed,
-                    ..
-                },
-            ) => this(card.id),
-            (Trigger::RezzedIcePassed(kinds), Happening::Passed { rezzed, .. }) => {
-                rezzed.is_some_and(|ice| kinds.iter().any(|kind| self.is_kind(ice, *kind)))
+            Trigger::YouInstalled(filter) => {
+                matches!(happening, Installed { card, .. } if your(filter, card))
             }
-            (
-                Trigger::InstalledFromElsewhere,
-                Happening::CorpInstalled {
-                    card,
-                    from_hq: false,
-                    ..
-                },
-            ) => this(card),
-            (Trigger::RezzedDuringRun(filter), Happening::Rezzed { card, during, .. }) => {
-                during.is_some() && filter.fits(card, None, self.turn)
+            Trigger::InstalledForNothing => {
+                matches!(happening, Installed { card, for_nothing: true, .. } if yours(card.def.side))
             }
-            (Trigger::RezzedDuringRunOnHere(filter), Happening::Rezzed { card, during, .. }) => {
-                during.is_some_and(here) && filter.fits(card, None, self.turn)
+            Trigger::InstalledInRoot => {
+                matches!(happening, CorpInstalled { in_root: true, .. })
             }
-            (Trigger::TookActionOn(filter), Happening::TookActionOn(card))
-            | (Trigger::Finished(filter), Happening::Finished(card)) => {
-                card.def.side == source.def.side && filter.fits(card, None, self.turn)
+            Trigger::InstalledInRemote => {
+                matches!(
+                    happening,
+                    CorpInstalled {
+                        in_remote: true,
+                        ..
+                    }
+                )
             }
-            (Trigger::Passed, Happening::Passed { ice, .. }) => this(ice),
-            (Trigger::Advanced, Happening::Advanced { card, .. }) => this(card),
-            (Trigger::AnyRezzed(filter), Happening::Rezzed { card, .. })
-            | (Trigger::CorpTrashedRezzed(filter), Happening::Scrapped(card)) => {
-                filter.fits(card, None, self.turn)
-            }
-            (Trigger::GainedCreditsFrom(filter), Happening::GainedCredits(card)) => {
-                card.def.side == source.def.side && filter.fits(card, None, self.turn)
-            }
-            (
-                Trigger::FaceupAgendaAccessed,
-                Happening::Accessed {
-                    card: id,
-                    installed: true,
-                    ..
-                },
-            ) => {
-                let installed = self.find_installed(id);
-                installed.is_some_and(|installed| {
-                    installed.is_faceup() && Filter::Agenda.fits(installed.card, None, self.turn)
-                })
-            }
-            (
-                Trigger::AccessedWhileInstalled,
-                Happening::Accessed {
-                    card,
-                    installed: true,
-                    ..
-                },
-            )
-            | (
-                Trigger::Accessed,
-                Happening::Accessed {
-                    card,
-                    discarded: false,
-                    ..
-                },
-            )
-            | (Trigger::AccessedAnywhere, Happening::Accessed { card, .. }) => this(card),
-            (
-                Trigger::TrashedByRunner,
-                Happening::RunnerTrashed {
-                    rezzed: Some(card), ..
-                },
-            ) => this(card.id),
-            (
-                Trigger::RunnerTrashedInstalled,
-                Happening::RunnerTrashed {
-                    installed: true, ..
-                },
-            ) => self.active == Side::Runner,
-            (
-                Trigger::Scored(agendas),
-                Happening::Scored {
-                    card, from: server, ..
-                },
-            )
-            | (Trigger::Stolen(agendas), Happening::Stolen { card, from: server }) => {
-                from(*agendas, card, server)
-            }
-            (Trigger::TurnBegan, Happening::TurnBegan(side))
-            | (Trigger::ActionPhaseEnded, Happening::ActionPhaseEnded(side))
-            | (Trigger::DiscardedDown, Happening::DiscardedDown(side))
-            | (Trigger::YouDidDamage, Happening::DidDamage(side))
-            | (Trigger::YouTrashedFromHand, Happening::TrashedFromHand(side))
-            | (Trigger::YouRemovedTags, Happening::TagsRemoved(side))
-            | (Trigger::DiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
-                side == source.def.side
-            }
-            (Trigger::RunnerActionPhaseEnded, Happening::ActionPhaseEnded(side))
-            | (Trigger::RunnerDiscardPhaseEnded, Happening::DiscardPhaseEnded(side)) => {
-                side == Side::Runner
-            }
-            (Trigger::FlippedDuringRunOn(wanted), Happening::Flipped(side, during)) => {
-                side == source.def.side && during == Some(*wanted)
-            }
-            (Trigger::TurnedUpInArchives(enough), Happening::ArchivesTurnedUp(cards)) => {
-                cards >= *enough
-            }
-            (Trigger::Emptied(kind), Happening::Emptied(card, last)) => {
-                card.id == source.id && *kind == last
-            }
-            (Trigger::RunSucceededElsewhere, Happening::RunSucceeded { server, .. }) => self
-                .whereabouts(source.id)
-                .is_some_and(|here| here != server),
-            (
-                Trigger::PrintedSubroutineBroken,
-                Happening::SubroutineBroken {
-                    ice, printed: true, ..
-                },
-            ) => ice.id == source.id,
-            (Trigger::RunnerTurnBegan, Happening::TurnBegan(side)) => side == Side::Runner,
-            (
-                Trigger::InstalledInRootHere,
-                Happening::CorpInstalled {
-                    card,
-                    in_root: true,
-                    ..
-                },
-            ) => {
+            Trigger::InstalledInRootHere => {
                 // It may be gone by the time another is installed.
-                let there = self.last_whereabouts(card);
-                there.is_some() && there == self.whereabouts(source.id)
+                let is_here = |card| {
+                    let there = self.last_whereabouts(card);
+                    there.is_some() && there == self.whereabouts(source.id)
+                };
+                matches!(happening, CorpInstalled { card, in_root: true, .. } if is_here(card))
             }
-            (Trigger::RunSucceededOnChosen, Happening::RunSucceeded { server, .. }) => {
-                self.chosen_servers.contains(&(source.id, server))
+            Trigger::AnyRezzed(filter) => {
+                matches!(happening, Rezzed { card, .. } if like(filter, card))
             }
-            (Trigger::RunSucceededOnHost, Happening::RunSucceeded { server, .. }) => {
-                let host = self.host_of(source.id);
-                host.and_then(|host| self.whereabouts(host)) == Some(server)
+            Trigger::RezzedDuringRun(filter) => {
+                matches!(happening, Rezzed { card, during: Some(_), .. } if like(filter, card))
             }
-            (Trigger::YouTrashed(filter), Happening::Tossed { card, by, from }) => {
-                by == Some(source.def.side)
-                    && card.def.side == source.def.side
-                    && from != Whence::Play
-                    && filter.fits(card, None, self.turn)
+            Trigger::RezzedDuringRunOnHere(filter) => {
+                matches!(happening, Rezzed { card, during: Some(server), .. }
+                    if here(server) && like(filter, card))
             }
-            (Trigger::CorpTrashedLoyal, Happening::Tossed { card, by, .. }) => {
-                let identity = self.players[Side::Runner].identity.def;
-                by == Some(Side::Corp) && card.def.faction == identity.faction
+            Trigger::AdvancedUntouched => {
+                matches!(
+                    happening,
+                    Advanced {
+                        untouched: true,
+                        ..
+                    }
+                )
             }
-            (Trigger::RunnersTrashed(filter), Happening::Tossed { card, .. }) => {
-                filter.fits(card, None, self.turn)
+            Trigger::TookActionOn(filter) => {
+                matches!(happening, TookActionOn(card) if your(filter, card))
             }
-            (Trigger::SpentFromInstalled(filter), Happening::SpentFromInstalled(card))
-            | (Trigger::UsedInRun(filter), Happening::UsedInRun(card)) => {
-                card.def.side == source.def.side && filter.fits(card, None, self.turn)
+            Trigger::Finished(filter) => {
+                matches!(happening, Finished(card) if your(filter, card))
             }
-            (Trigger::YouInstalled(filter), Happening::Installed { card, .. })
-            | (Trigger::YouPlayed(filter), Happening::Played(card)) => {
-                card.def.side == source.def.side && filter.fits(card, None, self.turn)
+            Trigger::UsedInRun(filter) => {
+                matches!(happening, UsedInRun(card) if your(filter, card))
             }
-            (
-                Trigger::InstalledForNothing,
-                Happening::Installed {
-                    card,
-                    for_nothing: true,
-                    ..
-                },
-            ) => card.def.side == source.def.side,
-            (Trigger::TookThreeDifferentActions, Happening::ActionTaken { side, .. }) => {
+            Trigger::GainedCreditsFrom(filter) => {
+                matches!(happening, GainedCredits(card) if your(filter, card))
+            }
+            Trigger::SpentFromInstalled(filter) => {
+                matches!(happening, SpentFromInstalled(card) if your(filter, card))
+            }
+            Trigger::TookSameAction(wanted) => {
+                matches!(happening, ActionTaken { side, times } if yours(side) && times == *wanted)
+            }
+            Trigger::TookThreeDifferentActions => {
                 let different = |(index, action): (usize, &Choice)| {
                     let mut before = self.actions[..index].iter();
                     before.all(|other| !is_same_action(*other, *action))
                 };
-                side == source.def.side
+                matches!(happening, ActionTaken { side, .. } if yours(side))
                     && self.actions.len() == 3
                     && self.actions.iter().enumerate().all(different)
             }
-            (Trigger::AccessedNamed, Happening::Accessed { card, .. }) => {
-                let accessed = self.accessing.map(|accessed| accessed.card);
-                let accessed = accessed.filter(|accessed| accessed.id == card);
-                accessed.is_some_and(|accessed| self.named == Some(accessed.def.id))
+            Trigger::YouRevealed => matches!(happening, Revealed(side) if yours(side)),
+            Trigger::FlippedDuringRunOn(wanted) => {
+                matches!(happening, Flipped(side, Some(server)) if yours(side) && server == *wanted)
             }
-            (Trigger::YouRevealed, Happening::Revealed(by)) => by == source.def.side,
-            (Trigger::ServerApproached, Happening::ServerApproached(server))
-            | (Trigger::IceApproachedHere, Happening::IceApproached(server))
-            | (Trigger::RunSucceededHere, Happening::RunSucceeded { server, .. })
-            | (Trigger::SpentFromCardsHere, Happening::SpentFromCards(server))
-            | (Trigger::RunEndedHere, Happening::RunEnded { server, .. }) => here(server),
-            (Trigger::RunSucceeded(servers), Happening::RunSucceeded { server, .. })
-            | (Trigger::RunBegan(servers), Happening::RunBegan(server))
-            | (Trigger::RunEnded(servers), Happening::RunEnded { server, .. })
-            | (
-                Trigger::SuccessfulRunEnded(servers),
-                Happening::RunEnded {
-                    server,
-                    successful: true,
-                    ..
-                },
-            ) => self.include(*servers, server),
-            (Trigger::Breached(wanted), Happening::Breached(server)) => *wanted == server,
-            (Trigger::AdvancedUntouched, Happening::Advanced { untouched, .. }) => untouched,
-            (Trigger::BadPublicityTaken, Happening::BadPublicityTaken)
-            | (Trigger::WeakIceBroken, Happening::WeakIceBroken)
-            | (Trigger::ScoredAfterWaiting, Happening::Scored { fresh: false, .. })
-            | (
-                Trigger::ScoredUntouched,
-                Happening::Scored {
-                    fresh: false,
-                    advanced: false,
-                    ..
-                },
-            )
-            | (
-                Trigger::RunnerTrashedAnyInstalled,
-                Happening::RunnerTrashed {
-                    installed: true, ..
-                },
-            )
-            | (
-                Trigger::OutermostIceBeaten,
-                Happening::Passed {
-                    outermost: true,
-                    fully_broken: true,
-                    ..
-                },
-            )
-            | (Trigger::TagsTaken, Happening::TagsTaken { .. })
-            | (Trigger::BecameTagged, Happening::TagsTaken { first: true })
-            | (Trigger::TagsRemoved, Happening::TagsRemoved(_))
-            | (Trigger::Purged, Happening::Purged)
-            | (Trigger::TrashedFromGripOrStack, Happening::TossedUnplayed)
-            | (Trigger::CorpCostRunnerInRun, Happening::CorpCostRunnerInRun)
-            | (Trigger::TrashedFromRd, Happening::TrashedFromRd)
-            | (Trigger::CoreDamageSuffered, Happening::CoreDamaged)
-            | (Trigger::AnyIceBypassed, Happening::Bypassed(_))
-            | (Trigger::AnyTurnEnded, Happening::DiscardPhaseEnded(_))
-            | (Trigger::InstalledInRoot, Happening::CorpInstalled { in_root: true, .. })
-            | (
-                Trigger::InstalledInRemote,
-                Happening::CorpInstalled {
-                    in_remote: true, ..
-                },
-            )
-            | (Trigger::AnyIceEncountered, Happening::Encountered(_))
-            | (
-                Trigger::RunSucceededAfterSubroutine,
-                Happening::RunSucceeded {
-                    after_subroutine: true,
-                    ..
-                },
-            )
-            | (
-                Trigger::TrashedWhileAccessing,
-                Happening::RunnerTrashed {
-                    accessing: true, ..
-                },
-            )
-            | (Trigger::RunnerTrashed, Happening::RunnerTrashed { .. }) => true,
-            _ => false,
+
+            // What is trashed.
+            Trigger::YouTrashed(filter) => {
+                matches!(happening, Tossed { card, by: Some(side), from }
+                    if yours(side) && from != Whence::Play && your(filter, card))
+            }
+            Trigger::RunnersTrashed(filter) => {
+                matches!(happening, Tossed { card, .. } if like(filter, card))
+            }
+            Trigger::CorpTrashedLoyal => {
+                let loyal = self.players[Side::Runner].identity.def.faction;
+                matches!(happening, Tossed { card, by: Some(Side::Corp), .. }
+                    if card.def.faction == loyal)
+            }
+            Trigger::TrashedFromGripOrStack => matches!(happening, TossedUnplayed),
+            Trigger::YouTrashedFromHand => {
+                matches!(happening, TrashedFromHand(side) if yours(side))
+            }
+            Trigger::DiscardedDown => matches!(happening, DiscardedDown(side) if yours(side)),
+            Trigger::CorpTrashedRezzed(filter) => {
+                matches!(happening, Scrapped(card) if like(filter, card))
+            }
+            Trigger::TrashedFromRd => matches!(happening, TrashedFromRd),
+            Trigger::TrashedHere => {
+                matches!(happening, TrashedFrom { server, .. }
+                    if self.last_whereabouts(source.id) == Some(server))
+            }
+            Trigger::RunnerTrashed => matches!(happening, RunnerTrashed { .. }),
+            Trigger::TrashedWhileAccessing => {
+                matches!(
+                    happening,
+                    RunnerTrashed {
+                        accessing: true,
+                        ..
+                    }
+                )
+            }
+            Trigger::RunnerTrashedAnyInstalled => {
+                matches!(
+                    happening,
+                    RunnerTrashed {
+                        installed: true,
+                        ..
+                    }
+                )
+            }
+            Trigger::RunnerTrashedInstalled => {
+                matches!(
+                    happening,
+                    RunnerTrashed {
+                        installed: true,
+                        ..
+                    }
+                ) && self.active == Side::Runner
+            }
+
+            // Agendas.
+            Trigger::Scored(agendas) => {
+                matches!(happening, Scored { card, from: server, .. }
+                    if from(*agendas, card, server))
+            }
+            Trigger::ScoredAfterWaiting => matches!(happening, Scored { fresh: false, .. }),
+            Trigger::ScoredUntouched => {
+                matches!(
+                    happening,
+                    Scored {
+                        fresh: false,
+                        advanced: false,
+                        ..
+                    }
+                )
+            }
+            Trigger::Stolen(agendas) => {
+                matches!(happening, Stolen { card, from: server } if from(*agendas, card, server))
+            }
+
+            // Turns.
+            Trigger::TurnBegan => matches!(happening, TurnBegan(side) if yours(side)),
+            Trigger::RunnerTurnBegan => matches!(happening, TurnBegan(Side::Runner)),
+            Trigger::ActionPhaseEnded => {
+                matches!(happening, ActionPhaseEnded(side) if yours(side))
+            }
+            Trigger::RunnerActionPhaseEnded => {
+                matches!(happening, ActionPhaseEnded(Side::Runner))
+            }
+            Trigger::DiscardPhaseEnded => {
+                matches!(happening, DiscardPhaseEnded(side) if yours(side))
+            }
+            Trigger::RunnerDiscardPhaseEnded => {
+                matches!(happening, DiscardPhaseEnded(Side::Runner))
+            }
+            Trigger::AnyTurnEnded => matches!(happening, DiscardPhaseEnded(_)),
+
+            // Tags, damage and bad publicity.
+            Trigger::TagsTaken => matches!(happening, TagsTaken { .. }),
+            Trigger::BecameTagged => matches!(happening, TagsTaken { first: true }),
+            Trigger::TagsRemoved => matches!(happening, TagsRemoved(_)),
+            Trigger::YouRemovedTags => matches!(happening, TagsRemoved(side) if yours(side)),
+            Trigger::YouDidDamage => matches!(happening, DidDamage(side) if yours(side)),
+            Trigger::CoreDamageSuffered => matches!(happening, CoreDamaged),
+            Trigger::BadPublicityTaken => matches!(happening, BadPublicityTaken),
+            Trigger::Purged => matches!(happening, Purged),
+
+            // Runs.
+            Trigger::RunBegan(servers) => {
+                matches!(happening, RunBegan(server) if self.include(*servers, server))
+            }
+            Trigger::ServerApproached => {
+                matches!(happening, ServerApproached(server) if here(server))
+            }
+            Trigger::RunSucceeded(servers) => {
+                matches!(happening, RunSucceeded { server, .. } if self.include(*servers, server))
+            }
+            Trigger::RunSucceededHere => {
+                matches!(happening, RunSucceeded { server, .. } if here(server))
+            }
+            Trigger::RunSucceededElsewhere => {
+                let elsewhere = |server| self.whereabouts(source.id).is_some_and(|at| at != server);
+                matches!(happening, RunSucceeded { server, .. } if elsewhere(server))
+            }
+            Trigger::RunSucceededOnChosen => {
+                let chosen = |server| self.chosen_servers.contains(&(source.id, server));
+                matches!(happening, RunSucceeded { server, .. } if chosen(server))
+            }
+            Trigger::RunSucceededOnHost => {
+                let host = self.host_of(source.id);
+                let there = host.and_then(|host| self.whereabouts(host));
+                matches!(happening, RunSucceeded { server, .. } if there == Some(server))
+            }
+            Trigger::RunSucceededAfterSubroutine => {
+                matches!(
+                    happening,
+                    RunSucceeded {
+                        after_subroutine: true,
+                        ..
+                    }
+                )
+            }
+            Trigger::RunEnded(servers) => {
+                matches!(happening, RunEnded { server, .. } if self.include(*servers, server))
+            }
+            Trigger::SuccessfulRunEnded(servers) => {
+                matches!(happening, RunEnded { server, successful: true }
+                    if self.include(*servers, server))
+            }
+            Trigger::RunEndedHere => matches!(happening, RunEnded { server, .. } if here(server)),
+            Trigger::SpentFromCardsHere => {
+                matches!(happening, SpentFromCards(server) if here(server))
+            }
+            Trigger::CorpCostRunnerInRun => matches!(happening, CorpCostRunnerInRun),
+
+            // What the Runner gets to see.
+            Trigger::Breached(wanted) => {
+                matches!(happening, Breached(server) if server == *wanted)
+            }
+            Trigger::TurnedUpInArchives(enough) => {
+                matches!(happening, ArchivesTurnedUp(cards) if cards >= *enough)
+            }
+            Trigger::AccessedNamed => {
+                let accessed = self.accessing.map(|accessed| accessed.card);
+                let named = accessed.filter(|card| self.named == Some(card.def.id));
+                matches!(happening, Accessed { card, .. } if named.is_some_and(|it| it.id == card))
+            }
+            Trigger::FaceupAgendaAccessed => {
+                let is_one = |id| {
+                    let installed = self.find_installed(id);
+                    installed.is_some_and(|it| it.is_faceup() && it.card.def.is_agenda())
+                };
+                matches!(happening, Accessed { card, installed: true, .. } if is_one(card))
+            }
+
+            // One that waits in the discard pile is taken apart before this.
+            Trigger::InDiscard(_) => false,
         }
     }
 

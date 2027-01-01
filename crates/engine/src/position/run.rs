@@ -377,7 +377,7 @@ impl Position {
     pub(super) fn accesses_step(&mut self, events: &mut Vec<Event>) {
         let candidates = self.state.candidates();
         if candidates.is_empty() {
-            self.state.breach = None;
+            self.state.end_breach();
             return;
         }
         self.frames.push(Frame::Accesses);

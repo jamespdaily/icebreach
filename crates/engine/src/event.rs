@@ -515,7 +515,88 @@ impl Event {
                 server: *server,
                 from_deck: true,
             },
-            _ => self.clone(),
+            // A new event has to say here whether it hides anything.
+            Self::Shuffled { .. }
+            | Self::Mulliganed { .. }
+            | Self::TurnBegan { .. }
+            | Self::TurnEnded { .. }
+            | Self::ClicksGained { .. }
+            | Self::ClicksSpent { .. }
+            | Self::ClicksLost { .. }
+            | Self::CreditsGained { .. }
+            | Self::CreditsSpent { .. }
+            | Self::Drew { .. }
+            | Self::Played { .. }
+            | Self::ServerCreated { .. }
+            | Self::ServerRemoved { .. }
+            | Self::Installed { .. }
+            | Self::Rezzed { .. }
+            | Self::Advanced { .. }
+            | Self::Derezzed { .. }
+            | Self::CountersPlaced { .. }
+            | Self::CountersSpent { .. }
+            | Self::Purged { .. }
+            | Self::CreditsTaken { .. }
+            | Self::AbilityUsed { .. }
+            | Self::Scored { .. }
+            | Self::Trashed { .. }
+            | Self::TrashedFromHand { .. }
+            | Self::Forfeited { .. }
+            | Self::Hosted { .. }
+            | Self::Attached { .. }
+            | Self::Flipped { .. }
+            | Self::TrashedFromDeck { .. }
+            | Self::PutOnBottom { .. }
+            | Self::Arranged { .. }
+            | Self::BidsRevealed { .. }
+            | Self::Named { .. }
+            | Self::ArchivesTurnedDown
+            | Self::TraceSet { .. }
+            | Self::Traced { .. }
+            | Self::TakenBack { .. }
+            | Self::MadeAgenda { .. }
+            | Self::BadPublicityTaken { .. }
+            | Self::BadPublicityRemoved { .. }
+            | Self::OtherSideSet { .. }
+            | Self::Marked { .. }
+            | Self::ServerChosen { .. }
+            | Self::CardChosen { .. }
+            | Self::HostedTurned { .. }
+            | Self::PutOnTop { .. }
+            | Self::Revealed { .. }
+            | Self::Moved { .. }
+            | Self::SwappedIn { .. }
+            | Self::Removed { .. }
+            | Self::Returned { .. }
+            | Self::Swapped { .. }
+            | Self::Discarded { .. }
+            | Self::CreditsLost { .. }
+            | Self::HostedCreditsSpent { .. }
+            | Self::RunBegan { .. }
+            | Self::IceApproached { .. }
+            | Self::IceEncountered { .. }
+            | Self::StrengthGained { .. }
+            | Self::StrengthLost { .. }
+            | Self::Found { .. }
+            | Self::LookedAt { .. }
+            | Self::IceBypassed { .. }
+            | Self::RunMoved { .. }
+            | Self::SubroutineGained { .. }
+            | Self::SubroutineBroken { .. }
+            | Self::SubroutineResolved { .. }
+            | Self::IcePassed { .. }
+            | Self::JackedOut
+            | Self::ServerApproached { .. }
+            | Self::RunSucceeded { .. }
+            | Self::Breached { .. }
+            | Self::ArchivesTurnedUp { .. }
+            | Self::Accessed { .. }
+            | Self::Stolen { .. }
+            | Self::Damaged { .. }
+            | Self::TagsTaken { .. }
+            | Self::TagsRemoved { .. }
+            | Self::RunEnded { .. }
+            | Self::GameEnded(_) => self.clone(),
         }
     }
 
@@ -523,8 +604,7 @@ impl Event {
     /// means choices before this point can no longer be taken back.
     #[must_use]
     pub const fn prevents_undo(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Shuffled { .. }
                 | Self::Drew { .. }
                 | Self::Rezzed { .. }
@@ -553,7 +633,74 @@ impl Event {
                 | Self::Damaged { .. }
                 | Self::Marked { .. }
                 // The Corp has shown it will not rez that ice.
-                | Self::IcePassed { rezzed: false }
-        )
+                | Self::IcePassed { rezzed: false } => true,
+            Self::Mulliganed { .. }
+            | Self::TurnBegan { .. }
+            | Self::TurnEnded { .. }
+            | Self::ClicksGained { .. }
+            | Self::ClicksSpent { .. }
+            | Self::ClicksLost { .. }
+            | Self::CreditsGained { .. }
+            | Self::CreditsSpent { .. }
+            | Self::Played { .. }
+            | Self::ServerCreated { .. }
+            | Self::ServerRemoved { .. }
+            | Self::Installed { .. }
+            | Self::Advanced { .. }
+            | Self::Derezzed { .. }
+            | Self::CountersPlaced { .. }
+            | Self::CountersSpent { .. }
+            | Self::Purged { .. }
+            | Self::CreditsTaken { .. }
+            | Self::AbilityUsed { .. }
+            | Self::Trashed { .. }
+            | Self::TrashedFromHand { .. }
+            | Self::Forfeited { .. }
+            | Self::Hosted { .. }
+            | Self::Attached { .. }
+            | Self::Flipped { .. }
+            | Self::PutOnBottom { .. }
+            | Self::Arranged { .. }
+            | Self::Named { .. }
+            | Self::Traced { .. }
+            | Self::TakenBack { .. }
+            | Self::MadeAgenda { .. }
+            | Self::BadPublicityTaken { .. }
+            | Self::BadPublicityRemoved { .. }
+            | Self::OtherSideSet { .. }
+            | Self::ServerChosen { .. }
+            | Self::CardChosen { .. }
+            | Self::HostedTurned { .. }
+            | Self::PutOnTop { .. }
+            | Self::Moved { .. }
+            | Self::SwappedIn { .. }
+            | Self::Removed { .. }
+            | Self::Returned { .. }
+            | Self::Swapped { .. }
+            | Self::Discarded { .. }
+            | Self::CreditsLost { .. }
+            | Self::HostedCreditsSpent { .. }
+            | Self::RunBegan { .. }
+            | Self::IceApproached { .. }
+            | Self::IceEncountered { .. }
+            | Self::StrengthGained { .. }
+            | Self::StrengthLost { .. }
+            | Self::Found { .. }
+            | Self::IceBypassed { .. }
+            | Self::RunMoved { .. }
+            | Self::SubroutineGained { .. }
+            | Self::SubroutineBroken { .. }
+            | Self::SubroutineResolved { .. }
+            | Self::IcePassed { .. }
+            | Self::JackedOut
+            | Self::ServerApproached { .. }
+            | Self::RunSucceeded { .. }
+            | Self::Breached { .. }
+            | Self::Stolen { .. }
+            | Self::TagsTaken { .. }
+            | Self::TagsRemoved { .. }
+            | Self::RunEnded { .. }
+            | Self::GameEnded(_) => false,
+        }
     }
 }

@@ -72,7 +72,7 @@ impl Server {
 
 /// How many counters of each kind are on a card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Counters([u32; 6]);
+pub struct Counters([u32; Counter::KINDS]);
 
 impl Index<Counter> for Counters {
     type Output = u32;
@@ -105,7 +105,7 @@ pub(crate) struct Installed {
 
 /// Some of the kinds of ice.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Kinds([bool; 4]);
+pub struct Kinds([bool; IceKind::KINDS]);
 
 impl Kinds {
     /// Whether this is one of them.

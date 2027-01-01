@@ -14,7 +14,11 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct Game {
     setup: Arc<Setup>,
+    /// Every choice so far, or in an imagined game those since then, which
+    /// keeps copies of that one cheap.
     choices: Vec<Choice>,
+    /// How many were made before those.
+    before: usize,
     position: Position,
 }
 
@@ -317,6 +321,7 @@ impl Game {
         let game = Self {
             setup: Arc::new(setup),
             choices: Vec::new(),
+            before: 0,
             position,
         };
         Ok((game, events))
@@ -352,7 +357,7 @@ impl Game {
     /// result cannot be replayed.
     #[must_use]
     pub fn imagine(&self, seed: u64) -> Self {
-        let mut game = self.clone();
+        let mut game = self.without_record();
         if let Some(decision) = self.decision() {
             game.position.state.redeal(decision.side, seed, None);
         }
@@ -364,7 +369,7 @@ impl Game {
     /// as if the decklists were secret.
     #[must_use]
     pub fn imagine_with(&self, seed: u64, hunch: &mut dyn Hunch) -> Self {
-        let mut game = self.clone();
+        let mut game = self.without_record();
         if let Some(decision) = self.decision() {
             let state = &mut game.position.state;
             state.redeal(decision.side, seed, Some(hunch));
@@ -377,6 +382,16 @@ impl Game {
             deck.on_top.clear();
         }
         game
+    }
+
+    /// A copy that no longer knows which choices led to it.
+    fn without_record(&self) -> Self {
+        Self {
+            setup: Arc::clone(&self.setup),
+            choices: Vec::new(),
+            before: self.choices_made(),
+            position: self.position.clone(),
+        }
     }
 
     /// The game so far, ready to save.
@@ -404,7 +419,7 @@ impl Game {
     /// How many choices both players have made.
     #[must_use]
     pub const fn choices_made(&self) -> usize {
-        self.choices.len()
+        self.before + self.choices.len()
     }
 
     /// What the game began with.

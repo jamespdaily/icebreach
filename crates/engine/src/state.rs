@@ -301,7 +301,7 @@ pub(crate) struct State {
     /// Counters that were on cards when they left play this turn, and the
     /// servers those were in. Abilities may still ask.
     pub departed: Vec<(ObjectId, Counters, Option<ServerId>)>,
-    /// Cards trashed in this run whose persistent abilities still work, and
+    /// Cards trashed in this run or breach whose persistent abilities still work, and
     /// the servers they were in [9.12.5].
     pub outlasting: Vec<(Card, ServerId)>,
     /// Numbers that are different for a while.

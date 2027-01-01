@@ -1184,16 +1184,30 @@ impl Position {
     /// Whether trashing some of the programs there, or none, leaves enough
     /// memory and credits for this card.
     fn some_way_fits(&self, state: &State, card: Card, price: Price, at: Destination) -> bool {
+        let programs = state.rig.iter().map(|installed| installed.card);
+        let in_the_way = programs.filter(|program| program.def.memory() > 0);
+        let in_the_way: Vec<_> = in_the_way.map(|program| program.id).collect();
+        self.fits_without(state, card, price, at, &in_the_way)
+    }
+
+    /// The same for trashing only some of these. It does not matter in which
+    /// order they go, so each combination is tried once.
+    fn fits_without(
+        &self,
+        state: &State,
+        card: Card,
+        price: Price,
+        at: Destination,
+        programs: &[ObjectId],
+    ) -> bool {
         if state.memory_used() + card.def.memory() <= state.memory_limit() {
             let funds = state.funds(Side::Runner, Spending::Installing(card));
             return self.rig_price(state, card, price, at) <= funds;
         }
-        let programs = state.rig.iter().map(|installed| installed.card);
-        let mut in_the_way = programs.filter(|program| program.def.memory() > 0);
-        in_the_way.any(|program| {
+        programs.iter().enumerate().any(|(index, program)| {
             let mut without = state.clone();
-            without.leave_out(program.id);
-            self.some_way_fits(&without, card, price, at)
+            without.leave_out(*program);
+            self.fits_without(&without, card, price, at, &programs[index + 1..])
         })
     }
 
@@ -1941,7 +1955,7 @@ impl Position {
                 // The Runner leaves whatever came in during the breach alone.
                 Some(Frame::Accesses) => {
                     self.frames.pop();
-                    self.state.breach = None;
+                    self.state.end_breach();
                 }
                 Some(Frame::Unless { context, effects }) => {
                     let (context, effects) = (*context, *effects);
