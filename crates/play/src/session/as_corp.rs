@@ -7,10 +7,11 @@ use icebreach_engine::{
     Destination, Game, InstalledView, ObjectId, ServerId, Side, Subtype, View, WinReason,
 };
 
-use super::{
-    CARRY_ON, Offer, Progress, costs, defences, find, from_asker, goes_on, ice_place, is_between,
-    is_ice, pick_question, picks_to, plain,
-};
+use super::offers::{costs, goes_on};
+use super::options::{CARRY_ON, defences, describe as as_usual, if_any, plain};
+use super::questions::{from_asker, pay_with_what, pick_question, picks_to};
+use super::waiting::is_between;
+use super::{Offer, Progress, find, ice_place, is_ice};
 use crate::plan;
 use crate::reading;
 use crate::show::{self, Ending, Shown, Spot, Standing};
@@ -193,7 +194,7 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
     };
     match choice {
         // These are written to whoever picks them.
-        Choice::Option(_) => super::describe(view, decision, choice),
+        Choice::Option(_) => as_usual(view, decision, choice),
         Choice::Mulligan => plain(
             "Mulligan",
             "Shuffle HQ into R&D and draw 5 new cards. You must keep them.",
@@ -271,7 +272,7 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         Choice::Pass if kind == DecisionKind::Score => plain("Don't score it", ""),
         Choice::Pass if kind == DecisionKind::Subroutine => plain("Resolve none of them", ""),
         Choice::Pass => {
-            let shown = super::describe(view, decision, choice);
+            let shown = as_usual(view, decision, choice);
             if shown.label == CARRY_ON {
                 plain("None of them", "")
             } else {
@@ -279,7 +280,7 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             }
         }
         _ => {
-            let shown = super::describe(view, decision, choice);
+            let shown = as_usual(view, decision, choice);
             Shown {
                 label: text::told_to(YOU, &shown.label),
                 detail: text::told_to(YOU, &shown.detail),
@@ -417,7 +418,7 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
         };
     }
     if let Some(payment) = decision.paying {
-        return super::pay_with_what(payment);
+        return pay_with_what(payment);
     }
     match decision.kind {
         DecisionKind::Action => ask(
@@ -453,7 +454,7 @@ pub fn question(game: &Game, view: &View, begun: u32) -> (String, String) {
             let detail = match effect {
                 Some(Effect::Psi { differ, same }) => {
                     let [same, differ] =
-                        [same, differ].map(|then| text::told_to(YOU, &super::if_any(then)));
+                        [same, differ].map(|then| text::told_to(YOU, &if_any(then)));
                     format!("If the bids match, {same}. If they differ, {differ}.")
                 }
                 _ => String::new(),
