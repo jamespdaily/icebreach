@@ -17,7 +17,7 @@ use crate::check::Check;
 use crate::game::{Carried, Go, Pick, Playback, Screen, Table};
 use crate::netrunnerdb::encoded;
 use crate::result::name_of;
-use crate::saves::{GAME, dated, write_whole, written_down};
+use crate::saves::{GAME, VERSION, dated, write_whole, written_down};
 
 const ISSUES: &str = "https://github.com/jamespdaily/icebreach/issues/new";
 /// Longer addresses may not get to the browser whole on Windows.
@@ -113,7 +113,7 @@ impl Trouble {
 fn version() -> String {
     let build = option_env!("ICEBREACH_BUILD").unwrap_or("built by hand");
     let (system, kind) = (std::env::consts::OS, std::env::consts::ARCH);
-    format!("Icebreach {build}, {system} {kind}")
+    format!("Icebreach {VERSION} ({build}), {system} {kind}")
 }
 
 impl Notes {

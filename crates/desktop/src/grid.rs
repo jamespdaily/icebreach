@@ -31,6 +31,8 @@ pub enum Item {
     Deck(DeckId),
     /// Somebody a new deck could be for.
     Someone(Name),
+    /// A card that is only there to be looked at.
+    Exhibit(Name),
     /// A deck that is not there yet.
     New,
     /// One that was copied somewhere else.
@@ -38,14 +40,17 @@ pub enum Item {
 }
 
 impl Item {
-    fn act(self) -> Act {
-        match self {
+    /// What a click on it does, if anything.
+    fn act(self) -> Option<Act> {
+        let act = match self {
             Self::Card(card) => Act::Add(card),
             Self::Deck(id) => Act::Choose(id),
             Self::Someone(who) => Act::Begin(who),
             Self::New => Act::New,
             Self::Paste => Act::Paste,
-        }
+            Self::Exhibit(_) => return None,
+        };
+        Some(act)
     }
 }
 
@@ -137,7 +142,7 @@ const WIDER: f32 = 24.0;
 
 impl Shape {
     /// The room for a name, just short of its edges.
-    fn for_name(self) -> f32 {
+    pub fn for_name(self) -> f32 {
         self.wide + 2.0 * WIDER - 4.0
     }
 
@@ -389,8 +394,8 @@ pub fn lay_out(
                       carried: Res<Carried>,
                       mut picks: MessageWriter<Pick>| {
                     let act = match (click.button, act) {
-                        (PointerButton::Primary, act) => act,
-                        (PointerButton::Secondary, Act::Add(card)) => Act::Remove(card),
+                        (PointerButton::Primary, Some(act)) => act,
+                        (PointerButton::Secondary, Some(Act::Add(card))) => Act::Remove(card),
                         _ => return,
                     };
                     // Putting a card back where it was is not picking it.

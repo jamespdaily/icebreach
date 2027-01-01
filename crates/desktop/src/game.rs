@@ -39,6 +39,8 @@ pub enum Screen {
     Trial,
     /// Looking through the lessons.
     Learn,
+    /// Seeing who made what.
+    Credits,
     Game,
     /// How the last game went.
     Result,
@@ -158,6 +160,8 @@ pub enum Go {
     Decks,
     /// To the list of lessons.
     Learn,
+    /// To who made what.
+    Credits,
     /// Tells more about this lesson.
     Lesson(Lesson),
     /// Begins this lesson, or begins it again.

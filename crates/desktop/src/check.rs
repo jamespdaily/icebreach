@@ -13,6 +13,7 @@
 //! keeps the game that is being played there: a script leaves the player's own
 //! alone. `--game some.json` shows how a game went that was saved to a file.
 //! `--lesson first-run` begins that lesson, and `--screen learn` lists them all.
+//! `--screen credits` shows who made what.
 //! `--script` takes steps separated by `;` and quits after the last:
 //!
 //! - `Run HQ` picks the first option that begins like that
@@ -176,6 +177,7 @@ impl Check {
                         "matchup" => Some(Screen::Matchup),
                         "decks" => Some(Screen::Decks),
                         "learn" => Some(Screen::Learn),
+                        "credits" => Some(Screen::Credits),
                         "result" => Some(Screen::Result),
                         _ => Some(Screen::Game),
                     }

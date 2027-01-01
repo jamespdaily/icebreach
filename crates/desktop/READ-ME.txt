@@ -1,4 +1,4 @@
-ICEBREACH, early desktop version
+ICEBREACH
 
 Unzip the whole folder first, then open Icebreach.exe. It needs the assets
 folder beside it.
@@ -6,26 +6,27 @@ folder beside it.
 Windows may say it protected your PC, because the game isn't signed.
 Choose "More info", then "Run anyway".
 
-PLAYING
-  Bright keys and cards outlined in teal can be clicked. Point at one to see
-  what it does.
-  Click a card in your grip to play or install it, or one in your rig to use it.
-  Click your credits to gain 1 credit. Click your stack to draw a card.
-  Click the strip across your portrait to remove a tag.
-  Point at a server to see what it would cost to get in. Click it to run.
-  Click End turn, at the right, when you have no clicks left.
-  Point at any face-up card to read it.
+NEW TO NETRUNNER?
+  Choose Learn to play. Seven short lessons teach both sides at the table.
 
-  You play the Runner. Pick yours and the Corp from the small portraits, or the
-  ? to be surprised, then one of their decks. Your deck is listed at the right:
-  point at a card's name to see it. Then choose Jack in.
+PLAYING
+  Choose Play, then a Runner and a Corp, a deck for each, and how hard it should
+  be. Play the Corp, or Play the Runner, changes which side is yours.
+  Whatever you can use now is lit up. Point at it to see what it does, and at
+  any card to read it.
+  Drag a card from your hand to where it should go, or click it. Click a card on
+  the table to use it. If you can't, it says why not.
+  Click your credits to gain 1, and your deck or your clicks to draw a card. As
+  the Runner, click a server to run on it, and a tag to remove it.
+  Click End turn when you are done.
+  Your opponent thinks ahead. It never looks at your cards, or at what is in
+  your deck: it goes by what it has seen, like you.
   Your game is saved after every choice. Close Icebreach whenever you like, and
-  choose Continue the next time. Only Undo doesn't reach back past that.
+  choose Continue the next time. Only Undo doesn't reach back past that. A new
+  version of Icebreach may not be able to go on with an older game, and says so.
   After a game, a line shows how likely you were to win after every turn, and
   which turn decided it. Credits shows what both of you had, and which cards
   yours came from. See the table shows how everything stood at the end.
-  The Corp thinks ahead: it knows which cards are in your deck, but never looks
-  at your grip.
 
 DECKS OF YOUR OWN
   Choose Decks to see every deck, for the Runner and for the Corp. New deck asks
@@ -35,12 +36,15 @@ DECKS OF YOUR OWN
   take a copy out, or drag it back. Type at any time to find a card by its name
   or by what it says, and turn the wheel to see more of them.
   Click the deck's own name to change it. Everything is kept as you go. What the
-  deck still breaks is said above the keys, and it can be played when nothing is.
+  deck still breaks is said above the keys. It can be played when nothing is.
+  While you change a deck, it suggests cards that go well with it, says what the
+  deck is short of, and can test it: the computer plays it against ten others,
+  and says what gets in its way.
 
 PASTING AND COPYING A DECK
   Copy a deck's list, or the link to a deck published on netrunnerdb.com, and
-  press Ctrl+V under Decks, or click Paste a deck. You can look at it first, then
-  play it or keep it. Cards that Icebreach does not have are named, and you can
+  press Ctrl+V under Decks, or click Paste a deck. Look at it first, then play
+  it or keep it. Cards that Icebreach does not have are named, and you can
   keep the rest and finish the deck yourself. A link to a private deck cannot be
   opened: copy that deck as text instead.
   Copy as text puts any deck on the clipboard as a list, to paste wherever you
@@ -48,24 +52,28 @@ PASTING AND COPYING A DECK
 
 DECKS FROM NETRUNNERDB
   The third tab under Decks shows what people have published on netrunnerdb.com,
-  the newest first. Type part of a deck's name, a player's whole name or a card
-  to look for those. Play this deck, or Keep a copy, makes it one of yours. Decks
-  with cards that Icebreach does not have yet are left out until you click Only
-  cards we have.
+  with the most liked lately first. Type part of a deck's name, a player's whole
+  name or a card to look for those. Play this deck, or Keep a copy, makes it one
+  of yours. Decks with cards that Icebreach does not have yet are left out until
+  you click Only cards we have.
   A deck you keep remembers whose it was: click From a deck by to see its page.
   While you change a deck, Decks like this shows what others have made for the
   same identity, and Back returns to yours.
-  Icebreach uses the internet only for this, and for a link that you paste. It
-  asks for decks and sends nothing about you. What you have seen
-  is kept, so that it is still there without a connection.
+  Icebreach uses the internet only for this, for a link that you paste, and to
+  test a deck against published ones. It asks for decks and sends nothing about
+  you. What you have seen is kept, so that it is still there without a
+  connection.
 
 KEYS
-  F11  Full screen, which is remembered
-  U    Take back the last choice, if nothing was revealed since. Ctrl+Z takes back
-       a change to a deck.
-  Esc  Settings, or the button in the top right corner. There you can change the
-       backgrounds, how fast the game plays out, how much it flashes and how loud
-       it is, report a problem, or go home.
+  Space  Hurry on what is being shown
+  L      The log: everything both players did
+  U      Take back the last choice, if nothing was revealed since. Ctrl+Z takes
+         back a change to a deck.
+  F11    Full screen, which is remembered
+  Esc    Settings, or the button in the top right corner. There you can change
+         the backgrounds, how fast the game plays out, when it stops on your
+         opponent's turn, how much it flashes and how loud it is, report a
+         problem, or go home.
 
 IF SOMETHING GOES WRONG
   If Icebreach crashes, it offers to report that the next time you start it. It
@@ -78,5 +86,12 @@ IF SOMETHING GOES WRONG
   The files are in the folder icebreach\reports under %APPDATA%. They leave out
   your Windows name, but have the names of the decks in that game.
 
-This is an unofficial, non-commercial fan project. It is not made or endorsed
-by Null Signal Games. CREDITS.md lists the artists whose work it uses.
+WHERE YOUR GAME AND DECKS ARE
+  In the folder icebreach under %APPDATA%. Keep it when you put a new version in
+  place of this one.
+
+CREDITS
+  This is an unofficial, non-commercial fan project. It is not made or endorsed
+  by Null Signal Games. CREDITS.md lists the artists whose work it uses, as does
+  Credits in the game, and LICENSES.txt has the licences of everything that it
+  is built with.

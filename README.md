@@ -36,6 +36,7 @@ What works today:
   and play, each with its author, its likes and a link to its page.
 - A log of everything both players did, during a game and after it.
 - Saving a game and picking it up again.
+- The credits, with every card under the name of its artist.
 - Settings for the speed of the game, for less flashing, for sound and for full
   screen, and a way to report a crash or a problem.
 

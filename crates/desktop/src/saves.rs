@@ -1,7 +1,8 @@
 //! Keeping the game that is being played on this computer, so that it can go on
 //! after Icebreach was closed.
 
-use std::io::{Error, ErrorKind, Result};
+use std::fmt;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,6 +19,33 @@ use crate::menu::{page, spot};
 /// The file with the game that is being played.
 pub const GAME: &str = "game.json";
 
+/// This version of the game.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Why a game that was kept cannot go on.
+#[derive(Debug)]
+pub enum Lost {
+    /// It was played with other cards or rules than there are now.
+    Changed(String),
+    /// Its file could not be read.
+    Broken(Error),
+}
+
+impl fmt::Display for Lost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Changed(how) => write!(f, "it is from another version: {how}"),
+            Self::Broken(error) => error.fmt(f),
+        }
+    }
+}
+
+impl From<Error> for Lost {
+    fn from(error: Error) -> Self {
+        Self::Broken(error)
+    }
+}
+
 /// Where the game is kept, if it is.
 #[derive(Resource)]
 pub struct Shelf(Option<PathBuf>);
@@ -29,7 +57,7 @@ impl Shelf {
     }
 
     /// The game that was left there, if there is one.
-    pub fn take_up(&self) -> Result<Option<Table>> {
+    pub fn take_up(&self) -> Result<Option<Table>, Lost> {
         let Some(file) = &self.0 else {
             return Ok(None);
         };
@@ -40,12 +68,12 @@ impl Shelf {
         read(&text).map(Some)
     }
 
-    fn put(&self, players: &Players, level: Level, saved: &Saved) -> Result<()> {
+    fn put(&self, players: &Players, level: Level, saved: &Saved) -> std::io::Result<()> {
         let Some(file) = &self.0 else { return Ok(()) };
         write_whole(file, &written(players, level, saved))
     }
 
-    fn clear(&self) -> Result<()> {
+    fn clear(&self) -> std::io::Result<()> {
         let Some(file) = &self.0 else { return Ok(()) };
         match std::fs::remove_file(file) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
@@ -55,7 +83,7 @@ impl Shelf {
 }
 
 /// Writes a file so that the old one stays whole until the new one is.
-pub fn write_whole(file: &Path, text: &str) -> Result<()> {
+pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -116,7 +144,7 @@ pub fn dated(folder: &Path, what: &str, ending: &str) -> PathBuf {
 }
 
 /// The game in such a file, or in a report, which ends with one.
-pub fn open_game(file: &Path) -> Result<Table> {
+pub fn open_game(file: &Path) -> Result<Table, Lost> {
     let text = std::fs::read_to_string(file)?;
     let mut lines = text.lines().rev();
     read(lines.find(|line| line.starts_with('{')).unwrap_or(&text))
@@ -130,7 +158,13 @@ pub fn written_down(table: &Table) -> Option<String> {
 
 fn written(players: &Players, level: Level, saved: &Saved) -> String {
     let decks = [&players.runner, &players.corp].map(|list| list.written());
-    json!({ "decks": decks, "level": level.word(), "game": saved }).to_string()
+    json!({
+        "version": VERSION,
+        "decks": decks,
+        "level": level.word(),
+        "game": saved,
+    })
+    .to_string()
 }
 
 /// The decks of a game that was kept.
@@ -146,14 +180,28 @@ fn decks(kept: &Value) -> Option<Players> {
     })
 }
 
-fn read(text: &str) -> Result<Table> {
-    let mut kept: Value = serde_json::from_str(text)?;
-    let saved: Saved = serde_json::from_value(kept["game"].take())?;
-    let players = decks(&kept["decks"]).ok_or_else(|| Error::other("its decks are gone"))?;
+fn read(text: &str) -> Result<Table, Lost> {
+    let mut kept: Value = serde_json::from_str(text).map_err(Error::from)?;
+    // The first versions did not say which they were.
+    let same = kept["version"] == VERSION;
+    let lost = |why: String| {
+        if same {
+            Lost::Broken(Error::other(why))
+        } else {
+            Lost::Changed(why)
+        }
+    };
+    let game = kept["game"].take();
+    if !game.is_object() {
+        return Err(Error::other("there is no game in it").into());
+    }
+    let saved: Saved = serde_json::from_value(game).map_err(|error| lost(error.to_string()))?;
+    let players = decks(&kept["decks"]).ok_or_else(|| lost("its decks are gone".to_owned()))?;
     // There was only one once.
     let level = kept["level"].as_str().and_then(Level::named);
     let level = level.unwrap_or_default();
-    let session = Session::restore(saved, level.effort()).map_err(Error::other)?;
+    let session = Session::restore(saved, level.effort());
+    let session = session.map_err(|error| Lost::Changed(error.to_string()))?;
     Ok(Table::playing(players, level, session))
 }
 
@@ -291,7 +339,8 @@ pub mod tests {
         std::fs::create_dir_all(&folder.0).expect("a folder");
         for text in ["", "{}", "{\"decks\": \"loup\", \"game\": 3}"] {
             std::fs::write(folder.0.join("game.json"), text).expect("a file");
-            assert!(folder.shelf().take_up().is_err(), "{text:?}");
+            let lost = folder.shelf().take_up().err();
+            assert!(matches!(lost, Some(Lost::Broken(_))), "{text:?}");
             assert!(folder.0.join("game.json").exists());
         }
     }
@@ -303,6 +352,22 @@ pub mod tests {
         let table = read(&kept.to_string()).expect("it is sound");
         assert_eq!(table.players, Matchup::STARTER.players());
         assert_eq!(table.level, Level::Hard);
+    }
+
+    #[test]
+    fn a_game_from_another_version_says_so_if_it_cannot_go_on() {
+        let saved = Session::between(Matchup::STARTER, 1).save();
+        let text = written(&Matchup::STARTER.players(), Level::Easy, &saved);
+        assert!(read(&text).is_ok());
+        // Another version is no reason by itself.
+        let here = format!("\"version\":\"{VERSION}\"");
+        let older = text.replace(&here, "\"version\":\"0.1.0\"");
+        assert!(older != text && read(&older).is_ok());
+        let rules = icebreach_engine::RULES_VERSION;
+        for (now, then) in [(rules, "20.01"), ("\"choices\"", "\"picks\"")] {
+            let gone = older.replace(now, then);
+            assert!(matches!(read(&gone), Err(Lost::Changed(_))), "{then}");
+        }
     }
 
     #[test]

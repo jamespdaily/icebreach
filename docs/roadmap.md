@@ -28,9 +28,10 @@ Still to do, in this order:
 3. **Balance pass** over the decks that come with the game, and Easy, Normal and
    Hard checked by how they feel to a person.
 4. **Ante Up**, once its data is out, with the opponent trained again.
-5. **Last pass**: a version number and the credits in the game, a saved game from
-   an older version either goes on or says why it cannot, and only fixes from
-   then on.
+5. **Last pass**. Built: the version number, the credits in the game, every
+   licence in the download, and a saved game from an older version that either
+   goes on or says why it cannot. Until the rest is done the version is 0.9.0.
+   Then it becomes 1.0.0, with only fixes from there on.
 
 Not in 1.0: puzzles, which come first after it, then game review and advice. The
 rest of "Features to come", signing in to NetrunnerDB, and versions for phones,

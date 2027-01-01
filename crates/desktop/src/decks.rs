@@ -19,6 +19,7 @@ use icebreach_play::{Decklist, KINDS, kind_of, simplified};
 
 use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::choices::{BESIDE_BACK, Face, Look, Pen, picked_by};
+use crate::credits;
 use crate::decklist::{Beside, can_be_read, columns};
 use crate::game::{Go, Pick, Screen, Table};
 use crate::grid::{
@@ -41,7 +42,7 @@ use crate::words::plain_text_of;
 
 /// Where the deck itself begins, at the right of everything else.
 pub const PANEL_LEFT: f32 = 1340.0;
-const PANEL_WIDE: f32 = 580.0;
+pub const PANEL_WIDE: f32 = 580.0;
 /// How wide everything in it is.
 pub const INSIDE: f32 = PANEL_WIDE - 52.0;
 
@@ -877,6 +878,7 @@ pub fn fill(
             let (cells, shape) = editing.cells();
             (cells, shape, format!("{:?} {shown:?}", editing.id))
         }
+        (Screen::Credits, _) => (credits::cells(), SHELF, "credits".to_owned()),
         _ => (Vec::new(), Shape::default(), String::new()),
     };
     if grid.cells != cells || grid.shape != shape {

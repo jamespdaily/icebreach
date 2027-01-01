@@ -22,6 +22,7 @@ use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
 use crate::lesson::Learned;
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::report::Trouble;
+use crate::saves::{Lost, VERSION};
 use crate::settings::Open;
 use crate::table::{VIEW, at};
 use crate::theme::{Theme, accent};
@@ -168,18 +169,20 @@ impl Picked {
 #[derive(Resource, Default)]
 pub struct Left {
     game: Option<(Table, Playback)>,
-    /// Whether there was one that this version cannot go on with.
-    lost: bool,
+    /// Why there is one that cannot go on, if there is.
+    lost: Option<Lost>,
 }
 
 impl Left {
     /// What was left when Icebreach was closed.
-    pub fn since(kept: std::io::Result<Option<Table>>) -> Self {
-        let lost = kept.is_err();
-        if let Err(error) = &kept {
-            warn!("The game that was left cannot go on: {error}");
+    pub fn since(kept: Result<Option<Table>, Lost>) -> Self {
+        let (game, lost) = match kept {
+            Ok(game) => (game, None),
+            Err(lost) => (None, Some(lost)),
+        };
+        if let Some(lost) = &lost {
+            warn!("The game that was left cannot go on: {lost}");
         }
-        let game = kept.ok().flatten();
         Self {
             game: game.map(|game| (game, Playback::default())),
             lost,
@@ -216,7 +219,7 @@ pub fn go(
         }
         settings.0 = false;
         match to {
-            Go::Home | Go::Matchup | Go::Learn => {
+            Go::Home | Go::Matchup | Go::Learn | Go::Credits => {
                 let settled = picked.settled(&library);
                 picked.set_if_neq(settled);
                 let empty = picked.table(Screen::Matchup, &library);
@@ -232,6 +235,7 @@ pub fn go(
                         let lesson = lesson.unwrap_or_else(|| learned.next());
                         *table = Table::learning(lesson);
                     }
+                    Go::Credits => table.on = Screen::Credits,
                     _ => {}
                 }
             }
@@ -775,8 +779,13 @@ fn home(
                         pen.wide_key(spot, "Learn to play", about, Look::Other, size, to);
                     });
             }
-            if left.lost {
-                let sorry = "The game you left can't go on in this version.";
+            if let Some(lost) = &left.lost {
+                let sorry = match lost {
+                    Lost::Changed(_) => {
+                        "The game you left can't go on. The cards or rules have changed since."
+                    }
+                    Lost::Broken(_) => "The game you left can't go on. Its file is damaged.",
+                };
                 page.spawn((spot(116.0, 455.0), Pickable::IGNORE))
                     .with_child(l.text(sorry, Size::Words, INK));
             }
@@ -798,6 +807,7 @@ fn home(
                     pen.row(rows, "Learn to play", LESSONS, Go::Learn);
                 }
                 pen.row(rows, "Settings", "", Go::Settings);
+                pen.row(rows, "Credits", "Every card and its artist", Go::Credits);
                 pen.row(rows, "Quit", "", Go::Quit);
             });
             // What there is to say about it, and why it may be nothing.
@@ -832,10 +842,13 @@ fn home(
             }
             page.spawn((spot(112.0, 1026.0), Pickable::IGNORE))
                 .with_child(l.text(
-                    "Unofficial and free. Cards and art by Null Signal Games and its artists.",
-                    Size::Small,
-                    SOFT,
-                ));
+                &format!(
+                    "Version {VERSION}. Unofficial and free. Cards and art by Null Signal Games \
+                         and its artists."
+                ),
+                Size::Small,
+                SOFT,
+            ));
         });
     // Whose deck is on the table.
     let deck = match table.you() {

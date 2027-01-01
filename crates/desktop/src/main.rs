@@ -15,6 +15,7 @@ mod check;
 mod choices;
 mod console;
 mod counters;
+mod credits;
 mod damage;
 mod decklist;
 mod decks;
@@ -262,6 +263,7 @@ fn main() -> AppExit {
                     decklist::draw,
                     decklist::show_front,
                     lesson::draw,
+                    credits::draw,
                     result::draw,
                     result::go_on,
                 )
@@ -392,7 +394,7 @@ fn keys(
             return;
         }
         let nothing = table.menu.is_none() && dragging.0.is_none();
-        let before_a_game = matches!(table.on, Screen::Matchup | Screen::Learn);
+        let before_a_game = matches!(table.on, Screen::Matchup | Screen::Learn | Screen::Credits);
         if decks && !settings.0 {
             if table.on == Screen::Trial || !bench.stop() {
                 picks.write(Pick::Deck(decks::Act::Back));

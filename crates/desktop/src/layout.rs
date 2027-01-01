@@ -586,7 +586,12 @@ pub fn seats(
                 place(they, false, Vec2::new(5.3, 2.25), small),
             ]
         }
-        Screen::Game | Screen::Decks | Screen::Editor | Screen::Trial | Screen::Learn => Vec::new(),
+        Screen::Game
+        | Screen::Decks
+        | Screen::Editor
+        | Screen::Trial
+        | Screen::Learn
+        | Screen::Credits => Vec::new(),
     }
 }
 
