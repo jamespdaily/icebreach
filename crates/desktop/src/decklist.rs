@@ -13,7 +13,7 @@ use crate::decks::{Act, PANEL_LEFT};
 use crate::game::{Pick, Screen, Table};
 use crate::grid::{Carried, dot, loose};
 use crate::helper::Topic;
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, SOFT, Size, WARNING};
+use crate::hud::{INK, LIME, Letters, PANEL, PIXELS, Pin, SCREEN, SOFT, Size, WARNING};
 use crate::layout::{CARD, SEAT, YOUR_SEAT};
 use crate::library::Library;
 use crate::menu::{Listed, Picked};
@@ -108,7 +108,7 @@ fn list(commands: &mut Commands, deck: &Decklist, l: &Letters) {
             Node {
                 position_type: PositionType::Absolute,
                 width: px(WIDE),
-                height: px(SEAT * CARD * 135.0),
+                height: px(SEAT * CARD * PIXELS),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(18), px(12)),
                 row_gap: px(8),
@@ -380,9 +380,9 @@ pub fn show_front(
         return;
     };
     let beside = if table.on == Screen::Matchup {
-        6.98 - (WIDE + 14.0) / 135.0
+        6.98 - (WIDE + 14.0) / PIXELS
     } else {
-        (PANEL_LEFT - 960.0 - 14.0) / 135.0
+        (PANEL_LEFT - SCREEN.x / 2.0 - 14.0) / PIXELS
     };
     commands.spawn((
         Front,

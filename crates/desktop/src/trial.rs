@@ -24,7 +24,9 @@ use crate::decks::{Act, Bench, PANEL_LEFT, link};
 use crate::game::{Pick, Screen, Table};
 use crate::grid::cut;
 use crate::helper::{Topic, called};
-use crate::hud::{INK, LIME, Letters, PANEL, PINK, SOFT, Size, WARNING, light, side_by_side};
+use crate::hud::{
+    HEIGHT, INK, LIME, Letters, PANEL, PINK, SOFT, Size, WARNING, light, side_by_side,
+};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::likes::Sort;
 use crate::menu::{Hexagon, Portraits, identity, page, portrait, spot};
@@ -505,7 +507,7 @@ pub fn draw(
             commands.entity(entity).despawn();
         }
         commands
-            .spawn((part, page(Vec2::new(PANEL_LEFT, 1080.0), 8)))
+            .spawn((part, page(Vec2::new(PANEL_LEFT, HEIGHT), 8)))
             .id()
     };
     let head = Head::of(&trials);

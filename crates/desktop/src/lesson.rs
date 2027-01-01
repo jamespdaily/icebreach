@@ -8,7 +8,7 @@ use icebreach_play::{Beside, Hint, Lesson, Outcome};
 use crate::choices::{Face, Look, Pen, chosen_or, column, hung, key_column};
 use crate::drag::{Dragging, Raised};
 use crate::game::{Go, Pick, Screen, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SOFT, Size, WARNING, light};
+use crate::hud::{INK, LIME, Letters, PANEL, PINK, Redrawn, SCREEN, SOFT, Size, WARNING, light};
 use crate::layout::{CARD, Layout, Zone, places};
 use crate::log::Opened;
 use crate::menu::{backdrop, page, spot, spot_right};
@@ -97,7 +97,7 @@ pub fn draw(
     let l = pen.letters;
     commands.spawn((Redrawn, backdrop(0.62)));
     commands
-        .spawn((Redrawn, page(Vec2::new(1920.0, 1080.0), 8)))
+        .spawn((Redrawn, page(SCREEN, 8)))
         .with_children(|page| {
             pen.way_back(page, Pick::Go(Go::Home));
             pen.name_menu(page, "Learn to play");
@@ -275,7 +275,7 @@ pub fn guide(commands: &mut Commands, table: &Table, lesson: Lesson, busy: bool,
     let layout = table.layout();
     let outcome = table.outcome().filter(|_| !busy);
     commands
-        .spawn((Redrawn, page(Vec2::new(1920.0, 1080.0), 7)))
+        .spawn((Redrawn, page(SCREEN, 7)))
         .with_children(|page| {
             page.spawn((
                 Node {

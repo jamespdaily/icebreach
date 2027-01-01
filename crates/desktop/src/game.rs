@@ -1103,17 +1103,25 @@ pub fn pick(
                 let Some(session) = table.session.clone() else {
                     continue;
                 };
+                let Some(option) = table.options().get(number) else {
+                    continue;
+                };
+                let breaking = option.with.first().cloned();
                 table.menu = None;
-                table.breaking = table.options()[number].with.first().cloned();
+                table.breaking = breaking;
                 // It has been answered.
                 table.scene.prompt = None;
                 playback.start(session, number, None);
             }
-            Pick::Menu(number) => table.menu = table.options()[number].card.clone(),
+            Pick::Menu(number) => {
+                let option = table.options().get(number);
+                table.menu = option.and_then(|option| option.card.clone());
+            }
             Pick::CloseMenu => table.menu = None,
             Pick::Way(way) => table.way = way,
+            // A game that is over has been written down by then.
             Pick::Undo => {
-                if table.session.as_mut().is_some_and(Session::undo) {
+                if table.on == Screen::Game && table.session.as_mut().is_some_and(Session::undo) {
                     table.story = None;
                     table.menu = None;
                     table.show = None;

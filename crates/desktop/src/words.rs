@@ -128,7 +128,6 @@ fn add(words: &mut [Word], piece: Piece) {
 
 #[cfg(test)]
 mod tests {
-    use icebreach_play::Matchup;
 
     use super::*;
 
@@ -168,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn every_card_in_a_deck_can_be_read() {
+    fn every_card_can_be_read() {
         const SYMBOLS: [&str; 7] = [
             "click",
             "credit",
@@ -178,7 +177,7 @@ mod tests {
             "subroutine",
             "trash",
         ];
-        for def in Matchup::ALL.into_iter().flat_map(Matchup::cards) {
+        for def in icebreach_engine::cards::all() {
             let read = text_of(def.id);
             assert!(!read.is_empty(), "{} has no text", def.id);
             for piece in read.iter().flatten().flatten() {

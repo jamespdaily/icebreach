@@ -11,7 +11,7 @@ use icebreach_play::money::largest;
 
 use crate::choices::{Face, Look, Pen};
 use crate::game::{Chart, Go, Pick, Screen, Table};
-use crate::hud::{INK, Letters, PANEL, PINK, Redrawn, SOFT, Size, light};
+use crate::hud::{HEIGHT, INK, Letters, PANEL, PINK, Redrawn, SOFT, Size, light};
 use crate::layout::{Layout, seats};
 use crate::log;
 use crate::menu::{Hexagon, centred, page, spot};
@@ -133,7 +133,7 @@ pub fn draw(
     ));
     let how = table.story.as_ref().and_then(|story| story.how.as_ref());
     commands
-        .spawn((Redrawn, page(Vec2::new(1300.0, 1080.0), 8)))
+        .spawn((Redrawn, page(Vec2::new(1300.0, HEIGHT), 8)))
         .with_children(|page| {
             let colour = if ending.won { INK } else { PINK };
             page.spawn((spot(108.0, 52.0), Pickable::IGNORE))

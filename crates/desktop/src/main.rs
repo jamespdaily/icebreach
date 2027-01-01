@@ -75,7 +75,7 @@ fn main() -> AppExit {
         settings::Remembered::last()
     };
     if let Some(backgrounds) = check.backgrounds {
-        chosen.backgrounds = backgrounds;
+        chosen.settings.backgrounds = backgrounds;
     }
     let library = library::Library::new(check.folder());
     chosen.picked = check.asked(chosen.picked).settled(&library);
@@ -117,7 +117,7 @@ fn main() -> AppExit {
                 primary_window: Some(Window {
                     title: "Icebreach".to_owned(),
                     resolution: check.size.into(),
-                    mode: chosen.view.mode(),
+                    mode: chosen.settings.view.mode(),
                     ..default()
                 }),
                 ..default()
@@ -147,7 +147,7 @@ fn main() -> AppExit {
     })
     .insert_resource(ClearColor(Color::linear_rgb(0.002, 0.002, 0.006)))
     .insert_resource(GlobalAmbientLight::NONE)
-    .insert_resource(theme::Theme::new(&table, chosen.backgrounds))
+    .insert_resource(theme::Theme::new(&table, chosen.settings.backgrounds))
     .insert_resource(trouble)
     .insert_resource(library)
     .insert_resource(bench)

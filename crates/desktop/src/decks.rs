@@ -28,7 +28,9 @@ use crate::grid::{
 use crate::helper::{
     COMPARED, SUGGESTED, Suggested, Topic, beside_others, has_breaker, is_breaker, over_suggested,
 };
-use crate::hud::{INK, LIME, Letters, PANEL, SCREEN, SOFT, Size, WARNING, light, side_by_side};
+use crate::hud::{
+    HEIGHT, INK, LIME, Letters, PANEL, SCREEN, SOFT, Size, WARNING, light, side_by_side,
+};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::likes::{Sort, Stats, this_year};
 use crate::menu::{
@@ -1080,7 +1082,7 @@ pub fn draw(
     commands
         .spawn((
             Page,
-            page(Vec2::new(1920.0, 1080.0), 7),
+            page(SCREEN, 7),
         ))
         .with_children(|page| {
             match editing {
@@ -1206,7 +1208,7 @@ fn lit_edge(parent: &mut ChildSpawnerCommands, wide: f32) {
     parent.spawn((
         Node {
             width: px(wide),
-            height: px(1080),
+            height: px(HEIGHT),
             border: UiRect::all(px(5)),
             ..spot(0.0, 0.0)
         },
@@ -1868,7 +1870,7 @@ fn say_problems(panel: &mut ChildSpawnerCommands, lines: &[String], bottom: f32,
                 row_gap: px(2),
                 padding: UiRect::left(px(14)),
                 border: UiRect::left(px(if lines.is_empty() { 0 } else { 5 })),
-                bottom: px(1080.0 - bottom),
+                bottom: px(HEIGHT - bottom),
                 left: px(22),
                 position_type: PositionType::Absolute,
                 ..default()

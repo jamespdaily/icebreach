@@ -12,7 +12,10 @@ use icebreach_play::{Lesson, Level};
 use crate::check::Check;
 use crate::choices::{BEHIND, barred, chosen_or, picked_by};
 use crate::game::{Go, Pick, Playback, Screen, Table};
-use crate::hud::{INK, LIME, Letters, PANEL, SOFT, Size, corner_key, key_bar, light, side_by_side};
+use crate::hud::{
+    INK, LIME, Letters, PANEL, SCREEN, SOFT, Size, corner_key, kept_at, key_bar, light,
+    side_by_side,
+};
 use crate::lesson::Learned;
 use crate::menu::Picked;
 use crate::saves::write_whole;
@@ -35,66 +38,66 @@ pub trait Choice: Copy + PartialEq + Send + Sync + 'static {
     }
 }
 
-/// Which pictures lie behind the cards: a place of its own for every faction, or
-/// the same skyline and rooftops for everyone.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub enum Backgrounds {
-    #[default]
-    Factions,
-    City,
+/// Makes something the player can have one way or another: every way with its
+/// word in the file and what the player reads.
+macro_rules! choice {
+    (
+        $(#[$about:meta])*
+        pub enum $name:ident {
+            $($(#[$usual:meta])? $way:ident = $word:literal, $says:literal;)+
+        }
+    ) => {
+        $(#[$about])*
+        #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+        pub enum $name {
+            $($(#[$usual])? $way,)+
+        }
+
+        impl Choice for $name {
+            const ALL: &'static [Self] = &[$(Self::$way),+];
+
+            fn word(self) -> &'static str {
+                match self {
+                    $(Self::$way => $word,)+
+                }
+            }
+
+            fn says(self) -> &'static str {
+                match self {
+                    $(Self::$way => $says,)+
+                }
+            }
+        }
+    };
 }
 
-impl Choice for Backgrounds {
-    const ALL: &'static [Self] = &[Self::Factions, Self::City];
-
-    fn word(self) -> &'static str {
-        match self {
-            Self::Factions => "factions",
-            Self::City => "city",
-        }
-    }
-
-    fn says(self) -> &'static str {
-        match self {
-            Self::Factions => "Factions",
-            Self::City => "City",
-        }
-    }
-}
-
-/// When the player is asked what to use while the other side is playing.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub enum Stops {
-    #[default]
-    Useful,
-    Every,
-}
-
-impl Choice for Stops {
-    const ALL: &'static [Self] = &[Self::Useful, Self::Every];
-
-    fn word(self) -> &'static str {
-        match self {
-            Self::Useful => "useful",
-            Self::Every => "every",
-        }
-    }
-
-    fn says(self) -> &'static str {
-        match self {
-            Self::Useful => "When it matters",
-            Self::Every => "Every time",
-        }
+choice! {
+    /// Which pictures lie behind the cards: a place of its own for every faction, or
+    /// the same skyline and rooftops for everyone.
+    pub enum Backgrounds {
+        #[default]
+        Factions = "factions", "Factions";
+        City = "city", "City";
     }
 }
 
-/// How fast everything that happens is shown.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub enum Speed {
-    Slow,
-    #[default]
-    Normal,
-    Fast,
+choice! {
+    /// When the player is asked what to use while the other side is playing.
+    pub enum Stops {
+        #[default]
+        Useful = "useful", "When it matters";
+        Every = "every", "Every time";
+    }
+}
+
+choice! {
+    /// How fast everything that happens is shown.
+    pub enum Speed {
+        Slow = "slow", "Slow";
+        #[default]
+        Normal = "normal", "Normal";
+        Fast = "fast", "Fast";
+    }
 }
 
 impl Speed {
@@ -107,58 +110,22 @@ impl Speed {
     }
 }
 
-impl Choice for Speed {
-    const ALL: &'static [Self] = &[Self::Slow, Self::Normal, Self::Fast];
-
-    fn word(self) -> &'static str {
-        match self {
-            Self::Slow => "slow",
-            Self::Normal => "normal",
-            Self::Fast => "fast",
-        }
-    }
-
-    fn says(self) -> &'static str {
-        match self {
-            Self::Slow => "Slow",
-            Self::Normal => "Normal",
-            Self::Fast => "Fast",
-        }
+choice! {
+    /// How much big moments flicker and shake.
+    pub enum Flashing {
+        #[default]
+        Full = "full", "Full";
+        Less = "less", "Less";
     }
 }
 
-/// How much big moments flicker and shake.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub enum Flashing {
-    #[default]
-    Full,
-    Less,
-}
-
-impl Choice for Flashing {
-    const ALL: &'static [Self] = &[Self::Full, Self::Less];
-
-    fn word(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::Less => "less",
-        }
+choice! {
+    /// Whether the game has the whole screen.
+    pub enum View {
+        #[default]
+        Window = "window", "Window";
+        Full = "full", "Full screen";
     }
-
-    fn says(self) -> &'static str {
-        match self {
-            Self::Full => "Full",
-            Self::Less => "Less",
-        }
-    }
-}
-
-/// Whether the game has the whole screen.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub enum View {
-    #[default]
-    Window,
-    Full,
 }
 
 impl View {
@@ -173,24 +140,6 @@ impl View {
         match self {
             Self::Window => Self::Full,
             Self::Full => Self::Window,
-        }
-    }
-}
-
-impl Choice for View {
-    const ALL: &'static [Self] = &[Self::Window, Self::Full];
-
-    fn word(self) -> &'static str {
-        match self {
-            Self::Window => "window",
-            Self::Full => "full",
-        }
-    }
-
-    fn says(self) -> &'static str {
-        match self {
-            Self::Window => "Window",
-            Self::Full => "Full screen",
         }
     }
 }
@@ -216,14 +165,75 @@ pub fn heed(stops: Res<Stops>, mut table: ResMut<Table>) {
     table.bypass_change_detection().stop_at_every_window(every);
 }
 
+/// Lists the settings that are one choice each, by their names in the file and
+/// what the player reads. They are kept, shown and changed by this list alone.
+macro_rules! settings {
+    ($($name:ident: $kind:ty = $says:literal;)+) => {
+        /// What the player chose for each setting.
+        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        pub struct Settings {
+            $(pub $name: $kind,)+
+        }
+
+        impl Settings {
+            /// Takes what each is from a file, by its name.
+            fn read<'a>(value: impl Fn(&str) -> Option<&'a str>) -> Self {
+                Self {
+                    $($name: named_or_usual(value(stringify!($name))),)+
+                }
+            }
+
+            fn written(self) -> String {
+                let lines = [$((stringify!($name), self.$name.word())),+];
+                lines.map(|(name, word)| format!("{name} = {word}\n")).concat()
+            }
+
+            fn insert(self, app: &mut App) {
+                $(app.insert_resource(self.$name);)+
+            }
+
+            fn list(self, panel: &mut ChildSpawnerCommands, l: &Letters) {
+                $(one_of(panel, l, $says, self.$name);)+
+            }
+        }
+
+        /// Everything the player can change in the list of settings.
+        #[derive(SystemParam)]
+        pub struct Chosen<'w> {
+            $($name: Res<'w, $kind>,)+
+            volumes: Res<'w, Volumes>,
+        }
+
+        impl Chosen<'_> {
+            fn is_changed(&self) -> bool {
+                $(self.$name.is_changed())||+ || self.volumes.is_changed()
+            }
+
+            fn settings(&self) -> Settings {
+                Settings {
+                    $($name: *self.$name,)+
+                }
+            }
+        }
+    };
+}
+
+settings! {
+    backgrounds: Backgrounds = "Backgrounds";
+    stops: Stops = "Stop on their turn";
+    speed: Speed = "Game speed";
+    flashing: Flashing = "Flashing";
+    view: View = "View";
+}
+
+fn named_or_usual<T: Choice + Default>(word: Option<&str>) -> T {
+    word.and_then(T::named).unwrap_or_default()
+}
+
 /// Everything about the player that is kept on this computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Remembered {
-    pub backgrounds: Backgrounds,
-    pub stops: Stops,
-    pub speed: Speed,
-    pub flashing: Flashing,
-    pub view: View,
+    pub settings: Settings,
     pub volumes: Volumes,
     pub picked: Picked,
     pub learned: Learned,
@@ -242,19 +252,12 @@ impl Remembered {
             let value = values.find(|(name, _)| name.trim() == wanted);
             value.map(|(_, value)| value.trim())
         };
-        fn choice<T: Choice + Default>(word: Option<&str>) -> T {
-            word.and_then(T::named).unwrap_or_default()
-        }
         let decks = value("decks").and_then(Picked::named);
         Self {
-            backgrounds: choice(value("backgrounds")),
-            stops: choice(value("stops")),
-            speed: choice(value("speed")),
-            flashing: choice(value("flashing")),
-            view: choice(value("view")),
+            settings: Settings::read(value),
             volumes: Volumes {
-                effects: choice(value("effects")),
-                background: choice(value("background")),
+                effects: named_or_usual(value("effects")),
+                background: named_or_usual(value("background")),
             },
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
@@ -277,12 +280,8 @@ impl Remembered {
 
     fn written(self) -> String {
         format!(
-            "backgrounds = {}\nstops = {}\nspeed = {}\nflashing = {}\nview = {}\neffects = {}\nbackground = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
-            self.backgrounds.word(),
-            self.stops.word(),
-            self.speed.word(),
-            self.flashing.word(),
-            self.view.word(),
+            "{}effects = {}\nbackground = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
+            self.settings.written(),
             self.volumes.effects.word(),
             self.volumes.background.word(),
             self.picked,
@@ -307,12 +306,8 @@ impl Remembered {
 
 impl Plugin for Remembered {
     fn build(&self, app: &mut App) {
-        app.insert_resource(self.backgrounds)
-            .insert_resource(self.stops)
-            .insert_resource(self.speed)
-            .insert_resource(self.flashing)
-            .insert_resource(self.view)
-            .insert_resource(self.volumes)
+        self.settings.insert(app);
+        app.insert_resource(self.volumes)
             .insert_resource(self.picked)
             .insert_resource(self.learned);
     }
@@ -331,34 +326,15 @@ pub fn folder() -> Option<PathBuf> {
     Some(base.join("icebreach"))
 }
 
-/// Everything the player can change in the list of settings.
-#[derive(SystemParam)]
-pub struct Chosen<'w> {
-    backgrounds: Res<'w, Backgrounds>,
-    stops: Res<'w, Stops>,
-    speed: Res<'w, Speed>,
-    flashing: Res<'w, Flashing>,
-    view: Res<'w, View>,
-    volumes: Res<'w, Volumes>,
-}
-
-impl Chosen<'_> {
-    fn is_changed(&self) -> bool {
-        self.backgrounds.is_changed()
-            || self.stops.is_changed()
-            || self.speed.is_changed()
-            || self.flashing.is_changed()
-            || self.view.is_changed()
-            || self.volumes.is_changed()
-    }
-}
-
 /// Whether the list of settings is open.
 #[derive(Resource, Default)]
 pub struct Open(pub bool);
 
 #[derive(Component)]
 pub struct Drawn;
+
+/// How wide the list is.
+const WIDE: f32 = 560.0;
 
 /// The button in the corner, and the list under it.
 pub fn draw(
@@ -386,20 +362,18 @@ pub fn draw(
     }
     let l = &*letters;
     // Under its button, or beside the line that opened it at home.
-    let (left, right, top) = if playing {
-        (auto(), px(18), 74)
+    let (left, top) = if playing {
+        (SCREEN.x - WIDE - 18.0, 74.0)
     } else {
-        (px(640), auto(), 470)
+        (640.0, 470.0)
     };
     commands
         .spawn((
             Drawn,
+            kept_at(left, top),
             Node {
                 position_type: PositionType::Absolute,
-                left,
-                right,
-                top: px(top),
-                width: px(560),
+                width: px(WIDE),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(22), px(18)),
                 row_gap: px(8),
@@ -411,11 +385,7 @@ pub fn draw(
             GlobalZIndex(12),
         ))
         .with_children(|panel| {
-            one_of(panel, l, "Backgrounds", *chosen.backgrounds);
-            one_of(panel, l, "Stop on their turn", *chosen.stops);
-            one_of(panel, l, "Game speed", *chosen.speed);
-            one_of(panel, l, "Flashing", *chosen.flashing);
-            one_of(panel, l, "View", *chosen.view);
+            chosen.settings().list(panel, l);
             let volumes = *chosen.volumes;
             loudness(panel, l, "Sound effects", volumes.effects, |now| {
                 &mut now.effects
@@ -537,11 +507,7 @@ pub fn keep(chosen: Chosen, picked: Res<Picked>, learned: Res<Learned>, check: R
         return;
     }
     let chosen = Remembered {
-        backgrounds: *chosen.backgrounds,
-        stops: *chosen.stops,
-        speed: *chosen.speed,
-        flashing: *chosen.flashing,
-        view: *chosen.view,
+        settings: chosen.settings(),
         volumes: *chosen.volumes,
         picked: *picked,
         learned: *learned,
@@ -574,11 +540,13 @@ mod tests {
             };
             for picked in [Matchup::STARTER.into(), Matchup::ALL[5].into(), own] {
                 let chosen = Remembered {
-                    backgrounds: way(number),
-                    stops: way(number),
-                    speed: way(number),
-                    flashing: way(number),
-                    view: way(number),
+                    settings: Settings {
+                        backgrounds: way(number),
+                        stops: way(number),
+                        speed: way(number),
+                        flashing: way(number),
+                        view: way(number),
+                    },
                     volumes: Volumes {
                         effects: Loudness::Off,
                         background: Loudness::High,

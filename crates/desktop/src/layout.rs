@@ -97,7 +97,7 @@ pub struct Layout {
     /// The line saying what just happened, in pixels from the top: clear of the
     /// backs of the Runner's cards if those are up there.
     pub saying: f32,
-    /// What a card held up says, in percent from the top: under the key that
+    /// What a card held up says, in pixels from the top: under the key that
     /// ends the turn.
     pub words: f32,
     /// Ice that is being faced stands to the right of lanes this far to the left,
@@ -183,7 +183,7 @@ static RUNNERS: Layout = Layout {
     edge: -2.5,
     open: (Vec2::new(-0.07, -1.42), Vec2::new(11.0, 2.08)),
     saying: 8.0,
-    words: 57.0,
+    words: 616.0,
     hologram: (-0.8, 1.12),
     hologram_aside: 1.96,
     goal: 18.0,
@@ -222,7 +222,7 @@ static CORPS: Layout = Layout {
     edge: -2.95,
     open: (Vec2::new(-1.44, -0.92), Vec2::new(9.7, 3.44)),
     saying: 92.0,
-    words: 41.0,
+    words: 443.0,
     hologram: (-0.9, -0.32),
     hologram_aside: -1.18,
     // Past the stack and the heap.
@@ -1234,6 +1234,7 @@ mod tests {
     use icebreach_play::{Matchup, Session};
 
     use super::*;
+    use crate::table::VIEW;
 
     const BOTH: [&Layout; 2] = [Layout::of(Side::Runner), Layout::of(Side::Corp)];
 
@@ -1425,7 +1426,7 @@ mod tests {
     fn agendas_by_a_portrait_always_fit() {
         let (runners, corps) = (Layout::of(Side::Runner), Layout::of(Side::Corp));
         // The edge of the picture.
-        let edge = 960.0 / 135.0;
+        let edge = VIEW.x / 2.0;
         for count in 1..=7 {
             let reach = beside(count) * (count as f32 - 1.0) + AGENDA / 2.0;
             for layout in [runners, corps] {

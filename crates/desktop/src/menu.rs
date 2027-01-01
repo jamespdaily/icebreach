@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
-use icebreach_engine::{CardType, Faction, Side, cards};
+use icebreach_engine::{CardDef, CardType, Faction, Side, cards};
 use icebreach_play::show::{Name, title};
 use icebreach_play::text::count;
 use icebreach_play::{Decklist, Level, Matchup, Players};
@@ -17,14 +17,14 @@ use crate::cards::{Hovered, left_alone, pointed_at};
 use crate::choices::{BESIDE_BACK, Cut, Face, Look, Pen, column, first_row, picked_by};
 use crate::decks::Bench;
 use crate::game::{Go, Pick, Playback, Screen, Table, seed_from_clock};
-use crate::hud::{INK, LIME, Letters, PANEL, Pin, Redrawn, SOFT, Size};
+use crate::hud::{HEIGHT, INK, LIME, Letters, PANEL, PIXELS, Pin, Redrawn, SOFT, Size, kept_at};
 use crate::layout::{CARD, LAST, SEAT, THEIR_SEAT, YOUR_SEAT};
 use crate::lesson::Learned;
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::report::{Trouble, VERSION};
 use crate::saves::Lost;
 use crate::settings::Open;
-use crate::table::{VIEW, at};
+use crate::table::at;
 use crate::theme::{Theme, accent};
 
 pub fn plugin(app: &mut App) {
@@ -316,6 +316,12 @@ pub fn go(
     }
 }
 
+/// Everyone who can lead a deck.
+fn identities() -> impl Iterator<Item = &'static CardDef> {
+    let all = cards::all().iter();
+    all.filter(|def| matches!(def.card_type, CardType::Identity { .. }) && !def.back)
+}
+
 /// The portrait of every identity, small.
 #[derive(Resource)]
 pub struct Portraits {
@@ -327,12 +333,8 @@ impl FromWorld for Portraits {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>();
         let load = |name: &str| assets.load(format!("portraits/{name}.jpg"));
-        let identities = cards::all().iter();
-        let identities = identities
-            .filter(|def| matches!(def.card_type, CardType::Identity { .. }) && !def.back);
-        let identities = identities.map(|def| (def.id, load(def.id)));
         Self {
-            identities: identities.collect(),
+            identities: identities().map(|def| (def.id, load(def.id))).collect(),
             unknown: load("corp_back"),
         }
     }
@@ -684,7 +686,7 @@ pub fn centred(spot: Vec3) -> impl Bundle {
 /// A part of the window this big, from its top left corner.
 pub fn page(size: Vec2, over: i32) -> impl Bundle {
     (
-        Pin(at(-VIEW.x / 2.0, VIEW.y / 2.0, 0.0)),
+        kept_at(0.0, 0.0),
         Node {
             width: px(size.x),
             height: px(size.y),
@@ -755,7 +757,7 @@ fn home(
         Pickable::IGNORE,
     ));
     commands
-        .spawn((Redrawn, page(Vec2::new(1120.0, 1080.0), 8)))
+        .spawn((Redrawn, page(Vec2::new(1120.0, HEIGHT), 8)))
         .with_children(|page| {
             page.spawn((spot(108.0, 78.0), Pickable::IGNORE))
                 .with_child(l.text("ICEBREACH", Size::Name, INK));
@@ -928,7 +930,7 @@ fn decks(
     } else {
         (YOUR_SEAT, 1.0)
     };
-    let tall = SEAT * CARD * 135.0;
+    let tall = SEAT * CARD * PIXELS;
     let edge = seat + Vec2::new(inwards * SEAT / 2.0, SEAT * CARD / 2.0);
     let across = if theirs { -100.0 } else { 0.0 };
     let rows = shelves(side, library);
@@ -1156,11 +1158,15 @@ mod tests {
             let library = Library::new(None);
             let rows = shelves(side, &library);
             assert!(rows.len() <= 5 && rows.iter().all(|row| row.len() <= 7));
+            // Anyone may lead a deck that the player makes.
+            for who in identities().filter(|def| def.side == side) {
+                let who = who.id;
+                assert!(portraits.join(format!("{who}.jpg")).exists(), "{who}");
+            }
             let everyone = || rows.iter().flatten();
             let decks: usize = everyone().map(|(_, decks)| decks.len()).sum();
             assert_eq!(decks, library.built_in(side).count());
             for (who, decks) in everyone() {
-                assert!(portraits.join(format!("{who}.jpg")).exists(), "{who}");
                 // More would not fit beside the portraits.
                 assert!(decks.len() <= MOST_NAMES, "{who}");
                 let names: HashSet<_> = decks

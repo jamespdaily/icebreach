@@ -1375,8 +1375,6 @@ pub fn outline(
 mod tests {
     use std::path::Path;
 
-    use icebreach_play::Matchup;
-
     use super::*;
 
     #[test]
@@ -1421,9 +1419,9 @@ mod tests {
     }
 
     #[test]
-    fn every_card_in_a_deck_has_its_pictures() {
+    fn every_card_has_its_pictures() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        for def in Matchup::ALL.into_iter().flat_map(Matchup::cards) {
+        for def in icebreach_engine::cards::all() {
             let name = def.id;
             let mut files = vec![format!("fronts/{name}.jpg")];
             if def.is_ice() {

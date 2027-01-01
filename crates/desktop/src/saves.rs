@@ -2,7 +2,7 @@
 //! after Icebreach was closed.
 
 use std::fmt;
-use std::io::{Error, ErrorKind};
+use std::io::{Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use icebreach_play::{Decklist, Level, Matchup, Players, Saved, Session};
 
 use crate::game::{Go, Pick, Table};
-use crate::hud::{Letters, Redrawn, SOFT, Size};
+use crate::hud::{HEIGHT, Letters, Redrawn, SOFT, Size};
 use crate::menu::{page, spot};
 
 /// The file with the game that is being played.
@@ -88,7 +88,11 @@ pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     static WRITTEN: AtomicU32 = AtomicU32::new(0);
     let number = WRITTEN.fetch_add(1, Ordering::Relaxed);
     let new = file.with_extension(format!("{number}.new"));
-    std::fs::write(&new, text)?;
+    let mut writing = std::fs::File::create(&new)?;
+    writing.write_all(text.as_bytes())?;
+    // Otherwise the name may be on the disk before the words if the power fails.
+    writing.sync_all()?;
+    drop(writing);
     std::fs::rename(new, file)
 }
 
@@ -126,7 +130,7 @@ pub fn keep_game(
         commands.entity(entity).despawn();
     }
     commands
-        .spawn((Redrawn, Kept, page(Vec2::new(1300.0, 1080.0), 8)))
+        .spawn((Redrawn, Kept, page(Vec2::new(1300.0, HEIGHT), 8)))
         .with_children(|page| {
             page.spawn((spot(112.0, 966.0), Pickable::IGNORE))
                 .with_child(letters.text(&said, Size::Small, SOFT));

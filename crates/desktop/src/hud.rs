@@ -18,7 +18,6 @@ use crate::layout::{
 };
 use crate::lesson;
 use crate::likes::Stats;
-use crate::menu::spot_right;
 use crate::result;
 use crate::shafts::ServerPad;
 use crate::table::{CAMERA, TEAL, VIEW, at};
@@ -30,6 +29,8 @@ use crate::words::{Look, Piece, text_of};
 pub const HEIGHT: f32 = 1080.0;
 /// All of it, where the window is not wider or taller than the table.
 pub const SCREEN: Vec2 = Vec2::new(1920.0, HEIGHT);
+/// How many pixels of that screen one step on the table takes.
+pub const PIXELS: f32 = HEIGHT / VIEW.y;
 pub const INK: Color = Color::srgb(0.93, 0.96, 1.0);
 pub const SOFT: Color = Color::srgb(0.72, 0.86, 0.95);
 pub const PINK: Color = Color::srgb(1.0, 0.36, 0.62);
@@ -373,6 +374,27 @@ pub fn pin(
     }
 }
 
+/// Keeps something where it would be on a screen of that size, however the
+/// window is shaped: this far from its left and top edges.
+pub fn kept_at(left: f32, top: f32) -> Pin {
+    let (x, y) = (left / PIXELS - VIEW.x / 2.0, VIEW.y / 2.0 - top / PIXELS);
+    Pin(at(x, y, 0.0))
+}
+
+/// A line across the middle of the screen, this far from its top.
+fn across(top: f32) -> impl Bundle {
+    (
+        kept_at(0.0, top),
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(SCREEN.x),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
+}
+
 fn pinned(spot: Vec3) -> impl Bundle {
     (Redrawn, pinned_at(spot))
 }
@@ -434,14 +456,7 @@ pub fn draw(
         commands.spawn((
             Redrawn,
             Caption,
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(table.layout().saying),
-                width: percent(100),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            Pickable::IGNORE,
+            across(table.layout().saying),
             children![(
                 backed(),
                 children![l.text(&table.caption, Size::Strong, INK)]
@@ -451,10 +466,11 @@ pub fn draw(
             commands.spawn((
                 Redrawn,
                 Caption,
+                kept_at(0.0, table.layout().words),
                 Node {
                     position_type: PositionType::Absolute,
-                    top: percent(table.layout().words),
-                    right: px(24),
+                    width: px(SCREEN.x - 24.0),
+                    justify_content: JustifyContent::End,
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -777,9 +793,10 @@ pub struct OnIce;
 /// Writes on each piece of the Corp's own ice what it is, how strong, and what it
 /// costs to rez unless it is.
 fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
-    const PIXELS: f32 = HEIGHT / VIEW.y;
-    /// Too narrow for a kind, which the edge tells as well.
-    const NARROW: f32 = 1.4;
+    /// About how wide a small letter is.
+    const LETTER: f32 = 8.6;
+    /// What is kept free left and right of the words.
+    const BESIDE: (f32, f32) = (10.0, 5.0);
     let scene = &table.scene;
     let servers = &scene.board.servers;
     for (server, lane) in servers.iter().zip(table.layout().lanes(servers.len())) {
@@ -801,10 +818,17 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
             let art = STRIP_ART * wide / STRIP.x;
             let about = if !piece.note.is_empty() {
                 piece.note.clone()
-            } else if wide < NARROW {
-                format!("Strength {}", ice.strength)
             } else {
-                format!("{} \u{b7} {}", ice.kind, ice.strength)
+                let whole = format!("{} \u{b7} {}", ice.kind, ice.strength);
+                // A cost to rez, or that it is rezzed.
+                let after = if piece.faceup { 6 } else { 3 };
+                let room = (wide - art) * PIXELS - BESIDE.0 - BESIDE.1;
+                // The edge tells the kind as well.
+                if (whole.chars().count() + after) as f32 * LETTER > room {
+                    format!("Strength {}", ice.strength)
+                } else {
+                    whole
+                }
             };
             let words = |words: &str, size, colour| {
                 (
@@ -830,8 +854,8 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
                     width: px(wide * PIXELS),
                     height: px(STRIP.y * PIXELS),
                     padding: UiRect {
-                        left: px(art * PIXELS + 13.0),
-                        right: px(9),
+                        left: px(art * PIXELS + BESIDE.0),
+                        right: px(BESIDE.1),
                         bottom: px((STRIP.y - seen) * PIXELS),
                         ..default()
                     },
@@ -1102,20 +1126,25 @@ fn more_about(table: &Table, place: &Place, busy: bool) -> Vec<More> {
     all
 }
 
+/// How big a key in the corner is.
+const KEY: f32 = 46.0;
+
 /// A key in the top right corner, this far from the side, for the bars that go on
 /// it.
 pub fn corner_key(marker: impl Component, right: f32, back: Color) -> impl Bundle {
     (
         marker,
+        kept_at(SCREEN.x - right - KEY, 18.0),
         Node {
-            width: px(46),
-            height: px(46),
+            position_type: PositionType::Absolute,
+            width: px(KEY),
+            height: px(KEY),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             row_gap: px(5),
             border_radius: BorderRadius::all(px(8)),
-            ..spot_right(right, 18.0)
+            ..default()
         },
         BackgroundColor(back),
         GlobalZIndex(12),
@@ -1321,15 +1350,8 @@ pub fn say_landing(
     commands
         .spawn((
             Saying,
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(table.layout().saying + 4.0),
-                width: percent(100),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
+            across(table.layout().saying + 4.0),
             GlobalZIndex(10),
-            Pickable::IGNORE,
         ))
         .with_children(|line| {
             line.spawn((
