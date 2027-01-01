@@ -204,6 +204,8 @@ impl Thinker {
     #[must_use]
     pub fn ours(side: Side, effort: Effort) -> Self {
         let thinker = match side {
+            // The advice serves the Corp well: over 600 deals, trying out everything
+            // won it 55 in 100 rather than 60.
             Side::Corp => Self::corp(effort),
             // The advice overlooks good runs: over 596 deals, trying out everything
             // won the Runner 36 in 100 rather than 31.

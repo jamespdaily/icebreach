@@ -122,6 +122,9 @@ Macs and the web come later.
      of 31%, plus or minus 5, and was flatlined in 115 instead of 129. It takes
      about a third longer to think. It also no longer installs an icebreaker it
      has already.
+   - The Corp does better looking only at what its advice suggests. Over 600
+     deals with full thinking it won 60%, and 55% looking at everything, plus or
+     minus 5, which also takes it about 70% longer. So the Runner now wins 40%.
    - Why the Runner loses more than the Corp is still open. What it is not:
      - Credits. Over 160 games it had about 4 at the start of a turn, won or lost.
        Over 400 deals, valuing credits or installed cards more, or running
