@@ -27,6 +27,7 @@ import time
 import torch
 from torch import nn
 
+from train import carry_on, keep
 from train_advice import Net, Questions, log_shares
 
 EXAMPLES = pathlib.Path(__file__).parent.parent / "target/release/examples"
@@ -125,12 +126,17 @@ def main():
     # Any game tells what the network looks like.
     about = play(options, 0, 1, ["simple"])
     net = Net(about.described, about.layout)
-    net.load_state_dict(torch.load(options.start))
+    carry_on(net, options.start)
     net.eval()
     adam = torch.optim.Adam(net.parameters(), lr=options.rate, eps=1e-5)
-    net.write(now, about.described)
+    pace = options.folder / "adam.pt"
     judge = options.folder / "judge.bin"
-    if options.judge:
+    resumed = options.first > 1
+    if resumed and pace.exists():
+        adam.load_state_dict(torch.load(pace))
+    net.write(now, about.described)
+    # The judge has learned from the rounds before.
+    if options.judge and not (resumed and judge.with_suffix(".pt").exists()):
         shutil.copy(options.judge, judge.with_suffix(".pt"))
     for number in range(options.first, options.first + options.rounds):
         began = time.time()
@@ -145,7 +151,8 @@ def main():
         played = time.time() - began
         unsure, moved = learn(net, adam, questions, options)
         net.write(now, questions.described)
-        torch.save(net.state_dict(), now.with_suffix(".pt"))
+        keep(net, now.with_suffix(".pt"))
+        torch.save(adam.state_dict(), pace)
         print(
             f"{number:4} {questions.count} questions, {played:.0f} s playing and"
             f" {time.time() - began - played:.0f} s learning,"

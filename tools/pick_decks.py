@@ -26,6 +26,11 @@ def cards(deck):
     return {card: copies for card, copies in deck["cards"].items() if card != deck["identity"]}
 
 
+def key(deck):
+    """What tells a deck from others, whichever way its cards are written down."""
+    return deck["identity"], tuple(sorted(dict(deck["cards"]).items()))
+
+
 def shared(a, b):
     both = sum(min(copies, b.get(card, 0)) for card, copies in a.items())
     return both / max(sum(a.values()), sum(b.values()), 1)
@@ -66,16 +71,25 @@ def main():
             }
             deck["cards"] = cards(deck)
             if deck["legal"] and deck["identity"] in ours and ours.issuperset(deck["cards"]):
-                decks[deck["identity"], tuple(sorted(deck["cards"].items()))] = deck
+                decks[key(deck)] = deck
     decks = list(decks.values())
     random.Random(1).shuffle(decks)
     picked = {"practice": [], "unseen": [], "left": []}
+    # What was for testing stays that way when there are more decks, or a network
+    # would be tested with decks it has practised with.
+    before = json.loads(to.read_text(encoding="utf-8")) if to.exists() else {}
+    kept = {name: {key(deck) for deck in some} for name, some in before.items()}
     ours_apart = list(held_out(ours))
     for side in ["corp", "runner"]:
         of_side = [deck for deck in decks if deck["side"] == side]
-        unseen = of_side[:TESTED]
+        tested = [deck for deck in of_side if key(deck) in kept.get("unseen", ())]
+        new = [deck for deck in of_side if not any(key(deck) in some for some in kept.values())]
+        unseen = tested + new[: max(0, TESTED - len(tested))]
         apart = [deck["cards"] for deck in unseen] + ours_apart
-        for deck in of_side[TESTED:]:
+        seen = {key(deck) for deck in unseen}
+        for deck in of_side:
+            if key(deck) in seen:
+                continue
             if any(shared(deck["cards"], other) > ALIKE for other in apart):
                 picked["left"].append(deck)
             else:

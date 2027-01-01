@@ -92,7 +92,9 @@ class Table(nn.Module):
     def __init__(self, described, layout, width, server):
         super().__init__()
         self.layout, self.width = layout, width
-        self.register_buffer("words", count_words(described))
+        self.ids = [card for card, _ in described]
+        self.shared, words = count_words(described)
+        self.register_buffer("words", words)
         self.describe = nn.Sequential(
             nn.Linear(self.words.shape[1], 128), nn.ReLU(), nn.Linear(128, width)
         )
@@ -163,8 +165,41 @@ def write_net(file, heading, parts):
             out.write(part.detach().cpu().contiguous().numpy().astype("<f4").tobytes())
 
 
+def keep(net, file):
+    """Everything there is to carry on from, with which card and word is which."""
+    # How often a card has each word is counted again, and would take most room.
+    state = {name: numbers for name, numbers in net.state_dict().items() if name != "words"}
+    torch.save({"state": state, "cards": net.ids, "words": net.shared}, file)
+
+
+def carry_on(net, file, device="cpu"):
+    """Goes on from what `keep` wrote, which may have been before there were some
+    of the cards. Those begin with what their words say of them."""
+    kept = torch.load(file, map_location=device)
+    if "state" not in kept:
+        # It is from before the cards were written down with it.
+        net.load_state_dict(kept)
+        return
+    now, old = net.state_dict(), dict(kept["state"])
+    weights = "describe.0.weight"
+    for name, ours, theirs, turned in [
+        ("special.weight", net.ids, kept["cards"], False),
+        (weights, net.shared, kept["words"], True),
+    ]:
+        where = {it: at for at, it in enumerate(theirs)}
+        rows = old[name].T if turned else old[name]
+        new = torch.zeros(len(ours), rows.shape[1], device=rows.device)
+        for at, it in enumerate(ours):
+            if it in where:
+                new[at] = rows[where[it]]
+        old[name] = new.T if turned else new
+    old["words"] = now["words"]
+    net.load_state_dict(old)
+
+
 def count_words(described):
-    """A row for each card, with how often it has each word that some share."""
+    """The words that some cards share, and a row for each card with how often it
+    has each."""
     cards = {}
     for _, words in described:
         for word in set(words):
@@ -176,7 +211,7 @@ def count_words(described):
             if word in shared:
                 counts[row, shared[word]] += 1
     counts = counts.log1p()
-    return counts / counts.norm(dim=1, keepdim=True) * 4
+    return list(shared), counts / counts.norm(dim=1, keepdim=True) * 4
 
 
 def learner(net, rate, steps):
@@ -262,7 +297,7 @@ def main():
     learn, check = every[~kept], every[kept]
     net = Net(games.described, games.layout).to(device)
     if options.start:
-        net.load_state_dict(torch.load(options.start, map_location=device))
+        carry_on(net, options.start, device)
     net.forget = options.forget
     steps = math.ceil(options.rounds * len(learn) / options.batch)
     adam, pace = learner(net, options.rate, steps)
@@ -287,7 +322,7 @@ def main():
             lost = 0.0
     options.to.parent.mkdir(parents=True, exist_ok=True)
     net.write(options.to, games.described)
-    torch.save(net.state_dict(), options.to.with_suffix(".pt"))
+    keep(net, options.to.with_suffix(".pt"))
     if options.test:
         test = Games(options.test, device)
         guess = guesses(net, test, torch.arange(test.count, device=device))

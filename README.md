@@ -112,5 +112,28 @@ and asks for the latest days itself. Now and then, bring the file up to date:
 python tools/fetch_likes.py games/likes
 ```
 
+## Adding a set
+
+1. Add a file in `crates/engine/src/cards` and its name to `sets!` in
+   `cards/mod.rs`, and the printed texts with `tools/card_data.py`. The tests
+   name every card that does nothing or is there twice.
+2. Fetch the pictures with `card_fronts.py` and `card_art.py`.
+3. The computer can play the cards at once. The networks take a card they never
+   saw for an average one of its type, and the deck helper knows of no deck with
+   it.
+4. Once people have published decks with the set, fetch and pick them as above.
+   `pick_decks.py` leaves the decks it picked before where they were.
+5. Carry on from what the networks know, which is in `tools/nets`. They find
+   their cards again by name, and begin with what the words of a new one say:
+
+```
+cargo run --release -p icebreach-play --example games -- simple 170000 games/new games/decks.json
+python tools/train.py games/new games/corp.bin --start tools/nets/corp.pt
+python tools/self_play.py tools/nets/advice.pt games/decks.json games/play --judge games/corp.pt
+```
+
+6. Copy the `.bin` files to `crates/play/nets` and the `.pt` files to
+   `tools/nets`.
+
 This is an unofficial, non-commercial fan project. `CREDITS.md` lists the
 artists whose work it uses and the terms that apply.

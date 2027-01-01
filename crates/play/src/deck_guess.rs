@@ -200,7 +200,10 @@ impl<'a> DeckGuess<'a> {
 
     fn look_again(&mut self) {
         let scores = self.net.layers.apply(&self.deck);
-        let of = |card: &Candidate| card.number.map_or(f32::NEG_INFINITY, |at| scores[at]);
+        // One that nobody has published is the least likely, but not ruled out.
+        let known = self.candidates.iter().filter_map(|card| card.number);
+        let least = known.map(|at| scores[at]).fold(0.0, f32::min);
+        let of = |card: &Candidate| card.number.map_or(least, |at| scores[at]);
         let best = self.candidates.iter().map(of).fold(f32::MIN, f32::max);
         self.chances = self
             .candidates

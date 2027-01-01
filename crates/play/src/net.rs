@@ -9,6 +9,7 @@
 //! `tools/train.py` trains it on games from `examples/games.rs`.
 
 use std::collections::HashMap;
+use std::mem::discriminant;
 use std::sync::{Arc, LazyLock};
 
 use icebreach_engine::{
@@ -295,9 +296,6 @@ pub enum NetError {
     /// It was made for positions laid out otherwise.
     #[error("it was trained for another kind of position")]
     Layout,
-    /// It does not know a card.
-    #[error("it was trained without {0}")]
-    UnknownCard(&'static str),
     /// It knows a card that is not in the game.
     #[error("it was trained with {0}, which is not in the game")]
     NoSuchCard(String),
@@ -510,20 +508,28 @@ impl Table {
 }
 
 /// What was learned about each card, in the order of [`cards::all`]. `ids` says
-/// whose the numbers are, `width` for each.
-pub(crate) fn in_order(
-    ids: &[String],
-    numbers: &[f32],
-    width: usize,
-) -> Result<Vec<f32>, NetError> {
+/// whose the numbers are, `width` for each. A card that is newer than the
+/// network is taken for the average of those of its side and type.
+pub(crate) fn in_order(ids: &[String], numbers: &[f32], width: usize) -> Vec<f32> {
     let ids = ids.iter().map(String::as_str);
     let known: HashMap<&str, &[f32]> = ids.zip(numbers.chunks_exact(width)).collect();
-    let mut cards = Vec::with_capacity(numbers.len());
-    for def in cards::all() {
-        let card = known.get(def.id).ok_or(NetError::UnknownCard(def.id))?;
-        cards.extend_from_slice(card);
-    }
-    Ok(cards)
+    let average = |new: &CardDef| {
+        let kind = |def: &CardDef| (def.side, discriminant(&def.card_type));
+        let alike = cards::all().iter().filter(|def| kind(def) == kind(new));
+        let alike: Vec<_> = alike.filter_map(|def| known.get(def.id)).collect();
+        let mut average = vec![0.0; width];
+        for card in &alike {
+            add(&mut average, card, 1.0 / alike.len() as f32);
+        }
+        average
+    };
+    cards::all()
+        .iter()
+        .flat_map(|def| {
+            let card = known.get(def.id);
+            card.map_or_else(|| average(def), |card| card.to_vec())
+        })
+        .collect()
 }
 
 /// Whether a file has as many numbers as it should.
@@ -589,7 +595,7 @@ impl Net {
             + Layers::count(&sizes);
         expect_size(numbers.len(), expected)?;
         let (known, rest) = numbers.split_at(heading.cards.len() * width);
-        let cards = in_order(&heading.cards, known, width)?;
+        let cards = in_order(&heading.cards, known, width);
         let mut rest = rest.iter().copied();
         let server = Layer::read(&mut rest, into_server, heading.server);
         Ok(Self {
@@ -611,6 +617,8 @@ impl Net {
 
 #[cfg(test)]
 mod tests {
+    use icebreach_engine::CardType;
+
     use super::*;
     use crate::scoreboard::play_and_tell;
     use crate::{Matchup, Runner, Scripted};
@@ -691,12 +699,63 @@ mod tests {
         let mut short = file(1.0, 1.0);
         short.truncate(short.len() - 4);
         assert!(matches!(Net::read(&short), Err(NetError::Size { .. })));
-        let text = String::from_utf8_lossy(&file(0.0, 0.0)).replace("hedge_fund", "hedge_find");
-        assert!(matches!(
-            Net::read(text.as_bytes()),
-            Err(NetError::UnknownCard("hedge_fund"))
-        ));
         assert!(matches!(Net::read(b"nothing"), Err(NetError::Heading(_))));
+    }
+
+    /// The networks learned what each number and place means, so none may come to
+    /// mean something else without training them again. If that is what was
+    /// done, or the scenario changed, this takes the new sum.
+    #[test]
+    fn what_the_networks_see_means_what_it_did() {
+        let sum = |numbers: &[f32], cards: &[Placed]| {
+            let mut cards: Vec<String> = cards
+                .iter()
+                .map(|placed| {
+                    // One that is face down has the number after the last.
+                    let def = cards::all().get(usize::from(placed.card));
+                    let id = def.map_or("unknown", |def| def.id);
+                    format!("{id} {} {:.3}", placed.place, placed.count)
+                })
+                .collect();
+            cards.sort();
+            let numbers = numbers.iter().map(|number| format!("{number:.3}"));
+            let all: Vec<_> = numbers.chain(cards).collect();
+            all.join("|")
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| {
+                    (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                })
+        };
+        let game = crate::scenario::start();
+        let position = Position::new(&game);
+        let question = crate::advice::Question::of(&game).expect("there is a choice");
+        let seen = [
+            sum(&position.numbers, &position.cards),
+            sum(&question.numbers, &question.cards),
+        ];
+        assert_eq!(seen, [0xfe6a_ac7c_b8eb_2088, 0x0488_a5af_0cd4_4ca1]);
+    }
+
+    /// So adding a card does not take training everything again first.
+    #[test]
+    fn a_card_it_never_saw_is_like_others_of_its_type() {
+        let ids: Vec<String> = cards::all().iter().map(|def| def.id.to_owned()).collect();
+        let known: Vec<String> = ids
+            .iter()
+            .filter(|id| *id != "hedge_fund")
+            .cloned()
+            .collect();
+        let numbers = known.iter().map(|id| {
+            let def = cards::find(id).expect("it exists");
+            f32::from(u8::from(matches!(
+                def.card_type,
+                CardType::Operation { .. }
+            )))
+        });
+        let cards = in_order(&known, &numbers.collect::<Vec<_>>(), 1);
+        let new = ids.iter().position(|id| id == "hedge_fund");
+        assert!((cards[new.expect("it exists")] - 1.0).abs() < 1e-3);
+        assert_eq!(cards.len(), ids.len());
     }
 
     /// Every place and number is where the layout says it is, in whole games.

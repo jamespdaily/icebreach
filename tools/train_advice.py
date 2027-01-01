@@ -16,7 +16,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from train import Table, learner, rows, step_down, write_net
+from train import Table, carry_on, keep, learner, rows, step_down, write_net
 
 NONE = 0xFFFF
 # A card, where it is, and how much of it is there.
@@ -177,7 +177,7 @@ def main():
     questions = Questions(options.questions)
     net = Net(questions.described, questions.layout)
     if options.start:
-        net.load_state_dict(torch.load(options.start))
+        carry_on(net, options.start)
     kept = questions.game % 20 == 0
     every = torch.arange(questions.count)
     learn, check = every[~kept], every[kept]
@@ -201,7 +201,7 @@ def main():
             )
     options.to.parent.mkdir(parents=True, exist_ok=True)
     net.write(options.to, questions.described)
-    torch.save(net.state_dict(), options.to.with_suffix(".pt"))
+    keep(net, options.to.with_suffix(".pt"))
     if options.test:
         unseen = Questions(options.test)
         lost, same = test(net, unseen, torch.arange(unseen.count))

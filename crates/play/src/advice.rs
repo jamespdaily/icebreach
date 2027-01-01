@@ -514,7 +514,7 @@ impl Adviser {
         expect_size(numbers.len(), expected)?;
         let (known, rest) = numbers.split_at(known);
         let (known, nothing_known) = known.split_at(heading.cards.len() * width);
-        let mut cards = in_order(&heading.cards, known, width)?;
+        let mut cards = in_order(&heading.cards, known, width);
         cards.extend_from_slice(nothing_known);
         let mut rest = rest.iter().copied();
         let server = Layer::read(&mut rest, server[0], server[1]);
