@@ -373,11 +373,8 @@ impl Session {
     /// What it would take to break everything on the way into a server now.
     /// Ice the Runner cannot see is left out.
     #[must_use]
-    pub fn forecast(&self, server: &str) -> Vec<TollShown> {
+    pub fn forecast(&self, server: ServerId) -> Vec<TollShown> {
         let view = self.game.view(Side::Runner);
-        let Some(id) = server_named(&view, server) else {
-            return Vec::new();
-        };
         let shown = |(ice, plan): (ObjectId, Option<Plan>)| TollShown {
             id: show::id(ice),
             with: plan
@@ -388,7 +385,10 @@ impl Session {
                 .collect(),
             costs: plan.map(|plan| plan_costs(&plan)),
         };
-        plan::tolls(&self.game, id).into_iter().map(shown).collect()
+        plan::tolls(&self.game, server)
+            .into_iter()
+            .map(shown)
+            .collect()
     }
 
     /// What to draw now.
@@ -539,18 +539,16 @@ impl Session {
 
     /// Why this server cannot be run on now, in a sentence. Nothing if it can.
     #[must_use]
-    pub fn why_no_run(&self, server: &str) -> Option<String> {
+    pub fn why_no_run(&self, server: ServerId) -> Option<String> {
         let decision = self.game.decision()?;
-        let runs = |offer: &Offer| offer.shown.server.as_deref() == Some(server);
+        let runs = |offer: &Offer| offer.shown.server == Some(server);
         if self.you == Side::Corp || self.options.iter().any(runs) {
             return None;
         }
         if !is_open_question(decision) {
             return Some(ANSWER_FIRST.to_owned());
         }
-        let view = self.game.view(self.you);
-        let id = server_named(&view, server)?;
-        let why = self.game.no_run_on(id)?;
+        let why = self.game.no_run_on(server)?;
         Some(text::refusal(self.you, &why))
     }
 
@@ -707,12 +705,6 @@ impl Session {
 
 /// Why nothing else can be done while the player is asked for one thing.
 const ANSWER_FIRST: &str = "Answer the question first.";
-
-/// The server with this name, if there is one.
-fn server_named(view: &View, name: &str) -> Option<ServerId> {
-    let mut servers = view.servers.iter().map(|server| server.id);
-    servers.find(|id| text::server(*id) == name)
-}
 
 /// Whether the player is free to do what they like, rather than asked for one
 /// thing.
@@ -1436,11 +1428,11 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             }
         }
         Choice::Run(server) if kind == DecisionKind::Detour => Shown {
-            server: Some(text::server(server)),
+            server: Some(server),
             ..plain(&format!("Breach {} instead", text::server(server)), "")
         },
         Choice::Run(server) => Shown {
-            server: Some(text::server(server)),
+            server: Some(server),
             detail: defences(view, server),
             costs: run_cost(view, server),
             ..plain(&format!("Run {}", text::server(server)), "")
@@ -1501,7 +1493,7 @@ fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
             _ => plain(CARRY_ON, ""),
         },
         Choice::Server(server) if kind == DecisionKind::NameServer => Shown {
-            server: Some(text::server(server)),
+            server: Some(server),
             ..plain(&text::server(server), "")
         },
         Choice::Pass if kind == DecisionKind::NameServer => plain("Choose no server", ""),
@@ -2426,7 +2418,7 @@ mod tests {
                     }
                 }
                 for server in &view.servers {
-                    if let Some(why) = session.why_no_run(&text::server(server.id)) {
+                    if let Some(why) = session.why_no_run(server.id) {
                         told.entry((format!("{you:?}"), why)).or_insert("a run");
                     }
                 }
@@ -2614,9 +2606,9 @@ mod tests {
     #[test]
     fn central_servers_lie_in_the_order_players_know() {
         let servers = midgame().scene().board.servers;
-        let names: Vec<_> = servers.iter().map(|server| &*server.name).collect();
-        assert_eq!(names[..3], ["Archives", "R&D", "HQ"]);
-        assert!(servers[3..].iter().all(|server| server.remote));
+        let names: Vec<_> = servers.iter().map(|server| server.id).collect();
+        assert_eq!(names[..3], [ServerId::Archives, ServerId::Rd, ServerId::Hq]);
+        assert!(servers[3..].iter().all(|server| server.id.is_remote()));
     }
 
     /// Once nothing is left to spend the encounter is over at once, and that
@@ -2825,12 +2817,12 @@ mod tests {
     #[test]
     fn the_forecast_prices_only_ice_the_runner_can_see() {
         let mut session = midgame();
-        assert!(session.forecast("Server 1").is_empty());
+        assert!(session.forecast(ServerId::Remote(1)).is_empty());
         for label in ["Run Server 1", "Let them fire", "Jack out"] {
             pick(&mut session, label);
         }
         // Karunā is face up now, and nothing in the rig breaks a sentry.
-        let tolls = session.forecast("Server 1");
+        let tolls = session.forecast(ServerId::Remote(1));
         assert_eq!(tolls.len(), 1);
         assert!(tolls[0].costs.is_none());
     }

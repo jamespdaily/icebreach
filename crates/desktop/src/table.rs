@@ -5,7 +5,7 @@ use std::f32::consts::PI;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use icebreach_engine::Side;
+use icebreach_engine::{ServerId, Side};
 
 use crate::counters::{Control, control_with};
 use crate::game::Table;
@@ -259,7 +259,9 @@ pub fn draw_piles(
     }
     let board = &table.scene.board;
     let layout = table.layout();
-    let rd = layout.lane_of(board, "R&D").map_or(0.0, |lane| lane.x);
+    let rd = layout
+        .lane_of(board, ServerId::Rd)
+        .map_or(0.0, |lane| lane.x);
     for (_, pile, mut place, mut visible) in &mut piles {
         let (count, spot, width) = match pile {
             Pile::Stack => (table.scene.deck, layout.stack, layout.pile),

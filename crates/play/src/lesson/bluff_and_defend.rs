@@ -11,7 +11,7 @@ use crate::show::{Prompt, Scene};
 
 const PRIZE: &str = "offworld_office";
 const TRAP: &str = "urtica_cipher";
-const REMOTE: &str = "Server 1";
+const REMOTE: ServerId = ServerId::Remote(1);
 
 pub static INFO: Info = Info {
     word: "bluff-and-defend",
@@ -79,10 +79,10 @@ pub static INFO: Info = Info {
 
 fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     if let Some(run) = &scene.run {
-        let mut root = server(scene, &run.server)?.root.iter();
+        let mut root = server(scene, run.server)?.root.iter();
         if root.any(|card| card.name == Some(TRAP)) {
             return at(
-                &run.server,
+                run.server,
                 "They took the bait",
                 "Don\u{2019}t rez the trap. It goes off when they access it, so let them in.",
             );
@@ -90,7 +90,7 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
         return offers(prompt, "Rez ")
         .then(|| {
             at(
-                &run.server,
+                run.server,
                 "Make them pay",
                 "Ice they can break still costs them credits. Rez it if you can spare the money.",
             )
@@ -142,7 +142,7 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
             return launch;
         }
         return at(
-            &home.name,
+            home.id,
             "Advance the agenda",
             format!("It needs {left} more, and you have the clicks for it this turn."),
         );
@@ -150,13 +150,13 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     if let Some((there, trap)) = find(TRAP) {
         return if trap.advancement == 0 {
             at(
-                &there.name,
+                there.id,
                 "Make it look like an agenda",
                 "Click Urtica Cipher to advance it. Each counter also makes the trap worse.",
             )
         } else {
             at(
-                &there.name,
+                there.id,
                 "The bait is set",
                 "Advance it again if you like, or do something else. Leave the agenda alone until \
                  you can finish it in one turn.",

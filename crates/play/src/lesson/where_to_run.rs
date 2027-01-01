@@ -76,7 +76,7 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     // Once a turn, before anything is spent.
     if scene.clicks == 4 {
         return at(
-            "HQ",
+            ServerId::Hq,
             "Where are the agendas?",
             format!(
                 "HQ is the Corp\u{2019}s hand: you access a random card. R&D is its deck: you access \
@@ -89,11 +89,11 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     let servers = scene.board.servers.iter();
     let mut advanced = servers.filter(|server| {
         let mut root = server.root.iter();
-        server.remote && root.any(|card| card.name.is_none() && card.advancement > 0)
+        server.id.is_remote() && root.any(|card| card.name.is_none() && card.advancement > 0)
     });
     let server = advanced.next()?;
     at(
-        &server.name,
+        server.id,
         "This card was advanced",
         format!(
             "An agenda about to be scored, or a trap. You have {} in your grip.",

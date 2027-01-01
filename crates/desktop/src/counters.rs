@@ -2,7 +2,7 @@
 //! clicking it.
 
 use bevy::prelude::*;
-use icebreach_engine::Side;
+use icebreach_engine::{ServerId, Side};
 use icebreach_play::Beside;
 use icebreach_play::show::{BeatKind, Standing};
 
@@ -194,7 +194,7 @@ pub fn light(
             Control::Rd => {
                 let board = &table.scene.board;
                 let layout = table.layout();
-                if let Some(lane) = layout.lane_of(board, "R&D") {
+                if let Some(lane) = layout.lane_of(board, ServerId::Rd) {
                     let tall = pile_height(board.deck) + 0.004;
                     place.translation = at(lane.x, layout.root_y, tall);
                 }

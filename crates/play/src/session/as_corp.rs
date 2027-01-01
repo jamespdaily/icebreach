@@ -250,7 +250,7 @@ pub fn describe(view: &View, decision: &Decision, choice: Choice) -> Shown {
         }
         Choice::Pay(cost) => plain(&text::sentence(&text::cost(cost)), ""),
         Choice::Server(server) => Shown {
-            server: Some(text::server(server)),
+            server: Some(server),
             detail: defences(view, server),
             ..plain(&text::server(server), "")
         },
@@ -303,11 +303,11 @@ fn install(view: &View, card: ObjectId, at: Destination, faceup: bool) -> Shown 
     let ice = def.is_some_and(CardDef::is_ice);
     let (server, place) = match at {
         Destination::Server(server) => {
-            let server = text::server(server);
+            let name = text::server(server);
             let place = if ice {
-                format!("protecting {server}")
+                format!("protecting {name}")
             } else {
-                format!("in {server}")
+                format!("in {name}")
             };
             (Some(server), place)
         }
@@ -383,7 +383,9 @@ fn where_it_is(view: &View, id: ObjectId) -> String {
     if let Some((_, place)) = ice_place(view, id) {
         return format!("{}.", text::sentence(&place));
     }
-    show::holding(view, id).map_or_else(String::new, |server| format!("In {server}."))
+    show::holding(view, id).map_or_else(String::new, |server| {
+        format!("In {}.", text::server(server))
+    })
 }
 
 /// What the player is asked, and more about it. `begun` is the last turn that has

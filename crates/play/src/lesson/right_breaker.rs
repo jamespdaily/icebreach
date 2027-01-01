@@ -8,7 +8,7 @@ use crate::show::{Prompt, Scene};
 use crate::text::count;
 
 const PRIZE: &str = "offworld_office";
-const REMOTE: &str = "Server 1";
+const REMOTE: ServerId = ServerId::Remote(1);
 
 /// What it costs to install Unity, and to get past both pieces of ice.
 const UNITY: u32 = 3;

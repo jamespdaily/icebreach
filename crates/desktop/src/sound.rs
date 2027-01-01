@@ -271,7 +271,7 @@ impl Hum {
 fn depth(scene: &Scene) -> Option<f32> {
     let run = scene.run.as_ref().filter(|_| scene.ending.is_none())?;
     let mut servers = scene.board.servers.iter();
-    let server = servers.find(|server| server.name == run.server);
+    let server = servers.find(|server| server.id == run.server);
     let ice = server.map_or(0, |server| server.ice.len());
     let left = run.ahead as f32 + if run.at_ice { 0.5 } else { 0.0 };
     Some((1.0 - left / ice.max(1) as f32).clamp(0.0, 1.0))
@@ -468,6 +468,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
+    use icebreach_engine::ServerId;
     use icebreach_play::{Level, Matchup, Session};
 
     use super::*;
@@ -535,11 +536,11 @@ mod tests {
     fn a_runner_does_not_hear_what_was_installed_facedown() {
         // Ice has its place in the row, and anything else has none.
         for index in 0..3 {
-            for server in ["HQ", "Server 1"] {
+            for server in [ServerId::Hq, ServerId::Remote(1)] {
                 let beat = Beat {
                     kind: BeatKind::Installed,
                     index,
-                    server: server.to_owned(),
+                    server: Some(server),
                     ..Beat::default()
                 };
                 // All there is to hear is that it lands, which says no more.

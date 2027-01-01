@@ -357,7 +357,7 @@ pub fn stir(
         };
         // It starts at the server a run is on, or in the middle.
         let on = table.scene.run.as_ref().and_then(|run| {
-            let lane = table.layout().lane_of(&table.scene.board, &run.server)?;
+            let lane = table.layout().lane_of(&table.scene.board, run.server)?;
             Some(lane.x)
         });
         let (colour, power) = match beat.kind {

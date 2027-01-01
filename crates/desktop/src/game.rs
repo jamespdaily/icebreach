@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use icebreach_engine::{DamageKind, DecisionKind, Replay, Side};
+use icebreach_engine::{DamageKind, DecisionKind, Replay, ServerId, Side};
 use icebreach_play::scoreboard::play_and_tell;
 use icebreach_play::show::{
     Beat, BeatKind, CardShown, Name, RunShown, Scene, Shown, Standing, TollShown,
@@ -531,7 +531,7 @@ impl Table {
     }
 
     /// Why a server can't be run on now, if it can't.
-    pub fn why_no_run(&self, server: &str) -> Option<String> {
+    pub fn why_no_run(&self, server: ServerId) -> Option<String> {
         self.session.as_ref()?.why_no_run(server)
     }
 
@@ -542,10 +542,10 @@ impl Table {
     }
 
     /// The number of the option to pick a server.
-    pub fn about_server(&self, name: &str) -> Option<usize> {
+    pub fn about_server(&self, server: ServerId) -> Option<usize> {
         self.options()
             .iter()
-            .position(|option| option.server.as_deref() == Some(name))
+            .position(|option| option.server == Some(server))
     }
 
     /// The number of the only option of its kind, such as ending the turn.
@@ -555,7 +555,7 @@ impl Table {
     }
 
     /// What it would take to break everything on the way into a server.
-    pub fn forecast(&self, server: &str) -> Vec<TollShown> {
+    pub fn forecast(&self, server: ServerId) -> Vec<TollShown> {
         let session = self.session.as_ref();
         session.map_or_else(Vec::new, |session| session.forecast(server))
     }
@@ -760,19 +760,19 @@ impl Table {
             }
             (BeatKind::Discarded, false) => 0.7,
             (BeatKind::RunBegan, _) => {
-                let servers = &scene.board.servers;
-                let ahead = servers
-                    .iter()
-                    .find(|server| server.name == beat.server)
-                    .map_or(0, |server| server.ice.len());
-                scene.run = Some(RunShown {
-                    server: beat.server.clone(),
+                let servers = scene.board.servers.iter();
+                let ice = |server| {
+                    let mut here = servers.filter(|it| it.id == server);
+                    here.next().map_or(0, |it| it.ice.len())
+                };
+                scene.run = beat.server.map(|server| RunShown {
+                    server,
                     ice: None,
                     faceup: false,
                     at_ice: false,
                     encountering: false,
                     broken: Vec::new(),
-                    ahead,
+                    ahead: ice(server),
                     successful: false,
                 });
                 self.show = None;
@@ -786,7 +786,7 @@ impl Table {
                     run.ice.clone_from(&beat.ice);
                     // It is the first of those that were still ahead.
                     let mut servers = scene.board.servers.iter();
-                    let server = servers.find(|server| server.name == run.server);
+                    let server = servers.find(|server| server.id == run.server);
                     let ice = server.and_then(|server| server.ice.get(run.ahead));
                     run.faceup = ice.is_some_and(|ice| ice.faceup);
                 }
@@ -963,8 +963,8 @@ impl Table {
                 moment::LASTS
             }
             (BeatKind::RunMoved, _) => {
-                if let Some(run) = &mut scene.run {
-                    run.server.clone_from(&beat.server);
+                if let (Some(run), Some(server)) = (&mut scene.run, beat.server) {
+                    run.server = server;
                     run.at_ice = false;
                     run.ahead = 0;
                 }

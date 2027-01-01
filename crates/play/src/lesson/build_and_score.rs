@@ -1,6 +1,6 @@
 //! Scoring as the Corp.
 
-use icebreach_engine::{DecisionKind, Side};
+use icebreach_engine::{DecisionKind, ServerId, Side};
 
 use super::{
     Info, Outcome, Step, at, earn_to_advance, failed, holding, learned, offers, onto_the_agenda,
@@ -10,7 +10,7 @@ use crate::script::raids;
 use crate::show::{Prompt, Scene, ServerShown};
 
 const PRIZE: &str = "offworld_office";
-const REMOTE: &str = "Server 1";
+const REMOTE: ServerId = ServerId::Remote(1);
 
 pub static INFO: Info = Info {
     word: "build-and-score",

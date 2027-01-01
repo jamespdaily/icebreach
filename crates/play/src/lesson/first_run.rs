@@ -5,10 +5,11 @@ use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 use super::{Beside, Info, Outcome, Step, at, hint, learned};
 use crate::script::{Move, waits};
 use crate::show::{Prompt, Scene, Shown};
+use crate::text;
 
 /// The agenda to steal, and where it is.
 const PRIZE: &str = "superconducting_hub";
-const REMOTE: &str = "Server 1";
+const REMOTE: ServerId = ServerId::Remote(1);
 
 pub static INFO: Info = Info {
     word: "first-run",
@@ -66,14 +67,15 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
             );
         }
         let text = format!(
-            "You are running on {}. Have a look, or jack out and run on {REMOTE}.",
-            run.server
+            "You are running on {}. Have a look, or jack out and run on {}.",
+            text::server(run.server),
+            text::server(REMOTE)
         );
         return at(REMOTE, "The agenda is here", text);
     }
-    let can_run = |option: &Shown| option.server.as_deref() == Some(REMOTE);
+    let can_run = |option: &Shown| option.server == Some(REMOTE);
     prompt.options.iter().any(can_run).then(|| Step {
-        beside: Beside::Server(REMOTE.to_owned()),
+        beside: Beside::Server(REMOTE),
         hints: vec![
             hint(
                 "Run on this server",

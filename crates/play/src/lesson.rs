@@ -1,7 +1,7 @@
 //! Learning the game by playing it: short positions with one new idea each, a
 //! goal, and a word about whatever the player can do next.
 
-use icebreach_engine::{Choice, Game, Side};
+use icebreach_engine::{Choice, Game, ServerId, Side};
 
 use crate::decks::{Matchup, Players};
 use crate::script::{Move, follow};
@@ -47,8 +47,8 @@ pub struct Step {
 /// Something on the table that hints stand next to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Beside {
-    /// The server with this name.
-    Server(String),
+    /// This server.
+    Server(ServerId),
     /// This card, by what names it on the table.
     Card(String),
     /// The player's own deck.
@@ -273,8 +273,8 @@ fn tip(beside: Beside, title: &str, text: impl Into<String>) -> Step {
 }
 
 /// Says this about a server.
-fn at(server: &str, title: &str, text: impl Into<String>) -> Option<Step> {
-    Some(tip(Beside::Server(server.to_owned()), title, text))
+fn at(server: ServerId, title: &str, text: impl Into<String>) -> Option<Step> {
+    Some(tip(Beside::Server(server), title, text))
 }
 
 /// Says this about a card in the player's hand, if they can use it now.
@@ -302,7 +302,7 @@ fn earn_to_advance() -> Option<Step> {
 }
 
 /// Where the counters of Seamless Launch go.
-fn onto_the_agenda(server: &str) -> Option<Step> {
+fn onto_the_agenda(server: ServerId) -> Option<Step> {
     at(
         server,
         "Put them on the agenda",
@@ -310,9 +310,9 @@ fn onto_the_agenda(server: &str) -> Option<Step> {
     )
 }
 
-fn server<'a>(scene: &'a Scene, name: &str) -> Option<&'a ServerShown> {
+fn server(scene: &Scene, id: ServerId) -> Option<&ServerShown> {
     let mut servers = scene.board.servers.iter();
-    servers.find(|server| server.name == name)
+    servers.find(|server| server.id == id)
 }
 
 /// Whether the Runner has this installed.

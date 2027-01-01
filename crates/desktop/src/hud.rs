@@ -3,9 +3,9 @@
 
 use bevy::prelude::*;
 use bevy::text::LineHeight;
-use icebreach_engine::{DamageKind, DecisionKind, Side, cards};
+use icebreach_engine::{DamageKind, DecisionKind, ServerId, Side, cards};
 use icebreach_play::show::{BeatKind, Board, CardShown, Name, Scene, ServerShown, Unit, title};
-use icebreach_play::text::{count, damage, numbers_line, type_line};
+use icebreach_play::text::{self, count, damage, numbers_line, type_line};
 
 use crate::cards::{Card, CardArt, Glide, Hovered};
 use crate::choices::{self, Face, Pen, column};
@@ -426,17 +426,17 @@ pub fn draw(
     mut faces: ResMut<Assets<Face>>,
     old: Query<Entity, With<Redrawn>>,
     pads: Query<(&ServerPad, &Hovered)>,
-    mut before: Local<(bool, Option<String>)>,
+    mut before: Local<(bool, Option<ServerId>)>,
 ) {
     let busy = playback.busy();
     let pointed = pads.iter().find(|(_, hovered)| hovered.0);
-    let pointed = pointed.map(|(pad, _)| pad.0.clone());
+    let pointed = pointed.map(|(pad, _)| pad.0);
     let now = (busy, pointed);
     let lobby = table.on != Screen::Game;
     if !table.is_changed() && !theme.is_changed() && (lobby || *before == now) {
         return;
     }
-    before.clone_from(&now);
+    *before = now;
     let pointed = now.1;
     for entity in &old {
         commands.entity(entity).despawn();
@@ -446,7 +446,7 @@ pub fn draw(
     }
     let scene = &table.scene;
     let l = &*letters;
-    servers(&mut commands, &table, l, pointed.as_deref());
+    servers(&mut commands, &table, l, pointed);
     piles(&mut commands, &table, l);
     on_cards(&mut commands, &table, l);
     if scene.you == Side::Corp {
@@ -501,36 +501,36 @@ pub fn draw(
 }
 
 /// The name of every server, and how many cards are in it if that is known.
-fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<&str>) {
+fn servers(commands: &mut Commands, table: &Table, l: &Letters, pointed: Option<ServerId>) {
     let board = &table.scene.board;
     let layout = table.layout();
     let strips = layout.lanes(board.servers.len());
     let names = layout.names_for(Grip::of(&table.scene));
     for (server, lane) in board.servers.iter().zip(&strips) {
-        let here = pointed == Some(server.name.as_str());
+        let here = pointed == Some(server.id);
         let behind = |name| lane.x.abs() < shown_to(name) + 0.725;
         let covered = table.show.is_some_and(behind);
         // Whether to run on it is written there instead.
-        let runs = table.you() == Side::Runner && table.about_server(&server.name).is_some();
+        let runs = table.you() == Side::Runner && table.about_server(server.id).is_some();
         let asked = here && runs;
         if covered || asked {
             continue;
         }
-        let central = match server.name.as_str() {
-            "HQ" => Some(&l.hq),
-            "R&D" => Some(&l.rd),
-            "Archives" => Some(&l.archives),
-            _ => None,
+        let central = match server.id {
+            ServerId::Hq => Some(&l.hq),
+            ServerId::Rd => Some(&l.rd),
+            ServerId::Archives => Some(&l.archives),
+            ServerId::Remote(_) => None,
         };
-        let cards = cards_in(board, &server.name);
+        let cards = cards_in(board, server.id);
         commands
             .spawn((pinned(at(lane.x, names, 0.0)), plate()))
             .with_children(|row| {
-                l.pile(row, central, &server.name, cards);
-                if table.you() == Side::Corp && server.name == "HQ" {
+                l.pile(row, central, &text::server(server.id), cards);
+                if table.you() == Side::Corp && server.id == ServerId::Hq {
                     hand_limit(row, board.hand, table.scene.maximum_hand_size, l);
                 }
-                if board.mark.as_ref() == Some(&server.name) {
+                if board.mark == Some(server.id) {
                     row.spawn(l.text("your mark", Size::Small, LIME));
                 }
             });
@@ -547,12 +547,12 @@ fn hand_limit(row: &mut ChildSpawnerCommands, held: usize, limit: i32, l: &Lette
 }
 
 /// How many cards are in a central server, not counting its root.
-fn cards_in(board: &Board, server: &str) -> Option<usize> {
+fn cards_in(board: &Board, server: ServerId) -> Option<usize> {
     match server {
-        "HQ" => Some(board.hand),
-        "R&D" => Some(board.deck),
-        "Archives" => Some(board.archives.0.len() + board.archives.1),
-        _ => None,
+        ServerId::Hq => Some(board.hand),
+        ServerId::Rd => Some(board.deck),
+        ServerId::Archives => Some(board.archives.0.len() + board.archives.1),
+        ServerId::Remote(_) => None,
     }
 }
 
@@ -636,7 +636,7 @@ fn hides(middle: Vec3, size: Vec2, spot: Vec3) -> bool {
 /// or the picture of the ice being faced.
 fn in_sight(table: &Table, server: &ServerShown) -> bool {
     let facing = table.scene.run.as_ref().filter(|run| run.at_ice);
-    table.show.is_none() && facing.is_none_or(|run| run.server == server.name)
+    table.show.is_none() && facing.is_none_or(|run| run.server == server.id)
 }
 
 /// What is lying on installed cards, over their art so that no printed number
@@ -804,7 +804,7 @@ fn own_ice(commands: &mut Commands, table: &Table, l: &Letters) {
             continue;
         }
         let run = scene.run.as_ref();
-        let elsewhere = run.is_some_and(|run| run.server != server.name);
+        let elsewhere = run.is_some_and(|run| run.server != server.id);
         // As dark as the ice of servers that have no part in a run.
         let ink = |colour: Color| colour.with_alpha(if elsewhere { 0.4 } else { 1.0 });
         let wide = table.layout().ice_size(lane).x;
@@ -1380,26 +1380,23 @@ pub fn forecast(
     letters: Res<Letters>,
     pads: Query<(&ServerPad, &Hovered)>,
     old: Query<Entity, With<Forecast>>,
-    mut shown: Local<Option<String>>,
+    mut shown: Local<Option<ServerId>>,
 ) {
     let runs = table.you() == Side::Runner && !playback.busy();
-    let open = |name: &str| runs && table.about_server(name).is_some();
+    let open = |server| runs && table.about_server(server).is_some();
     let pointed = pads
         .iter()
-        .find(|(pad, hovered)| hovered.0 && open(&pad.0))
-        .map(|(pad, _)| pad.0.clone());
+        .find(|(pad, hovered)| hovered.0 && open(pad.0))
+        .map(|(pad, _)| pad.0);
     if pointed == *shown && !table.is_changed() {
         return;
     }
-    shown.clone_from(&pointed);
+    *shown = pointed;
     for entity in &old {
         commands.entity(entity).despawn();
     }
     let servers = &table.scene.board.servers;
-    let Some(number) = servers
-        .iter()
-        .position(|server| Some(&server.name) == pointed.as_ref())
-    else {
+    let Some(number) = servers.iter().position(|server| Some(server.id) == pointed) else {
         return;
     };
     let layout = table.layout();
@@ -1408,13 +1405,17 @@ pub fn forecast(
     commands
         .spawn((pinned(at(lane.x, layout.names, 0.0)), Forecast, plate()))
         .with_children(|row| {
-            row.spawn(l.text(&format!("Run {}", server.name), Size::Strong, INK));
+            row.spawn(l.text(
+                &format!("Run {}", text::server(server.id)),
+                Size::Strong,
+                INK,
+            ));
             row.spawn(l.symbol(&l.click, 21.0, light(theme.runner.clicks)));
-            if let Some(held) = cards_in(&table.scene.board, &server.name) {
+            if let Some(held) = cards_in(&table.scene.board, server.id) {
                 row.spawn(l.text(&count(held, "card"), Size::Small, SOFT));
             }
         });
-    let tolls = table.forecast(&server.name);
+    let tolls = table.forecast(server.id);
     for (i, piece) in server.ice.iter().enumerate() {
         let spot = at(lane.x, layout.ice_y(lane, i, server.ice.len()), 0.0);
         let toll = tolls.iter().find(|toll| toll.id == piece.id);
@@ -1641,7 +1642,7 @@ pub fn explain(
             (at(layout.stack.x, layout.stack.y + away, 0.0), LIME)
         }
         Control::Rd => {
-            let lane = layout.lane_of(&table.scene.board, "R&D");
+            let lane = layout.lane_of(&table.scene.board, ServerId::Rd);
             let x = lane.map_or(0.0, |lane| lane.x);
             (at(x, layout.root_y + 0.95, 0.0), LIME)
         }

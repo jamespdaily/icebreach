@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::math::Vec2;
-use icebreach_engine::{DecisionKind, Side};
+use icebreach_engine::{DecisionKind, ServerId, Side};
 use icebreach_play::Landing;
 use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, Spot, is_ice};
 
@@ -425,10 +425,10 @@ impl Layout {
             .collect()
     }
 
-    /// The strip of a server by its name, if there is one.
-    pub fn lane_of(&self, board: &Board, name: &str) -> Option<Lane> {
+    /// The strip of a server, if there is one.
+    pub fn lane_of(&self, board: &Board, server: ServerId) -> Option<Lane> {
         let servers = &board.servers;
-        let number = servers.iter().position(|server| server.name == name)?;
+        let number = servers.iter().position(|it| it.id == server)?;
         Some(self.lane(number, servers.len()))
     }
 
@@ -476,7 +476,9 @@ impl Layout {
         let (at, wide) = match self.you {
             Side::Runner => (self.heap, self.pile),
             Side::Corp => {
-                let x = self.lane_of(board, "Archives").map_or(0.0, |lane| lane.x);
+                let x = self
+                    .lane_of(board, ServerId::Archives)
+                    .map_or(0.0, |lane| lane.x);
                 (Vec2::new(x, self.root_y), self.root)
             }
         };
@@ -486,9 +488,9 @@ impl Layout {
     /// Where a new card would lie at a server. It is sideways if it is ice.
     pub fn slot(&self, board: &Board, spot: &Spot) -> Slot {
         let servers = &board.servers;
-        let number = spot.server.as_ref().and_then(|name| {
+        let number = spot.server.and_then(|server| {
             let mut servers = servers.iter();
-            servers.position(|server| server.name == *name)
+            servers.position(|it| it.id == server)
         });
         let lane = self.lane(number.unwrap_or(servers.len()), servers.len());
         let server = number.map(|number| &servers[number]);
@@ -513,7 +515,7 @@ impl Layout {
         let servers = &board.servers;
         let mut aside = HashMap::new();
         for spot in landings.iter().filter_map(|landing| landing.at.as_ref()) {
-            let here = |server: &ServerShown| spot.server.as_ref() == Some(&server.name);
+            let here = |server: &ServerShown| spot.server == Some(server.id);
             let Some(number) = servers.iter().position(here).filter(|_| spot.ice) else {
                 continue;
             };
@@ -1143,7 +1145,7 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
         let step = ((lane.width - root) / server.root.len().max(1) as f32).min(0.4);
         places.extend(server.root.iter().enumerate().map(|(i, card)| {
             // Upgrades in the root of a central server sit beside its cards.
-            let aside = if server.remote { 0.0 } else { 0.32 };
+            let aside = if server.id.is_remote() { 0.0 } else { 0.32 };
             Place {
                 key: card.id.clone(),
                 name: card.name,
@@ -1156,7 +1158,7 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
                 turn: 0.0,
             }
         }));
-        if server.name == "HQ" && layout.you == Side::Corp {
+        if server.id == ServerId::Hq && layout.you == Side::Corp {
             // Its cards are in the player's hand.
             places.push(Place {
                 key: "hq".to_owned(),
@@ -1169,7 +1171,7 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
                 width: root,
                 turn: 0.0,
             });
-        } else if server.name == "HQ" {
+        } else if server.id == ServerId::Hq {
             // Fanned out, so that it can be seen how many there are.
             let step = (0.5 / (board.hand as f32 - 1.0).max(1.0)).min(0.11);
             places.extend((0..board.hand).map(|i| {
@@ -1187,7 +1189,7 @@ fn corp(board: &Board, layout: &Layout) -> Vec<Place> {
                 }
             }));
         }
-        if server.name == "Archives" {
+        if server.id == ServerId::Archives {
             let (known, hidden) = &board.archives;
             let first = known.len().saturating_sub(3);
             // Side by side once there are cards of both kinds.

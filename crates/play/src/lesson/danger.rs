@@ -8,8 +8,8 @@ use crate::show::{Prompt, Scene};
 use crate::text::count;
 
 const PRIZE: &str = "offworld_office";
-const TRAP: &str = "Server 1";
-const SAFE: &str = "Server 2";
+const TRAP: ServerId = ServerId::Remote(1);
+const SAFE: ServerId = ServerId::Remote(2);
 
 /// What all of Karun\u{101} does to the Runner.
 const DAMAGE: usize = 4;
@@ -66,7 +66,7 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     let few = scene.grip;
     let cards = count(few, "card");
     if let Some(run) = &scene.run {
-        return match run.server.as_str() {
+        return match run.server {
             TRAP if kind == DecisionKind::JackOut => at(
                 TRAP,
                 "Can you afford to look?",

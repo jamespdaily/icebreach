@@ -9,7 +9,7 @@ use std::thread;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use icebreach_engine::{CardType, IceKind, Side, cards};
+use icebreach_engine::{CardType, IceKind, ServerId, Side, cards};
 use icebreach_play::show::Name;
 use icebreach_play::{Beside, Players};
 
@@ -785,20 +785,20 @@ fn resting(place: &Place) -> Transform {
 /// Where a card that has just turned up comes from.
 fn origin(place: &Place, table: &Table) -> Transform {
     let layout = table.layout();
-    let lane = |name: &str| {
-        let lane = layout.lane_of(&table.scene.board, name);
+    let lane = |server| {
+        let lane = layout.lane_of(&table.scene.board, server);
         lane.map_or(0.0, |lane| lane.x)
     };
     let (x, y) = match place.zone {
         Zone::Hand | Zone::Grip if place.side == Side::Runner => (layout.stack.x, layout.stack.y),
-        Zone::Hand => (lane("R&D"), layout.root_y),
-        Zone::Ice | Zone::Strip | Zone::Root => (lane("HQ"), layout.root_y),
-        Zone::Hq if place.name.is_none() => (lane("R&D"), layout.root_y),
+        Zone::Hand => (lane(ServerId::Rd), layout.root_y),
+        Zone::Ice | Zone::Strip | Zone::Root => (lane(ServerId::Hq), layout.root_y),
+        Zone::Hq if place.name.is_none() => (lane(ServerId::Rd), layout.root_y),
         Zone::Show => match &table.scene.run {
-            Some(run) => (lane(&run.server), layout.root_y),
+            Some(run) => (lane(run.server), layout.root_y),
             // Out of the grip on the other side of the table.
             None if place.side == Side::Runner && table.you() == Side::Corp => (0.0, GRIP_Y),
-            None => (lane("HQ"), layout.root_y),
+            None => (lane(ServerId::Hq), layout.root_y),
         },
         // From where they sat while decks were picked.
         Zone::Identity if table.on == Screen::Game => {
@@ -1088,7 +1088,7 @@ fn use_card(
             } else if let Some(pile) = Pile::at(card.place.zone) {
                 // The pile covers the middle of its server.
                 let asked = pile == Pile::Archives && table.asks_for_a_server();
-                match table.about_server("Archives").filter(|_| asked) {
+                match table.about_server(ServerId::Archives).filter(|_| asked) {
                     Some(number) => {
                         picks.write(Pick::Option(number));
                     }
@@ -1292,7 +1292,7 @@ pub fn dim(
     }
     let layout = table.layout();
     let running = table.scene.run.as_ref();
-    let running = running.and_then(|run| layout.lane_of(&table.scene.board, &run.server));
+    let running = running.and_then(|run| layout.lane_of(&table.scene.board, run.server));
     for (card, parts) in &cards {
         let place = &card.place;
         let aside = match place.zone {

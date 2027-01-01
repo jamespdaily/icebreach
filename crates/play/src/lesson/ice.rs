@@ -8,7 +8,7 @@ use crate::show::{Prompt, Scene};
 use crate::text::count;
 
 const PRIZE: &str = "offworld_office";
-const REMOTE: &str = "Server 1";
+const REMOTE: ServerId = ServerId::Remote(1);
 
 /// What it costs to install Cleaver, and to get it through Palisade.
 const CLEAVER: u32 = 3;

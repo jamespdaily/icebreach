@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
+use icebreach_engine::ServerId;
 use icebreach_play::Beside;
 
 use crate::cards::{CardArt, Hovered, left_alone, pointed_at};
@@ -74,11 +75,11 @@ pub struct InLane;
 
 /// A server the player can point at.
 #[derive(Component)]
-pub struct ServerPad(pub String);
+pub struct ServerPad(pub ServerId);
 
 /// The pool of light where a server stands in the net.
 #[derive(Component)]
-pub struct Pool(String);
+pub struct Pool(ServerId);
 
 /// Raises a shaft for each server whenever there are more or fewer.
 pub fn raise(
@@ -113,7 +114,7 @@ pub fn raise(
         commands
             .spawn((
                 InLane,
-                ServerPad(server.name.clone()),
+                ServerPad(server.id),
                 Hovered(false),
                 Pickable::default(),
                 Mesh3d(meshes.add(Shape::default().sheet(size, 0.0001, 0.0).build())),
@@ -133,7 +134,7 @@ pub fn raise(
         };
         commands.spawn((
             InLane,
-            Pool(server.name.clone()),
+            Pool(server.id),
             Mesh3d(meshes.add(Shape::default().sheet(size, 0.0001, 0.0).build())),
             MeshMaterial3d(materials.add(pool)),
             behind(lane.x, layout.net, SHAFTS - 0.02),
@@ -157,13 +158,13 @@ pub fn light(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let choosing = !playback.busy() && dragging.0.is_none();
-    let open = |name: &str| choosing && table.about_server(name).is_some();
+    let open = |server| choosing && table.about_server(server).is_some();
     // A card that makes a run has just been played, so nothing else can be done.
     let asked = table.asks_for_a_server();
     // The server a hint is about. Then no other draws the eye.
     let told = if choosing { table.told() } else { None };
     let meant = match &told {
-        Some(Beside::Server(name)) => Some(name),
+        Some(Beside::Server(server)) => Some(*server),
         _ => None,
     };
     let pulse = 0.8 + 0.2 * (time.elapsed_secs() * 2.5).sin();
@@ -175,17 +176,17 @@ pub fn light(
         let running = run.is_some_and(|run| run.server == pad.0);
         let (colour, power) = match () {
             () if running => (theme.runner.accent, 0.9),
-            () if meant == Some(&pad.0) && !hovered.0 => (TEAL, 2.8 * pulse),
-            () if hovered.0 && open(&pad.0) => (ACID, 1.0),
-            () if asked && open(&pad.0) => (TEAL, 1.1 * pulse),
-            () if open(&pad.0) && told.is_none() => (theme.corp.accent, 0.25),
+            () if meant == Some(pad.0) && !hovered.0 => (TEAL, 2.8 * pulse),
+            () if hovered.0 && open(pad.0) => (ACID, 1.0),
+            () if asked && open(pad.0) => (TEAL, 1.1 * pulse),
+            () if open(pad.0) && told.is_none() => (theme.corp.accent, 0.25),
             () => (theme.corp.accent, 0.0),
         };
         let Some(now) = shafts.get(&handle.0).map(|shaft| shaft.numbers) else {
             continue;
         };
         let rest = (0.55 + 0.45 * turn.corp.max(0.0)) * (1.0 - 0.6 * turn.dark);
-        let rest = if meant.is_some_and(|name| *name != pad.0) {
+        let rest = if meant.is_some_and(|server| server != pad.0) {
             0.4 * rest
         } else {
             rest
@@ -211,7 +212,7 @@ pub fn light(
             if pool.0 == pad.0 {
                 let to = match () {
                     () if running => theme.runner.hot * 1.5,
-                    () if hovered.0 && open(&pad.0) => ACID * 0.55,
+                    () if hovered.0 && open(pad.0) => ACID * 0.55,
                     () => theme.corp.accent * (0.35 * rest),
                 };
                 fade(&mut materials, material, to, part);
@@ -231,13 +232,13 @@ fn run_on(
     if click.button != PointerButton::Primary {
         return;
     }
-    let Ok(ServerPad(name)) = pads.get(click.entity) else {
+    let Ok(&ServerPad(server)) = pads.get(click.entity) else {
         return;
     };
-    if let Some(number) = table.about_server(name) {
+    if let Some(number) = table.about_server(server) {
         picks.write(Pick::Option(number));
     } else if !playback.busy() {
-        refused.server(&table, name);
+        refused.server(&table, server);
     }
 }
 
@@ -278,7 +279,7 @@ pub fn glow_around(
     for (server, lane) in servers.iter().zip(layout.lanes(servers.len())) {
         let count = server.ice.len();
         let run = table.scene.run.as_ref();
-        let run = run.filter(|run| run.server == server.name);
+        let run = run.filter(|run| run.server == server.id);
         for (number, ice) in server.ice.iter().enumerate() {
             let (y, size) = (layout.ice_y(lane, number, count), layout.ice_size(lane));
             let place = Transform::from_translation(at(lane.x, y, -0.03)).with_scale(Vec3::new(

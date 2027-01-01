@@ -374,8 +374,8 @@ fn beside(table: &Table, what: &Beside) -> Option<(Vec2, Vec2)> {
     Some(match what {
         Beside::Server(_) | Beside::Card(_) if let Some(spot) = layout.hints => (spot, ABOVE),
         // Next to all of them, so that none is covered.
-        Beside::Server(name) => {
-            layout.lane_of(&scene.board, name)?;
+        Beside::Server(server) => {
+            layout.lane_of(&scene.board, *server)?;
             let last = layout.lanes(scene.board.servers.len()).pop()?;
             let edge = last.x + last.width / 2.0 + GAP;
             (Vec2::new(edge, HIGH), Vec2::ZERO)

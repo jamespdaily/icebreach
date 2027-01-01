@@ -2,6 +2,8 @@
 
 use bevy::prelude::*;
 
+use icebreach_engine::ServerId;
+
 use crate::cards::Card;
 use crate::drag::Dragging;
 use crate::game::{Playback, Table};
@@ -27,7 +29,7 @@ struct Refusal {
 #[derive(Clone, PartialEq)]
 pub enum Tried {
     Card(String),
-    Server(String),
+    Server(ServerId),
 }
 
 impl Refused {
@@ -39,9 +41,9 @@ impl Refused {
     }
 
     /// Tells the player why a server can't be run on, if that is so.
-    pub fn server(&mut self, table: &Table, name: &str) {
-        if let Some(why) = table.why_no_run(name) {
-            self.refuse(Tried::Server(name.to_owned()), why);
+    pub fn server(&mut self, table: &Table, server: ServerId) {
+        if let Some(why) = table.why_no_run(server) {
+            self.refuse(Tried::Server(server), why);
         }
     }
 
@@ -118,9 +120,9 @@ pub fn tell(
             let up = place.scale.z * CARD / 2.0 + 0.24;
             Some(place.translation - Vec3::Z * up)
         }
-        Tried::Server(name) => {
+        Tried::Server(server) => {
             let layout = table.layout();
-            let lane = layout.lane_of(&table.scene.board, name)?;
+            let lane = layout.lane_of(&table.scene.board, *server)?;
             Some(at(lane.x, layout.names, 0.0))
         }
     });

@@ -167,8 +167,8 @@ pub struct Board {
     /// Agenda counters on each of those.
     pub on_scored: Vec<u32>,
     pub points_to_win: u32,
-    /// The server that is the Runner's mark, by its name.
-    pub mark: Option<String>,
+    /// The server that is the Runner's mark.
+    pub mark: Option<ServerId>,
     pub servers: Vec<ServerShown>,
     /// Operations that stay in play for a while.
     pub lasting: Vec<Name>,
@@ -211,8 +211,7 @@ pub struct CardShown {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ServerShown {
-    pub name: String,
-    pub remote: bool,
+    pub id: ServerId,
     /// Innermost first.
     pub ice: Vec<PieceShown>,
     pub root: Vec<RootShown>,
@@ -298,7 +297,7 @@ pub struct IceShown {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct RunShown {
-    pub server: String,
+    pub server: ServerId,
     /// The ice in front of the Runner, if the player knows it.
     pub ice: Option<IceShown>,
     /// Whether it is rezzed.
@@ -358,7 +357,7 @@ impl Prompt {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Spot {
     /// The server, or `None` for a new one.
-    pub server: Option<String>,
+    pub server: Option<ServerId>,
     /// Whether it goes in front of it, as ice, and not in its root.
     pub ice: bool,
 }
@@ -389,7 +388,7 @@ pub struct Shown {
     /// The piece of ice that card would go on.
     pub onto: Option<String>,
     /// The server it is about.
-    pub server: Option<String>,
+    pub server: Option<ServerId>,
     /// Where it would install a card, if that is at a server.
     pub at: Option<Spot>,
     /// Whether it goes on, stops or declines, rather than being one of several
@@ -556,7 +555,7 @@ pub struct Beat {
     /// Which card on the table did this, if one was used.
     pub used: Option<String>,
     pub ice: Option<IceShown>,
-    pub server: String,
+    pub server: Option<ServerId>,
     /// A line to show the player, if it needs saying.
     pub say: String,
     /// How the Corp's side stood just after, when this changed it.
@@ -784,7 +783,7 @@ pub(crate) fn subroutine(reader: Side, effects: &[Effect]) -> (String, String) {
 
 /// What to call an installed card that may not be named.
 pub(crate) fn unnamed(view: &View, card: ObjectId) -> Option<String> {
-    let place = holding(view, card)?;
+    let place = text::server(holding(view, card)?);
     let mut ices = view.servers.iter().flat_map(|server| &server.ice);
     let what = if ices.any(|ice| ice.card.id == card) {
         "the ice protecting"
@@ -797,8 +796,7 @@ pub(crate) fn unnamed(view: &View, card: ObjectId) -> Option<String> {
 /// The Corp's side, as the player sees it.
 pub fn board(view: &View) -> Board {
     let server = |server: &icebreach_engine::ServerView| ServerShown {
-        name: text::server(server.id),
-        remote: server.id.is_remote(),
+        id: server.id,
         ice: server
             .ice
             .iter()
@@ -850,7 +848,7 @@ pub fn board(view: &View) -> Board {
         facedown: facedown.map(|card| card.def.id).collect(),
         points: corp.points,
         points_to_win: corp.points_to_win,
-        mark: view.mark.map(text::server),
+        mark: view.mark,
         scored: names(&corp.score_area),
         on_scored: corp
             .score_area
@@ -880,7 +878,7 @@ pub fn run(view: &View) -> Option<RunShown> {
     let run = view.run.as_ref()?;
     let here = view.ice_here();
     Some(RunShown {
-        server: text::server(run.server),
+        server: run.server,
         ice: here.and_then(|here| ice(view, here)),
         faceup: here.is_some_and(|here| here.faceup),
         at_ice: here.is_some(),
@@ -1153,7 +1151,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     (None, true) => format!("The Corp installed ice protecting {place}"),
                     (None, false) => format!("The Corp installed a card in {place}"),
                 },
-                server: place,
+                server: *server,
                 ..plain(BeatKind::Installed, *side, u32::from(*ice))
             }
         }
@@ -1164,13 +1162,13 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                 .then(|| known_ice(view, *card, strength(view, *card))),
             cards: vec![card.def.id],
             say: format!("The Corp rezzed {}", card.def.title),
-            server: holding(view, card.id).unwrap_or_default(),
+            server: holding(view, card.id),
             ..plain(BeatKind::Rezzed, Side::Corp, 0)
         },
         Event::Derezzed { card } => Beat {
             cards: vec![card.def.id],
             say: format!("{} was derezzed", card.def.title),
-            server: holding(view, card.id).unwrap_or_default(),
+            server: holding(view, card.id),
             ..plain(BeatKind::Derezzed, Side::Corp, 0)
         },
         Event::Advanced { card }
@@ -1182,7 +1180,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             let what = unnamed(view, *card).unwrap_or_default();
             Beat {
                 say: format!("The Corp advanced {what}"),
-                server: holding(view, *card).unwrap_or_default(),
+                server: holding(view, *card),
                 ..plain(BeatKind::Advanced, Side::Corp, 1)
             }
         }
@@ -1196,7 +1194,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             )
         },
         Event::RunBegan { server, .. } => Beat {
-            server: named(*server),
+            server: Some(*server),
             say: match reader {
                 Side::Corp => format!("You run on {}", named(*server)),
                 Side::Runner => format!("Running {}", named(*server)),
@@ -1296,11 +1294,11 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain(BeatKind::JackedOut, Side::Runner, 0)
         },
         Event::ServerApproached { server } => Beat {
-            server: named(*server),
+            server: Some(*server),
             ..plain(BeatKind::ServerApproached, Side::Runner, 0)
         },
         Event::RunSucceeded { server } => Beat {
-            server: named(*server),
+            server: Some(*server),
             say: "Run successful".to_owned(),
             ..plain(BeatKind::RunSucceeded, Side::Runner, 0)
         },
@@ -1565,13 +1563,13 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         }
         Event::Marked { server } => Beat {
             say: format!("Your mark is {}", named(*server)),
-            server: named(*server),
+            server: Some(*server),
             ..plain(BeatKind::Marked, Side::Runner, 0)
         },
         Event::ServerChosen { card, server } => Beat {
             cards: vec![card.def.id],
             say: format!("You chose {} for {}", named(*server), card.def.title),
-            server: named(*server),
+            server: Some(*server),
             ..plain(BeatKind::ServerChosen, Side::Runner, 0)
         },
         Event::CardChosen { by, card } => {
@@ -1602,7 +1600,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
         Event::Moved { card, server } => Beat {
             cards: vec![card.def.id],
             say: format!("{} moved to {}", card.def.title, named(*server)),
-            server: named(*server),
+            server: Some(*server),
             ..plain(BeatKind::Moved, Side::Corp, 0)
         },
         Event::Swapped { ice } => {
@@ -1667,7 +1665,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
             ..plain(BeatKind::IcePassed, Side::Runner, 1)
         },
         Event::RunMoved { server } => Beat {
-            server: named(*server),
+            server: Some(*server),
             say: format!("Now you are running {}", named(*server)),
             ..plain(BeatKind::RunMoved, Side::Runner, 0)
         },
@@ -1766,10 +1764,10 @@ fn in_rig(view: &View, card: ObjectId) -> Vec<Name> {
 }
 
 /// The server a card is installed in or in front of.
-pub fn holding(view: &View, card: ObjectId) -> Option<String> {
+pub fn holding(view: &View, card: ObjectId) -> Option<ServerId> {
     let mut servers = view.servers.iter();
     let server = servers.find(|server| server.holds(card));
-    server.map(|server| text::server(server.id))
+    server.map(|server| server.id)
 }
 
 fn strength(view: &View, card: Card) -> Option<u32> {
