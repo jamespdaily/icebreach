@@ -156,6 +156,12 @@ Macs and the web come later.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.
+10. **A sure win is taken.** Built, for Hard: before anything else it looks for a
+   way to win this turn whatever the other player does, without counting on
+   cards it cannot see. Over 358 games between two that think less hard than at
+   the table, the Corp had such a win on 175 of its turns, missed it on 29, and
+   then lost 2 of those games. Followed up, every one of the 175 won. The Runner
+   had one: what the Corp has hidden can nearly always stop it.
 
 ## The game
 

@@ -24,6 +24,7 @@ use crate::net::{self, Net, Placed, Position};
 use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
+use crate::winning::Search;
 use crate::worth;
 
 /// How hard to think.
@@ -47,6 +48,9 @@ pub struct Effort {
     /// leaves nothing bad to misjudge. Either way both sides take advice in the
     /// games it imagines.
     pub narrows: bool,
+    /// How many choices to try at most, looking for a way to win this turn
+    /// whatever the other player does. 0 is not to look for one.
+    pub finishes: u32,
 }
 
 impl Effort {
@@ -63,6 +67,7 @@ impl Effort {
             threads: (cores / 2).clamp(1, 8),
             misjudges: 0.0,
             narrows: true,
+            finishes: 4_000,
         }
     }
 }
@@ -78,6 +83,7 @@ impl Default for Effort {
             threads: 1,
             misjudges: 0.0,
             narrows: true,
+            finishes: 0,
         }
     }
 }
@@ -129,6 +135,9 @@ impl Player for Thinker {
             Side::Corp => corp::answer(game),
             Side::Runner => self.runner.answer(game),
         }?;
+        if let Some(choice) = self.finish(game, decision) {
+            return Some(choice);
+        }
         if !is_worth_thinking_about(game, decision) {
             return Some(usual);
         }
@@ -157,6 +166,9 @@ impl Player for Thinker {
         self.memory.saw(event);
     }
 }
+
+/// In how many imagined games a plan has to win to count on it.
+const CERTAIN: u64 = 8;
 
 /// How likely the adviser must be to make a choice for it to be tried out.
 const WORTH_TRYING: f32 = 0.01;
@@ -268,6 +280,20 @@ impl Thinker {
             side: Side::Runner,
             ..Self::corp(effort)
         }
+    }
+
+    /// What wins this turn for certain, as far as it can tell.
+    fn finish(&self, game: &Game, decision: &Decision) -> Option<Choice> {
+        let own_turn = game.view(self.side).active == self.side;
+        if self.effort.finishes == 0 || !own_turn || decision.options.len() < 2 {
+            return None;
+        }
+        let deck = self.deck_guess(game);
+        let seeds = (0..CERTAIN).map(|seed| seed ^ ((game.choices_made() as u64) << 32));
+        let games: Vec<Game> = seeds
+            .map(|seed| game.imagine_with(seed, &mut deck.clone()))
+            .collect();
+        Search::new(self.side, game.turn(), self.effort.finishes).choice(&games)
     }
 
     /// The Runner in the game imagined for this seed. The Corp cannot know what
@@ -500,7 +526,7 @@ fn sensible(
 
 /// Leaves out choices that come to the same: another copy of the same card in
 /// the same place.
-fn different(game: &Game, decision: &Decision) -> Vec<Choice> {
+pub(crate) fn different(game: &Game, decision: &Decision) -> Vec<Choice> {
     let view = game.view(decision.side);
     let own = &view.own;
     let hand = || own.hand.iter().chain(&own.searching).chain(&own.discard);
@@ -614,6 +640,7 @@ mod tests {
         threads: 1,
         misjudges: 0.0,
         narrows: true,
+        finishes: 0,
     };
 
     const WRONG: Effort = Effort {

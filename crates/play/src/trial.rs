@@ -27,6 +27,7 @@ fn effort() -> Effort {
         games: 2,
         rounds: 2,
         threads: 1,
+        finishes: 0,
         ..Effort::at_the_table()
     }
 }

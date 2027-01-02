@@ -27,6 +27,7 @@ pub mod text;
 mod thinker;
 pub mod trial;
 pub mod watch;
+mod winning;
 mod worth;
 
 pub use corp::Scripted;

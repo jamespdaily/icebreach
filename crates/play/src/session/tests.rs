@@ -684,6 +684,7 @@ fn a_saved_game_goes_on_as_if_it_had_never_been_away() {
         threads: 1,
         misjudges: 0.0,
         narrows: true,
+        finishes: 0,
     };
     for (number, matchup) in Matchup::ALL.into_iter().enumerate().step_by(5) {
         let mut session = Session::thinking(matchup.setup(number as u64), Side::Runner, effort);

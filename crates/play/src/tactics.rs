@@ -21,6 +21,8 @@ pub struct Tactic {
     pub breaks: u32,
     /// Credits it spends.
     pub credits: u32,
+    /// How many of those come from cards that pay for nothing else.
+    pub kept: u32,
     /// Clicks it loses.
     pub clicks: u32,
     /// Counters it spends, whatever kind they are.
@@ -161,8 +163,8 @@ impl Tactic {
         let credits = view.funds;
         let mut best = Self::default();
         let mut least = weigh(&best);
-        let mut consider = |tactic: Self, kept: u32| {
-            if tactic.credits <= credits + kept {
+        let mut consider = |tactic: Self| {
+            if tactic.credits <= credits + tactic.kept {
                 let weight = weigh(&tactic);
                 if weight < least {
                     (best, least) = (tactic, weight);
@@ -196,7 +198,7 @@ impl Tactic {
                     };
                     let left = (count - on_host).saturating_sub(on_ice * at_once);
                     if left == 0 {
-                        consider(tactic, 0);
+                        consider(tactic);
                         continue;
                     }
                     let able = |breaker: &&Breaker| !breaker.blunts || breaks & !only_end == 0;
@@ -454,7 +456,7 @@ impl Tools {
         strength: u32,
         left: u32,
         tactic: Tactic,
-        consider: &mut impl FnMut(Tactic, u32),
+        consider: &mut impl FnMut(Tactic),
     ) {
         if left > breaker.most {
             return;
@@ -472,12 +474,13 @@ impl Tools {
                 if stealth > self.stealth || counters > toll.of.max(breaker.toll.of) {
                     return;
                 }
+                let breaking = times * toll.credits
+                    + uses * breaker.toll.credits
+                    + left * breaker.each
+                    + stealth;
                 let whole = Tactic {
-                    credits: tactic.credits
-                        + times * toll.credits
-                        + uses * breaker.toll.credits
-                        + left * breaker.each
-                        + stealth,
+                    credits: tactic.credits + breaking,
+                    kept: breaker.kept.min(breaking),
                     counters: tactic.counters + weaken + counters,
                     trashes: breaker.trashes,
                     blunts: breaker.blunts,
@@ -485,7 +488,7 @@ impl Tools {
                     breaker: Some((breaker.card, breaker.breaks, ability, times)),
                     ..tactic
                 };
-                consider(whole, breaker.kept);
+                consider(whole);
             };
             if short == 0 {
                 with(breaker.breaks, 0, Toll::default());

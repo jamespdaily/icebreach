@@ -209,6 +209,13 @@ pub fn fits(filter: &Filter, def: &CardDef) -> bool {
     }
 }
 
+/// Whether something on the card can do damage.
+pub fn does_damage(def: &CardDef) -> bool {
+    let damages = |effect: &Effect| matches!(effect, Effect::Damage(..));
+    let mut abilities = def.abilities.iter();
+    abilities.any(|ability| ability.effects().iter().any(damages))
+}
+
 /// Whether the Runner has a card like this installed.
 pub fn in_rig(view: &View, like: &Filter) -> bool {
     installed(view, Side::Runner).any(|def| fits(like, def))

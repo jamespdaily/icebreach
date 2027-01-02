@@ -23,6 +23,7 @@ fn main() {
             threads: 1,
             misjudges: 0.0,
             narrows: true,
+            finishes: 0,
         },
         _ => Effort::default(),
     };

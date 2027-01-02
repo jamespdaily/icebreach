@@ -234,7 +234,7 @@ pub(super) fn worth_bypassing(view: &View, inside: f32) -> bool {
 /// and what it costs. Being stopped costs whatever is `inside`.
 pub(super) fn best_tactic(view: &View, inside: f32) -> Option<(Tactic, f32)> {
     Tactic::lightest(view, |tactic| {
-        let credits = view.funds.saturating_sub(tactic.credits);
+        let credits = view.funds.saturating_sub(tactic.credits - tactic.kept);
         let clicks = view.own.clicks.saturating_sub(tactic.clicks);
         let left = unbroken(view, tactic);
         tactic.credits as f32
