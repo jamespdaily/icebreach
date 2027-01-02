@@ -1,6 +1,9 @@
 //! Everything the player can pick, and what each of them costs.
 
-use icebreach_engine::{Choice, DecisionKind, Effect, Event, Game, RunCost, ServerId, Side, View};
+use icebreach_engine::{
+    Ability, Choice, Cost, Counter, DecisionKind, Effect, Event, Game, ObjectId, RunCost, ServerId,
+    Side, View,
+};
 
 use super::Offer;
 use super::as_corp;
@@ -11,7 +14,7 @@ use super::waiting::is_between;
 use crate::plan::{self, Plan};
 use crate::reading;
 use crate::show::{self, RunShown, Shown, Unit};
-use crate::text::{self, count};
+use crate::text::{self, count, counter};
 
 pub(super) fn offers(game: &Game) -> Vec<Offer> {
     let Some(decision) = game.decision() else {
@@ -115,6 +118,27 @@ pub(super) fn goes_on(choice: Choice) -> bool {
     )
 }
 
+/// What kind of counter these choices spend from a card, and how many.
+pub(super) fn counters_spent(view: &View, card: ObjectId, choices: &[Choice]) -> (Counter, u32) {
+    let used = choices.iter().filter_map(|choice| match choice {
+        Choice::UsePaid {
+            card: used,
+            ability,
+        } if *used == card => plan::ability_of(view, card, *ability),
+        _ => None,
+    });
+    let costs = used.flat_map(|ability| match ability {
+        Ability::Paid { costs, .. } => &costs[..],
+        _ => &[],
+    });
+    let counters = costs.filter_map(|cost| match cost {
+        Cost::Counters(kind, amount) => Some((*kind, *amount)),
+        _ => None,
+    });
+    let sum = counters.reduce(|(kind, all), (_, amount)| (kind, all + amount));
+    sum.unwrap_or((Counter::Virus, 0))
+}
+
 fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
     let left = plan.broken.iter().filter(|broken| !**broken).count();
     let label = if plan.using.is_empty() {
@@ -148,12 +172,10 @@ fn offer_plan(game: &Game, view: &View, plan: Plan) -> Offer {
         .map(|(card, strength)| match (find(view, *card), strength) {
             (Some(def), _) if plan.trashed.contains(card) => format!("Trash {}.", def.title),
             (Some(def), Some(strength)) => format!("{} at strength {strength}.", def.title),
-            // It spends virus counters, unless this is the ice's own way out.
+            // It spends counters, unless this is the ice's own way out.
             (Some(def), None) if view.rig.iter().any(|i| i.card.id == *card) => {
-                let uses = plan.choices.iter().filter(
-                    |choice| matches!(choice, Choice::UsePaid { card: used, .. } if used == card),
-                );
-                let counters = count(uses.count(), "virus counter");
+                let (kind, spent) = counters_spent(view, *card, &plan.choices);
+                let counters = count(spent as usize, counter(kind));
                 format!("{counters} from {}.", def.title)
             }
             _ if plan.clicks > 0 => {

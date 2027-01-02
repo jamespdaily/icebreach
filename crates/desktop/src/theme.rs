@@ -8,7 +8,7 @@ use icebreach_play::show::Name;
 
 use crate::game::Table;
 use crate::places::{self, Place};
-use crate::settings::Backgrounds;
+use crate::settings::{Backgrounds, Settings};
 
 const fn rgb(red: f32, green: f32, blue: f32) -> LinearRgba {
     LinearRgba::rgb(red, green, blue)
@@ -258,12 +258,12 @@ pub fn colour_of(faction: Faction) -> LinearRgba {
 /// that nothing goes dark in between.
 pub fn choose(
     table: Res<Table>,
-    backgrounds: Res<Backgrounds>,
+    settings: Res<Settings>,
     assets: Res<AssetServer>,
     mut theme: ResMut<Theme>,
     mut coming: Local<Vec<Handle<Image>>>,
 ) {
-    let next = Theme::new(&table, *backgrounds);
+    let next = Theme::new(&table, settings.backgrounds);
     if next == *theme {
         coming.clear();
         return;

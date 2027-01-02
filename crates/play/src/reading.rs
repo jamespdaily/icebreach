@@ -211,26 +211,33 @@ pub fn fits(filter: &Filter, def: &CardDef) -> bool {
 
 /// Whether the Runner has a card like this installed.
 pub fn in_rig(view: &View, like: &Filter) -> bool {
-    installed(view, Side::Runner, like) > 0
+    installed(view, Side::Runner).any(|def| fits(like, def))
 }
 
-/// How many cards like this a side has installed, as far as a player can see.
-fn installed(view: &View, side: Side, like: &Filter) -> usize {
-    let cards: Box<dyn Iterator<Item = &InstalledView>> = match side {
-        Side::Runner => Box::new(view.rig.iter()),
-        Side::Corp => Box::new(view.in_servers()),
-    };
-    let known = cards.filter_map(|installed| installed.card.known);
-    known.filter(|card| fits(like, card.def)).count()
+/// The cards a side has installed, as far as a player can see.
+fn installed(view: &View, side: Side) -> impl Iterator<Item = &CardDef> {
+    let rig = view.rig.iter().filter(move |_| side == Side::Runner);
+    let servers = view.in_servers().filter(move |_| side == Side::Corp);
+    let cards = rig.chain(servers);
+    cards.filter_map(|installed| installed.card.known.map(|card| card.def))
 }
 
-/// Credits on cards that only pay for using cards of certain kinds.
-pub fn kept_for(view: &View, wanted: impl Fn(&Filter) -> bool) -> u32 {
+/// Credits on cards that only pay to use others, of which it may have to be a
+/// certain one.
+pub fn kept_for_using(view: &View, used: Option<&CardDef>) -> u32 {
+    kept_for(view, |purpose| match purpose {
+        Purpose::Using(like) | Purpose::UsingInRuns(like) => {
+            used.is_none_or(|used| fits(like, used))
+        }
+        _ => false,
+    })
+}
+
+/// Credits on cards that only pay for certain things.
+pub fn kept_for(view: &View, wanted: impl Fn(&Purpose) -> bool) -> u32 {
     let pays = |def: &CardDef| {
-        def.constants().any(|constant| match constant {
-            Constant::PaysFor(Purpose::Using(like) | Purpose::UsingInRuns(like)) => wanted(like),
-            _ => false,
-        })
+        def.constants()
+            .any(|constant| matches!(constant, Constant::PaysFor(purpose) if wanted(purpose)))
     };
     let rig = view.rig.iter();
     let paying = rig.filter(|on| on.card.known.is_some_and(|card| pays(card.def)));
@@ -347,9 +354,10 @@ pub fn holds(view: &View, condition: &Condition) -> Option<bool> {
         Condition::RunOn(server) => view.run.as_ref().map(|run| run.server == *server),
         Condition::MemoryFull => Some(view.memory_used >= view.memory_limit),
         Condition::MemoryUnused => Some(view.memory_used < view.memory_limit),
-        Condition::Installed(side, like) => Some(installed(view, *side, like) > 0),
+        Condition::Installed(side, like) => Some(installed(view, *side).any(|def| fits(like, def))),
         Condition::InstalledAtLeast(side, least, like) => {
-            Some(installed(view, *side, like) >= *least)
+            let alike = installed(view, *side).filter(|def| fits(like, def));
+            Some(alike.count() >= *least)
         }
         _ => None,
     }

@@ -166,7 +166,7 @@ pub fn power(
     let inwards = layout.inwards;
     let servers = &table.scene.board.servers;
     let running = table.scene.run.as_ref().and_then(|run| {
-        let number = servers.iter().position(|server| server.id == run.server)?;
+        let number = table.scene.board.number_of(run.server)?;
         Some((run, &servers[number], layout.lane(number, servers.len())))
     });
     let Some((run, server, lane)) = running else {

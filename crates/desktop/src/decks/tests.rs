@@ -84,7 +84,7 @@ fn a_deck_that_comes_with_the_game_is_never_changed() {
         .expect("there are some");
     let mut bench = Bench::default();
     bench.edit(id, &mut library);
-    let card = cards::find(&before.deck.cards[0].0)
+    let card = icebreach_engine::cards::find(&before.deck.cards[0].0)
         .expect("it is a card")
         .id;
     let mut app = app(bench, library);

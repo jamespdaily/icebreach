@@ -89,16 +89,7 @@ pub fn plans(game: &Game) -> Vec<Plan> {
         return Vec::new();
     }
     let start = view.clone();
-    let nothing = Plan {
-        choices: vec![Choice::Pass],
-        broken: broken(&view),
-        credits: 0,
-        clicks: 0,
-        virus: 0,
-        power: 0,
-        trashed: Vec::new(),
-        using: Vec::new(),
-    };
+    let nothing = Plan::so_far(&start, &view, vec![Choice::Pass]);
     let mut found: Vec<Plan> = Vec::new();
     let mut seen = HashSet::new();
     let mut queue = VecDeque::from([(game.clone(), view, Vec::new(), Stage::Weaken)]);
@@ -355,9 +346,7 @@ enum Stage {
 impl Stage {
     fn of(view: &View, card: ObjectId, ability: usize) -> Self {
         let place = view.rig.iter().position(|i| i.card.id == card);
-        let def = place.and_then(|place| view.rig[place].card.known);
-        let ability = def.and_then(|card| card.def.abilities.get(ability));
-        match (place, ability) {
+        match (place, ability_of(view, card, ability)) {
             (Some(_), Some(Ability::Paid { effects, .. })) if effects.iter().all(weakens) => {
                 Self::Weaken
             }
@@ -445,18 +434,20 @@ fn broken(view: &View) -> Vec<bool> {
 
 /// Everything there is to spend on breaking ice, whatever it is good for.
 pub fn credits(view: &View) -> u32 {
-    view.funds + reading::kept_for(view, |_| true)
+    view.funds + reading::kept_for_using(view, None)
 }
 
 /// Whether a card in the rig is trashed to use it like this.
 fn gives_up_itself(view: &View, card: ObjectId, ability: usize) -> bool {
-    let installed = view.rig.iter().find(|i| i.card.id == card);
-    let known = installed.and_then(|installed| installed.card.known);
-    known
-        .and_then(|card| card.def.abilities.get(ability))
-        .is_some_and(|ability| {
-            matches!(ability, Ability::Paid { costs, .. } if costs.contains(&Cost::TrashThis))
-        })
+    ability_of(view, card, ability).is_some_and(|ability| {
+        matches!(ability, Ability::Paid { costs, .. } if costs.contains(&Cost::TrashThis))
+    })
+}
+
+/// An ability of a card in the rig.
+pub fn ability_of(view: &View, card: ObjectId, ability: usize) -> Option<&'static Ability> {
+    let installed = view.rig.iter().find(|i| i.card.id == card)?;
+    installed.card.known?.def.abilities.get(ability)
 }
 
 fn using(view: &View, choices: &[Choice]) -> Vec<(ObjectId, Option<u32>)> {

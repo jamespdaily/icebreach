@@ -177,6 +177,18 @@ pub struct Board {
 }
 
 impl Board {
+    /// Which server it is from the left, if it is there.
+    #[must_use]
+    pub fn number_of(&self, id: ServerId) -> Option<usize> {
+        self.servers.iter().position(|server| server.id == id)
+    }
+
+    /// The server, if it is there.
+    #[must_use]
+    pub fn server(&self, id: ServerId) -> Option<&ServerShown> {
+        self.servers.iter().find(|server| server.id == id)
+    }
+
     /// The place in front of a server that has this id.
     #[must_use]
     pub fn piece(&self, id: &str) -> Option<&PieceShown> {
@@ -257,7 +269,6 @@ pub struct RootShown {
     pub bad_publicity: u32,
 }
 
-/// What it would take to break all of a piece of ice.
 /// What a price is counted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Unit {
@@ -280,6 +291,7 @@ impl Unit {
     }
 }
 
+/// What it would take to break all of a piece of ice.
 #[derive(Clone, Debug, Serialize)]
 pub struct TollShown {
     pub id: String,

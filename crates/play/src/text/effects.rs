@@ -9,8 +9,8 @@ use icebreach_engine::{Condition, DamageKind, Effect, IceKind, Servers, Side};
 use super::conditions::{bare, when};
 use super::told::told_to;
 use super::{
-    a, cost, count, counter, deck_of, each_of, kind_of_damage, number, picking, place_of, sentence,
-    server, subtype, within,
+    a, cost, count, counter, deck_of, each_of, hand_of, kind_of_damage, number, picking, place_of,
+    sentence, server, subtype, within,
 };
 use crate::reading;
 
@@ -485,10 +485,7 @@ pub fn subroutine(effects: &[Effect]) -> (String, String) {
         }
         Effect::Reveal(which) => plain(&format!("Reveal {}", that(*which))),
         Effect::RevealAtRandom(side, cards, _) => {
-            let hand = match side {
-                Side::Corp => "HQ",
-                Side::Runner => "your grip",
-            };
+            let hand = hand_of(*side);
             plain(&format!(
                 "Reveal {} from {hand} at random",
                 count(*cards, "card")

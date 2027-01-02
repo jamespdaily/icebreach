@@ -12,7 +12,7 @@ use crate::game::{Happened, Screen, Table};
 use crate::hud::{INK, Letters, Size};
 use crate::layout::{CARD, HAND_WIDTH, MOST_MARKS, PORTRAIT, Place, burnt, heap_key};
 use crate::mesh::Shape;
-use crate::settings::Flashing;
+use crate::settings::{Flashing, Settings};
 use crate::showing::{Showing, Shows, beside, haunted, pixel, sheet, spot};
 use crate::table::{at, ease, flat, glow, overhead};
 
@@ -206,7 +206,7 @@ fn strike(
     mut happened: MessageReader<Happened>,
     table: Res<Table>,
     letters: Res<Letters>,
-    flashing: Res<Flashing>,
+    settings: Res<Settings>,
     assets: Res<AssetServer>,
     mut hits: ResMut<Assets<Hit>>,
     mut broken: ResMut<Assets<Broken>>,
@@ -219,7 +219,7 @@ fn strike(
             continue;
         }
         let brief = is_brief(beat);
-        let calm = f32::from(*flashing == Flashing::Less);
+        let calm = f32::from(settings.flashing == Flashing::Less);
         let [first, second, third] = colours(kind);
         let shown = &beat.cards[..beat.cards.len().min(MOST)];
         let (mut middles, wide) = row(shown.len());
@@ -330,7 +330,7 @@ fn play_out(
     window: Single<&Window>,
     scale: Res<UiScale>,
     table: Res<Table>,
-    flashing: Res<Flashing>,
+    settings: Res<Settings>,
     mut struck: Query<(&Struck, &mut Showing, Option<&MaterialNode<Hit>>, &Children)>,
     cards: Query<&MaterialNode<Broken>>,
     mut hits: ResMut<Assets<Hit>>,
@@ -340,7 +340,7 @@ fn play_out(
         let after = showing.after();
         let left = 1.0 - showing.gone();
         let pixels = scale.0 * window.scale_factor();
-        if *kind == DamageKind::Net && *flashing == Flashing::Full {
+        if *kind == DamageKind::Net && settings.flashing == Flashing::Full {
             showing.torn = (-after * 1.8).exp();
         }
         if let Some(mut hit) = hit.and_then(|hit| hits.get_mut(&hit.0)) {
@@ -366,13 +366,13 @@ fn play_out(
 /// Meat damage hits so hard that the table jumps.
 fn jolt(
     struck: Query<(&Struck, &Showing)>,
-    flashing: Res<Flashing>,
+    settings: Res<Settings>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
     let mut to = overhead();
     for (Struck(kind), showing) in &struck {
         let since = showing.after() - LANDS;
-        if *kind == DamageKind::Meat && *flashing == Flashing::Full && since > 0.0 {
+        if *kind == DamageKind::Meat && settings.flashing == Flashing::Full && since > 0.0 {
             to = to * jolted(since);
         }
     }

@@ -10,38 +10,18 @@ use icebreach_engine::{DamageKind, Side};
 use icebreach_play::show::{Beat, BeatKind, Scene};
 
 use crate::cards::Landed;
+use crate::choice;
 use crate::game::{Finished, Happened, Screen, Table};
-use crate::settings::Choice;
+use crate::settings::Settings;
 
-/// How loud something is, as the player chose.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Loudness {
-    Off,
-    Low,
-    #[default]
-    Medium,
-    High,
-}
-
-impl Choice for Loudness {
-    const ALL: &'static [Self] = &[Self::Off, Self::Low, Self::Medium, Self::High];
-
-    fn word(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-        }
-    }
-
-    fn says(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Low => "Low",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
+choice! {
+    /// How loud something is, as the player chose.
+    pub enum Loudness {
+        Off = "off", "Off";
+        Low = "low", "Low";
+        #[default]
+        Medium = "medium", "Medium";
+        High = "high", "High";
     }
 }
 
@@ -54,15 +34,6 @@ impl Loudness {
             Self::High => 0.8,
         }
     }
-}
-
-/// How loud the game is.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub struct Volumes {
-    /// What happens in the game.
-    pub effects: Loudness,
-    /// The hum of the city behind it.
-    pub background: Loudness,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,8 +241,7 @@ impl Hum {
 /// shows it, but it is over.
 fn depth(scene: &Scene) -> Option<f32> {
     let run = scene.run.as_ref().filter(|_| scene.ending.is_none())?;
-    let mut servers = scene.board.servers.iter();
-    let server = servers.find(|server| server.id == run.server);
+    let server = scene.board.server(run.server);
     let ice = server.map_or(0, |server| server.ice.len());
     let left = run.ahead as f32 + if run.at_ice { 0.5 } else { 0.0 };
     Some((1.0 - left / ice.max(1) as f32).clamp(0.0, 1.0))
@@ -398,9 +368,9 @@ fn begin_hum(
 
 /// Brings the hum in when a game begins, tightens it during a run, and takes it
 /// away after.
-fn hum(table: Res<Table>, volumes: Res<Volumes>, wanted: Res<Wanted>) {
+fn hum(table: Res<Table>, settings: Res<Settings>, wanted: Res<Wanted>) {
     let loud = if table.on == Screen::Game {
-        volumes.background.factor()
+        settings.background.factor()
     } else {
         0.0
     };
@@ -415,7 +385,7 @@ fn sound(
     mut commands: Commands,
     time: Res<Time>,
     table: Res<Table>,
-    volumes: Res<Volumes>,
+    settings: Res<Settings>,
     sounds: Res<Sounds>,
     mut happened: MessageReader<Happened>,
     mut landed: MessageReader<Landed>,
@@ -447,11 +417,11 @@ fn sound(
         heard.push((if won { Sound::Win } else { Sound::Lose }, 1.0));
     }
     // Whoever changes how loud it is wants to know how loud that is.
-    let before = chosen.replace(volumes.effects);
-    if before.is_some_and(|before| before != volumes.effects) {
+    let before = chosen.replace(settings.effects);
+    if before.is_some_and(|before| before != settings.effects) {
         heard.push((Sound::Credit, 1.0));
     }
-    let loud = volumes.effects.factor();
+    let loud = settings.effects.factor();
     if loud == 0.0 {
         return;
     }

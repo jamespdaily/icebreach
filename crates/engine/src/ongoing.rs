@@ -978,18 +978,12 @@ impl State {
             Cost::TrashWhileAccessed => self.accessing.is_some_and(|accessed| {
                 accessed.card.id == source && accessed.from != AccessedFrom::Discard
             }),
-            Cost::TrashAnother => self.installed(side).any(|card| card.card.id != source),
-            Cost::TrashResource => self
-                .installed(side)
-                .any(|card| card.card.def.card_type == CardType::Resource),
-            Cost::TrashProgram => {
-                let mut rig = self.rig.iter();
-                rig.any(|card| Filter::Program.fits(card.card, None, self.turn))
-            }
-            Cost::TakeBackGear => {
-                let mut rig = self.rig.iter();
-                rig.any(|card| is_gear(card.card))
-            }
+            Cost::TrashAnother
+            | Cost::TrashResource
+            | Cost::TrashProgram
+            | Cost::TakeBackGear
+            | Cost::DerezOther(_)
+            | Cost::TrashWhereAttacked(_) => !self.cards_to_pay_with(side, cost, source).is_empty(),
             Cost::VirusCounters(amount) => {
                 let on = self.rig.iter().map(|card| card.counters[Counter::Virus]);
                 amount <= on.sum()
@@ -1026,12 +1020,50 @@ impl State {
             Cost::TrashTopOfDeck => !player.deck.is_empty(),
             Cost::RemoveTags(tags) => tags <= self.tags,
             Cost::TagsForStolen => !self.tags_for_stolen().is_empty(),
-            Cost::TrashWhereAttacked(subtype) => !self.rezzed_where_attacked(subtype).is_empty(),
             Cost::TurnHostedDown => !self.hosted_faceup(source).is_empty(),
-            Cost::DerezOther(subtype) => self.rezzed_ice(subtype).any(|ice| ice.id != source),
             Cost::Forfeit => !self.forfeitable(side).is_empty(),
             Cost::ForfeitThis => self.forfeitable(side).iter().any(|card| card.id == source),
             Cost::ReturnHosted(cards) => cards <= self.hosted_on(source).count(),
+        }
+    }
+
+    /// The cards a player can pick from to pay this.
+    pub fn cards_to_pay_with(&self, side: Side, cost: Cost, source: ObjectId) -> Vec<ObjectId> {
+        let others = |like: &Filter| {
+            let others = self.installed(side).filter(|card| card.card.id != source);
+            let like = others.filter(|card| like.fits(card.card, Some(card), self.turn));
+            like.map(|card| card.card.id).collect()
+        };
+        match cost {
+            Cost::TrashAnother => others(&Filter::Any),
+            Cost::TrashResource => others(&Filter::Resource),
+            Cost::TrashProgram => others(&Filter::Program),
+            Cost::TakeBackGear => {
+                let cards = self.installed(side).map(|installed| installed.card);
+                cards
+                    .filter(|card| is_gear(*card))
+                    .map(|card| card.id)
+                    .collect()
+            }
+            Cost::VirusCounters(_) => {
+                let cards = self.installed(side);
+                let infected = cards.filter(|card| card.counters[Counter::Virus] > 0);
+                infected.map(|card| card.card.id).collect()
+            }
+            Cost::HostFacedown(_) => {
+                let hand = self.players[side].hand.iter();
+                hand.map(|card| card.id).collect()
+            }
+            Cost::ReturnHosted(_) => self.hosted_on(source).map(|card| card.id).collect(),
+            Cost::DerezOther(subtype) => {
+                let ice = self.rezzed_ice(subtype).map(|ice| ice.id);
+                ice.filter(|id| *id != source).collect()
+            }
+            Cost::TrashWhereAttacked(subtype) => {
+                let cards = self.rezzed_where_attacked(subtype);
+                cards.into_iter().map(|card| card.id).collect()
+            }
+            other => unreachable!("{other:?} does not ask for cards this way"),
         }
     }
 

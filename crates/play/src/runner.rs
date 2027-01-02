@@ -916,17 +916,7 @@ impl Thinking<'_> {
 
     /// Credits on the Runner's cards that can only pay to trash things.
     fn credits_for_trashing(&self) -> u32 {
-        let pays = |ability: &Ability| {
-            matches!(
-                ability,
-                Ability::Always(Constant::PaysFor(Purpose::Trashing))
-            )
-        };
-        let rig = self.view.rig.iter().filter(|installed| {
-            let mut known = installed.card.known.into_iter();
-            known.any(|card| card.def.abilities.iter().any(pays))
-        });
-        rig.map(|card| card.counters[Counter::Credit]).sum()
+        reading::kept_for(self.view, |purpose| matches!(purpose, Purpose::Trashing))
     }
 
     /// What it is worth to be rid of an asset or upgrade, however it is done.

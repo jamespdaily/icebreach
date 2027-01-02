@@ -1,4 +1,4 @@
-//! How instructions on cards are carried out, and how abilities are paid for.
+//! How instructions on cards are carried out.
 
 use super::run::{AccessStep, RunStep};
 use super::{Frame, Pending, Position, Threat, TurnStep};

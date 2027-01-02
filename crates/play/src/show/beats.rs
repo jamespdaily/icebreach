@@ -162,13 +162,19 @@ pub struct Changes {
 }
 
 impl Changes {
-    const fn new(board: bool, rig: bool, score_area: bool) -> Self {
-        Self {
-            board,
-            rig,
-            score_area,
-        }
-    }
+    const NONE: Self = Self {
+        board: false,
+        rig: false,
+        score_area: false,
+    };
+    const BOARD: Self = Self {
+        board: true,
+        ..Self::NONE
+    };
+    const RIG: Self = Self {
+        rig: true,
+        ..Self::NONE
+    };
 }
 
 /// What this changes in a way worth seeing at once.
@@ -193,27 +199,51 @@ pub const fn changes(event: &Event) -> Changes {
         | Event::CreditsTaken { .. }
         | Event::Found { .. }
         | Event::TrashedFromHand { .. }
-        | Event::TrashedFromDeck { .. } => Changes::new(true, false, false),
+        | Event::TrashedFromDeck { .. } => Changes::BOARD,
         Event::Purged { .. }
         | Event::Attached { .. }
         | Event::ServerChosen { .. }
         | Event::CardChosen { .. }
-        | Event::HostedTurned { .. } => Changes::new(false, true, false),
-        Event::Hosted { .. } | Event::Removed { .. } => Changes::new(true, true, false),
-        Event::Stolen { .. } | Event::Forfeited { .. } => Changes::new(true, false, true),
-        Event::MadeAgenda { .. } => Changes::new(true, true, true),
-        Event::Installed { side, .. } => Changes::new(true, true, matches!(side, Side::Corp)),
-        Event::Returned { side, .. } => Changes::new(true, false, matches!(side, Side::Corp)),
-        Event::Trashed { side, .. } | Event::TakenBack { side, .. } => {
-            Changes::new(true, matches!(side, Side::Runner), false)
-        }
+        | Event::HostedTurned { .. } => Changes::RIG,
+        Event::Hosted { .. } | Event::Removed { .. } => Changes {
+            rig: true,
+            ..Changes::BOARD
+        },
+        Event::Stolen { .. } | Event::Forfeited { .. } => Changes {
+            score_area: true,
+            ..Changes::BOARD
+        },
+        Event::MadeAgenda { .. } => Changes {
+            rig: true,
+            score_area: true,
+            ..Changes::BOARD
+        },
+        Event::Installed { side, .. } => Changes {
+            rig: true,
+            score_area: matches!(side, Side::Corp),
+            ..Changes::BOARD
+        },
+        Event::Returned { side, .. } => Changes {
+            score_area: matches!(side, Side::Corp),
+            ..Changes::BOARD
+        },
+        Event::Trashed { side, .. } | Event::TakenBack { side, .. } => Changes {
+            rig: matches!(side, Side::Runner),
+            ..Changes::BOARD
+        },
         Event::CountersPlaced { counter, .. } | Event::CountersSpent { counter, .. } => {
             match counter {
-                Counter::Advancement | Counter::BadPublicity => Changes::new(true, false, false),
-                Counter::Agenda => Changes::new(true, false, true),
-                Counter::Power => Changes::new(true, true, false),
-                Counter::Virus => Changes::new(false, true, false),
-                Counter::Credit => Changes::new(false, false, false),
+                Counter::Advancement | Counter::BadPublicity => Changes::BOARD,
+                Counter::Agenda => Changes {
+                    score_area: true,
+                    ..Changes::BOARD
+                },
+                Counter::Power => Changes {
+                    rig: true,
+                    ..Changes::BOARD
+                },
+                Counter::Virus => Changes::RIG,
+                Counter::Credit => Changes::NONE,
             }
         }
         Event::Shuffled { .. }
@@ -260,7 +290,7 @@ pub const fn changes(event: &Event) -> Changes {
         | Event::TagsTaken { .. }
         | Event::TagsRemoved { .. }
         | Event::RunEnded { .. }
-        | Event::GameEnded(_) => Changes::new(false, false, false),
+        | Event::GameEnded(_) => Changes::NONE,
     }
 }
 
@@ -623,11 +653,7 @@ pub fn beat(event: &Event, view: &View) -> Option<Beat> {
                     "{} trashed {} from the top of {}",
                     who(*side),
                     text::count(count as usize, "card"),
-                    if *side == Side::Corp {
-                        "R&D"
-                    } else {
-                        "your stack"
-                    },
+                    text::deck_of(*side),
                 ),
                 ..plain(BeatKind::TrashedFromDeck, *side, count)
             }

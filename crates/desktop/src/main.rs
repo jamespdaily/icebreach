@@ -361,9 +361,9 @@ fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut playback: ResMut<Playback>,
     table: Res<Table>,
-    mut view: ResMut<settings::View>,
+    mut settings: ResMut<settings::Settings>,
     mut picks: MessageWriter<Pick>,
-    mut settings: ResMut<settings::Open>,
+    mut open: ResMut<settings::Open>,
     mut log: ResMut<log::Opened>,
     mut looking: ResMut<piles::Looking>,
     dragging: Res<drag::Dragging>,
@@ -372,7 +372,7 @@ fn keys(
     // Letters are for typing where decks are looked for and changed.
     let decks = table.on.is_among_decks();
     if keys.just_pressed(KeyCode::F11) {
-        *view = view.other();
+        settings.view = settings.view.other();
     }
     if keys.just_pressed(KeyCode::Space) {
         playback.hurry();
@@ -385,22 +385,22 @@ fn keys(
     }
     if keys.just_pressed(KeyCode::Escape) {
         // It closes what is open, or opens the settings if nothing is.
-        if looking.0.is_some() && !settings.0 {
+        if looking.0.is_some() && !open.0 {
             looking.0 = None;
             return;
         }
-        if log.0 && table.on == Screen::Game && !settings.0 {
+        if log.0 && table.on == Screen::Game && !open.0 {
             log.0 = false;
             return;
         }
         let nothing = table.menu.is_none() && dragging.0.is_none();
         let before_a_game = matches!(table.on, Screen::Matchup | Screen::Learn | Screen::Credits);
-        if decks && !settings.0 {
+        if decks && !open.0 {
             if table.on == Screen::Trial || !bench.stop() {
                 picks.write(Pick::Deck(decks::Act::Back));
             }
-        } else if settings.0 || nothing && !before_a_game {
-            settings.0 = !settings.0;
+        } else if open.0 || nothing && !before_a_game {
+            open.0 = !open.0;
         } else if before_a_game {
             picks.write(Pick::Go(Go::Home));
         } else {

@@ -16,7 +16,8 @@ use crate::decks::{Act, PANEL_LEFT};
 use crate::drag::under;
 use crate::game::{Pick, Screen, Table};
 use crate::hud::{
-    INK, LIME, Letters, PANEL, Pin, SCREEN, SOFT, Size, WARNING, light, say_card, side_by_side,
+    INK, LIME, Letters, PANEL, PIXELS, Pin, SCREEN, SOFT, Size, WARNING, kept_at, light, say_card,
+    side_by_side,
 };
 use crate::layout::CARD;
 use crate::library::DeckId;
@@ -721,7 +722,7 @@ pub fn carry(
         let spot = by.and_then(|(_, place, _)| place.location());
         if let Some(spot) = spot.and_then(|spot| under(*camera, spot.position, 0.0)) {
             let corner = at(-VIEW.x / 2.0, VIEW.y / 2.0, 0.0);
-            load.at = (spot - corner).xz() * SCREEN.y / VIEW.y;
+            load.at = (spot - corner).xz() * PIXELS;
         }
         if !by.is_some_and(|(.., press)| press.is_primary_pressed()) {
             if load.arrives() {
@@ -731,16 +732,12 @@ pub fn carry(
             carried.0 = None;
         }
     }
-    let place = |load: &Load| {
-        let spot = load.at * VIEW.y / SCREEN.y;
-        at(spot.x - VIEW.x / 2.0, VIEW.y / 2.0 - spot.y, 0.0)
-    };
     let load = carried.0.as_ref();
     let mut there = false;
     for (entity, ghost, mut pin) in &mut ghosts {
         match load.filter(|load| load.card == ghost.0) {
             Some(load) => {
-                pin.0 = place(load);
+                *pin = kept_at(load.at.x, load.at.y);
                 there = true;
             }
             None => commands.entity(entity).despawn(),
@@ -751,7 +748,7 @@ pub fn carry(
     };
     commands.spawn((
         Ghost(load.card),
-        Pin(place(load)),
+        kept_at(load.at.x, load.at.y),
         Node {
             position_type: PositionType::Absolute,
             width: px(WIDE),

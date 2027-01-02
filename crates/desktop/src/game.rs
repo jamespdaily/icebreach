@@ -785,8 +785,7 @@ impl Table {
                     run.broken.clear();
                     run.ice.clone_from(&beat.ice);
                     // It is the first of those that were still ahead.
-                    let mut servers = scene.board.servers.iter();
-                    let server = servers.find(|server| server.id == run.server);
+                    let server = scene.board.server(run.server);
                     let ice = server.and_then(|server| server.ice.get(run.ahead));
                     run.faceup = ice.is_some_and(|ice| ice.faceup);
                 }

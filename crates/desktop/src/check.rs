@@ -64,7 +64,7 @@ use icebreach_play::{Lesson, Matchup};
 
 use crate::game::{Go, Happened, Pick, Playback, Screen, Table};
 use crate::menu::Picked;
-use crate::settings::{self, Backgrounds, Choice, Flashing, Speed};
+use crate::settings::{self, Backgrounds, Choice, Flashing, Settings, Speed};
 use crate::table::at;
 
 #[derive(Resource)]
@@ -440,9 +440,10 @@ pub fn drive(
         picks.write(Pick::Go(Go::Settings));
         check.wait = 0.2;
     } else if let Some(speed) = step.strip_prefix("speed ").and_then(Speed::named) {
-        commands.insert_resource(speed);
+        commands.queue(move |world: &mut World| world.resource_mut::<Settings>().speed = speed);
     } else if let Some(flashing) = step.strip_prefix("flashing ").and_then(Flashing::named) {
-        commands.insert_resource(flashing);
+        commands
+            .queue(move |world: &mut World| world.resource_mut::<Settings>().flashing = flashing);
     } else if step == "ctrl" || step == "ctrl up" {
         let state = if step == "ctrl" {
             ButtonState::Pressed

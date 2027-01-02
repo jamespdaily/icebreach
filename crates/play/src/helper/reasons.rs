@@ -18,7 +18,7 @@ use super::Need;
 use crate::net::words;
 use crate::reading;
 use crate::show::short;
-use crate::text::{count, counter, damage, deck_of, sentence, subtype, within};
+use crate::text::{count, counter, damage, deck_of, discard_of, sentence, subtype, within};
 
 /// A card that works with more of its side's cards than this says nothing about
 /// any of them.
@@ -180,7 +180,7 @@ fn helps(def: &'static CardDef) -> Vec<Help> {
                     add(
                         like,
                         any,
-                        format!("Plays it again from {}", pile_of(def.side)),
+                        format!("Plays it again from {}", discard_of(def.side)),
                     );
                 }
                 Effect::MayPlay(_, like) => add(like, any, "Plays it as well".to_owned()),
@@ -368,13 +368,6 @@ fn briefly(effects: &[Effect]) -> String {
     said.unwrap_or_else(|| "Is set off".to_owned())
 }
 
-const fn pile_of(side: Side) -> &'static str {
-    match side {
-        Side::Corp => "Archives",
-        Side::Runner => "your heap",
-    }
-}
-
 fn installs(install: &Install, side: Side) -> Option<String> {
     // Another copy of itself, or one that something else was said about.
     if install.only.is_some() {
@@ -389,7 +382,7 @@ fn installs(install: &Install, side: Side) -> Option<String> {
     if has(Zone::Deck) || has(Zone::LookedAt) {
         Some(format!("Finds and installs it{price}"))
     } else if has(Zone::Discard) {
-        Some(format!("Installs it from {}{price}", pile_of(side)))
+        Some(format!("Installs it from {}{price}", discard_of(side)))
     } else if has(Zone::Hand) {
         Some(if price.is_empty() {
             "Installs it as well".to_owned()
@@ -408,7 +401,7 @@ fn picks(pick: &Pick, side: Side) -> Option<String> {
             Some(format!("Finds it in {}", deck_of(side)))
         }
         Do::AddToHand if from(Zone::Discard) => {
-            Some(format!("Takes it back from {}", pile_of(side)))
+            Some(format!("Takes it back from {}", discard_of(side)))
         }
         Do::Place(kind, amount) if from(Zone::Installed(side)) => Some(match amount {
             Amount::Fixed(amount) => {

@@ -2,7 +2,7 @@
 
 use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
-use super::{Beside, Info, Outcome, Step, at, failed, learned, server, tip};
+use super::{Beside, Info, Outcome, Step, at, failed, learned, tip};
 use crate::script::{Move, rezzes};
 use crate::show::{Prompt, Scene};
 use crate::text::count;
@@ -128,7 +128,10 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
 
 /// Whether the trap has done its worst: whoever survives that has lost cards.
 fn sprung(scene: &Scene) -> bool {
-    let there = server(scene, TRAP).is_some_and(|server| !server.root.is_empty());
+    let there = scene
+        .board
+        .server(TRAP)
+        .is_some_and(|server| !server.root.is_empty());
     !there || scene.heap.len() >= TRAP_DAMAGE
 }
 

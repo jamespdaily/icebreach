@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::thread;
 
 use icebreach_engine::ability::{Amount, Constant, Duration, Filter, Forbidden};
-use icebreach_engine::{CardType, Condition, DamageKind, DecisionKind, Deck, Effect, Setup, cards};
+use icebreach_engine::{
+    Ability, CardType, Condition, DamageKind, DecisionKind, Deck, Effect, Setup, cards,
+};
 
 use super::consequence::losses;
 use super::options::{CARRY_ON, outcome};
@@ -864,4 +866,18 @@ fn a_successful_run_makes_carmen_cheaper() {
     let carmen = position(&session, "Install Carmen");
     let costs = &session.options[carmen].shown.costs;
     assert_eq!(costs, &[(1, Unit::Click), (3, Unit::Credit)]);
+}
+
+#[test]
+fn a_way_to_break_ice_says_what_kind_of_counters_it_spends() {
+    let mut view = scenario::start().view(Side::Runner);
+    let on = view.rig[0].card.id;
+    let known = view.rig[0].card.known.as_mut().expect("the Runner's own");
+    known.def = cards::find("poison_vial").expect("it exists");
+    let paid = |ability: &Ability| matches!(ability, Ability::Paid { .. });
+    let ability = known.def.abilities.iter().position(paid);
+    let ability = ability.expect("it breaks subroutines");
+    let twice = [Choice::UsePaid { card: on, ability }; 2];
+    let spent = offers::counters_spent(&view, on, &twice);
+    assert_eq!(spent, (Counter::Power, 2));
 }

@@ -4,7 +4,6 @@ use icebreach_engine::{DecisionKind, ServerId, Side};
 
 use super::{
     Info, Outcome, Step, at, earn_to_advance, failed, holding, learned, offers, onto_the_agenda,
-    server,
 };
 use crate::script::raids;
 use crate::show::{Prompt, Scene, ServerShown};
@@ -49,7 +48,7 @@ pub static INFO: Info = Info {
 };
 
 fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
-    let remote = server(scene, REMOTE);
+    let remote = scene.board.server(REMOTE);
     if scene.run.is_some() {
         return offers(prompt, "Rez ")
             .then(|| {

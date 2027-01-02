@@ -133,7 +133,12 @@ def main():
     judge = options.folder / "judge.bin"
     resumed = options.first > 1
     if resumed and pace.exists():
-        adam.load_state_dict(torch.load(pace))
+        before = torch.load(pace)
+        # What it remembers is about those cards and words, in that order.
+        if (before["cards"], before["words"]) == (net.ids, net.shared):
+            adam.load_state_dict(before["adam"])
+            for group in adam.param_groups:
+                group["lr"] = options.rate
     net.write(now, about.described)
     # The judge has learned from the rounds before.
     if options.judge and not (resumed and judge.with_suffix(".pt").exists()):
@@ -152,7 +157,7 @@ def main():
         unsure, moved = learn(net, adam, questions, options)
         net.write(now, questions.described)
         keep(net, now.with_suffix(".pt"))
-        torch.save(adam.state_dict(), pace)
+        torch.save({"adam": adam.state_dict(), "cards": net.ids, "words": net.shared}, pace)
         print(
             f"{number:4} {questions.count} questions, {played:.0f} s playing and"
             f" {time.time() - began - played:.0f} s learning,"

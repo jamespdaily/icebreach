@@ -6,7 +6,7 @@ use icebreach_engine::{Choice, Game, ServerId, Side};
 use crate::decks::{Matchup, Players};
 use crate::script::{Move, follow};
 use crate::session::Session;
-use crate::show::{CardShown, Prompt, Scene, ServerShown, Standing};
+use crate::show::{CardShown, Prompt, Scene, Standing};
 
 mod bluff_and_defend;
 mod build_and_score;
@@ -308,11 +308,6 @@ fn onto_the_agenda(server: ServerId) -> Option<Step> {
         "Put them on the agenda",
         "Click Offworld Office. The counters do nothing for ice.",
     )
-}
-
-fn server(scene: &Scene, id: ServerId) -> Option<&ServerShown> {
-    let mut servers = scene.board.servers.iter();
-    servers.find(|server| server.id == id)
 }
 
 /// Whether the Runner has this installed.

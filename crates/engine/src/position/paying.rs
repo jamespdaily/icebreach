@@ -4,7 +4,7 @@ use super::effects::Context;
 use super::{Frame, Position};
 use crate::ability::Filter;
 use crate::happening::Happening;
-use crate::ongoing::{Spending, is_gear};
+use crate::ongoing::Spending;
 use crate::{Card, Choice, Cost, Counter, DecisionKind, Event, ObjectId, Payment, Pile, Side};
 
 /// Credits still to be paid.
@@ -120,49 +120,48 @@ impl Position {
     /// stack above them is done, so push the result first.
     pub(super) fn pay(&mut self, cost: Cost, context: Context, events: &mut Vec<Event>) {
         let Context { side, source, .. } = context;
-        match (cost, side) {
-            (Cost::Credits(amount), _) => self.owe_for(context, amount),
-            (Cost::CreditsPerAdvancedIce(each), _) => {
+        match cost {
+            Cost::Credits(amount) => self.owe_for(context, amount),
+            Cost::CreditsPerAdvancedIce(each) => {
                 let ice = self.state.advanced_ice_around(source.id);
                 self.owe_for(context, each * ice);
             }
-            (Cost::Clicks(amount), _) => {
+            Cost::Clicks(amount) => {
                 for _ in 0..amount {
                     self.state.spend_click(side, events);
                 }
             }
-            (Cost::LoseClicks(amount), _) => self.state.lose_clicks(side, amount, events),
-            (Cost::Counters(counter, amount), _) => {
+            Cost::LoseClicks(amount) => self.state.lose_clicks(side, amount, events),
+            Cost::Counters(counter, amount) => {
                 self.spend_counters(source.id, counter, amount, events);
             }
-            (Cost::CreditPerSubroutine, _) => {
+            Cost::CreditPerSubroutine => {
                 let credits = self.state.credits_for_subroutines();
                 self.owe(side, credits, Spending::Using(source));
             }
-            (Cost::DerezThis, _) => self.state.derez(source.id, events),
-            (Cost::AddThisToHand, _) => self.state.give_back(source.id, Pile::Hand, events),
-            (Cost::TrashTopOfDeck, Side::Corp) => self.sabotage(&[], 1, events),
-            (Cost::TrashTopOfDeck, Side::Runner) => self.state.trash_from_top(side, 1, events),
-            (Cost::TakeBadPublicity(amount), _) => self.take_bad_publicity(amount, events),
-            (Cost::StealthCredits(amount), _) => {
+            Cost::DerezThis => self.state.derez(source.id, events),
+            Cost::AddThisToHand => self.state.give_back(source.id, Pile::Hand, events),
+            Cost::TrashTopOfDeck => match side {
+                Side::Corp => self.sabotage(&[], 1, events),
+                Side::Runner => self.state.trash_from_top(side, 1, events),
+            },
+            Cost::TakeBadPublicity(amount) => self.take_bad_publicity(amount, events),
+            Cost::StealthCredits(amount) => {
                 self.owe(side, amount, Spending::Stealth(Some(source)));
             }
-            (Cost::StealthForAccessed, _) => {
+            Cost::StealthForAccessed => {
                 let accessed = self.state.accessing.map_or(0, |a| a.card.def.cost);
                 self.owe(side, accessed, Spending::Stealth(Some(source)));
             }
-            (
-                Cost::TrashAnother
-                | Cost::TrashResource
-                | Cost::TrashProgram
-                | Cost::TakeBackGear
-                | Cost::VirusCounters(_)
-                | Cost::HostFacedown(_)
-                | Cost::ReturnHosted(_)
-                | Cost::DerezOther(_)
-                | Cost::TrashWhereAttacked(_),
-                _,
-            ) => {
+            Cost::TrashAnother
+            | Cost::TrashResource
+            | Cost::TrashProgram
+            | Cost::TakeBackGear
+            | Cost::VirusCounters(_)
+            | Cost::HostFacedown(_)
+            | Cost::ReturnHosted(_)
+            | Cost::DerezOther(_)
+            | Cost::TrashWhereAttacked(_) => {
                 let left = match cost {
                     Cost::VirusCounters(counters) => counters as usize,
                     Cost::ReturnHosted(cards) => cards,
@@ -174,37 +173,37 @@ impl Position {
                     left,
                 });
             }
-            (Cost::RevealAndTrashThis, _) => {
+            Cost::RevealAndTrashThis => {
                 self.state.showed.push(side);
                 self.trash_from_hand(side, &[source.id], true, events);
             }
-            (Cost::HostBadPublicity, _) => {
+            Cost::HostBadPublicity => {
                 self.state.remove_bad_publicity(1, events);
                 self.state
                     .place(source.id, Counter::BadPublicity, 1, events);
             }
-            (Cost::JackOut, _) => self.jack_out(events),
-            (Cost::TrashAtRandom(cards), _) => {
+            Cost::JackOut => self.jack_out(events),
+            Cost::TrashAtRandom(cards) => {
                 let cards = self.state.at_random(side, cards);
                 let cards: Vec<ObjectId> = cards.iter().map(|card| card.id).collect();
                 self.trash_from_hand(side, &cards, true, events);
             }
-            (Cost::BottomAtRandom(cards), _) => {
+            Cost::BottomAtRandom(cards) => {
                 for card in self.state.at_random(side, cards) {
                     self.state.put_on_bottom(card.id, events);
                 }
             }
-            (Cost::TrashThis, _) => self.state.trash_own(source.id, events),
-            (Cost::TrashWhileAccessed, _) => self.state.trash_accessed(events),
-            (Cost::RemoveThis, _) => self.state.remove_from_game(source.id, events),
-            (Cost::TrashHardwareFromHand, _) => self.frames.push(Frame::TrashFromHand {
+            Cost::TrashThis => self.state.trash_own(source.id, events),
+            Cost::TrashWhileAccessed => self.state.trash_accessed(events),
+            Cost::RemoveThis => self.state.remove_from_game(source.id, events),
+            Cost::TrashHardwareFromHand => self.frames.push(Frame::TrashFromHand {
                 side,
                 cards: 1,
                 like: &Filter::Hardware,
                 revealed: false,
                 chosen: Vec::new(),
             }),
-            (Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards), _) => {
+            Cost::TrashFromHand(cards) | Cost::RevealAndTrash(cards) => {
                 self.frames.push(Frame::TrashFromHand {
                     side,
                     cards,
@@ -213,18 +212,18 @@ impl Position {
                     chosen: Vec::new(),
                 });
             }
-            (Cost::Forfeit, _) => self.frames.push(Frame::Forfeit(side)),
-            (Cost::ForfeitThis, _) => self.forfeit(side, context.source.id, events),
-            (Cost::TakeTags(amount), _) => self.give_tags(amount, events),
-            (Cost::RemoveTags(tags), _) => self.remove_tags(side, tags, events),
-            (Cost::TagsForStolen, _) => {
+            Cost::Forfeit => self.frames.push(Frame::Forfeit(side)),
+            Cost::ForfeitThis => self.forfeit(side, context.source.id, events),
+            Cost::TakeTags(amount) => self.give_tags(amount, events),
+            Cost::RemoveTags(tags) => self.remove_tags(side, tags, events),
+            Cost::TagsForStolen => {
                 let tags = self.state.tags_for_stolen();
                 self.choose_tags(tags, None, events);
             }
-            (Cost::Suffer(kind, amount), _) => {
+            Cost::Suffer(kind, amount) => {
                 self.state.damage(side, kind, amount, events);
             }
-            (Cost::TurnHostedDown, _) => {
+            Cost::TurnHostedDown => {
                 let faceup = self.state.hosted_faceup(source.id);
                 let first = &faceup[..faceup.len().min(1)];
                 self.state.turn_hosted(first, true, events);
@@ -240,7 +239,9 @@ impl Position {
         left: usize,
         events: &mut Vec<Event>,
     ) {
-        let cards = self.cards_to_pay_with(side, payment);
+        let cards = self
+            .state
+            .cards_to_pay_with(side, payment.cost, payment.card.id);
         match (payment.cost, &cards[..]) {
             (_, []) => {}
             (Cost::VirusCounters(_), [only]) => {
@@ -267,50 +268,6 @@ impl Position {
                     decision.paying = Some(payment);
                 }
             }
-        }
-    }
-
-    /// The cards a player can pick from to pay this.
-    fn cards_to_pay_with(&self, side: Side, payment: Payment) -> Vec<ObjectId> {
-        let Payment { card: source, cost } = payment;
-        let state = &self.state;
-        let others = |like: &Filter| {
-            let others = state
-                .installed(side)
-                .filter(|card| card.card.id != source.id);
-            let like = others.filter(|card| like.fits(card.card, Some(card), state.turn));
-            like.map(|card| card.card.id).collect()
-        };
-        match cost {
-            Cost::TrashAnother => others(&Filter::Any),
-            Cost::TrashResource => others(&Filter::Resource),
-            Cost::TrashProgram => others(&Filter::Program),
-            Cost::TakeBackGear => {
-                let cards = state.installed(side).map(|installed| installed.card);
-                cards
-                    .filter(|card| is_gear(*card))
-                    .map(|card| card.id)
-                    .collect()
-            }
-            Cost::VirusCounters(_) => {
-                let cards = state.installed(side);
-                let infected = cards.filter(|card| card.counters[Counter::Virus] > 0);
-                infected.map(|card| card.card.id).collect()
-            }
-            Cost::HostFacedown(_) => {
-                let hand = state.players[side].hand.iter();
-                hand.map(|card| card.id).collect()
-            }
-            Cost::ReturnHosted(_) => state.hosted_on(source.id).map(|card| card.id).collect(),
-            Cost::DerezOther(subtype) => {
-                let ice = state.rezzed_ice(subtype).map(|ice| ice.id);
-                ice.filter(|id| *id != source.id).collect()
-            }
-            Cost::TrashWhereAttacked(subtype) => {
-                let cards = state.rezzed_where_attacked(subtype);
-                cards.into_iter().map(|card| card.id).collect()
-            }
-            other => unreachable!("{other:?} does not ask for cards this way"),
         }
     }
 

@@ -411,11 +411,14 @@ impl Tools {
                     }
                 }
             }
+            if breaks.is_empty() {
+                continue;
+            }
             let Some(strength) = installed.strength else {
                 continue;
             };
             let stronger = Rc::new(stronger);
-            let kept = reading::kept_for(view, |like| reading::fits(like, card));
+            let kept = reading::kept_for_using(view, Some(card));
             for (index, toll, each, up_to, uses) in breaks {
                 let trashes_after = |effect: &Effect| matches!(effect, Effect::AfterRun(after) if after.contains(&Effect::Trash(Which::This)));
                 let trashes = |ability: &Ability| {

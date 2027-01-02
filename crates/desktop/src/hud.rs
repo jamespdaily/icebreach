@@ -1395,8 +1395,9 @@ pub fn forecast(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    let servers = &table.scene.board.servers;
-    let Some(number) = servers.iter().position(|server| Some(server.id) == pointed) else {
+    let board = &table.scene.board;
+    let servers = &board.servers;
+    let Some(number) = pointed.and_then(|server| board.number_of(server)) else {
         return;
     };
     let layout = table.layout();
@@ -1436,10 +1437,7 @@ pub fn forecast(
                         .map(|name| title(name))
                         .collect();
                     row.spawn(l.text(&with.join(", "), Size::Small, SOFT));
-                    for (count, unit) in costs.iter().filter(|(count, _)| *count > 0) {
-                        row.spawn(l.text(&count.to_string(), Size::Strong, LIME));
-                        l.unit(row, *unit, 22.0, LIME);
-                    }
+                    l.costs(row, costs, Size::Strong, LIME);
                 }
             });
     }

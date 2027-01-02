@@ -10,7 +10,7 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::math::Vec2;
 use icebreach_engine::{DecisionKind, ServerId, Side};
 use icebreach_play::Landing;
-use icebreach_play::show::{Board, CardShown, Name, Scene, ServerShown, Spot, is_ice};
+use icebreach_play::show::{Board, CardShown, Name, Scene, Spot, is_ice};
 
 use crate::game::Screen;
 
@@ -427,9 +427,7 @@ impl Layout {
 
     /// The strip of a server, if there is one.
     pub fn lane_of(&self, board: &Board, server: ServerId) -> Option<Lane> {
-        let servers = &board.servers;
-        let number = servers.iter().position(|it| it.id == server)?;
-        Some(self.lane(number, servers.len()))
+        Some(self.lane(board.number_of(server)?, board.servers.len()))
     }
 
     /// Where a piece of ice lies. The innermost is number 0.
@@ -488,10 +486,7 @@ impl Layout {
     /// Where a new card would lie at a server. It is sideways if it is ice.
     pub fn slot(&self, board: &Board, spot: &Spot) -> Slot {
         let servers = &board.servers;
-        let number = spot.server.and_then(|server| {
-            let mut servers = servers.iter();
-            servers.position(|it| it.id == server)
-        });
+        let number = spot.server.and_then(|server| board.number_of(server));
         let lane = self.lane(number.unwrap_or(servers.len()), servers.len());
         let server = number.map(|number| &servers[number]);
         if spot.ice {
@@ -515,8 +510,8 @@ impl Layout {
         let servers = &board.servers;
         let mut aside = HashMap::new();
         for spot in landings.iter().filter_map(|landing| landing.at.as_ref()) {
-            let here = |server: &ServerShown| spot.server == Some(server.id);
-            let Some(number) = servers.iter().position(here).filter(|_| spot.ice) else {
+            let number = spot.server.and_then(|server| board.number_of(server));
+            let Some(number) = number.filter(|_| spot.ice) else {
                 continue;
             };
             let (lane, ice) = (self.lane(number, servers.len()), &servers[number].ice);

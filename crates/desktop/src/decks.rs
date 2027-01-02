@@ -12,7 +12,7 @@ use bevy::clipboard::Clipboard;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use icebreach_engine::{CardType, Deck, Faction, Side, cards};
+use icebreach_engine::{Deck, Faction, Side};
 use icebreach_play::Decklist;
 use icebreach_play::show::{self, Name, title};
 use icebreach_play::text::count;
@@ -24,7 +24,7 @@ use crate::grid::{Cell, Grid, Item, PUBLISHED, SHELF, Shape, Under, cut};
 use crate::helper::{Suggested, Topic};
 use crate::library::{DeckId, Library, Shelved, side_of};
 use crate::likes::{Sort, Stats, this_year};
-use crate::menu::{Picked, faction_name, identity, short_name};
+use crate::menu::{Picked, faction_name, identities, identity, short_name};
 use crate::netrunnerdb::{Paste, Published, Search, Site, open_page};
 use crate::trial::Do;
 
@@ -772,9 +772,7 @@ fn decks(bench: &Bench, library: &Library, site: &Site) -> Vec<Cell> {
 
 /// Everyone a deck can be made for.
 fn someone(side: Side) -> Vec<Cell> {
-    let all = cards::all().iter().filter(|def| {
-        matches!(def.card_type, CardType::Identity { .. }) && !def.back && def.side == side
-    });
+    let all = identities().filter(|def| def.side == side);
     let mut all: Vec<_> = all.collect();
     all.sort_by_key(|def| (def.faction.is_neutral(), def.faction as usize, def.title));
     let cells = all.into_iter().map(|def| {

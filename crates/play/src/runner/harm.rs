@@ -10,7 +10,7 @@ use crate::tactics::{Tactic, bit};
 use crate::worth::{self, CARD, CLICK, PROGRAM, TAG};
 
 /// What it costs to let these subroutines fire.
-pub(super) fn trouble<'a>(
+fn trouble<'a>(
     subroutines: impl Iterator<Item = &'a [Effect]>,
     view: &View,
     (credits, clicks): (u32, u32),
@@ -41,7 +41,7 @@ pub(super) fn trouble<'a>(
 }
 
 /// What subroutines do to the Runner as they fire one after another.
-pub(super) struct Harm<'a> {
+struct Harm<'a> {
     view: &'a View,
     ice: Option<&'a InstalledView>,
     /// What there is to gain from the run.
@@ -56,7 +56,7 @@ impl Harm<'_> {
         self.inside + STOPPED
     }
 
-    pub(super) fn all(&mut self, effects: &[Effect], by: Side) -> f32 {
+    fn all(&mut self, effects: &[Effect], by: Side) -> f32 {
         effects.iter().map(|effect| self.one(effect, by)).sum()
     }
 
@@ -67,7 +67,7 @@ impl Harm<'_> {
         (cost, std::mem::replace(&mut self.now, before))
     }
 
-    pub(super) fn amount(&self, amount: Amount) -> u32 {
+    fn amount(&self, amount: Amount) -> u32 {
         reading::amount(self.view, amount, self.ice)
     }
 
@@ -91,11 +91,9 @@ impl Harm<'_> {
             },
             Effect::Trace { then, .. } => self.would(then, by).0 * worth::TRACED,
             Effect::OneOf { by, options, .. } => {
-                let options: Vec<_> = options
+                let options = options
                     .iter()
-                    .map(|option| self.would(&option.effects, *by))
-                    .collect();
-                let options = options.into_iter();
+                    .map(|option| self.would(&option.effects, *by));
                 let picked = match by {
                     Side::Corp => options.max_by(|(a, _), (b, _)| a.total_cmp(b)),
                     Side::Runner => options.min_by(|(a, _), (b, _)| a.total_cmp(b)),
@@ -186,7 +184,7 @@ impl Harm<'_> {
     }
 
     /// Whether something is true by now, if anyone can tell.
-    pub(super) fn holds(&self, condition: &Condition) -> Option<bool> {
+    fn holds(&self, condition: &Condition) -> Option<bool> {
         match condition {
             Condition::RunnerCreditsAtMost(most) => Some(self.now.credits <= *most),
             Condition::CorpCreditsAtLeast(least) => Some(self.now.corp >= *least),

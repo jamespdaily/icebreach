@@ -16,9 +16,10 @@ use crate::choices::fading;
 use crate::game::{Screen, Table};
 use crate::grid::turned;
 use crate::hud::{
-    HEIGHT, INK, LIME, Letters, More, PANEL, PINK, SOFT, Size, corner_key, key_bar, light, say_card,
+    HEIGHT, INK, LIME, Letters, More, PANEL, PINK, SCREEN, SOFT, Size, corner_key, kept_at,
+    key_bar, light, say_card,
 };
-use crate::menu::{spot, spot_right};
+use crate::menu::spot;
 use crate::result::name_of;
 use crate::table::{TEAL, VIEW, ease, seen};
 use crate::theme::Theme;
@@ -182,11 +183,13 @@ fn panel(commands: &mut Commands, you: Side, l: &Letters) -> Entity {
     commands
         .spawn((
             Panel,
+            kept_at(SCREEN.x - right - WIDE, TOP),
             Node {
+                position_type: PositionType::Absolute,
                 width: px(WIDE),
                 height: px(tall),
                 border: UiRect::left(px(4)),
-                ..spot_right(right, TOP)
+                ..default()
             },
             BackgroundColor(PANEL.with_alpha(0.985)),
             BorderColor::all(light(TEAL)),

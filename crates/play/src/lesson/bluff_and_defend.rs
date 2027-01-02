@@ -4,7 +4,6 @@ use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
 use super::{
     Info, Outcome, Step, at, earn_to_advance, failed, holding, learned, offers, onto_the_agenda,
-    server,
 };
 use crate::script::{Move, raids};
 use crate::show::{Prompt, Scene};
@@ -79,7 +78,7 @@ pub static INFO: Info = Info {
 
 fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     if let Some(run) = &scene.run {
-        let mut root = server(scene, run.server)?.root.iter();
+        let mut root = scene.board.server(run.server)?.root.iter();
         if root.any(|card| card.name == Some(TRAP)) {
             return at(
                 run.server,

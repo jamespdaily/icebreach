@@ -317,7 +317,7 @@ pub fn go(
 }
 
 /// Everyone who can lead a deck.
-fn identities() -> impl Iterator<Item = &'static CardDef> {
+pub fn identities() -> impl Iterator<Item = &'static CardDef> {
     let all = cards::all().iter();
     all.filter(|def| matches!(def.card_type, CardType::Identity { .. }) && !def.back)
 }

@@ -67,7 +67,9 @@ impl Shelf {
 
     fn put(&self, players: &Players, level: Level, saved: &Saved) -> std::io::Result<()> {
         let Some(file) = &self.0 else { return Ok(()) };
-        write_whole(file, &written(players, level, saved))
+        // This happens in the middle of play, which waiting for a disk would hold
+        // up.
+        replace(file, &written(players, level, saved), false)
     }
 
     fn clear(&self) -> std::io::Result<()> {
@@ -79,8 +81,16 @@ impl Shelf {
     }
 }
 
-/// Writes a file so that the old one stays whole until the new one is.
+/// Writes a file so that the old one stays whole until the new one is on the
+/// disk.
 pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    replace(file, text, true)
+}
+
+/// Puts a new file in the place of an old one, in one go. It may wait until the
+/// words are on the disk. Otherwise its name may be there before them if the
+/// power fails.
+fn replace(file: &Path, text: &str, wait: bool) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -90,8 +100,9 @@ pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     let new = file.with_extension(format!("{number}.new"));
     let mut writing = std::fs::File::create(&new)?;
     writing.write_all(text.as_bytes())?;
-    // Otherwise the name may be on the disk before the words if the power fails.
-    writing.sync_all()?;
+    if wait {
+        writing.sync_all()?;
+    }
     drop(writing);
     std::fs::rename(new, file)
 }

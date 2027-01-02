@@ -176,10 +176,6 @@ def carry_on(net, file, device="cpu"):
     """Goes on from what `keep` wrote, which may have been before there were some
     of the cards. Those begin with what their words say of them."""
     kept = torch.load(file, map_location=device)
-    if "state" not in kept:
-        # It is from before the cards were written down with it.
-        net.load_state_dict(kept)
-        return
     now, old = net.state_dict(), dict(kept["state"])
     weights = "describe.0.weight"
     for name, ours, theirs, turned in [

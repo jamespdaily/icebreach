@@ -2,8 +2,6 @@
 
 use std::path::PathBuf;
 
-use bevy::ecs::component::Mutable;
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowMode};
 use icebreach_engine::Side;
@@ -19,7 +17,7 @@ use crate::hud::{
 use crate::lesson::Learned;
 use crate::menu::Picked;
 use crate::saves::write_whole;
-use crate::sound::{Loudness, Volumes};
+use crate::sound::Loudness;
 use crate::table::TEAL;
 
 /// Something the player can have one way or another.
@@ -40,6 +38,7 @@ pub trait Choice: Copy + PartialEq + Send + Sync + 'static {
 
 /// Makes something the player can have one way or another: every way with its
 /// word in the file and what the player reads.
+#[macro_export]
 macro_rules! choice {
     (
         $(#[$about:meta])*
@@ -48,12 +47,12 @@ macro_rules! choice {
         }
     ) => {
         $(#[$about])*
-        #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq)]
         pub enum $name {
             $($(#[$usual])? $way,)+
         }
 
-        impl Choice for $name {
+        impl $crate::settings::Choice for $name {
             const ALL: &'static [Self] = &[$(Self::$way),+];
 
             fn word(self) -> &'static str {
@@ -145,23 +144,28 @@ impl View {
 }
 
 /// Lets time pass as fast as the player likes while something is played out.
-pub fn pace(speed: Res<Speed>, playback: Res<Playback>, mut time: ResMut<Time<Virtual>>) {
-    let factor = if playback.busy() { speed.factor() } else { 1.0 };
+pub fn pace(settings: Res<Settings>, playback: Res<Playback>, mut time: ResMut<Time<Virtual>>) {
+    let factor = if playback.busy() {
+        settings.speed.factor()
+    } else {
+        1.0
+    };
     if time.relative_speed() != factor {
         time.set_relative_speed(factor);
     }
 }
 
-pub fn fill_screen(view: Res<View>, mut window: Single<&mut Window>) {
-    if view.is_changed() && window.mode != view.mode() {
-        window.mode = view.mode();
+pub fn fill_screen(settings: Res<Settings>, mut window: Single<&mut Window>) {
+    let mode = settings.view.mode();
+    if settings.is_changed() && window.mode != mode {
+        window.mode = mode;
     }
 }
 
 /// Tells the game when to stop. It may have just begun, or been picked up again.
-pub fn heed(stops: Res<Stops>, mut table: ResMut<Table>) {
+pub fn heed(settings: Res<Settings>, mut table: ResMut<Table>) {
     // A lesson only stops where there is something to learn.
-    let every = *stops == Stops::Every && table.lesson.is_none();
+    let every = settings.stops == Stops::Every && table.lesson.is_none();
     table.bypass_change_detection().stop_at_every_window(every);
 }
 
@@ -170,7 +174,7 @@ pub fn heed(stops: Res<Stops>, mut table: ResMut<Table>) {
 macro_rules! settings {
     ($($name:ident: $kind:ty = $says:literal;)+) => {
         /// What the player chose for each setting.
-        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
         pub struct Settings {
             $(pub $name: $kind,)+
         }
@@ -188,31 +192,8 @@ macro_rules! settings {
                 lines.map(|(name, word)| format!("{name} = {word}\n")).concat()
             }
 
-            fn insert(self, app: &mut App) {
-                $(app.insert_resource(self.$name);)+
-            }
-
             fn list(self, panel: &mut ChildSpawnerCommands, l: &Letters) {
-                $(one_of(panel, l, $says, self.$name);)+
-            }
-        }
-
-        /// Everything the player can change in the list of settings.
-        #[derive(SystemParam)]
-        pub struct Chosen<'w> {
-            $($name: Res<'w, $kind>,)+
-            volumes: Res<'w, Volumes>,
-        }
-
-        impl Chosen<'_> {
-            fn is_changed(&self) -> bool {
-                $(self.$name.is_changed())||+ || self.volumes.is_changed()
-            }
-
-            fn settings(&self) -> Settings {
-                Settings {
-                    $($name: *self.$name,)+
-                }
+                $(one_of(panel, l, $says, self.$name, |now| &mut now.$name);)+
             }
         }
     };
@@ -224,6 +205,8 @@ settings! {
     speed: Speed = "Game speed";
     flashing: Flashing = "Flashing";
     view: View = "View";
+    effects: Loudness = "Sound effects";
+    background: Loudness = "Background sound";
 }
 
 fn named_or_usual<T: Choice + Default>(word: Option<&str>) -> T {
@@ -234,7 +217,6 @@ fn named_or_usual<T: Choice + Default>(word: Option<&str>) -> T {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Remembered {
     pub settings: Settings,
-    pub volumes: Volumes,
     pub picked: Picked,
     pub learned: Learned,
 }
@@ -255,10 +237,6 @@ impl Remembered {
         let decks = value("decks").and_then(Picked::named);
         Self {
             settings: Settings::read(value),
-            volumes: Volumes {
-                effects: named_or_usual(value("effects")),
-                background: named_or_usual(value("background")),
-            },
             picked: Picked {
                 surprise: value("surprise") == Some("yes"),
                 level: value("level").and_then(Level::named).unwrap_or_default(),
@@ -280,10 +258,8 @@ impl Remembered {
 
     fn written(self) -> String {
         format!(
-            "{}effects = {}\nbackground = {}\ndecks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
+            "{}decks = {}\nside = {}\nsurprise = {}\nlevel = {}\nlessons = {}\nplayed = {}\n",
             self.settings.written(),
-            self.volumes.effects.word(),
-            self.volumes.background.word(),
             self.picked,
             match self.picked.you {
                 Side::Corp => "corp",
@@ -306,8 +282,7 @@ impl Remembered {
 
 impl Plugin for Remembered {
     fn build(&self, app: &mut App) {
-        self.settings.insert(app);
-        app.insert_resource(self.volumes)
+        app.insert_resource(self.settings)
             .insert_resource(self.picked)
             .insert_resource(self.learned);
     }
@@ -340,14 +315,14 @@ const WIDE: f32 = 560.0;
 pub fn draw(
     mut commands: Commands,
     open: Res<Open>,
-    chosen: Chosen,
+    settings: Res<Settings>,
     table: Res<Table>,
     letters: Res<Letters>,
     old: Query<Entity, With<Drawn>>,
     mut drawn_on: Local<Option<Screen>>,
 ) {
     let moved = drawn_on.replace(table.on) != Some(table.on);
-    if !open.is_changed() && !chosen.is_changed() && !moved {
+    if !open.is_changed() && !settings.is_changed() && !moved {
         return;
     }
     for entity in &old {
@@ -385,14 +360,7 @@ pub fn draw(
             GlobalZIndex(12),
         ))
         .with_children(|panel| {
-            chosen.settings().list(panel, l);
-            let volumes = *chosen.volumes;
-            loudness(panel, l, "Sound effects", volumes.effects, |now| {
-                &mut now.effects
-            });
-            loudness(panel, l, "Background sound", volumes.background, |now| {
-                &mut now.background
-            });
+            settings.list(panel, l);
             panel.spawn((
                 Node {
                     height: px(8),
@@ -429,40 +397,12 @@ fn leads_to(panel: &mut ChildSpawnerCommands, l: &Letters, name: &str, about: &s
 }
 
 /// A setting on a line of its own, with every way it can be.
-fn one_of<T: Choice + Resource<Mutability = Mutable>>(
+fn one_of<T: Choice>(
     panel: &mut ChildSpawnerCommands,
     l: &Letters,
     name: &str,
     chosen: T,
-) {
-    ways(panel, l, name, chosen, |key, way| {
-        key.observe(move |_: On<PointerClick>, mut now: ResMut<T>| {
-            now.set_if_neq(way);
-        });
-    });
-}
-
-/// How loud one of the two is.
-fn loudness(
-    panel: &mut ChildSpawnerCommands,
-    l: &Letters,
-    name: &str,
-    chosen: Loudness,
-    which: fn(&mut Volumes) -> &mut Loudness,
-) {
-    ways(panel, l, name, chosen, |key, loud| {
-        key.observe(move |_: On<PointerClick>, now: ResMut<Volumes>| {
-            now.map_unchanged(which).set_if_neq(loud);
-        });
-    });
-}
-
-fn ways<T: Choice>(
-    panel: &mut ChildSpawnerCommands,
-    l: &Letters,
-    name: &str,
-    chosen: T,
-    pick: impl Fn(&mut EntityCommands, T),
+    which: fn(&mut Settings) -> &mut T,
 ) {
     panel
         .spawn(side_by_side(0.0, Node::default()))
@@ -483,7 +423,9 @@ fn ways<T: Choice>(
                 };
                 let mut key = barred(line, node, bar, (behind, BEHIND));
                 key.with_child(l.text(way.says(), Size::Small, words));
-                pick(&mut key, way);
+                key.observe(move |_: On<PointerClick>, now: ResMut<Settings>| {
+                    now.map_unchanged(which).set_if_neq(way);
+                });
             }
         });
 }
@@ -501,14 +443,18 @@ fn button(commands: &mut Commands, colour: Color) {
 }
 
 /// Writes down what the player chose. A script leaves their own choices alone.
-pub fn keep(chosen: Chosen, picked: Res<Picked>, learned: Res<Learned>, check: Res<Check>) {
-    let new = chosen.is_changed() || picked.is_changed() || learned.is_changed();
-    if !new || chosen.view.is_added() || check.scripted() {
+pub fn keep(
+    settings: Res<Settings>,
+    picked: Res<Picked>,
+    learned: Res<Learned>,
+    check: Res<Check>,
+) {
+    let new = settings.is_changed() || picked.is_changed() || learned.is_changed();
+    if !new || settings.is_added() || check.scripted() {
         return;
     }
     let chosen = Remembered {
-        settings: chosen.settings(),
-        volumes: *chosen.volumes,
+        settings: *settings,
         picked: *picked,
         learned: *learned,
     };
@@ -546,8 +492,6 @@ mod tests {
                         speed: way(number),
                         flashing: way(number),
                         view: way(number),
-                    },
-                    volumes: Volumes {
                         effects: Loudness::Off,
                         background: Loudness::High,
                     },

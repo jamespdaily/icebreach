@@ -2,7 +2,7 @@
 
 use icebreach_engine::{DecisionKind, Destination, ServerId, Side};
 
-use super::{Info, Outcome, Step, at, can_break, holding, installed, learned, raise, server};
+use super::{Info, Outcome, Step, at, can_break, holding, installed, learned, raise};
 use crate::script::{Move, rezzes};
 use crate::show::{Prompt, Scene};
 use crate::text::count;
@@ -95,7 +95,7 @@ fn step(scene: &Scene, prompt: &Prompt) -> Option<Step> {
     if kind != DecisionKind::Action {
         return None;
     }
-    let ice = server(scene, REMOTE)?.ice.first()?;
+    let ice = scene.board.server(REMOTE)?.ice.first()?;
     if !ice.faceup {
         return at(
             REMOTE,
