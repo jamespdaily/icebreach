@@ -153,12 +153,13 @@ Macs and the web come later.
      On the same deals, Epiphany Analytica won 60% of 124 quick games instead of
      37%, and Editorial Division 65% of 186 instead of 51%. A Corp deck wins about
      65% on average.
-10. **A sure win is taken.** Built, for Hard: before anything else it looks for a
-    way to win this turn whatever the other player does, without counting on
-    cards it cannot see. Over 358 games between two that think less hard than at
-    the table, the Corp had such a win on 175 of its turns, missed it on 29, and
-    then lost 2 of those games. Followed up, all 175 won. The Runner thought it
-    had one once, and was wrong: what the Corp hides can nearly always stop it.
+10. **A sure win is taken.** Built, for the Hard Corp: before anything else it
+    looks for a way to win this turn whatever the Runner does, without counting
+    on cards it cannot see. Over 358 games without it, the Corp had such a win on
+    175 of its turns, missed it on 29, and then lost 2 of those games. Followed
+    up, all 175 won. On 95 other deals, both thinking less hard than at the
+    table, it won 64 with it and 62 without, and lost none it had won before. The
+    Runner goes without: what the Corp hides can nearly always stop it.
 
 The network is trained beforehand and comes with the game as a file. Players
 need no graphics card or connection for it.

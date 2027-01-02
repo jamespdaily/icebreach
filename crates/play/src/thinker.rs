@@ -24,7 +24,7 @@ use crate::net::{self, Net, Placed, Position};
 use crate::reading;
 use crate::runner::Runner;
 use crate::scoreboard::Player;
-use crate::winning::Search;
+use crate::winning::{self, Search};
 use crate::worth;
 
 /// How hard to think.
@@ -68,6 +68,22 @@ impl Effort {
             misjudges: 0.0,
             narrows: true,
             finishes: 4_000,
+        }
+    }
+
+    /// As much as at the table, but wrong this often about which choice is
+    /// better. Only one that never is has the help that would hide mistakes.
+    #[must_use]
+    pub fn misjudging(misjudges: f32) -> Self {
+        let best = Self::at_the_table();
+        if misjudges == 0.0 {
+            return best;
+        }
+        Self {
+            misjudges,
+            narrows: false,
+            finishes: 0,
+            ..best
         }
     }
 }
@@ -168,7 +184,14 @@ impl Player for Thinker {
 }
 
 /// In how many imagined games a plan has to win to count on it.
-const CERTAIN: u64 = 8;
+pub(crate) const CERTAIN: u64 = 8;
+
+/// The seeds of the games to imagine for a decision: different at every one, but
+/// the same if asked again.
+fn seeds(game: &Game) -> impl Iterator<Item = u64> + use<> {
+    let decision = (game.choices_made() as u64) << 32;
+    (0..).map(move |seed: u64| seed ^ decision)
+}
 
 /// How likely the adviser must be to make a choice for it to be tried out.
 const WORTH_TRYING: f32 = 0.01;
@@ -223,6 +246,9 @@ impl Thinker {
             // won the Runner 36 in 100 rather than 31.
             Side::Runner => Self::runner(Effort {
                 narrows: false,
+                // What the Corp hides can nearly always stop it: in 358 games it
+                // found one sure win, which was none.
+                finishes: 0,
                 ..effort
             }),
         };
@@ -284,13 +310,16 @@ impl Thinker {
 
     /// What wins this turn for certain, as far as it can tell.
     fn finish(&self, game: &Game, decision: &Decision) -> Option<Choice> {
-        let own_turn = game.view(self.side).active == self.side;
-        if self.effort.finishes == 0 || !own_turn || decision.options.len() < 2 {
+        if self.effort.finishes == 0 || decision.options.len() < 2 {
+            return None;
+        }
+        let view = game.view(self.side);
+        if view.active != self.side || !winning::in_reach(&view) {
             return None;
         }
         let deck = self.deck_guess(game);
-        let seeds = (0..CERTAIN).map(|seed| seed ^ ((game.choices_made() as u64) << 32));
-        let games: Vec<Game> = seeds
+        let games: Vec<Game> = seeds(game)
+            .take(CERTAIN as usize)
             .map(|seed| game.imagine_with(seed, &mut deck.clone()))
             .collect();
         Search::new(self.side, game.turn(), self.effort.finishes).choice(&games)
@@ -319,13 +348,11 @@ impl Thinker {
                 results: Vec::new(),
             })
             .collect();
-        let mut seeds = 0..;
+        let mut seeds = seeds(game);
         for round in 0..self.effort.rounds {
             let seeds: Vec<u64> = seeds
                 .by_ref()
                 .take((self.effort.games as usize) << round)
-                // Different at every decision, but the same if asked again.
-                .map(|seed: u64| seed ^ ((game.choices_made() as u64) << 32))
                 .collect();
             let choices: Vec<Choice> = tried.iter().map(|tried| tried.choice).collect();
             let results = self.imagine(game, &deck, &seeds, &choices, last_turn);

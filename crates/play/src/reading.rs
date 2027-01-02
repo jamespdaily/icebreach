@@ -213,7 +213,7 @@ pub fn fits(filter: &Filter, def: &CardDef) -> bool {
 pub fn does_damage(def: &CardDef) -> bool {
     let damages = |effect: &Effect| matches!(effect, Effect::Damage(..));
     let mut abilities = def.abilities.iter();
-    abilities.any(|ability| ability.effects().iter().any(damages))
+    abilities.any(|ability| ability.effects().iter().flat_map(Effect::all).any(damages))
 }
 
 /// Whether the Runner has a card like this installed.

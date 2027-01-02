@@ -35,16 +35,11 @@ impl Who {
         let parts = text.split_once(':').and_then(|(misjudges, thinks)| {
             let (games, rounds) = thinks.split_once('x')?;
             let misjudges = misjudges.parse().ok()?;
-            let table = Effort::at_the_table();
             Some(Effort {
-                misjudges,
-                // As the levels of the game do.
-                narrows: misjudges == 0.0,
-                finishes: if misjudges == 0.0 { table.finishes } else { 0 },
                 games: games.parse().ok()?,
                 rounds: rounds.parse().ok()?,
                 threads: 1,
-                ..table
+                ..Effort::misjudging(misjudges)
             })
         });
         Self::Thinks(parts.expect("something like 0.4:4x4"))

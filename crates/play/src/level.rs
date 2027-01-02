@@ -39,18 +39,11 @@ impl Level {
     /// How hard an opponent like this thinks at the table.
     #[must_use]
     pub fn effort(self) -> Effort {
-        let best = Effort::at_the_table();
-        let hard = self == Self::Hard;
-        Effort {
-            misjudges: match self {
-                Self::Easy => 0.75,
-                Self::Normal => 0.4,
-                Self::Hard => 0.0,
-            },
-            narrows: hard,
-            finishes: if hard { best.finishes } else { 0 },
-            ..best
-        }
+        Effort::misjudging(match self {
+            Self::Easy => 0.75,
+            Self::Normal => 0.4,
+            Self::Hard => 0.0,
+        })
     }
 }
 

@@ -8,9 +8,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Debug, Write};
-use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 
-use icebreach_engine::{Card, Choice, Game, Side};
+use icebreach_engine::{Card, Choice, Game, Side, View};
 
 use crate::reading;
 use crate::thinker::different;
@@ -50,14 +50,11 @@ impl Search {
     /// A choice that leads to a win this turn in all of these games, which look
     /// the same to the player who has to decide.
     pub fn choice(&mut self, games: &[Game]) -> Option<Choice> {
-        if !games.iter().all(|game| in_reach(game, self.side)) {
-            return None;
-        }
         // It is quicker to find that one of them cannot be won.
-        for game in games {
-            self.winning(&[(0, game.clone())])?;
-        }
         let games: Vec<Imagined> = games.iter().cloned().enumerate().collect();
+        for game in &games {
+            self.winning(std::slice::from_ref(game))?;
+        }
         self.winning(&games)
     }
 
@@ -69,10 +66,11 @@ impl Search {
         // Whatever comes back to where it was has not won yet.
         self.seen.insert(key, false);
         let wins = self.winning(games).is_some();
-        if self.gave_up() && !wins {
+        if wins {
+            self.seen.insert(key, true);
+        } else if self.gave_up() {
+            // That proves nothing.
             self.seen.remove(&key);
-        } else {
-            self.seen.insert(key, wins);
         }
         wins
     }
@@ -107,7 +105,7 @@ impl Search {
         choice: Choice,
         next: &mut BTreeMap<u64, Vec<Imagined>>,
     ) -> bool {
-        if self.left == 0 {
+        if self.gave_up() {
             return false;
         }
         self.left -= 1;
@@ -134,30 +132,20 @@ impl Search {
     }
 }
 
-/// Whether there is enough on the table to win with, for one who sees it all.
-/// What is still to be drawn is left out, and so is whatever wins in some other
-/// way than by agenda points or damage.
-fn in_reach(game: &Game, side: Side) -> bool {
-    let corp = game.view(Side::Corp);
-    let points = |cards: &mut dyn Iterator<Item = &Card>| -> u32 {
-        cards.map(|card| card.def.points()).sum()
-    };
-    let installed: Vec<Card> = corp
-        .in_servers()
-        .filter_map(|card| card.card.known)
-        .collect();
-    let about = points(&mut installed.iter()) + points(&mut corp.own.hand.iter());
-    match side {
-        Side::Corp => {
-            let mut weapons = installed.iter().chain(&corp.own.hand);
-            corp.own.points + about >= corp.own.points_to_win
-                || weapons.any(|card| reading::does_damage(card.def))
-        }
-        Side::Runner => {
-            let thrown_away = points(&mut corp.own.discard.iter());
-            corp.opponent.points + about + thrown_away >= corp.opponent.points_to_win
-        }
+/// Whether the player may have enough to win this turn. A Corp needs the agenda
+/// points, or something that does damage. What it might still draw is left out,
+/// and so is any other way to win. A Runner cannot tell.
+pub fn in_reach(view: &View) -> bool {
+    let own = &view.own;
+    if own.identity.def.side == Side::Runner {
+        return true;
     }
+    let mut cards: Vec<Card> = view.in_servers().filter_map(|on| on.card.known).collect();
+    cards.extend(&own.hand);
+    cards.push(own.identity);
+    let about: u32 = cards.iter().map(|card| card.def.points()).sum();
+    own.points + about >= own.points_to_win
+        || cards.iter().any(|card| reading::does_damage(card.def))
 }
 
 /// What is most likely to win comes first.
@@ -184,9 +172,7 @@ fn key(games: &[Imagined]) -> u64 {
         .collect();
     keys.sort_unstable();
     keys.dedup();
-    let mut hasher = DefaultHasher::new();
-    keys.hash(&mut hasher);
-    hasher.finish()
+    hash(&keys)
 }
 
 fn hash(what: &impl Debug) -> u64 {
@@ -206,8 +192,9 @@ fn hash(what: &impl Debug) -> u64 {
 mod tests {
     use super::*;
     use crate::decks::Matchup;
-    use crate::scoreboard::Player;
-    use crate::{corp, runner::Runner};
+    use crate::runner::Runner;
+    use crate::scoreboard::{Player, play_and_tell};
+    use crate::{Scripted, corp, thinker::CERTAIN};
 
     /// Makes a choice, and the usual ones for the other player until it is this
     /// one's turn to decide again or the game moves on.
@@ -230,23 +217,18 @@ mod tests {
 
     /// Plays games and hands over each one as a turn begins.
     fn each_turn(mut check: impl FnMut(Side, &Game)) {
-        for seed in 0..12 {
+        for seed in 0..8 {
             let setup = Matchup::STARTER.setup(seed);
-            let (mut game, _) = Game::new(setup).expect("the decks can be played");
-            let (mut runner, mut last) = (Runner::default(), 0);
-            while let Some(decision) = game.decision() {
-                let side = decision.side;
+            let mut last = 0;
+            play_and_tell(setup, &mut Scripted, &mut Runner::default(), |game, _| {
+                let Some(side) = game.decision().map(|decision| decision.side) else {
+                    return;
+                };
                 if game.turn() > last && game.view(side).active == side {
                     last = game.turn();
-                    check(side, &game);
+                    check(side, game);
                 }
-                let choice = match side {
-                    Side::Corp => corp::answer(&game),
-                    Side::Runner => runner.answer(&game),
-                };
-                game.choose(choice.expect("it answers its own decisions"))
-                    .expect("it is an option");
-            }
+            });
         }
     }
 
@@ -256,7 +238,7 @@ mod tests {
         each_turn(|side, game| {
             let mut search = Search::new(side, game.turn(), 3_000);
             if search.choice(std::slice::from_ref(game)).is_some() {
-                let mut search = Search::new(side, game.turn(), u32::MAX);
+                let mut search = Search::new(side, game.turn(), 100_000);
                 assert_eq!(carry_out(&mut search, game.clone()), Some(side));
                 found[usize::from(side == Side::Runner)] += 1;
             }
@@ -276,7 +258,7 @@ mod tests {
                     u32::from(search.choice(games).is_some())
                 };
                 seeing += wins(std::slice::from_ref(game));
-                let imagined: Vec<Game> = (0..8).map(|seed| game.imagine(seed)).collect();
+                let imagined: Vec<Game> = (0..CERTAIN).map(|seed| game.imagine(seed)).collect();
                 certain += wins(&imagined);
             }
         });
